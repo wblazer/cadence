@@ -42,7 +42,7 @@ pub(super) fn draw(s: &Studio, spec: &Roll, clip: &Clip, mut grid: Shape) -> (El
         let x = spec.x(i as f64 * step).round();
         grid = grid.rect([x, 0., 1., height], c(0x303038));
     }
-    let p = s.project();
+    let p = s.timeline();
     let left = clip.start + spec.start;
     let right = left + spec.span;
     let first_bar = p.measure(left);
