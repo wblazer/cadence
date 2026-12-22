@@ -57,6 +57,17 @@ written through the agent bridge. The built-ins are never overwritten.
 - In **Mixer**, drag a fader to change volume. Lilac controls follow your
   automation. Click one to edit its curve, or **Clear line** to return
   that parameter to manual control.
+- Open a channel’s **Route** button (the connected dots in a short mixer)
+  or right-click its name → **Routing**. Choose **+ Group bus**, tick the
+  drum parts and **Create bus**. Use **FX** and the fader to mix them
+  together. **S** on the bus solos that group.
+- For parallel effects, try **+ FX return → Reverb**. Drag the send level
+  in dB; click **Post** to send before the fader instead. **+ Send** shares
+  that return with another channel. On the bass, choose **Duck from… →
+  Kick** and press Space. Watch gain reduction and drag **Depth** to
+  decide how far the bass moves out of the way.
+  **Routes** on Master opens a searchable overview. Choose a channel,
+  then **Links** for its incoming audio and the tracks it ducks.
 
 **Try Key Relay.** From a blank track, click the sound name, type `relay`
 and press Enter. Hold **A + G** together. The keys pulse at different

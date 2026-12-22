@@ -24,6 +24,8 @@ Pin dependent reads and writes to the source `revision` with `if_revision`. **Re
 - Answer a motif in its gaps, vary the last repeat or clear space before a return. For a song, give the hook a contrasting section. If available, `idea` or `chord_palette` → `chords` can sketch a B without another proposal.
 - For custom work, send one `propose {label,edits,if_revision}`. Each edit has `op`. Use `data.next_id` for a new track referenced in the batch. Grid node IDs are local to each `graph` (instrument) or `fx_graph` (stereo effect). Patches affect the whole track; `inserts` replaces the chain. For a local answer, add a part like [Five Past](references/five-past.md).
 
+- For routing, page `tracks`, then inspect each affected track’s `routing`. Use `describe` on `add_bus`, `output`, `send` and `duck`. Grouping moves main outputs; `return_fx` makes a parallel wet return instead. Check `max_reduction_db` on the ducked channel with `listen`. Stem ZIPs print final channels and shared FX only; never sum children or Reference on top.
+
 ## Give the song back
 
 Use the returned revision after every change. Verify the take, created IDs and changed part. `listen` twice with identical explicit `start,beats` and `side:"a"` then `"b"`. If unsupported, compare the pre-stage reading to active B. Never switch sides just to measure.
