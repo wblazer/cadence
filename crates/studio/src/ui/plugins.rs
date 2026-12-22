@@ -294,6 +294,50 @@ fn rail(track: &Track, selected: Option<usize>, w: f32, h: f32) -> El {
 
 pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
     let Some(t) = s.track() else { return el() };
+    if !s.confirming_plugin()
+        && s.plugins.pending.is_none()
+        && s.project().tracks.iter().any(|source| {
+            source.routing.output == Some(t.id)
+                || source.routing.sends.iter().any(|send| send.target == t.id)
+        })
+    {
+        return col()
+            .size(w, h)
+            .gap(8.)
+            .center()
+            .child(txt("This channel receives other tracks", 15., 650., main()))
+            .child(
+                label(
+                    "Use a plug-in on a source track or the built-in effects here.",
+                    12.,
+                    sub(),
+                )
+                .max_w(w - 20.)
+                .wrap(),
+            )
+            .child(
+                row()
+                    .gap(8.)
+                    .child(titled(
+                        "plug-effects",
+                        "Track effects",
+                        &TUNE,
+                        136.,
+                        mint(),
+                        |s| {
+                            s.show_effects(s.selection.track);
+                        },
+                    ))
+                    .child(titled(
+                        "plug-routes",
+                        "Routing",
+                        &MIX,
+                        110.,
+                        sub(),
+                        Studio::open_routing,
+                    )),
+            );
+    }
     let height = h.max(178.);
     let rail_w = (w * 0.22).clamp(142., 258.);
     let right = w - rail_w - 23.;

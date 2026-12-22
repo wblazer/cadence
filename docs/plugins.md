@@ -22,6 +22,9 @@ not a Cadence musical extension or preset.
    another effect, use arrows to move it, or the dot to bypass a device.
    Choosing a built-in source, Grid instrument or preset bypasses the
    external instrument without removing it or its effects.
+   A channel receiving an output or send can use internal effects, but
+   cannot hold an external rack, even bypassed. Put external devices on
+   its source tracks. A detector key alone does not count as an audio feed.
 4. Drag a control, **Shift**-drag for fine adjustment or double-click for
    its initial value. A drag is one Undo. **Mix** blends dry and processed
    audio on effects and sets output level on instruments. The branching
@@ -35,6 +38,8 @@ not a Cadence musical extension or preset.
    devices and settings. This is one undo. Save the resulting project. If
    you run out of embedded sample space, export aligned stems instead;
    stems include mix processing and tail time beyond the song end.
+   If the source was a sidechain key, its listeners follow the printed
+   track instead of the muted original. Undo restores those links too.
 
 ### Opening elsewhere or recovering
 
