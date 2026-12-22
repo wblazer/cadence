@@ -108,11 +108,18 @@ const ACTIONS: &[Action] = &[
         }),
     ),
     item(
-        "Extensions",
+        "Extensions · Cadenza",
         "",
-        "script cadenza tools add refresh custom notes midi",
+        "script tools refresh custom notes midi",
         &EXTENSIONS,
         Target::Run(Studio::open_extensions),
+    ),
+    item(
+        "Add a Cadenza tool",
+        "",
+        "extensions workshop drop paste copy clone script template",
+        &EXTENSIONS,
+        Target::Run(Studio::add_extension),
     ),
     item(
         "Tempo & meter",

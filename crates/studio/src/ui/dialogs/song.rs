@@ -25,12 +25,14 @@ impl Studio {
         if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }
-        if path.extension().is_some_and(|ext| ext == "clap") {
+        let extension = path.extension().unwrap_or_default();
+        if extension.eq_ignore_ascii_case("cadenza") {
+            self.review_extension(path);
+        } else if self.ui.modal == Some(Modal::Extensions) && self.extensions.draft.is_some() {
+            self.error("Close the tool workshop before dropping another file");
+        } else if extension == "clap" {
             self.review_plugin(path);
-        } else if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("cadence"))
-        {
+        } else if extension.eq_ignore_ascii_case("cadence") {
             self.ask_before(Destination::Drop(path));
         } else if self.recording.is_some() || self.session.variation().is_some() {
             self.error("Finish recording and keep or discard the current take before importing");

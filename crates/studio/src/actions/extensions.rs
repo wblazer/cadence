@@ -6,6 +6,8 @@ use cadence_extensions::{API, Catalog, Diagnostic, Params, Plan, Script};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) mod maker;
+
 #[cfg(test)]
 mod tests;
 
@@ -17,7 +19,7 @@ pub(crate) struct State {
     pub selected: String,
     pub params: Params,
     pub seed: u32,
-    pub details: bool,
+    pub draft: Option<Box<maker::Draft>>,
     pub serial: u64,
 }
 
@@ -62,6 +64,7 @@ impl State {
 
 pub(crate) enum Task {
     Refresh,
+    Maker(maker::Operation),
     Check {
         source: String,
         clip: u64,
@@ -87,6 +90,7 @@ pub(crate) struct Focus {
 
 pub(crate) enum Answer {
     Refreshed(Result<Catalog>),
+    Maker(maker::Reply),
     Checked(Result<Value>),
     Ran {
         selection: Focus,
@@ -97,9 +101,10 @@ pub(crate) enum Answer {
 }
 
 impl Task {
-    pub(crate) fn run(self, project: &Project, load: impl FnOnce() -> Result<Catalog>) -> Answer {
+    pub(crate) fn run(self, project: &Project, path: &std::path::Path) -> Answer {
         match self {
-            Self::Refresh => Answer::Refreshed(load()),
+            Self::Refresh => Answer::Refreshed(Catalog::managed(path)),
+            Self::Maker(op) => Answer::Maker(op.run(path)),
             Self::Check {
                 source,
                 clip,
@@ -236,6 +241,14 @@ impl Studio {
     ) -> Result<Value> {
         self.extensions.busy = false;
         match answer {
+            Answer::Maker(reply) => {
+                ensure!(
+                    author == Author::You,
+                    "Only local reviews can change extensions"
+                );
+                self.finish_review(reply)?;
+                Ok(Value::Null)
+            }
             Answer::Refreshed(catalog) => {
                 self.extensions.replace(catalog);
                 if author == Author::You {

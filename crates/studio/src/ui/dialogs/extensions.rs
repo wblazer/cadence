@@ -1,6 +1,8 @@
 use super::*;
-use cadence_extensions::{Control, Entry, Target};
-use rune::Phase;
+use cadence_extensions::{Control, Entry, Script, Target};
+use rune::{Key, Phase};
+
+mod workshop;
 
 impl Studio {
     pub(crate) fn open_extensions(&mut self) {
@@ -17,7 +19,7 @@ impl Studio {
         };
         let state = &mut self.extensions;
         state.serial += 1;
-        state.details = false;
+        state.draft = None;
         if state.selected.is_empty()
             && let Some(e) = state
                 .catalog
@@ -35,7 +37,12 @@ impl Studio {
 
 fn run(s: &mut Studio) {
     let state = &s.extensions;
-    if let Some(clip) = s.selection.clip {
+    if !state.busy
+        && state.draft.is_none()
+        && let Ok(entry) = state.catalog.get(&state.selected)
+        && problem(s, entry).is_none()
+        && let Some(clip) = s.selection.clip
+    {
         s.act(Command::RunExtension {
             id: state.selected.clone(),
             generation: state.generation,
@@ -192,6 +199,13 @@ fn badge(target: Target) -> (&'static Icon, Color, &'static str) {
     }
 }
 
+fn entries(s: &Studio) -> impl Iterator<Item = &Entry> {
+    let items = &s.extensions.catalog.entries;
+    let local = items.iter().filter(|e| e.file.is_some());
+    let stock = items.iter().filter(|e| e.file.is_none());
+    local.chain(stock)
+}
+
 fn matches(entry: &Entry, query: &str) -> bool {
     let m = &entry.script.manifest;
     query.is_empty()
@@ -211,7 +225,10 @@ fn matches(entry: &Entry, query: &str) -> bool {
         .any(|text| text.to_lowercase().contains(query))
 }
 
-pub(super) fn search(s: &Studio, w: f32) -> El {
+pub(super) fn header(s: &Studio, w: f32) -> El {
+    if s.extensions.draft.is_some() {
+        return workshop::header(s, w);
+    }
     text_input(&s.ui.dialog.input, TextStyle::new(13., 520.))
         .key("ext-search")
         .label("Find an extension by name, description or publisher")
@@ -224,21 +241,29 @@ pub(super) fn search(s: &Studio, w: f32) -> El {
         .radius(7.)
         .focus_ring(1.5, 0., lilac())
         .padding(8.)
-        .size(w, 31.)
+        .size((w - 206.).clamp(100., 218.), 31.)
         .on_edit(|s: &mut Studio| &mut s.ui.dialog.input)
+        .on_key_preview(|s: &mut Studio, k, tx| {
+            if k.key == Key::Enter && (k.mods.ctrl || k.mods.cmd) {
+                if !tx.key_repeat() {
+                    run(s);
+                }
+                return true;
+            }
+            false
+        })
         .on_submit(|s: &mut Studio, _| {
             let query = s.ui.dialog.input.text.trim().to_lowercase();
-            if !s.extensions.busy
-                && !query.is_empty()
-                && let Some(e) = s
-                    .extensions
-                    .catalog
-                    .entries
-                    .iter()
-                    .find(|e| matches(e, &query))
-                && s.extensions.selected != e.script.manifest.id
+            if s.extensions.busy || query.is_empty() {
+                return;
+            }
+            let id = entries(s)
+                .find(|e| matches(e, &query))
+                .map(|e| e.script.manifest.id.clone());
+            if let Some(id) = id
+                && s.extensions.selected != id
             {
-                s.extensions.choose(e.script.manifest.id.clone());
+                s.extensions.choose(id);
                 s.notice = None;
             }
         })
@@ -254,7 +279,7 @@ fn browser(s: &Studio, w: f32, height: f32) -> El {
         .gap(4.)
         .max_h(height)
         .scroll(ScrollSpec::default());
-    for e in &state.catalog.entries {
+    for e in entries(s) {
         if !matches(e, &query) {
             continue;
         }
@@ -302,11 +327,15 @@ fn browser(s: &Studio, w: f32, height: f32) -> El {
     }
 }
 
-fn inspector(s: &Studio, e: &Entry, w: f32) -> El {
+fn inspector(s: &Studio, e: &Entry, w: f32, short: bool) -> El {
     let m = &e.script.manifest;
     let (_, color, _) = badge(m.target);
     let mut head = line_of(w)
-        .child(txt(&m.name, 16., 670., main()).max_w(w - 138.))
+        .child(
+            txt(&m.name, 16., 670., main())
+                .max_w(w - 138.)
+                .help(&m.about),
+        )
         .child(label(format!("v{}", m.version), 11., dim()).max_w(58.))
         .child(el().grow(1.));
     if e.script.uses_seed {
@@ -327,56 +356,20 @@ fn inspector(s: &Studio, e: &Entry, w: f32) -> El {
             .help("Next seed · try a fresh variation"),
         );
     }
-    let mut panel = col().w(w).gap(7.).child(head).child(
-        rune::text(&m.about)
-            .font(TextStyle::new(12.5, 490.))
-            .color(sub())
-            .w(w)
-            .wrap_anywhere(),
-    );
+    let mut panel = col().w(w).gap(if short { 4. } else { 7. }).child(head);
+    if !short || m.controls.len() < 5 {
+        panel = panel.child(
+            rune::text(&m.about)
+                .font(TextStyle::new(12.5, 490.))
+                .color(sub())
+                .w(w)
+                .wrap_anywhere(),
+        );
+    }
     for (i, c) in m.controls.iter().enumerate() {
         panel = panel.child(control(s, i, c, w, color));
     }
     panel
-}
-
-fn details(s: &Studio, w: f32) -> El {
-    let state = &s.extensions;
-    let mut content = col().w(w).gap(9.);
-    for issue in &state.catalog.issues {
-        content = content.child(
-            txt(
-                format!("{} · {}", issue.file, issue.error),
-                12.5,
-                570.,
-                red(),
-            )
-            .w(w)
-            .wrap_anywhere(),
-        );
-    }
-    content=content.child(info("Save a .cadenza file in this folder and Refresh. Scripts can propose notes, mix and automation. They never run on load. Install only code you trust. Session clients can read the source.",w))
-        .child(copy_path("ext-directory",root(s).join("extensions"),w));
-    if let Ok(entry) = state.catalog.get(&state.selected) {
-        let script = entry.script.clone();
-        content = content.child(
-            line_of(w)
-                .child(txt(&script.manifest.id, 12., 610., sub()).max_w(w - 175.))
-                .child(el().grow(1.))
-                .child(
-                    action("ext-copy", "Copy selected script source", 162., 32.)
-                        .fill(raised())
-                        .gap(7.)
-                        .child(glyph(&DUP, 15., lilac()))
-                        .child(label("Copy this script", 12.5, main()))
-                        .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                            tx.copy(script.source.clone());
-                            s.message("Script copied");
-                        }),
-                ),
-        );
-    }
-    content.child(info("Change @id to your own publisher.tool, edit in a text editor, then save as UTF-8. For the API run cadence ctl describe cadenza.",w))
 }
 
 fn problem(s: &Studio, e: &Entry) -> Option<&'static str> {
@@ -402,7 +395,7 @@ fn problem(s: &Studio, e: &Entry) -> Option<&'static str> {
     None
 }
 
-fn write_scope(entry: &Entry) -> String {
+fn write_scope(script: &Script) -> String {
     use cadence_extensions::Write::*;
     [
         (TrackMix, "Track mix"),
@@ -412,70 +405,104 @@ fn write_scope(entry: &Entry) -> String {
         (AddNotes, "Add notes"),
     ]
     .into_iter()
-    .filter_map(|(op, label)| entry.script.writes.contains(&op).then_some(label))
+    .filter_map(|(op, label)| script.writes.contains(&op).then_some(label))
     .collect::<Vec<_>>()
     .join("  ·  ")
 }
 
 pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
+    let content = match &s.extensions.draft {
+        Some(draft) => workshop::view(s, draft, w, h),
+        None => shelf(s, w, h),
+    };
+    content
+        .accepts_extensions(&["cadenza"])
+        .on_drop_files(|s: &mut Studio, paths, _| s.drop_paths(paths))
+}
+
+fn shelf(s: &Studio, w: f32, h: f32) -> El {
     let state = &s.extensions;
     let current = state.catalog.get(&state.selected);
     let issues = state.catalog.issues.len();
     let compact = w < 570.;
     let count = state.catalog.entries.len();
+    let refresh = |s: &mut Studio| {
+        if !s.extensions.busy {
+            s.notice = None;
+            s.act(Command::Extensions { refresh: true });
+        }
+    };
     let mut top = line_of(w)
-        .child(txt(format!("{count} tools"), 12.5, 620., sub()))
         .child(
-            titled("ext-refresh", "Refresh", &REPEAT, 93., main(), |s| {
-                if !s.extensions.busy {
-                    s.notice = None;
-                    s.act(Command::Extensions { refresh: true });
-                }
-            })
-            .fill(raised()),
+            titled(
+                "ext-install",
+                "Add tools",
+                &PLUS,
+                105.,
+                lilac(),
+                Studio::add_extension,
+            )
+            .fill(lilac().alpha(0.13)),
         )
-        .child(option(
-            "ext-install",
-            if issues > 0 {
-                "Load errors"
-            } else {
-                "Add tools"
-            },
-            95.,
-            state.details,
-            if issues > 0 { red() } else { lilac() },
-            |s| s.extensions.details = !s.extensions.details,
+        .child(if compact {
+            tool(
+                "ext-refresh",
+                "Refresh local tools",
+                &REPEAT,
+                sub(),
+                refresh,
+            )
+        } else {
+            titled("ext-refresh", "Refresh", &REPEAT, 93., sub(), refresh).fill(raised())
+        })
+        .child(chip(
+            "ext-source",
+            "Source",
+            68.,
+            raised(),
+            main(),
+            workshop::open_source,
         ))
         .child(el().grow(1.));
-    if !state.details {
+    if w >= 421. {
         top = top.child(chip("ext-reset", "Reset", 61., raised(), sub(), |s| {
             if !s.extensions.busy {
                 s.extensions.choose(s.extensions.selected.clone());
                 s.notice = None;
             }
         }));
-        if let Ok(e) = current.as_ref()
-            && !state.busy
-            && problem(s, e).is_none()
-        {
-            top = top.child(primary("ext-run", "Try as B", 94., run));
-        } else {
-            top = top.child(
-                el().size(94., 34.)
-                    .center()
-                    .radius(6.)
-                    .fill(raised())
-                    .child(label(
-                        if state.busy { "Working…" } else { "Try as B" },
-                        12.5,
-                        dim(),
-                    )),
-            );
-        }
+    }
+    if let Ok(e) = current.as_ref()
+        && !state.busy
+        && problem(s, e).is_none()
+    {
+        top = top.child(
+            primary("ext-run", "Try as B", 94., run).help("Try as B · Ctrl Enter from search"),
+        );
+    } else {
+        top = top.child(
+            el().size(94., 34.)
+                .center()
+                .radius(6.)
+                .fill(raised())
+                .child(label(
+                    if state.busy { "Working…" } else { "Try as B" },
+                    12.5,
+                    dim(),
+                )),
+        );
     }
     let mut content = col().w(w).gap(10.).child(top);
-    if state.details {
-        return content.child(details(s, w));
+    if issues > 0 {
+        content = content.child(
+            txt(
+                format!("{issues} local file errors   ·   See Add tools"),
+                12.,
+                570.,
+                red(),
+            )
+            .w(w),
+        );
     }
     let Ok(e) = current else {
         return content
@@ -495,7 +522,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         } else {
             format!("{} selected", note_count(s.selection.notes.len()))
         };
-        let writes = write_scope(e);
+        let writes = write_scope(&e.script);
         let write_w = (writes.chars().count() as f32 * 7.2).min(w * 0.58);
         line_of(w)
             .child(
@@ -518,7 +545,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
     };
     let left = if compact { 151. } else { 208. };
     let list_height = if h < 500. {
-        188.
+        (h - 188.).max(188.)
     } else {
         (h - 240.)
             .clamp(238., 480.)
@@ -528,7 +555,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         .w(w)
         .gap(12.)
         .child(browser(s, left, list_height))
-        .child(inspector(s, e, w - left - 12.));
+        .child(inspector(s, e, w - left - 12., h < 524.));
     content = content.child(target).child(columns);
     if h > 530. {
         content = content.child(divider(w)).child(

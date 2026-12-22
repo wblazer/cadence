@@ -181,21 +181,25 @@ impl Studio {
         if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }
-        if !supported(first) || self.project().sources().any(|s| s.missing()) {
+        let browsing = self.ui.modal == Some(Modal::Import);
+        let missing = self.project().sources().any(|s| s.missing());
+        if paths.len() == 1 && (!browsing || !supported(first) || missing) {
             self.drop_file(first.clone());
             return;
         }
-        if self.ui.modal != Some(Modal::Import) {
-            if paths.len() == 1 {
-                self.drop_file(first.clone());
-                return;
-            }
+        if !paths.iter().all(|p| supported(p)) {
+            self.error(
+                "Drop songs, tools or plug-ins one at a time. Browse audio or MIDI together.",
+            );
+            return;
+        }
+        if missing {
+            self.error("Drop one matching audio file at a time to relink");
+            return;
+        }
+        if !browsing {
             if !matches!(self.ui.modal, None | Some(Modal::Songbook)) {
                 self.error("Close this dialog before browsing several files");
-                return;
-            }
-            if !paths.iter().all(|p| supported(p)) {
-                self.error("Drop songs or devices one at a time. To browse together, choose only audio or MIDI.");
                 return;
             }
             self.open(Modal::Import);
