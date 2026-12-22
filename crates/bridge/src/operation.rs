@@ -108,6 +108,20 @@ impl Inspect {
         let items = items.as_array().context("Expected a list")?;
         let page = items.iter().skip(offset).take(size);
         let rows: Vec<_> = if self.clip.is_some() {
+            if let Some(mut points) = obj.remove("performance")
+                && let Some(points) = points.as_array_mut()
+            {
+                obj.insert("performance_total".into(), json!(points.len()));
+                let next = offset.saturating_add(size);
+                obj.insert(
+                    "performance_next_offset".into(),
+                    json!((next < points.len()).then_some(next)),
+                );
+                obj.insert(
+                    "performance".into(),
+                    Value::Array(points.drain(..).skip(offset).take(size).collect()),
+                );
+            }
             obj.insert(
                 "columns".into(),
                 json!(["id", "start", "length", "pitch", "velocity"]),
@@ -124,6 +138,9 @@ impl Inspect {
                 let mut row = json!({"id":c["id"], "name":c["name"], "start":c["start"], "length":c["length"], "muted":c["muted"], "notes":c["notes"].as_array().map(Vec::len)});
                 if let Some(audio) = c.get("audio") {
                     row["audio"] = audio.clone();
+                }
+                if let Some(points) = c.get("performance").and_then(Value::as_array) {
+                    row["performance_points"] = points.len().into();
                 }
                 row
             }).collect()

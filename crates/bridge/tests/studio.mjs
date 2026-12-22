@@ -138,6 +138,9 @@ async function vocabulary(call, index) {
     { op: "inserts", track, effects: [{ kind: "drive" }, { kind: "delay", mix: 0.1 }] },
     { op: "automate", track, param: "pan", points: [{ beat: 0, value: -0.8 }, { beat: 8, value: 0.1 }] },
     { op: "add_clip", track, id: clip, name: "Arc", start: 0, length: 8 },
+    { op: "midi_route", track, clip, channel: 3 },
+    { op: "midi_learn", track, channel: 3, cc: 21, param: "tone" },
+    { op: "performance", clip, points: [{ beat: 0, state: { bend: 4096 } }, { beat: 1, state: {} }] },
     { op: "add_notes", clip, notes: [{ start: 0, length: 1, pitch: 70 }] },
     { op: "replace_notes", clip, notes: [0, 1, 2].map(i => ({ id: note + i, pitch: 60 + i, start: i + 0.03, length: 0.5 })) },
     { op: "remove_notes", clip, notes: [note + 2] },
@@ -168,6 +171,7 @@ async function vocabulary(call, index) {
   assert.equal(sound.inserts[1].kind, "delay");
   assert.equal(sound.clips.length, 2);
   assert.equal(sound.patch.layer, "bell");
+  assert.equal((await call("clip", { clip })).data.performance[0].state.bend, 4096);
   const notes = (await call("clip", { clip })).data.notes;
   assert.equal(notes.length, 2);
   assert.equal(notes.find(n => n.id === note).pitch, 72);
@@ -185,6 +189,9 @@ async function vocabulary(call, index) {
   const focus = (await call("inspect")).data;
   assert.deepEqual(focus.selection.notes, [note]);
   assert(focus.transport.silent);
+  assert.equal(focus.transport.midi.record_clip, clip);
+  assert.equal(focus.transport.midi.setup.mappings[0].cc, 21);
+  assert(!focus.transport.midi.input);
   await call("preview", { track, pitch: 67, seconds: 0.1 });
   await call("panic");
   await call("record", { enabled: true, if_revision: batch.revision });

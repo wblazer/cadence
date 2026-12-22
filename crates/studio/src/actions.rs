@@ -122,7 +122,7 @@ impl Studio {
         {
             bail!("A musician is recording. Wait for the take to finish.");
         }
-        if (self.hand_editing() || self.ui.editing_dialog())
+        if (self.hand_editing() || self.ui.editing_dialog() || self.midi_input.performing())
             && author == Author::Agent
             && !observing
             && !matches!(command, Command::Panic | Command::NoteOff { .. })
@@ -599,6 +599,7 @@ impl Studio {
                     self.session.redo()?
                 };
                 if switches_song {
+                    self.midi_input = Default::default();
                     self.opened_at = self.session.revision();
                     self.stop(true);
                     self.selection = Selection::first(self.session.project());
@@ -716,6 +717,7 @@ impl Studio {
     ) -> Result<()> {
         self.no_pending()?;
         self.session.open_document(label, author, project)?;
+        self.midi_input = Default::default();
         self.saved = saved;
         self.opened_at = self.session.revision();
         self.stop(true);
@@ -792,7 +794,8 @@ impl Studio {
                 && Arc::ptr_eq(&snapshot, self.session.project())
                 && self.session.variation().is_none()
                 && !self.hand_editing()
-                && (author != Author::Agent || !self.ui.editing_dialog())
+                && (author != Author::Agent
+                    || !(self.ui.editing_dialog() || self.midi_input.performing()))
                 && self.recording.is_none()
                 && self.input.take.is_none();
             let data = match done {
@@ -973,6 +976,9 @@ impl Studio {
             let clips: Vec<_> = t.clips.iter().enumerate().filter(|(i,c)|*i<16 || Some(c.id)==self.selection.clip)
                 .map(|(_,c)| {
                     let mut v = json!({"id":c.id,"name":c.name,"start":c.start,"length":c.length,"notes":c.notes.len(),"muted":c.muted});
+                    if !c.performance.is_empty() {
+                        v["performance_points"] = c.performance.len().into();
+                    }
                     if let Some(a) = c.audio {
                         v["audio"] = json!(a);
                     }
@@ -993,7 +999,7 @@ impl Studio {
             "tempo_changes":p.conductor.tempos().len(),"meter_changes":p.conductor.meters().len(),
             "loop_start":p.loop_start,"loop_end":p.loop_end,"master":p.master,"metronome":p.metronome,
             "next_id":self.session.next_id().max(p.next_id()), "tracks":tracks,
-            "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing(),
+            "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing() || self.midi_input.performing(),
             "melody_busy":self.melody_busy,
             "transport":self.transport_state(),
             "view":self.view_state(),

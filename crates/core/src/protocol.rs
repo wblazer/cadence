@@ -499,6 +499,21 @@ pub enum Edit {
         param: Param,
         points: Vec<Point>,
     },
+    MidiRoute {
+        channel: Option<u8>,
+        track: Option<u64>,
+        clip: Option<u64>,
+    },
+    MidiLearn {
+        channel: u8,
+        cc: u8,
+        track: Option<u64>,
+        param: Option<Param>,
+    },
+    Performance {
+        clip: u64,
+        points: Vec<crate::PerformancePoint>,
+    },
     AddClip {
         track: u64,
         id: Option<u64>,

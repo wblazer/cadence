@@ -197,6 +197,7 @@ impl Project {
         Param::Gain.check(self.master)?;
         inserts(&self.inserts)?;
         self.check_size()?;
+        self.midi.validate(self)?;
 
         let mut object_ids = HashSet::new();
         let mut register = |id| {
@@ -263,6 +264,7 @@ impl Project {
             }
             for c in &t.clips {
                 register(c.id)?;
+                c.validate_performance()?;
                 check_name(&c.name)?;
                 ensure!(
                     c.start >= 0.

@@ -256,9 +256,9 @@ const ACTIONS: &[Action] = &[
         Target::Open(Modal::Melody),
     ),
     item(
-        "MIDI input",
+        "MIDI input & output",
         "",
-        "controller device",
+        "learn expression controller device keyboard ports routing channel thru panic",
         &KEYS,
         Target::Open(Modal::Midi),
     ),

@@ -214,7 +214,7 @@ impl Project {
                     });
                 }
                 if !copy {
-                    self.delete_clips(clips);
+                    self.detach_clips(clips, rows != 0);
                 }
                 for item in items {
                     let start = item.clip.start + beats;
@@ -229,7 +229,7 @@ impl Project {
                     }
                 }
             }
-            Delete => self.delete_clips(clips),
+            Delete => self.detach_clips(clips, true),
             Resize { beats } => {
                 let lengths: Vec<_> = selected
                     .iter()
@@ -289,8 +289,11 @@ impl Project {
         Ok(())
     }
 
-    fn delete_clips(&mut self, clips: &[u64]) {
+    fn detach_clips(&mut self, clips: &[u64], unpin: bool) {
         let remove: HashSet<_> = clips.iter().copied().collect();
+        if unpin && self.midi.clip.is_some_and(|id| remove.contains(&id)) {
+            self.midi.clip = None;
+        }
         for t in &mut self.tracks {
             t.clips.retain(|c| !remove.contains(&c.id));
         }

@@ -235,6 +235,40 @@ impl Session {
         self.push(label, author, document, false)
     }
 
+    pub fn move_controller(&mut self, edits: &[Edit], previous: Option<u64>) -> Result<bool> {
+        ensure!(self.pending.is_none(), "Keep or discard the take first");
+        ensure!(
+            edits
+                .iter()
+                .all(|e| matches!(e, Edit::Track { .. } | Edit::Patch { .. })),
+            "Expected a mixer or sound control"
+        );
+        let project = self.stage(edits, &[])?.project;
+        let label = "MIDI controls";
+        if previous == Some(self.revision)
+            && self.dirty()
+            && let Some(last) = self.past.back_mut()
+            && last.entry.revision == self.revision
+            && last.entry.author == Author::You
+            && last.entry.label == label
+        {
+            if project == self.document {
+                return Ok(false);
+            }
+            last.entry = Entry::new(
+                &last.document,
+                &project,
+                label,
+                Author::You,
+                self.revision + 1,
+            )?;
+            self.document = project;
+            self.revision += 1;
+            return Ok(true);
+        }
+        self.commit(label, Author::You, project)
+    }
+
     pub fn open_document(&mut self, label: &str, author: Author, project: Project) -> Result<()> {
         ensure!(
             self.pending.is_none(),
@@ -290,6 +324,11 @@ impl Session {
                 }
             }
             for track in &p.tracks {
+                units += track
+                    .clips
+                    .iter()
+                    .map(|c| c.performance.len())
+                    .sum::<usize>();
                 units += track
                     .automation
                     .iter()

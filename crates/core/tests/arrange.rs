@@ -85,6 +85,48 @@ fn close(a: f64, b: f64) {
 }
 
 #[test]
+fn grouped_edits_carry_expression_and_respect_midi_pins() {
+    let mut p = mixed();
+    p.midi.track = Some(p.tracks[2].id);
+    p.midi.clip = Some(4);
+    p.clip_mut(4).unwrap().performance = vec![PerformancePoint {
+        beat: 0.75,
+        state: Expression {
+            bend: 4100,
+            ..Default::default()
+        },
+    }];
+    let apply = |action| {
+        p.apply(&[arrange(action)], p.next_id(), &[])
+            .unwrap()
+            .project
+    };
+    let split = apply(ClipAction::Split { beat: 2. });
+    let part = split.tracks[2]
+        .clips
+        .iter()
+        .find(|c| c.start == 2.)
+        .unwrap();
+    assert_eq!(part.expression_at(0.).bend, 4100);
+    assert_eq!(split.midi.clip, Some(4));
+    assert_eq!(
+        apply(ClipAction::Move { beats: 1., rows: 0 }).midi.clip,
+        Some(4)
+    );
+    let moved = apply(ClipAction::Move { beats: 1., rows: 1 });
+    assert_eq!(moved.midi.clip, None);
+    assert_eq!(moved.midi.track, p.midi.track);
+    assert_eq!(moved.clip(4).unwrap().1.expression_at(1.).bend, 4100);
+    assert_eq!(apply(ClipAction::Delete).midi.clip, None);
+    let pasted = apply(ClipAction::Paste {
+        beat: 10.,
+        track: p.tracks[3].id,
+    });
+    assert_eq!(pasted.tracks[5].clips[0].expression_at(1.).bend, 4100);
+    assert_eq!(pasted.midi.clip, Some(4));
+}
+
+#[test]
 fn multitrack_ramps_move_duplicate_reopen_and_history() {
     let p = mixed();
     let mut session = Session::new(p.clone()).unwrap();

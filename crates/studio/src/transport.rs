@@ -73,8 +73,10 @@ impl Studio {
             "track_peaks":status.tracks,"xruns":self.engine.as_ref().map(|e|e.xruns()),
             "media_late_frames":late,"media_read_errors":errors,
             "recording":self.recording.is_some(),"held":self.held.len(),
+            "midi":self.midi_status(),
             "note_take":self.recording.as_ref().map(|t|json!({
                 "clip":t.clip,"track":t.track,"notes":t.notes.len(),"grid":t.grid,
+                "performance_points": t.performance.len(),
                 "start":t.backing.loop_start,"beats":t.backing.loop_end-t.backing.loop_start,
             })),
             "comparison":self.cue.as_ref().map(|c|c.state()),
@@ -142,6 +144,7 @@ impl Studio {
             Command::NoteOff { track, pitch } => self.release(track, pitch),
             Command::Panic => {
                 self.release_all();
+                self.midi_input.output.panic();
                 if let Some(engine) = &mut self.engine {
                     engine.panic();
                 }
@@ -174,10 +177,12 @@ impl Studio {
             engine.play();
         }
         self.status.playing = true;
+        self.sync_output();
     }
 
     pub fn stop(&mut self, reset: bool) {
         self.release_all();
+        self.midi_input.output.stop();
         if let Some(engine) = &mut self.engine {
             engine.pause();
         }
@@ -189,11 +194,13 @@ impl Studio {
 
     pub fn seek(&mut self, beat: f64) {
         self.release_all();
+        self.midi_input.output.stop();
         let beat = beat.clamp(0., self.timeline().length);
         if let Some(engine) = &mut self.engine {
             engine.seek(beat);
         }
         self.status.beat = beat;
+        self.sync_output();
     }
 
     pub fn audition(&mut self, pitch: u8) {
@@ -226,7 +233,9 @@ impl Studio {
         let tracks: Vec<_> = self
             .held
             .iter()
-            .filter(|((_, p), v)| *p == pitch && v.release.is_none())
+            .filter(|((t, p), v)| {
+                *p == pitch && v.release.is_none() && !self.midi_input.owns(*t, *p, v.down)
+            })
             .map(|((t, _), _)| *t)
             .collect();
         for track in tracks {
@@ -234,7 +243,7 @@ impl Studio {
         }
     }
 
-    fn press(
+    pub(crate) fn press(
         &mut self,
         track: u64,
         pitch: u8,
@@ -268,6 +277,9 @@ impl Studio {
         if let Some(engine) = &mut self.engine {
             engine.note_on(track, pitch, velocity);
         }
+        self.midi_input
+            .output
+            .key(track, pitch, (velocity * 127.).round().max(1.) as u8);
         Ok(())
     }
 
@@ -282,6 +294,7 @@ impl Studio {
         if let Some(engine) = &mut self.engine {
             engine.note_off(track, pitch);
         }
+        self.midi_input.output.key(track, pitch, 0);
         if let Some(take) = &mut self.recording
             && take.track == track
             && key.release.is_none()
@@ -331,10 +344,7 @@ impl Studio {
             self.preview.is_none(),
             "Finish the current edit before recording"
         );
-        let track = self.selection.track.context("Select a track")?;
-        let clip = self
-            .clip()
-            .context("Select or draw a clip to record into")?;
+        let (track, clip) = self.midi_record_target()?;
         ensure!(
             clip.audio.is_none(),
             "Choose a MIDI clip to record keys, or use Audio input to record a new take"
@@ -362,6 +372,10 @@ impl Studio {
             track,
             clip,
             notes: vec![],
+            performance: vec![],
+            new_expression: false,
+            monitored: None,
+            started: Instant::now(),
             backing,
             grid,
             capacity,
@@ -394,7 +408,7 @@ impl Studio {
         let wrapped = beat < take.last_beat;
         take.last_beat = beat;
         let pending = &take.notes[take.published..];
-        if pending.is_empty() || self.engine.is_none() {
+        if (pending.is_empty() && !(wrapped && take.new_expression)) || self.engine.is_none() {
             return false;
         }
         if !wrapped
@@ -405,15 +419,14 @@ impl Studio {
             return false;
         }
         take.published = take.notes.len();
-        let added = Edit::AddNotes {
-            clip: take.clip,
-            notes: take.notes.clone(),
-        };
+        take.new_expression = false;
+        let added = take.edits();
         match take
             .backing
-            .apply(&[added], self.session.next_id(), presets())
+            .apply(&added, self.session.next_id(), presets())
         {
             Ok(change) => {
+                take.monitored = Some(change.project.clone());
                 if let Some(engine) = &mut self.engine {
                     engine.update(change.project);
                 }
@@ -429,24 +442,25 @@ impl Studio {
         }
         self.release_all();
         let take = self.recording.as_ref().unwrap();
-        if take.notes.is_empty() {
+        if take.notes.is_empty() && take.performance.is_empty() {
             self.recording = None;
             self.update_engine();
             self.message("No notes recorded");
             return Ok(());
         }
-        let change = self.session.stage(
-            &[Edit::AddNotes {
-                clip: take.clip,
-                notes: take.notes.clone(),
-            }],
-            presets(),
-        )?;
+        let change = self.session.stage(&take.edits(), presets())?;
         let label = format!(
             "Record {} note{}",
             take.notes.len(),
             if take.notes.len() == 1 { "" } else { "s" }
         );
+        let label = if take.performance.is_empty() {
+            label
+        } else if take.notes.is_empty() {
+            "Record MIDI expression".into()
+        } else {
+            format!("{label} + expression")
+        };
         self.session.commit(&label, take.author, change.project)?;
         let clip = take.clip;
         self.recording = None;

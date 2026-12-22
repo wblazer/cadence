@@ -6,6 +6,8 @@ use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, T
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 mod conductor;
+mod expression;
+pub(crate) use expression::{changes, performance};
 
 const TPQ: u32 = 960;
 
@@ -105,23 +107,37 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
             let start = tick(beat);
             let end = tick(beat + n.length).max(start + 1);
             let velocity = (n.velocity * 127.).round().clamp(1., 127.) as u8;
-            events.push((start, true, n.pitch, velocity));
-            events.push((end, false, n.pitch, 0));
-        }
-        events.sort_unstable();
-        let mut last = 0;
-        for (at, on, pitch, velocity) in events {
-            let message = if on {
+            events.push((
+                start,
+                2,
+                n.pitch,
+                velocity,
                 MidiMessage::NoteOn {
-                    key: pitch.into(),
+                    key: n.pitch.into(),
                     vel: velocity.into(),
-                }
-            } else {
+                },
+            ));
+            events.push((
+                end,
+                0,
+                n.pitch,
+                0,
                 MidiMessage::NoteOff {
-                    key: pitch.into(),
+                    key: n.pitch.into(),
                     vel: 0.into(),
-                }
-            };
+                },
+            ));
+        }
+        let mut previous = Default::default();
+        for (beat, state) in performance(t) {
+            changes(previous, state, |message| {
+                events.push((tick(beat), 1, 0, 0, message))
+            });
+            previous = state;
+        }
+        events.sort_by_key(|(at, order, pitch, velocity, _)| (*at, *order, *pitch, *velocity));
+        let mut last = 0;
+        for (at, _, _, _, message) in events {
             out_track.push(TrackEvent {
                 delta: (at - last).into(),
                 kind: TrackEventKind::Midi {
@@ -146,11 +162,17 @@ struct Part {
     program: u8,
     held: HashMap<u8, VecDeque<(u64, u8)>>,
     notes: Vec<Note>,
+    performance: Vec<cadence_core::PerformancePoint>,
+    pedal: bool,
+    sustained: Vec<usize>,
 }
 
 impl Part {
     fn release(&mut self, key: u8, tick: u64, tpq: f64) {
         if let Some((start, vel)) = self.held.entry(key).or_default().pop_front() {
+            if self.pedal {
+                self.sustained.push(self.notes.len());
+            }
             self.notes.push(Note {
                 id: 0,
                 start: start as f64 / tpq,
@@ -223,13 +245,14 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                             part.release(key.as_int(), tick, tpq)
                         }
                         MidiMessage::ProgramChange { program } => part.program = program.as_int(),
-                        _ => (),
+                        _ => part.control(message, tick, tpq),
                     }
                 }
                 _ => (),
             }
         }
         for (ch, mut part) in parts {
+            part.lift(tick, tpq);
             for key in part.held.keys().copied().collect::<Vec<_>>() {
                 while !part.held[&key].is_empty() {
                     part.release(key, tick, tpq);
@@ -279,6 +302,11 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                     length,
                     muted: false,
                     audio: None,
+                    performance: part
+                        .performance
+                        .into_iter()
+                        .filter(|p| p.beat < length)
+                        .collect(),
                     notes: part.notes,
                 }],
                 ..Default::default()

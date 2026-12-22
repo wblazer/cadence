@@ -119,6 +119,18 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "Replace a curve. Use strictly increasing project beats. Linear gain 0–2; pan -1–1; others 0–1. [] removes the curve.",
             json!({"track":1,"param":"tone","points":[{"beat":0,"value":0.28},{"beat":16,"value":0.78}]}),
         ),
+        "midi_route" => (
+            "Replace keyboard routing. Channel 1–16, omit for Omni. Omit track and clip to follow selection. Pin a track to monitor, plus a MIDI clip on it to record there with R regardless of selection. Never opens a device.",
+            json!({"track":1,"clip":2,"channel":3}),
+        ),
+        "midi_learn" => (
+            "Map a controller on channel 1–16 to a track parameter with soft pickup. CC 0–119 except sustain (64). One source per target. Omit both track and param to forget this source. Automation takes priority; no device is opened.",
+            json!({"channel":1,"cc":21,"track":1,"param":"tone"}),
+        ),
+        "performance" => (
+            "Replace clip expression with strictly increasing clip-relative beat snapshots. Each state defaults to bend 0 (−8192…8191, ±2 semitones), modulation 0 (CC1), expression 127 (CC11), brightness 64 (CC74), channel pressure 0. All except bend 0–127. [] clears.",
+            json!({"clip":2,"points":[{"beat":0,"state":{"bend":4096}},{"beat":1,"state":{}}]}),
+        ),
         "add_clip" => (
             "Start in project beats; note starts are relative to this clip. Omit IDs to allocate. MIDI C4=60. Velocity 0–1.",
             json!({"track":1,"name":"Reply","start":16,"length":4,"notes":[{"pitch":67,"start":0.5,"length":0.7,"velocity":0.64}]}),

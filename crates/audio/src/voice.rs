@@ -1,5 +1,5 @@
 use crate::{dsp::*, kit::Kit, stream::Reader};
-use cadence_core::{Instrument, Patch, Source, Target, Wave};
+use cadence_core::{Expression, Instrument, Patch, Source, Target, Track, Wave};
 use cadence_grid::{Controls, Program, VoiceState};
 
 #[derive(Clone, Copy)]
@@ -15,6 +15,7 @@ pub struct Color {
 pub struct Trigger {
     pub track: usize,
     pub note: Option<u64>,
+    pub clip: Option<usize>,
     pub pitch: u8,
     pub velocity: f32,
     pub off: f64,
@@ -364,6 +365,7 @@ impl Part {
 #[derive(Clone, Copy)]
 pub struct Voice {
     pub hit: Trigger,
+    pub expression: Expression,
     a: Part,
     b: Option<Part>,
     env: Envelope,
@@ -432,6 +434,7 @@ impl Voice {
         let gain = hit.velocity * (0.57 + 0.43 * hit.velocity);
         Self {
             hit,
+            expression: Expression::default(),
             a,
             b,
             random,
@@ -505,6 +508,14 @@ impl Voice {
         let mut amp = 1.;
         let mut pan: f32 = 0.;
         let mut tune: f32 = 0.;
+        let expression = self.expression;
+        if expression != Expression::default() {
+            tune = expression.bend as f32 / 4096.;
+            tune +=
+                expression.modulation as f32 * (0.37 / 127.) * sine(self.tick as f32 * (5.5 / sr));
+            c.tone += (expression.brightness as f32 - 64.) / 128.
+                + expression.pressure as f32 * (0.4 / 127.);
+        }
         c.tone += lfo * c.motion * 0.13;
         for route in &patch.mods {
             let signal = match route.source {
@@ -525,7 +536,7 @@ impl Voice {
         c.tone = c.tone.clamp(0., 1.);
         c.morph = c.morph.clamp(0., 1.);
         pan = pan.clamp(-1., 1.);
-        amp = amp.clamp(0., 2.);
+        amp = amp.clamp(0., 2.) * (expression.expression as f32 / 127.);
         self.modulation = Mod {
             color: c,
             velocity: v,
@@ -541,13 +552,21 @@ impl Voice {
 
     pub fn tick(
         &mut self,
-        patch: &Patch,
+        track: &Track,
+        beat: f64,
         color: Color,
         sr: f32,
         program: Option<&Program>,
         reader: &mut Reader,
     ) -> Frame {
+        let patch = &track.patch;
         if self.tick & 15 == 0 {
+            if !self.released()
+                && let Some(index) = self.hit.clip
+                && let Some(clip) = track.clips.get(index)
+            {
+                self.expression = clip.expression_at(beat - clip.start);
+            }
             self.control(patch, color, sr);
         }
         let env = self.env.tick();

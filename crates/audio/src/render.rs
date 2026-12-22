@@ -44,7 +44,7 @@ impl Score {
     fn new(project: &Project) -> Self {
         let mut events = Vec::with_capacity(project.note_count());
         for (i, track) in project.tracks.iter().enumerate() {
-            for clip in track.clips.iter().filter(|clip| !clip.muted) {
+            for (index, clip) in track.clips.iter().enumerate().filter(|(_, c)| !c.muted) {
                 for note in &clip.notes {
                     if note.velocity <= 0. {
                         continue;
@@ -62,6 +62,7 @@ impl Score {
                     let hit = Trigger {
                         track: i,
                         note: Some(note.id),
+                        clip: (!clip.performance.is_empty()).then_some(index),
                         pitch: note.pitch,
                         velocity: note.velocity,
                         off,
@@ -639,6 +640,10 @@ impl Renderer {
                     return !rebuild;
                 }
                 voice.hit.off = e.hit.off;
+                if voice.hit.clip.is_some() && e.hit.clip.is_none() {
+                    voice.expression = Default::default();
+                }
+                voice.hit.clip = e.hit.clip;
                 voice.hit.velocity = e.hit.velocity;
             }
             if rebuild {
@@ -646,6 +651,7 @@ impl Renderer {
                     return false;
                 }
                 let strip = &self.plan.strips[track];
+                let expression = voice.expression;
                 *voice = Voice::new(
                     voice.hit,
                     patch,
@@ -653,6 +659,7 @@ impl Renderer {
                     self.sr,
                     strip.program.as_ref(),
                 );
+                voice.expression = expression;
             } else {
                 voice.refresh(patch, self.sr);
             }
@@ -816,6 +823,7 @@ impl Renderer {
         self.strike(Trigger {
             track,
             note: None,
+            clip: None,
             pitch: pitch.min(127),
             velocity: velocity.min(1.),
             off: f64::INFINITY,
@@ -831,6 +839,18 @@ impl Renderer {
                 && self.plan.project.tracks[voice.hit.track].id == id
             {
                 voice.release();
+            }
+        }
+    }
+
+    pub(crate) fn express(&mut self, id: u64, pitches: u128, state: cadence_core::Expression) {
+        for voice in &mut self.voices {
+            if voice.hit.note.is_none()
+                && !voice.released()
+                && pitches & (1 << voice.hit.pitch) != 0
+                && self.plan.project.tracks[voice.hit.track].id == id
+            {
+                voice.expression = state;
             }
         }
     }
@@ -932,7 +952,8 @@ impl Renderer {
             let i = voice.hit.track;
             let strip = &self.plan.strips[i];
             let v = voice.tick(
-                &project.tracks[i].patch,
+                &project.tracks[i],
+                self.beat,
                 strip.params.color,
                 self.sr,
                 strip.program.as_ref(),
