@@ -8,6 +8,7 @@ mod tests;
 enum Target {
     Open(Modal),
     Panel(Panel),
+    Performance(Controller),
     Run(fn(&mut Studio)),
     Roll(fn(&mut Studio)),
     FocusNotes,
@@ -278,9 +279,44 @@ const ACTIONS: &[Action] = &[
     item(
         "Automation",
         "",
-        "envelope curve lane",
+        "envelope curve lane track draw point line erase motion",
         &MOTION,
         Target::Panel(Panel::Automation),
+    ),
+    item(
+        "Pitch bend · MIDI",
+        "",
+        "controller lane draw wheel curve performance",
+        &MOTION,
+        Target::Performance(Controller::Bend),
+    ),
+    item(
+        "Modulation · CC1",
+        "",
+        "midi controller lane draw wheel curve performance",
+        &MOTION,
+        Target::Performance(Controller::Modulation),
+    ),
+    item(
+        "Expression · CC11",
+        "",
+        "midi controller lane draw curve performance",
+        &MOTION,
+        Target::Performance(Controller::Expression),
+    ),
+    item(
+        "Brightness · CC74",
+        "",
+        "midi controller lane draw curve performance timbre",
+        &MOTION,
+        Target::Performance(Controller::Brightness),
+    ),
+    item(
+        "Channel pressure · MIDI",
+        "",
+        "controller lane draw curve performance aftertouch",
+        &MOTION,
+        Target::Performance(Controller::Pressure),
     ),
     item(
         "Instrument Grid",
@@ -480,11 +516,11 @@ fn matches(s: &Studio) -> Vec<Hit> {
         _ => {}
     }
     let mut related = Vec::new();
-    let roll = s.selection.panel == Panel::Notes
-        && !s.using_steps()
-        && s.clip().is_some_and(|c| c.audio.is_none());
+    let midi = s.clip().is_some_and(|c| c.audio.is_none());
+    let roll = s.selection.panel == Panel::Notes && !s.using_steps() && midi;
     for item in ACTIONS {
         if (matches!(item.target, Target::Roll(_)) && !roll)
+            || (matches!(item.target, Target::Performance(_)) && !midi)
             || (matches!(item.target, Target::FocusNotes)
                 && (!roll || s.selection.notes.is_empty()))
         {
@@ -535,6 +571,7 @@ fn activate(s: &mut Studio, target: Hit) {
         Hit::Command(action) => match action.target {
             Target::Open(m) => s.open(m),
             Target::Panel(p) => s.show_panel(p),
+            Target::Performance(cc) => s.show_performance(cc),
             Target::Run(f) | Target::Roll(f) => f(s),
             Target::FocusNotes => s.focus_notes(),
             Target::FrameClip => {

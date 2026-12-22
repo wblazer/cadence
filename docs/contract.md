@@ -386,7 +386,15 @@ plays the later music rather than jumping back; seek inside it to rearm.
 
 Inspect `transport.midi.record_clip` and `monitor_track` before recording.
 See [MIDI performance](midi-performance.md) for `midi_route`, `midi_learn`,
-and `performance` edits. Device connections and live thru are musician-only.
+`performance` (replace all) and `performance_range` (one controller, clip
+beats `[start,end)`). Range edits require no pending take, even on A.
+To page a dense clip use `inspect {clip,offset,limit}` or supply `offset`
+or `limit` to `clip`. Both lists are sliced before IPC; `next_offset` is
+for notes, `performance_next_offset` for held MIDI controller snapshots.
+On an audio comp, the same page covers `takes.lanes` and `takes.picks`
+in their original order, with absolute lane numbers, `take_lane_count`,
+`take_phrase_count` and `takes_next_offset`. Use `takes` for beat ranges.
+Device connections and live thru are musician-only.
 
 `idea` stages an ordinary named B, without any external service. It requires
 `if_revision`, `kind` (`start` for an empty song, `answer` to respond to a

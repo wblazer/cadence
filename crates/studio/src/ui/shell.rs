@@ -655,6 +655,8 @@ pub fn footer(s: &Studio, l: Layout) -> El {
         (hint.into(), sub())
     } else if let Some(tip) = &s.ui.focus_tip {
         (tip.clone(), sub())
+    } else if let Some(hint) = s.ui.curves.hint(s.selection.panel) {
+        (hint.into(), sub())
     } else {
         (match s.selection.panel {
             Panel::Notes if s.audio_clip() && l.compact=>"Edges trim · Dots fade · Alt-drag to slip · Click to cue",

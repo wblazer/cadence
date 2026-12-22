@@ -171,7 +171,7 @@ fn description(op: &str) -> &'static str {
             "Offline index (omit operation), edit fields + example (patch), command (cadence_track), modular synth (graph, graph.osc), effects or recipes."
         }
         "inspect" => {
-            "Start here. No arguments: selection, transport and revision. Or pass track for sound and clips, or clip for note rows or an audio region with its source metadata. Page by offset and limit (1–256, default 48)."
+            "Start here. No arguments: selection, transport and revision. Pass track for sound and clips, or clip for notes, MIDI performance snapshots and audio region metadata. Page with offset and limit (1–256, default 48). Notes and performance have separate next_offset and performance_next_offset. Pin if_revision."
         }
         "listen" => {
             "Render offline without playback. During A/B pass side=a or b to measure either without switching the musician's side. Start is a project beat (default selection, or changed bars when specifying side). beats defaults to 8. Levels and balance max 12s; audio=true adds a WAV block max 6s."
@@ -197,7 +197,7 @@ fn description(op: &str) -> &'static str {
             "Page take lanes and phrase picks for a lead clip. Visible ranges are absolute beats. Lane 0 is the original. Offset and limit (1–256) apply to both arrays. Use propose with comp edits; never opens an input."
         }
         "clip" => {
-            "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
+            "Read timing, notes and MIDI performance or audio region controls and metadata (no PCM). Omit offset and limit for the whole clip. Pass either for pages (default 48); pin if_revision. Use performance_range to edit a single controller."
         }
         "print_plugins" => {
             "Print one track through its plug-in rack to an editable audio track and mute the source, as one undo. Includes the song span before Grid and internal effects, retains the live mixer. Inspect first."
@@ -532,7 +532,7 @@ fn tool_input(op: &str) -> Value {
         keys.push(json!("if_revision"));
     }
     v["properties"]["if_revision"] = json!({"type":"integer","minimum":0});
-    if matches!(op, "inspect" | "tracks" | "launcher" | "takes") {
+    if matches!(op, "inspect" | "tracks" | "clip" | "launcher" | "takes") {
         v["properties"]["limit"] = json!({"type":"integer","minimum":1,"maximum":256});
     }
     if op == "idea" {

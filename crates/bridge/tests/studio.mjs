@@ -143,6 +143,7 @@ async function vocabulary(call, index) {
     { op: "midi_route", track, clip, channel: 3 },
     { op: "midi_learn", track, channel: 3, cc: 21, param: "tone" },
     { op: "performance", clip, points: [{ beat: 0, state: { bend: 4096 } }, { beat: 1, state: {} }] },
+    { op: "performance_range", clip, controller: "expression", start: 2, end: 3, points: [{ beat: 2, value: 58 }] },
     { op: "add_notes", clip, notes: [{ start: 0, length: 1, pitch: 70 }] },
     { op: "replace_notes", clip, notes: [0, 1, 2].map(i => ({ id: note + i, pitch: 60 + i, start: i + 0.03, length: 0.5 })) },
     { op: "remove_notes", clip, notes: [note + 2] },
@@ -184,6 +185,13 @@ async function vocabulary(call, index) {
   const bus = (await call("track", { track: note + 20 })).data;
   assert.equal(bus.routing.duck.source, track);
   assert.equal((await call("clip", { clip })).data.performance[0].state.bend, 4096);
+  for (const op of ["inspect", "clip"]) {
+    const page = (await call(op, { clip, offset: 2, limit: 1 })).data;
+    assert.equal(page.performance[0].state.expression, 58);
+    assert.equal(page.performance_next_offset, 3);
+    assert.equal(page.next_offset, null);
+    assert.equal(page.notes.length, 0);
+  }
   const notes = (await call("clip", { clip })).data.notes;
   assert.equal(notes.length, 2);
   assert.equal(notes.find(n => n.id === note).pitch, 72);
@@ -236,6 +244,10 @@ async function vocabulary(call, index) {
   assert.equal(jam.data.phase, "ready");
   await assert.rejects(call("launch", open), /generation/i);
   await assert.rejects(call("export", { name: "During jam", format: "wav", if_revision }), /launcher owns/i);
+  const curve = { op: "performance_range", clip, controller: "bend", start: 0, end: 1, points: [] };
+  for (const op of ["edit", "propose"]) {
+    await assert.rejects(call(op, { if_revision, label: "Jam guard", edits: [curve] }), /launcher owns/i);
+  }
   const back = await call("launch", { if_revision, generation: jam.data.generation, action: { kind: "back" } });
   assert.equal(back.data.active, false);
   assert.equal(back.revision, if_revision);
@@ -257,6 +269,11 @@ async function vocabulary(call, index) {
   await assert.rejects(call("edit", proposal), /propose/);
   const passes = await call("propose", proposal);
   assert.equal((await call("takes", { clip: comp.clip })).data.lane_count, 1);
+  const pass = (await call("inspect", { clip: comp.clip, limit: 1 })).data;
+  assert.equal(pass.take_lane_count, 1);
+  assert.equal(pass.takes.lanes.length, 1);
+  assert.equal(pass.takes_next_offset, null);
+  assert.deepEqual((await call("clip", { clip: comp.clip, offset: 1 })).data.takes.lanes, []);
   const kept = await call("keep", { if_revision: passes.revision });
   const pads = (await call("launcher")).data.pads;
   assert.equal(pads.find(p => p.clip === comp.clip)?.playable, false);

@@ -181,24 +181,45 @@ fn anchor(x: f32, l: Layout) -> f64 {
 }
 
 pub(super) fn arrangement(widget: El, l: Layout) -> El {
+    navigable(
+        widget.on_hover_change(|s: &mut Studio, inside, _| s.ui.navigation.hovered = inside),
+        l,
+        false,
+    )
+}
+
+pub(super) fn curve(widget: El, l: Layout) -> El {
+    navigable(widget, l, true)
+}
+
+fn navigable(widget: El, l: Layout, time_only: bool) -> El {
+    let offset = if time_only { l.rail } else { 0. };
     widget
-        .on_hover_change(|s: &mut Studio, inside, _| s.ui.navigation.hovered = inside)
         .pointer_buttons([PointerButton::Middle])
         .on_drag(move |s: &mut Studio, d, tx| {
             if tx.button() == PointerButton::Middle {
                 tx.instant();
-                s.pan_drag(d, l);
+                let mut drag = *d;
+                if time_only {
+                    drag.dy = 0.;
+                }
+                s.pan_drag(&drag, l);
             }
         })
-        .on_wheel(move |s: &mut Studio, e, tx| {
+        .on_wheel(move |s: &mut Studio, mut e, tx| {
             tx.instant();
+            e.x += offset;
+            e.mods.shift |= time_only;
             s.navigate_wheel(e, l);
             true
         })
         .on_magnify(move |s: &mut Studio, e, tx| {
             tx.instant();
             if !e.cancelled && !s.hand_editing() {
-                s.zoom(1. / (1. + e.delta as f64).max(0.01), anchor(e.x, l));
+                s.zoom(
+                    1. / (1. + e.delta as f64).max(0.01),
+                    anchor(e.x + offset, l),
+                );
             }
             true
         })

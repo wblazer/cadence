@@ -178,6 +178,13 @@ impl Session {
             "Keep or discard the take before arranging"
         );
         ensure!(
+            self.pending.is_none()
+                || !edits
+                    .iter()
+                    .any(|e| matches!(e, Edit::PerformanceRange { .. })),
+            "Keep or discard the take before editing a controller range"
+        );
+        ensure!(
             !self.pending.as_ref().is_some_and(|v| v.side == Side::B),
             "Keep or discard take B before editing"
         );

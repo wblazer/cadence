@@ -110,6 +110,10 @@ pub enum Command {
     },
     Clip {
         clip: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
     },
     Takes {
         clip: u64,
@@ -576,6 +580,13 @@ pub enum Edit {
     Performance {
         clip: u64,
         points: Vec<crate::PerformancePoint>,
+    },
+    PerformanceRange {
+        clip: u64,
+        controller: crate::Controller,
+        start: f64,
+        end: f64,
+        points: Vec<Point>,
     },
     AddClip {
         track: u64,

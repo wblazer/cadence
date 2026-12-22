@@ -430,6 +430,15 @@ impl Project {
             Edit::Performance { clip, points } => {
                 self.clip_mut(*clip)?.performance.clone_from(points);
             }
+            Edit::PerformanceRange {
+                clip,
+                controller,
+                start,
+                end,
+                points,
+            } => self
+                .clip_mut(*clip)?
+                .write_controller(*controller, *start, *end, points)?,
             Edit::AddClip {
                 track,
                 id,

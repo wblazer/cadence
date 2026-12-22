@@ -131,6 +131,9 @@ pub(super) fn draw(s: &Studio, spec: &Roll, clip: &Clip, mut grid: Shape) -> (El
             .rect([x, 0., w, 2.], accent_for(s));
     }
     ticks = ticks.child(canvas(lines).size(width, h).absolute(0., 0.).inert());
+    if let Some(view) = spec.curve(s) {
+        ticks = view.readout_bar(s, ticks);
+    }
     if let Some(text) =
         s.ui.value_tip
             .as_ref()
