@@ -119,6 +119,10 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "Start in project beats; note starts are relative to this clip. Omit IDs to allocate. MIDI C4=60. Velocity 0–1.",
             json!({"track":1,"name":"Reply","start":16,"length":4,"notes":[{"pitch":67,"start":0.5,"length":0.7,"velocity":0.64}]}),
         ),
+        "arrange" => (
+            "One gesture on distinct clip IDs. Move or duplicate by signed beats/rows (positive is later/down), paste a copy at beat with its top lane on track, resize by beats, mute, delete, split at beat or isolate [start,end). Split skips non-crossing clips. Track automation stays in place. New IDs follow input order.",
+            json!({"clips":[2,5],"action":{"kind":"duplicate","beats":8,"rows":1}}),
+        ),
         "remove_clip" => ("Remove one clip and its notes.", json!({"clip":2})),
         "duplicate_clip" => (
             "Copy a clip to a project beat and optionally another track. id sets the copy's ID.",

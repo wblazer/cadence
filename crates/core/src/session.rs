@@ -171,6 +171,10 @@ impl Session {
 
     pub fn stage(&self, edits: &[Edit], presets: &[(String, Patch)]) -> Result<Change> {
         ensure!(
+            self.pending.is_none() || !edits.iter().any(|e| matches!(e, Edit::Arrange { .. })),
+            "Keep or discard the take before arranging"
+        );
+        ensure!(
             !self.pending.as_ref().is_some_and(|v| v.side == Side::B),
             "Keep or discard take B before editing"
         );

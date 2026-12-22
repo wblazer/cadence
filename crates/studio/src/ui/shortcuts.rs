@@ -6,6 +6,7 @@ use std::{collections::HashSet, sync::Arc};
 
 pub(crate) enum Copied {
     Notes(Vec<NoteInput>),
+    Phrase(super::phrases::Clipboard),
     Clip {
         clip: Clip,
         sample: Option<Arc<Sample>>,
@@ -183,6 +184,7 @@ fn paste(s: &mut Studio) -> Result<()> {
             s.ui.clip_focus = false;
             reveal_notes(s);
         }
+        Copied::Phrase(_) => s.paste_phrase()?,
         Copied::Clip { clip, sample, bpm } => {
             let track = s.selection.track.context("Select a destination track")?;
             let mut project = (**s.session.project()).clone();

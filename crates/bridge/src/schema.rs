@@ -248,6 +248,9 @@ fn description(op: &str) -> &'static str {
         }
         "keep" => "Commit the pending proposal as one undo. Confirm the human wants B first.",
         "discard" => "Drop the pending proposal and return to A.",
+        "select_clips" => {
+            "Focus an arrangement selection across tracks. Pass distinct clip IDs and optionally one of them as anchor. Empty clips clears the selection. Does not edit the score."
+        }
         "select" => {
             "Change the human's visible track, clip, notes or editor panel. With panel=grid set grid_fx=true for stereo effects or false for instruments."
         }

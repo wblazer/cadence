@@ -216,6 +216,10 @@ pub enum Command {
     },
     Keep,
     Discard,
+    SelectClips {
+        clips: Vec<u64>,
+        anchor: Option<u64>,
+    },
     Select {
         track: Option<u64>,
         clip: Option<u64>,
@@ -490,6 +494,10 @@ pub enum Edit {
         length: f64,
         #[serde(default)]
         notes: Vec<NoteInput>,
+    },
+    Arrange {
+        clips: Vec<u64>,
+        action: ClipAction,
     },
     RemoveClip {
         clip: u64,

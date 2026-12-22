@@ -149,6 +149,7 @@ async function vocabulary(call, index) {
     { op: "clip", clip: note + 3, name: "Arc II", start: 20 },
     { op: "split", clip: note + 3, beat: 24, id: note + 4 },
     { op: "remove_clip", clip: note + 4 },
+    { op: "arrange", clips: [clip, note + 3], action: { kind: "mute", muted: false } },
     { op: "duplicate_track", track, id: note + 5 },
     { op: "move_track", track: note + 5, index: 0 },
     { op: "remove_track", track: note + 5 },
@@ -165,6 +166,9 @@ async function vocabulary(call, index) {
   const notes = (await call("clip", { clip })).data.notes;
   assert.equal(notes.length, 2);
   assert.equal(notes.find(n => n.id === note).pitch, 72);
+  const group = await call("select_clips", { clips: [clip, note + 3], anchor: note + 3 });
+  assert.deepEqual(group.data.clips, [note + 3, clip]);
+  assert.equal(group.revision, batch.revision);
   await call("select", { track, clip, notes: [note], panel: "notes" });
   await call("view", { grid: 0.25, beats: 16 });
   const scrolled = await call("view", { start: 16, track_offset: 1 });

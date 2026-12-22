@@ -84,7 +84,7 @@ def notices(packages, dest):
 
 def stage_skill(src, stage):
     src = src.resolve()
-    for name in ["SKILL.md", "START.md", "references/five-past.md", "references/extensions.md"]:
+    for name in ["SKILL.md", "START.md", "references/five-past.md", "references/extensions.md", "references/arranging.md"]:
         relative = Path("skills/cadence") / name
         source = src / relative
         if not source.is_file() or source.resolve() != source:

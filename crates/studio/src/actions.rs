@@ -114,6 +114,7 @@ impl Studio {
                     | Command::NoteOff { .. }
                     | Command::Preview { .. }
                     | Command::Select { .. }
+                    | Command::SelectClips { .. }
                     | Command::View { .. }
             )
         {
@@ -358,7 +359,10 @@ impl Studio {
                 });
                 let changed = self.session.commit(&label, author, change.project)?;
                 if changed {
-                    self.focus_created(&change.created);
+                    self.focus_batch(
+                        matches!(edits.as_slice(), [Edit::Arrange { .. }]),
+                        &change.created,
+                    );
                     self.changed();
                     if author == Author::Agent {
                         self.message(format!("Agent · {label}"));
@@ -367,10 +371,11 @@ impl Studio {
                 json!({"changed":changed,"created":change.created,"undo":self.session.undoable()})
             }
             Command::Propose { label, edits } => {
+                let group = matches!(edits.as_slice(), [Edit::Arrange { .. }]);
                 self.session.propose(&label, author, edits, presets())?;
                 self.prepare_comparison(None);
                 let created = self.session.variation().unwrap().change.created.clone();
-                self.focus_created(&created);
+                self.focus_batch(group, &created);
                 self.normalize_selection();
                 self.update_engine();
                 json!({"label":label,"side":"b","created":created,"cue":self.cue.as_ref().map(|c|c.state())})
@@ -458,7 +463,7 @@ impl Studio {
                     && let Some(other) = &mut self.compare_selection
                 {
                     std::mem::swap(&mut self.selection, other);
-                    self.ui.clip_focus = false;
+                    self.ui.clip_focus = !self.selection.clips.is_empty();
                     let viewport = (self.ui.start, self.ui.beats);
                     self.ui.focus_clip(self.session.project(), &self.selection);
                     (self.ui.start, self.ui.beats) = viewport;
@@ -476,7 +481,7 @@ impl Studio {
                     self.selection = b;
                 }
                 self.session.keep()?;
-                self.ui.clip_focus = false;
+                self.ui.clip_focus = !self.selection.clips.is_empty();
                 self.changed();
                 self.message(format!("Kept · {label}"));
                 json!({"kept":label,"undo":self.session.undoable()})
@@ -489,11 +494,15 @@ impl Studio {
                 {
                     self.selection = a;
                 }
-                self.ui.clip_focus = false;
+                self.ui.clip_focus = !self.selection.clips.is_empty();
                 self.normalize_selection();
                 self.update_engine();
                 self.message("Restored original");
                 json!({"discarded":true})
+            }
+            Command::SelectClips { clips, anchor } => {
+                self.select_clips(&clips, anchor)?;
+                self.summary()["selection"].take()
             }
             Command::Select {
                 track,
@@ -596,6 +605,9 @@ impl Studio {
                     self.saved = None;
                 }
                 self.changed();
+                if !switches_song {
+                    self.restore_phrase(undo);
+                }
                 self.message(format!("{} · {label}", if undo { "Undo" } else { "Redo" }));
                 json!({"label":label})
             }
@@ -637,6 +649,14 @@ impl Studio {
             json!({"label":idea.label,"summary":idea.summary,"start":idea.start,"beats":idea.beats,
             "side":"b","created":created}),
         )
+    }
+
+    fn focus_batch(&mut self, group: bool, created: &Created) {
+        if group && !created.clips.is_empty() {
+            let _ = self.select_clips(&created.clips, None);
+        } else {
+            self.focus_created(created);
+        }
     }
 
     fn focus_created(&mut self, created: &Created) {
@@ -939,6 +959,7 @@ impl Studio {
         selection.notes.truncate(256);
         let mut selection = json!(selection);
         selection["grid_fx"] = self.grid.is_effect().into();
+        selection["clips"] = json!(self.clip_ids());
         let mut status = json!({
             "name":p.name, "bpm":p.bpm, "length":p.length, "swing":p.swing,"looping":p.looping,
             "loop_start":p.loop_start,"loop_end":p.loop_end,"master":p.master,"metronome":p.metronome,

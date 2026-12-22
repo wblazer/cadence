@@ -227,6 +227,10 @@ impl Studio {
     }
 
     pub(crate) fn split_clip(&mut self) {
+        if self.multiple_clips() {
+            self.split_phrase();
+            return;
+        }
         if let Some(clip) = self.selection.clip {
             let beat = if self.audio_clip() {
                 self.status.beat
@@ -247,13 +251,26 @@ impl Studio {
 }
 
 pub(super) fn clip(s: &Studio, w: f32) -> El {
+    if s.multiple_clips() {
+        return super::super::phrases::menu(s, w);
+    }
     let Some(c) = s.clip() else {
         return info("Draw or select a clip to edit notes.", w);
     };
     let clip = c.id;
     let muted = c.muted;
     let half = (w - 7.) * 0.5;
-    let mut content = body(w).child(rename(s, w));
+    let mut content = body(w).child(rename(s, w)).child(
+        command_row(
+            "arrange-clips",
+            "Arrange across tracks   ·   Ctrl-drag to select",
+            &FORM,
+            accent(),
+            w,
+            Studio::clip_actions,
+        )
+        .fill(raised()),
+    );
     if let Some(t) = s.track() {
         let layers: Vec<_> = t
             .clips

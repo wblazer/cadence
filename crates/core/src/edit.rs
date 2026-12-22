@@ -6,6 +6,9 @@ use std::{
     sync::Arc,
 };
 
+mod arrange;
+pub use arrange::{ClipAction, ClipBundle};
+
 pub const MAX_EDITS: usize = 1024;
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -163,6 +166,10 @@ impl Project {
                 new.check_size()?;
             }
         }
+        self.finish_change(new, ids)
+    }
+
+    fn finish_change(&self, mut new: Project, ids: Allocator) -> Result<Change> {
         let before: HashMap<_, _> = self.tracks.iter().map(|t| (t.id, t)).collect();
         for t in &mut new.tracks {
             if t.clips.is_empty() || before.get(&t.id).is_some_and(|old| old.clips == t.clips) {
@@ -381,6 +388,7 @@ impl Project {
                     },
                 )?;
             }
+            Edit::Arrange { clips, action } => self.arrange(clips, *action, ids)?,
             Edit::RemoveClip { clip } => {
                 self.take_clip(*clip)?;
             }

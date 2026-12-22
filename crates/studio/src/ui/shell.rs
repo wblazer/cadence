@@ -576,11 +576,23 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             "No output device · Click to retry. Offline export is available.".into(),
             accent(),
         )
+    } else if s.multiple_clips() && s.ui.modal.is_none() {
+        let count = s.selection.clips.len();
+        (
+            if l.compact {
+                format!("{count} clips · Alt-drag to copy · M to mute")
+            } else {
+                format!(
+                    "{count} clips   ·   Drag to move   ·   Alt-drag to copy   ·   M to mute   ·   Right-click for tools"
+                )
+            },
+            accent(),
+        )
     } else if s.ui.navigation.hovered && s.ui.modal.is_none() {
         let hint = if l.compact {
-            "Middle-drag to pan · Ctrl + wheel to zoom · 0 to fit"
+            "Ctrl-drag to select · Middle-drag to pan · Ctrl + wheel to zoom"
         } else {
-            "Wheel over clips to pan time · Over headers to scroll tracks · Middle-drag to pan both · Ctrl + wheel to zoom"
+            "Ctrl-drag to select clips · Wheel over clips for time, headers for tracks · Middle-drag to pan · Ctrl + wheel to zoom"
         };
         (hint.into(), sub())
     } else if let Some(tip) = &s.ui.focus_tip {

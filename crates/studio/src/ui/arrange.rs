@@ -1,15 +1,15 @@
-use super::{Modal, controls::clip_move, icons::*, layout::Layout, live, navigation, style::*};
+use super::{Modal, icons::*, layout::Layout, live, navigation, phrases, style::*};
 use crate::Studio;
 use cadence_core::*;
 use rune::{Color, Cursor, Drag, El, Phase, Shape, canvas, el, row};
 
-fn clip_at(track: &Track, beat: f64, selected: Option<u64>) -> Option<&Clip> {
+pub(super) fn clip_at<'a>(s: &Studio, track: &'a Track, beat: f64) -> Option<&'a Clip> {
     track
         .clips
         .iter()
         .rev()
         .filter(|c| c.start <= beat && beat < c.start + c.length)
-        .min_by_key(|c| Some(c.id) != selected)
+        .min_by_key(|c| (Some(c.id) != s.selection.clip, !s.clip_highlight(c.id)))
 }
 
 fn stacks(track: &Track, start: f64, end: f64) -> Vec<(f64, f64, usize)> {
@@ -53,22 +53,6 @@ fn next_layer(t: &Track, beat: f64, selected: Option<u64>) -> Option<u64> {
         .position(|id| Some(*id) == selected)
         .unwrap_or(0);
     (layers.len() > 1).then(|| layers[(current + 1) % layers.len()])
-}
-
-#[derive(Clone, Copy)]
-pub enum Gesture {
-    Move {
-        clip: u64,
-        row: usize,
-        start: f64,
-        length: f64,
-        copy: bool,
-        trim: bool,
-    },
-    Draw {
-        track: u64,
-        at: f64,
-    },
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +119,10 @@ impl Studio {
     }
 
     pub fn duplicate_clip(&mut self) {
+        if self.multiple_clips() {
+            self.duplicate_phrase();
+            return;
+        }
         let Some(c) = self.clip() else { return };
         let mut start = c.start + c.length;
         if let Some(t) = self.track() {
@@ -162,6 +150,10 @@ impl Studio {
     }
 
     pub fn loop_clip(&mut self) {
+        if self.multiple_clips() {
+            self.loop_phrase();
+            return;
+        }
         if let Some(c) = self.clip() {
             let (start, end) = (c.start, c.start + c.length);
             self.edit(
@@ -179,174 +171,12 @@ impl Studio {
         }
     }
 
-    fn select_lane(&mut self, id: u64, panel: Option<Panel>) {
+    pub(super) fn select_lane(&mut self, id: u64, panel: Option<Panel>) {
         let start = self.ui.start;
         let _ = self.select(Some(id), None, None, panel);
         self.ui.start = start;
         self.selection.notes.clear();
         self.ui.clip_focus = false;
-    }
-
-    fn arrange_drag(&mut self, d: &Drag, l: Layout) {
-        let scale = self.ui.beats / l.timeline() as f64;
-        let quantum = if d.press_mods.shift {
-            self.ui.grid
-        } else if scale > 0.25 {
-            4.
-        } else {
-            1.
-        };
-        let snap = |beat: f64| (beat / quantum).round() * quantum;
-        let beat = self.ui.start + d.x as f64 * scale;
-        let row = l.offset(self) + ((d.y / l.track_h).floor().max(0.) as usize);
-        match d.phase {
-            Phase::Down => {
-                let Some(t) = self.project().tracks.get(row) else {
-                    return;
-                };
-                let track = t.id;
-                if let Some(c) = clip_at(t, beat, self.selection.clip) {
-                    let (clip, start, length) = (c.id, c.start, c.length);
-                    let trim = (start + length - beat) < scale * 8. && length > scale * 12.;
-                    self.ui.arrange_drag = Some(Gesture::Move {
-                        clip,
-                        row,
-                        start,
-                        length,
-                        copy: d.press_mods.alt,
-                        trim,
-                    });
-                    let _ = self.select(Some(track), Some(clip), Some(vec![]), Some(Panel::Notes));
-                    self.ui.clip_focus = true;
-                    if d.clicks >= 2 {
-                        self.act(Command::Seek { beat: start });
-                        self.ui.split = 0.43;
-                    }
-                } else {
-                    let at = (beat / quantum).floor() * quantum;
-                    self.ui.arrange_drag = Some(Gesture::Draw { track, at });
-                    self.select_lane(track, None);
-                }
-            }
-            Phase::Move => {
-                if d.dx.abs().max(d.dy.abs()) < 3. {
-                    return;
-                }
-                let Some(g) = self.ui.arrange_drag else {
-                    return;
-                };
-                let edit = match g {
-                    Gesture::Draw { track, at } => {
-                        let start = at.min(snap(beat)).max(0.);
-                        let length = (at - snap(beat)).abs().max(quantum);
-                        Edit::AddClip {
-                            track,
-                            id: None,
-                            name: None,
-                            start,
-                            length,
-                            notes: vec![],
-                        }
-                    }
-                    Gesture::Move {
-                        clip,
-                        row: from,
-                        start,
-                        length,
-                        copy,
-                        trim,
-                    } => {
-                        let offset = (d.dy / l.track_h).round() as isize;
-                        let to = from
-                            .saturating_add_signed(offset)
-                            .min(self.session.project().tracks.len() - 1);
-                        let target = Some(self.session.project().tracks[to].id);
-                        let pos = (start + snap(d.dx as f64 * scale)).max(0.);
-                        if trim {
-                            let p = self.session.project();
-                            let distance = d.dx as f64 * scale;
-                            let target = if let Some(a) = p.clip(clip).and_then(|(_, c)| c.audio)
-                                && let Some(sample) = p.sample(a.source)
-                            {
-                                let max = if a.reverse {
-                                    a.end(length, p.bpm)
-                                } else {
-                                    sample.seconds()
-                                };
-                                let max = (max - if a.reverse { 0. } else { a.offset }) * p.bpm
-                                    / (60. * a.speed);
-                                let min = MIN_BEAT
-                                    .max(p.bpm / (60. * a.speed * sample.sample_rate as f64));
-                                let to = if d.press_mods.shift {
-                                    snap(length + distance)
-                                } else {
-                                    length + distance
-                                };
-                                to.clamp(min.min(max), max)
-                            } else {
-                                (length + snap(distance)).max(quantum)
-                            };
-                            clip_move(clip, None, None, Some(target))
-                        } else if copy {
-                            Edit::DuplicateClip {
-                                clip,
-                                id: None,
-                                start: Some(pos),
-                                track: target,
-                            }
-                        } else {
-                            clip_move(clip, target, Some(pos), None)
-                        }
-                    }
-                };
-                self.trial(&[edit]);
-            }
-            Phase::Up => {
-                let Some(g) = self.ui.arrange_drag.take() else {
-                    return;
-                };
-                if d.cancelled() {
-                    self.cancel_preview();
-                    return;
-                }
-                let label = match g {
-                    Gesture::Move { trim: true, .. } => "Resize clip",
-                    Gesture::Move { copy: true, .. } => "Duplicate clip",
-                    Gesture::Move { .. } => "Move clip",
-                    Gesture::Draw { .. } => "Draw clip",
-                };
-                if self.preview.is_some() {
-                    let id = match g {
-                        Gesture::Move {
-                            clip, copy: false, ..
-                        } => clip,
-                        _ => self.session.next_id(),
-                    };
-                    self.end_trial(label, d);
-                    self.ui.clip_focus = self
-                        .select(None, Some(id), None, Some(Panel::Notes))
-                        .is_ok();
-                } else if let Gesture::Draw { track, at } = g {
-                    if d.clicks >= 2 {
-                        let revision = self.session.revision();
-                        self.edit(
-                            "New clip",
-                            vec![Edit::AddClip {
-                                track,
-                                id: None,
-                                name: None,
-                                start: at.max(0.),
-                                length: 4.,
-                                notes: vec![],
-                            }],
-                        );
-                        self.ui.clip_focus = revision != self.session.revision();
-                    } else {
-                        self.act(Command::Seek { beat: at.max(0.) });
-                    }
-                }
-            }
-        }
     }
 
     fn ruler_drag(&mut self, d: &Drag) {
@@ -397,12 +227,12 @@ pub fn view(s: &Studio, l: Layout) -> El {
     let mut area = panel(timeline, l.tracks_h, c(0x16161a))
         .key("clips")
         .role("group")
-        .label("Arrangement · Drag to draw · Middle-drag to pan · Ctrl + wheel to zoom")
+        .label("Arrangement · Ctrl-drag to select clips · Drag to draw · Middle-drag to pan · Ctrl + wheel to zoom")
         .clip_rounded(0.)
         .cursor(Cursor::Crosshair)
         .on_drag(move |s: &mut Studio, d, tx| {
             tx.instant();
-            s.arrange_drag(d, l);
+            s.arrange_drag(d, l, tx.mods());
         })
         .on_secondary_press_local(move |s: &mut Studio, e, _| {
             let row = l.offset(s) + (e.y / l.track_h).floor() as usize;
@@ -411,12 +241,9 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .project()
                 .tracks
                 .get(row)
-                .and_then(|t| clip_at(t, beat, s.selection.clip))
+                .and_then(|t| clip_at(s, t, beat))
                 .map(|c| c.id);
-            if let Some(id) = id {
-                let _ = s.select(None, Some(id), None, None);
-                s.open(Modal::Clip);
-            }
+            s.lane_menu(id, row);
         });
     let span = s.ui.beats;
     let start = s.ui.start;
@@ -459,12 +286,16 @@ pub fn view(s: &Studio, l: Layout) -> El {
             .inert(),
     );
     let mut badges = Vec::new();
+    let moving = s.moving_track(l);
+    let target = s.target_lane();
     for (index, t) in p.tracks.iter().enumerate().skip(offset).take(l.visible) {
         let y = (index - offset) as f32 * l.track_h;
         let muted = t.muted || (solo && !t.solo);
-        let active = s.selection.track == Some(t.id);
+        let active = target == Some(t.id);
         let color = lane(t.color);
-        arrange = arrange.child(track(s, t, index, l, active, muted).absolute(0., l.ruler + y));
+        if !moving.is_some_and(|(from, _)| index == from) {
+            arrange = arrange.child(track(s, t, index, l, active, muted).absolute(0., l.ruler + y));
+        }
         if active {
             area = area.child(
                 panel(timeline, l.track_h, color.alpha(0.035))
@@ -477,20 +308,24 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .absolute(0., y + l.track_h - 1.)
                 .inert(),
         );
-        let chosen = t.clips.iter().find(|c| Some(c.id) == s.selection.clip);
-        for clip in t
-            .clips
-            .iter()
-            .filter(|c| Some(c.id) != s.selection.clip)
-            .chain(chosen)
-        {
+        let active_clip = s.selection.clip.filter(|id| s.clip_highlight(*id));
+        let clips = |selected| {
+            t.clips.iter().filter(move |c| {
+                c.start + c.length > start
+                    && c.start < start + span
+                    && Some(c.id) != active_clip
+                    && s.clip_highlight(c.id) == selected
+            })
+        };
+        let anchor = t.clips.iter().find(|c| Some(c.id) == active_clip);
+        for clip in clips(false).chain(clips(true)).chain(anchor) {
             if clip.start + clip.length <= start || clip.start >= start + span {
                 continue;
             }
             let x = ((clip.start - start) as f32 * ppb).round();
             let full = (clip.length as f32 * ppb).round();
             let w = (full - 3.).max(2.);
-            let chosen = s.selection.clip == Some(clip.id);
+            let chosen = s.clip_highlight(clip.id);
             let proposed = s
                 .session
                 .variation()
@@ -529,6 +364,16 @@ pub fn view(s: &Studio, l: Layout) -> El {
             );
         }
     }
+    if let Some((index, y)) = moving {
+        let t = &p.tracks[index];
+        arrange = arrange.child(
+            track(s, t, index, l, true, t.muted || (solo && !t.solo))
+                .border(1., accent())
+                .shadow(3., 12., c(0x000000).alpha(0.45))
+                .absolute(0., l.ruler + y),
+        );
+    }
+    area = phrases::overlay(s, l, area);
     if p.tracks.is_empty() {
         area = area.child(
             titled(
@@ -1024,6 +869,11 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
         .focus_ring(1.5, -1., color)
         .cursor(Cursor::Pointer)
         .hover(main().alpha(0.05))
+        .help("Drag to reorder · Double-click for sound · Right-click for track options")
+        .on_drag(move |s: &mut Studio, d, tx| {
+            tx.instant();
+            s.track_drag(d, id, index, l);
+        })
         .on_press(move |s: &mut Studio| s.select_lane(id, None))
         .on_double_press(move |s: &mut Studio| {
             s.select_lane(id, Some(Panel::Sound));
@@ -1125,6 +975,8 @@ fn clip_card(
     };
     let edge = if take.is_some() {
         red()
+    } else if muted && selected {
+        main()
     } else if proposed {
         lilac()
     } else {
