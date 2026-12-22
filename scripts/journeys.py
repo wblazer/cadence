@@ -341,10 +341,10 @@ def form(d):
     d.resize(480, 360)
     d.key("ctrl+e")
     d.wait(lambda s: s.get("editing_dialog"))
-    d.click(238, 145)
+    d.click(292, 145)
     d.shot("form-export-original")
     hand_guard(d, "compare", side="b")
-    d.click(382, 307)
+    d.click(382, 287)
     d.wait(lambda s: not s.get("editing_dialog"))
     target = Path(d.env["CADENCE_HOME"]) / "exports" / f'{source["name"]}.zip'
     until = time.monotonic() + 45
