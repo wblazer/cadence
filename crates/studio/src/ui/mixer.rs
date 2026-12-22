@@ -247,7 +247,7 @@ fn strip(
         }
     }
     let show_sends = h >= 243.;
-    let mut y = if show_sends { 89. } else { 54. };
+    let mut y = if show_sends { 85. } else { 54. };
     if compact {
         strip = strip.child(routing::badge(s, track, i, 22., bus).absolute(w - 26., 7.));
     } else {
@@ -385,7 +385,6 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
         panel(2., (h - y - 7.).max(1.), color.alpha(0.50)).absolute(x - 1., y)
     };
     let mut body = el()
-        .key(format!("gain-strip-{i}"))
         .size(w, h)
         .child(
             panel(6., rail_h + 6., c(0x101014))
@@ -427,16 +426,18 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
         color,
     );
     body = body.child(meter.absolute(x + 22., 7.));
+    let handle = el()
+        .key(format!("gain-strip-{i}"))
+        .size(36., h)
+        .absolute(x - 18., 0.);
     if automated {
-        return control.automation_link(
-            body.child(
-                cap.absolute(x - 16., 0.)
-                    .live_offset(&live::channel(s, i).motion.cap),
-            ),
-        );
+        let cap = cap
+            .absolute(2., 0.)
+            .live_offset(&live::channel(s, i).motion.cap);
+        return body.child(control.automation_link(handle.child(cap)));
     }
-    body = body.child(cap.absolute(x - 16., y - 9.));
-    slider(body, control, amp)
+    let handle = handle.child(cap.absolute(2., y - 9.));
+    let handle = slider(handle, control, amp)
         .cursor(Cursor::ResizeNs)
         .help("Drag to set volume · Shift for fine changes · Double-click for unity")
         .on_drag(move |s: &mut Studio, d, tx| {
@@ -448,23 +449,18 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
                 s.end_trial("Change volume", d);
                 return;
             }
-            let relative =
-                d.press_mods.shift || (9. + (1. - d.data) * rail_h - (d.y - d.dy)).abs() < 12.;
-            let f = if relative {
-                d.data - d.dy / rail_h * if d.press_mods.shift { 0.13 } else { 1. }
-            } else {
-                1. - (d.y - 9.) / rail_h
-            };
+            let f = d.data - d.dy / rail_h * if d.press_mods.shift { 0.13 } else { 1. };
             let value = if d.clicks >= 2 {
                 1.
             } else {
                 2. * f.clamp(0., 1.).powi(2)
             };
-            if (d.phase == Phase::Move || !relative || d.clicks >= 2)
+            if (d.phase == Phase::Move || d.clicks >= 2)
                 && let Some(edit) = control.edit(s.session.project(), value)
             {
                 s.trial(&[edit]);
             }
             s.ui.value_tip = Some(format!("{}  {}", control.name(), control.format(value)));
-        })
+        });
+    body.child(handle)
 }

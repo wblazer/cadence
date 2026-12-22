@@ -86,9 +86,10 @@ the managed folder, Refresh, script controls and live agent tools.
 - **Sound → Plug-ins** hosts [Linux CLAP instruments and effects](docs/plugins.md).
   Drop a trusted `.clap` file, review it, then insert it on the selected
   track. **Print audio** makes an editable recording and mutes the original.
-- In **Mixer**, drag a fader to change volume. Lilac controls follow your
-  automation. Click one to edit its curve, or **Clear line** to return
-  that parameter to manual control.
+- In **Mixer**, drag a fader or its rail to change volume from the current
+  level. Hold **Shift** for fine adjustments or double-click for unity.
+  The stereo meters just show levels. Lilac controls follow your automation.
+  Click one to edit its curve, or **Clear line** to return to manual control.
 - Open a channel’s **Route** button (the connected dots in a short mixer)
   or right-click its name → **Routing**. Choose **+ Group bus**, tick the
   drum parts and **Create bus**. Use **FX** and the fader to mix them
