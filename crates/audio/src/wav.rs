@@ -28,36 +28,46 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         (8_000..=192_000).contains(&sample_rate),
         "WAV sample rate must be 8000–192000 Hz"
     );
-    let sr = sample_rate as f64;
     let frames = frames(project, sample_rate);
     ensure!(
         frames * 6 + 128 <= u32::MAX as u64,
         "Render exceeds WAV's 4 GiB limit; shorten the song or lower the sample rate"
     );
-    let plan = Plan::new(Arc::new(project.clone()), sr as f32);
-    plan.check_bounce()?;
-    let mut renderer = Renderer::new(plan, sr as f32, true);
     let spec = WavSpec {
         channels: 2,
         sample_rate,
         bits_per_sample: 24,
         sample_format: SampleFormat::Int,
     };
-    renderer.play();
-    renderer.prime_plugins()?;
     let mut writer = WavWriter::create(path, spec)
         .with_context(|| format!("Could not create {}", path.display()))?;
+    render_mix(project, sample_rate, |pair| {
+        writer.write_sample(pair[0])?;
+        writer.write_sample(pair[1])?;
+        Ok(())
+    })?;
+    writer.finalize().context("Could not finish the stereo WAV")
+}
+
+pub(crate) fn render_mix(
+    project: &Project,
+    sample_rate: u32,
+    mut write: impl FnMut([i32; 2]) -> Result<()>,
+) -> Result<()> {
+    let frames = frames(project, sample_rate);
+    let plan = Plan::new(Arc::new(project.clone()), sample_rate as f32);
+    plan.check_bounce()?;
+    let mut renderer = Renderer::new(plan, sample_rate as f32, true);
+    renderer.play();
+    renderer.prime_plugins()?;
     for i in 0..frames {
         if i.is_multiple_of(8192) {
             renderer.check_media()?;
             renderer.check_plugins()?;
         }
         let fade = fade(frames - i - 1, sample_rate);
-        for x in renderer.frame() {
-            writer.write_sample(pcm24(x * fade))?;
-        }
+        write(renderer.frame().map(|x| pcm24(x * fade)))?;
     }
     renderer.check_media()?;
-    renderer.check_plugins()?;
-    writer.finalize().context("Could not finish the stereo WAV")
+    renderer.check_plugins()
 }

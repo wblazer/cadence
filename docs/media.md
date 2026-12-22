@@ -17,8 +17,38 @@ space for a take and the song and recovery copies. The 4 GiB RIFF limit
 applies per converted stereo source (about 186 minutes at 48 kHz); the song
 timeline can end earlier.
 
-Drop an existing mono/stereo WAV (8–192 kHz) onto the window, or put it in
-`imports/` and choose Import. Trim, slip, fade, split, reverse, duplicate or
+## Browse without changing your song
+
+Click the song title → **Import**. **Choose files…** opens the system picker
+(the desktop portal on Linux). Select any number of local files, or drop
+them into Import. No library setup, folder scans or copies into `imports/`.
+**Chosen** remembers those paths only for this session. **Clear list** forgets
+them without touching any file, clip or Undo. If the picker is unavailable,
+use drop or the **Imports** tab. That tab includes takes set aside in Cadence;
+click the folder path to copy it, or **Refresh** after adding files there.
+**In song** reuses the complete, untrimmed recordings already in the document.
+
+Search by name or extension. Select a row or use ↑/↓ to prepare the sound;
+selection alone never starts playback. Click or drag across the waveform to
+cue a passage. **Listen** temporarily uses the output for the source alone.
+The song pauses and its playhead stays put. **Pause**, choose another sound
+or close Import to return to the song. The preview position does not trim
+the file. Use **New track** at the playhead, **On track** to keep the
+selected track's patch and clips, or **Sampler** to start a new instrument
+with a blank note clip (play C4 at original pitch). For a set of stems,
+use **Stack N tracks** in Chosen: all matching files line up at the same
+playhead in one Undo. Clear the search first to stack the entire list.
+Single-file drop on the arrangement still places audio immediately.
+MIDI imports create editable note tracks.
+
+Audio inputs are mono or stereo, 8–192 kHz: WAV (PCM or float), native FLAC,
+MP3, AIFF (PCM), and Ogg Vorbis. For a surround or multichannel recording,
+export stereo or separate mono stems first; Cadence doesn't silently discard
+channels. AAC/M4A, Opus and chained Ogg are not supported. MP3 without an
+encoder delay/padding tag has no reliable gapless boundaries. Use lossless
+sources for sample-accurate loops.
+
+Trim, slip, fade, split, reverse, duplicate or
 play the source on keys without rewriting it. Undo keeps references, not
 copies of the recording. The overview shows a compact stereo peak summary;
 small, highly zoomed selections of a long take may show the same peak in
@@ -50,6 +80,35 @@ adjacent pixels. Actual playback and trimming are not quantized to these bins.
   collected WAVs in place.
 
 ## Agent and implementation notes
+
+The `import` command accepts only managed names from `files.imports`.
+Chosen paths are private to the local picker and never sent to clients.
+Pass `if_revision` from status with each request. `beat` is an absolute
+quarter-note position (defaults to 0). For example:
+
+```json
+{"op":"import","name":"Chimes.aiff","beat":8,"sampler":true}
+{"op":"import","name":"Drums.flac","beat":4,"alongside":["Keys.wav","Voice.flac"]}
+```
+
+Omit `sampler` and `alongside` for a normal editable clip; optional `track`
+targets an existing track. `alongside` is an all-or-nothing aligned stack,
+including the first name, subject to the normal per-request edit budget.
+Never place material from another person's files without permission.
+
+WAV still uses Hound. The other inputs use unmodified
+[Symphonia 0.6.1](https://crates.io/crates/symphonia/0.6.1) (MPL-2.0).
+The lockfile identifies the exact Symphonia packages and checksums. Get
+their sources via `https://crates.io/api/v1/crates/NAME/VERSION/download`.
+The studio decodes packets on the file worker into the same bounded media
+writer as recording. It neither launches an external converter nor installs
+system codecs.
+
+**Export → FLAC** or `export` with `format=flac` uses unmodified
+[flacenc 0.5.1](https://crates.io/crates/flacenc/0.5.1) (Apache-2.0).
+It compresses the same stereo 24-bit master as WAV, including the effects
+tail, in 4,096-frame blocks. Choose 44.1, 48 or 96 kHz in the studio.
+The API supports FLAC at 8–96 kHz; choose WAV above that.
 
 `status` reports `missing_media` when needed and transport counters
 `media_late_frames` and `media_read_errors`. A take in progress or in

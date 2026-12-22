@@ -72,6 +72,7 @@ rustPlatform.buildRustPackage {
       (lib.fileset.fileFilter (file: file.hasExt "cadence") ../crates/core/src/library)
       (lib.fileset.fileFilter (file: file.hasExt "cadenza") ../crates/extensions)
       (lib.fileset.fileFilter (file: file.hasExt "png" || file.hasExt "svg") ../crates/studio/assets)
+      ../crates/studio/tests/fixtures
     ];
   };
 

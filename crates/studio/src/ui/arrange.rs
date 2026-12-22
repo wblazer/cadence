@@ -537,13 +537,13 @@ fn first_keys(s: &Studio, l: Layout) -> El {
         keyboard = keyboard.child(
             titled(
                 "first-import",
-                "Drop a WAV or MIDI file here",
+                "Drop audio or MIDI here",
                 &OPEN,
                 224.,
                 dim(),
                 |s| s.open(Modal::Import),
             )
-            .help("Import a WAV or MIDI file at the playhead")
+            .help("Browse samples or add audio or MIDI at the playhead")
             .absolute((w - 224.) * 0.5, h - 32.),
         );
     }

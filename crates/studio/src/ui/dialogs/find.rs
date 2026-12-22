@@ -64,7 +64,7 @@ const ACTIONS: &[Action] = &[
     item(
         "Browse samples · Import audio or MIDI",
         "",
-        "wav sample file browser",
+        "open wav flac mp3 aiff ogg vorbis sample sampler file browser stems",
         &OPEN,
         Target::Open(Modal::Import),
     ),
@@ -355,7 +355,7 @@ const ACTIONS: &[Action] = &[
     item(
         "Export",
         "Ctrl E",
-        "render bounce wav stems midi",
+        "render bounce wav flac stems midi",
         &EXPORT,
         Target::Open(Modal::Export),
     ),

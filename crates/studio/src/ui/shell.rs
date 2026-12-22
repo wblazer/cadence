@@ -153,7 +153,7 @@ pub fn header(s: &Studio, l: Layout) -> El {
     let export = if compact_export {
         tool(
             "export",
-            "Export WAV, stems or MIDI · Ctrl E",
+            "Export WAV, FLAC, stems or MIDI · Ctrl E",
             &EXPORT,
             main(),
             |s| s.open(Modal::Export),

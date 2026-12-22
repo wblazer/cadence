@@ -7,6 +7,7 @@ mod input;
 mod midi;
 mod song;
 mod sound;
+mod sources;
 mod stretch;
 mod tools;
 pub(super) use input::keybed;
@@ -54,6 +55,7 @@ pub struct State {
     task: agent::Task,
     copied: Option<&'static str>,
     midi: midi::State,
+    sources: sources::Browser,
 }
 
 impl Default for State {
@@ -79,6 +81,7 @@ impl Default for State {
             task: agent::Task::Answer,
             copied: None,
             midi: Default::default(),
+            sources: sources::Browser::default(),
         }
     }
 }
@@ -87,6 +90,12 @@ impl Studio {
     pub(super) fn open(&mut self, m: Modal) {
         if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
+        }
+        if self.ui.modal == Some(Modal::Import) {
+            self.close_sources();
+        }
+        if m == Modal::Import {
+            self.begin_sources();
         }
         self.ui.focus_tip = None;
         self.ui.dialog.copied = None;
@@ -175,6 +184,9 @@ impl Studio {
         {
             let _ = self.cancel_stretch(job, Author::You);
         }
+        if self.ui.modal == Some(Modal::Import) {
+            self.close_sources();
+        }
         self.ui.focus_tip = None;
         self.ui.modal = None;
         self.ui.dialog.next = None;
@@ -261,7 +273,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Import if s.project().sources().any(|s| s.missing()) => {
             ("Relink audio", &OPEN, 556.)
         }
-        Modal::Import => ("Import audio or MIDI", &OPEN, 556.),
+        Modal::Import => ("Import", &OPEN, 690.),
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
         Modal::Conductor => ("Tempo & meter", &CLOCK, 680.),
         Modal::Input => ("Play & record", &KEYS, 510.),
@@ -274,7 +286,8 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     let content = match m {
         Modal::Find => find::view(s, w, l.h),
         Modal::Songbook => song::songbook(s, w),
-        Modal::Import => song::imports(s, w),
+        Modal::Import if s.project().sources().any(|s| s.missing()) => song::imports(s, w),
+        Modal::Import => sources::view(s, w, l.h),
         Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w, l.h < 420.),
         Modal::Replace => song::replace(s, w),
         Modal::Unsaved => song::unsaved(s, w),
@@ -338,6 +351,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
             })
             .help("Release keys, stop effects and silence the connected output channel"),
         );
+    }
+    if m == Modal::Import && !s.project().sources().any(|s| s.missing()) {
+        head = head.child(sources::search(s, (w - 194.).min(300.)));
     }
     let head = head.child(tool(
         "dialog-close",

@@ -434,6 +434,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ui.modal == Some(Modal::Routing) && !tx.key_repeat() {
         return mixer::routing::key(s, k);
     }
+    if s.ui.modal == Some(Modal::Import) && s.source_key(k, tx) {
+        return true;
+    }
     if s.ui.modal == Some(Modal::Chords) {
         return chords::key(s, k, true);
     }
@@ -603,11 +606,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .key("studio")
         .clip_rounded(0.)
         .instant_changes()
-        .on_drop_files(|s: &mut Studio, paths, _| {
-            if let Some(path) = paths.first() {
-                s.drop_file(path.clone());
-            }
-        })
+        .on_drop_files(|s: &mut Studio, paths, _| s.drop_paths(paths))
         .child(shell::header(s, l).absolute(0., 0.));
     if l.take > 0. {
         body = body.child(shell::take(s, l).absolute(0., l.header));

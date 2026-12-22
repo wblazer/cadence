@@ -225,13 +225,16 @@ values for isolation.
   separate autosave slots. Recovery is not version history: it saves the
   committed song, not a pending B, held notes or an unaccepted recording.
   Name your work. If another window replaced the file, save a new copy.
-- **Ctrl+E** exports a 24-bit stereo WAV, MIDI notes, or a stems ZIP with
+- **Ctrl+E** exports a 24-bit stereo WAV or FLAC, MIDI notes, or a stems ZIP with
   aligned float32 tracks, separate shared returns, a manifest and a 24-bit
   master reference. Start tracks and returns together at zero; don't mix
   in the reference. Audio export ignores the loop and includes the tail.
   MIDI does not carry the audio, instrument graphs or mix.
-- Drop mono/stereo WAV (8–192 kHz), metrical type 0/1 MIDI or `.cadence`
-  files on the window. MIDI imports notes and velocity into new tracks;
+- Drop mono/stereo WAV, FLAC, MP3, AIFF or Ogg Vorbis (8–192 kHz),
+  metrical type 0/1 MIDI or `.cadence` files on the window. Use **Ctrl+P**
+  → **Browse samples** to audition at a cue point, load a sampler or stack
+  stems in one Undo. [Audio and media](docs/media.md) covers formats and
+  relinking. MIDI imports notes and performance data into new tracks;
   importing at zero in a blank song also adopts tempo and meter changes.
   Projects support changing meters and 30–300 BPM, up to 4,096 clips, 65,536 notes
   with up to 96 overlapping audio regions. Each source must fit in a

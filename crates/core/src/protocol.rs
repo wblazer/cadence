@@ -63,6 +63,7 @@ pub enum Side {
 pub enum Format {
     #[default]
     Wav,
+    Flac,
     Midi,
     Stems,
 }
@@ -71,6 +72,7 @@ impl Format {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Flac => "flac",
             Self::Midi => "mid",
             Self::Stems => "zip",
         }
@@ -186,6 +188,10 @@ pub enum Command {
         name: String,
         track: Option<u64>,
         beat: Option<f64>,
+        #[serde(default)]
+        sampler: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        alongside: Vec<String>,
     },
     Edit {
         label: Option<String>,

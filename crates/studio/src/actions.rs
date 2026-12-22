@@ -350,15 +350,37 @@ impl Studio {
                     overwrite,
                 }));
             }
-            Command::Import { name, track, beat } => {
+            Command::Import {
+                name,
+                track,
+                beat,
+                sampler,
+                alongside,
+            } => {
                 self.no_pending()?;
                 let beat = beat.unwrap_or(0.);
                 ensure!(
                     (0. ..MAX_BEATS).contains(&beat),
                     "Choose a beat inside the song"
                 );
+                if !alongside.is_empty() {
+                    ensure!(
+                        track.is_none() && !sampler,
+                        "Stack audio on new tracks only"
+                    );
+                    let sources = std::iter::once(name)
+                        .chain(alongside)
+                        .map(crate::storage::Source::Managed)
+                        .collect();
+                    return Ok(Outcome::Later(Job::StackSources {
+                        sources,
+                        beat,
+                        next_id: self.session.next_id(),
+                    }));
+                }
                 return Ok(Outcome::Later(Job::Import {
-                    name,
+                    source: crate::storage::Source::Managed(name),
+                    sampler,
                     track,
                     beat,
                     next_id: self.session.next_id(),
@@ -843,6 +865,9 @@ impl Studio {
                     value
                 }
                 Done::Files(catalog) => {
+                    if self.catalog.imports != catalog.imports {
+                        self.imports_refreshed();
+                    }
                     self.catalog = catalog;
                     serde_json::to_value(&self.catalog)?
                 }
@@ -946,6 +971,10 @@ impl Studio {
                         format!("Relinked {count} · {left} missing")
                     });
                     self.summary()
+                }
+                Done::PreparedSource(ticket, audio) => {
+                    self.source_ready(ticket, audio);
+                    Value::Null
                 }
                 Done::Imported(project, label, track) => {
                     ensure!(

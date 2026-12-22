@@ -464,6 +464,7 @@ impl Studio {
 
     pub fn next_poll(&self) -> Option<Duration> {
         if self.status.playing
+            || self.source_active()
             || !self.held.is_empty()
             || self.recording.is_some()
             || self.midi_input.controls_pending()
@@ -491,11 +492,12 @@ impl Studio {
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
         if let Some(engine) = &self.engine {
-            let status = engine.status();
+            let mut status = engine.status();
+            let issues = engine.media_status();
+            let warning = engine.voice_warning();
+            changed |= self.pump_sources(&mut status);
             changed |= status.playing != self.status.playing || status.device != self.status.device;
             self.status = status;
-            let warning = engine.voice_warning();
-            let issues = engine.media_status();
             if let Some(warning) = warning
                 && !self.ui.live.voice_warning
             {
@@ -505,7 +507,9 @@ impl Studio {
             self.ui.live.voice_warning = warning.is_some();
             let previous = std::mem::replace(&mut self.media_issues, issues);
             if issues.1 > previous.1 {
-                self.error("Audio file changed or unreadable · Reopen and relink the original WAV");
+                self.error(
+                    "Audio file changed or unreadable · Reopen and relink the original audio",
+                );
                 changed = true;
             } else if issues.0 > previous.0 {
                 self.error("Disk too slow · Some streamed audio arrived late");

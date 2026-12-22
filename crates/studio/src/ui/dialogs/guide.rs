@@ -150,8 +150,8 @@ pub(super) fn help(w: f32) -> El {
             &[
                 ("Ctrl N / Ctrl O", "New blank / open Songbook"),
                 ("Ctrl S / Ctrl Shift S", "Save / save as"),
-                ("Ctrl E", "Export WAV, stems ZIP or MIDI"),
-                ("Drop a file", "Import WAV, MIDI or .cadence"),
+                ("Ctrl E", "Export WAV, FLAC, stems or MIDI"),
+                ("Drop a file", "Import audio, MIDI or .cadence"),
             ][..],
         ),
     ] {

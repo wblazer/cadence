@@ -10,6 +10,8 @@ use tempfile::NamedTempFile;
 
 mod media;
 pub(crate) use media::folder as media_folder;
+pub(crate) mod source;
+pub(crate) use source::Source;
 mod recovery;
 pub use recovery::{Recovery, RecoverySlot};
 
@@ -76,8 +78,15 @@ pub enum Job {
         overwrite: bool,
     },
     Import {
-        name: String,
+        source: Source,
+        sampler: bool,
         track: Option<u64>,
+        beat: f64,
+        next_id: u64,
+    },
+    PrepareSource(Source, Arc<source::Progress>),
+    StackSources {
+        sources: Vec<Source>,
         beat: f64,
         next_id: u64,
     },
@@ -103,6 +112,7 @@ pub enum Done {
     BackedUp(Vec<RecoverySlot>),
     Exported(PathBuf, Option<serde_json::Value>),
     Imported(Project, String, u64),
+    PreparedSource(Arc<source::Progress>, Result<source::Audio>),
     Relinked(Project, usize),
 }
 
@@ -298,6 +308,10 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             Ok(cadence_extensions::Catalog::refresh(&path))
         })));
     }
+    if let Job::PrepareSource(source, ticket) = job {
+        let result = directory(root).and_then(|_| source.load(root, project, &ticket));
+        return Ok(Done::PreparedSource(ticket, result));
+    }
     if let Job::Melody {
         clip,
         next_id,
@@ -346,15 +360,17 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                 next_id,
             ))
         }
-        Job::Extension(_) | Job::Listen { .. } | Job::Melody { .. } => unreachable!(),
+        Job::Extension(_) | Job::PrepareSource(..) | Job::Listen { .. } | Job::Melody { .. } => {
+            unreachable!()
+        }
         Job::Files => {
             let recovery_slots = recovery::slots(root);
             Ok(Done::Files(Catalog {
                 root: root.to_owned(),
                 projects: list(&projects, &["cadence"])?,
                 patches: list(&patches, &["cadence-patch"])?,
-                imports: list(&imports, &["wav", "mid", "midi"])?,
-                exports: list(&exports, &["wav", "mid", "zip"])?,
+                imports: list(&imports, source::EXTENSIONS)?,
+                exports: list(&exports, &["wav", "flac", "mid", "zip"])?,
                 recovery: !recovery_slots.is_empty(),
                 recovery_slots,
             }))
@@ -448,6 +464,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             let mut manifest = None;
             atomic(&path, overwrite, |f| match format {
                 Format::Wav => cadence_audio::export_wav(project, f.path(), sample_rate),
+                Format::Flac => cadence_audio::export_flac(project, f.as_file_mut(), sample_rate),
                 Format::Midi => midi::write(project, f.as_file_mut()),
                 Format::Stems => {
                     manifest = Some(cadence_audio::export_stems(
@@ -461,27 +478,17 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             Ok(Done::Exported(path, manifest))
         }
         Job::Import {
-            name,
+            source,
+            sampler,
             track,
             beat,
             next_id,
-        } => {
-            let (_, ext) = name
-                .rsplit_once('.')
-                .context("Use a .wav, .mid or .midi file")?;
-            ensure!(
-                matches!(ext.to_ascii_lowercase().as_str(), "wav" | "mid" | "midi"),
-                "Unsupported import type"
-            );
-            import(
-                root,
-                project,
-                &named_file(&imports, &name, ext)?,
-                track,
-                beat,
-                next_id,
-            )
-        }
+        } => source::import(root, project, source, track, beat, next_id, sampler),
+        Job::StackSources {
+            sources,
+            beat,
+            next_id,
+        } => source::stack(root, project, sources, beat, next_id),
         Job::Drop {
             path,
             beat,
@@ -493,60 +500,25 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             {
                 Ok(Done::Opened(load(&path)?, None))
             } else {
-                import(root, project, &path, None, beat, next_id)
+                source::import(
+                    root,
+                    project,
+                    Source::Chosen(path),
+                    None,
+                    beat,
+                    next_id,
+                    false,
+                )
             }
         }
     }
 }
 
-fn import(
-    root: &Path,
-    project: &Arc<Project>,
-    path: &Path,
-    track: Option<u64>,
-    beat: f64,
-    next_id: u64,
-) -> Result<Done> {
-    let name: String = path
-        .file_stem()
-        .and_then(|n| n.to_str())
-        .unwrap_or("Imported")
-        .chars()
-        .take(52)
-        .collect();
-    let ext = path
-        .extension()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let (song, focus) = match ext.as_str() {
-        "wav" => {
-            let missing = project.sources().any(|s| s.missing());
-            let budget = if missing {
-                0
-            } else {
-                MAX_SAMPLE_FRAMES.saturating_sub(project.sample_frames())
-            };
-            let sample = media::read_wav(root, path, &name, budget)?;
-            if missing {
-                return media::resolve(project, &sample);
-            }
-            add_sample(project, sample, track, beat, next_id)?
-        }
-        "mid" | "midi" => {
-            check_input(path)?;
-            ensure!(track.is_none(), "MIDI files create new tracks");
-            midi::read(project, &fs::read(path)?, beat, next_id)?
-        }
-        _ => bail!("Drop a WAV, MIDI or Cadence file"),
-    };
-    Ok(Done::Imported(song, format!("Import {name}"), focus))
-}
-
 pub fn input_fixture(name: &str) -> Result<Arc<Sample>> {
     let root = home();
     let path = named_file(&root.join("imports"), name, "wav")?;
-    media::read_wav(&root, &path, name, 0)
+    let file = File::open(path)?;
+    Ok(media::read_wav(&root, file, name, 0, &source::Progress::default())?.sample)
 }
 
 pub fn take_writer(name: &str, rate: u32) -> Result<cadence_audio::MediaWriter> {
@@ -557,6 +529,29 @@ pub fn take_writer(name: &str, rate: u32) -> Result<cadence_audio::MediaWriter> 
     cadence_audio::MediaWriter::recording(&imports, rate, name)
 }
 
+fn sample_track(song: &Project, id: u64, name: String) -> Track {
+    Track {
+        id,
+        name,
+        color: song.tracks.len() as u8 % COLOR_COUNT,
+        gain: 0.8,
+        reverb: 0.,
+        patch: Patch {
+            instrument: Instrument::Sampler,
+            tone: 1.,
+            sustain: 1.,
+            attack: 0.,
+            decay: 0.,
+            release: 0.01,
+            fm: 0.,
+            motion: 0.,
+            width: 1.,
+            ..Patch::default()
+        },
+        ..Track::default()
+    }
+}
+
 pub fn add_sample(
     project: &Project,
     sample: Arc<Sample>,
@@ -565,33 +560,33 @@ pub fn add_sample(
     next_id: u64,
 ) -> Result<(Project, u64)> {
     let mut song = project.clone();
-    let mut id = next_id.max(song.next_id());
+    let id = next_id.max(song.next_id());
+    let focus = insert_sample(&mut song, project, sample, track, beat, id)?;
+    song.reconcile_sources(project);
+    song.validate()?;
+    Ok((song, focus))
+}
+
+fn insert_sample(
+    song: &mut Project,
+    project: &Project,
+    sample: Arc<Sample>,
+    track: Option<u64>,
+    beat: f64,
+    mut id: u64,
+) -> Result<u64> {
     let span = song.beat_span(beat, sample.seconds());
     ensure!(span >= MIN_BEAT, "The audio file is too short to play");
     let name: String = sample.name.chars().take(56).collect();
     if track.is_none() {
-        song.tracks.push(Track {
-            id,
-            name: name.clone(),
-            color: (song.tracks.len() % COLOR_COUNT as usize) as u8,
-            gain: 0.8,
-            reverb: 0.,
-            patch: Patch {
-                instrument: Instrument::Sampler,
-                tone: 1.,
-                sustain: 1.,
-                attack: 0.,
-                decay: 0.,
-                release: 0.01,
-                fm: 0.,
-                motion: 0.,
-                width: 1.,
-                ..Patch::default()
-            },
-            ..Track::default()
-        });
+        song.tracks.push(sample_track(song, id, name.clone()));
         id += 1;
     }
+    let source = song
+        .media
+        .iter()
+        .find(|m| Arc::ptr_eq(&m.sample, &sample))
+        .map(|m| m.id);
     let t = song.track_mut(track.unwrap_or(id - 1))?;
     let focus = t.id;
     t.clips.push(Clip {
@@ -600,14 +595,16 @@ pub fn add_sample(
         start: beat,
         length: span,
         audio: Some(AudioRegion {
-            source: id + 1,
+            source: source.unwrap_or(id + 1),
             ..Default::default()
         }),
         ..Clip::default()
     });
     t.clips.sort_by(|a, b| a.start.total_cmp(&b.start));
-    song.media.push(Media { id: id + 1, sample });
-    song.reconcile_sources(project);
+    if source.is_none() {
+        song.media.push(Media { id: id + 1, sample });
+    }
+    let previous_end = song.loop_end;
     song.extend_to(beat + span);
     if project.media.is_empty()
         && project.note_count() == 0
@@ -615,8 +612,7 @@ pub fn add_sample(
         && project.loop_end == 16.
         && beat + span > 16.
     {
-        song.loop_end = beat + span;
+        song.loop_end = previous_end.max(beat + span);
     }
-    song.validate()?;
-    Ok((song, focus))
+    Ok(focus)
 }

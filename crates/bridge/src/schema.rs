@@ -229,10 +229,10 @@ fn description(op: &str) -> &'static str {
             "Recall a saved sound on a track. Use propose=true to stage take B; default commits directly as one undo. Clips, gain and pan stay intact."
         }
         "export" => {
-            "Export a stereo mix (wav), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
+            "Export a stereo 24-bit mix (wav or lossless flac up to 96 kHz), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
         }
         "import" => {
-            "Import WAV as editable audio at a beat, or MIDI as new tracks. A target track keeps its patch and clips. If status lists missing_media, WAV import only relinks matching recordings. Use cadence_files first."
+            "Use a name from cadence_files.imports, never a path. Add mono/stereo WAV, FLAC, MP3, AIFF or Ogg Vorbis at beat (default 0); track keeps its patch and clips. Or set sampler=true for a new playable sampler. Or pass alongside=[other audio names] to stack stems on new tracks as one Undo. MIDI creates new tracks. With missing_media, audio only relinks exact matches."
         }
         "edit" => {
             "Immediately apply a named atomic batch (one undo). Example edits: [{\"op\":\"tempo\",\"bpm\":108}]. Use cadence_describe for edit fields."
@@ -616,6 +616,15 @@ pub(crate) fn parse(input: Value) -> Result<Request> {
         !req.command.requires_revision() || req.if_revision.is_some(),
         "{op} needs if_revision from the latest status; inspect before changing the shared song"
     );
+    if let Command::Import { alongside, .. } = &req.command {
+        ensure!(
+            alongside.len() < cadence_core::MAX_EDITS,
+            "Too many files in one request"
+        );
+        for name in alongside {
+            local_name(name)?;
+        }
+    }
     match &req.command {
         Command::Open { name }
         | Command::Import { name, .. }
@@ -626,15 +635,7 @@ pub(crate) fn parse(input: Value) -> Result<Request> {
         }
         | Command::Export {
             name: Some(name), ..
-        } => {
-            ensure!(
-                !name.trim().is_empty()
-                    && !matches!(name.as_str(), "." | "..")
-                    && !name.contains(['/', '\\', ':'])
-                    && !name.chars().any(char::is_control),
-                "Use a local file name, not a path. List files first."
-            );
-        }
+        } => local_name(name)?,
         Command::Propose { edits, .. } | Command::Edit { edits, .. } => {
             ensure!(
                 (1..=cadence_core::MAX_EDITS).contains(&edits.len()),
@@ -645,6 +646,17 @@ pub(crate) fn parse(input: Value) -> Result<Request> {
         _ => {}
     }
     Ok(req)
+}
+
+fn local_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.trim().is_empty()
+            && !matches!(name, "." | "..")
+            && !name.contains(['/', '\\', ':'])
+            && !name.chars().any(char::is_control),
+        "Use a local file name, not a path. List files first."
+    );
+    Ok(())
 }
 
 pub(crate) fn request(mut input: Value) -> Result<Request> {
