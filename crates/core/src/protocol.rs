@@ -226,6 +226,8 @@ pub enum Command {
     View {
         start: Option<f64>,
         beats: Option<f64>,
+        track_offset: Option<usize>,
+        follow: Option<bool>,
         grid: Option<f64>,
         record_snap: Option<bool>,
         param: Option<Param>,

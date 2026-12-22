@@ -158,7 +158,7 @@ impl Studio {
         self.follow_playhead();
     }
 
-    pub(super) fn follow_playhead(&mut self) -> bool {
+    pub(crate) fn follow_playhead(&mut self) -> bool {
         let beat = self.song_beat();
         let span = self.ui.beats;
         if beat >= self.ui.start && beat < self.ui.start + span {

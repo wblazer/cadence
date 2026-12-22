@@ -513,6 +513,8 @@ impl Studio {
             Command::View {
                 start,
                 beats,
+                track_offset,
+                follow,
                 grid,
                 record_snap,
                 param,
@@ -527,6 +529,9 @@ impl Studio {
                 if let Some(v) = beats {
                     ensure!((0.25..=MAX_BEATS).contains(&v), "Invalid visible length");
                 }
+                if let Some(row) = track_offset {
+                    ensure!(row < self.project().tracks.len(), "Invalid track offset");
+                }
                 if let Some(v) = grid {
                     ensure!((1. / 64. ..=4.).contains(&v), "Grid must be 1/64–4 beats");
                 }
@@ -535,12 +540,20 @@ impl Studio {
                 }
                 if let Some(v) = start {
                     self.ui.start = v;
-                    self.ui.follow = false;
                 }
                 if let Some(v) = beats {
                     self.ui.beats = v;
-                    self.ui.follow = false;
                 }
+                if let Some(row) = track_offset {
+                    let last_page = self
+                        .project()
+                        .tracks
+                        .len()
+                        .saturating_sub(self.ui.live.layout.get().visible);
+                    self.ui.track_offset.set(row.min(last_page));
+                }
+                self.ui.follow =
+                    follow.unwrap_or(self.ui.follow && start.is_none() && beats.is_none());
                 if let Some(v) = grid {
                     self.ui.grid = v;
                 }
@@ -554,7 +567,10 @@ impl Studio {
                     self.ui.octave = v;
                 }
                 self.normalize_selection();
-                self.summary()["view"].take()
+                if follow == Some(true) {
+                    self.follow_playhead();
+                }
+                self.view_state()
             }
             Command::Undo | Command::Redo => {
                 let undo = matches!(command, Command::Undo);
@@ -894,6 +910,16 @@ impl Studio {
         }
     }
 
+    fn view_state(&self) -> Value {
+        let ui = &self.ui;
+        let layout = ui.live.layout.get();
+        json!({
+            "start":ui.start, "beats":ui.beats, "grid":ui.grid, "record_snap":ui.record_snap,
+            "param":ui.param, "octave":ui.octave, "follow":ui.follow,
+            "track_offset":layout.offset(self), "visible_tracks":layout.visible,
+        })
+    }
+
     pub fn summary(&self) -> Value {
         let p = self.session.project();
         let tracks: Vec<_> = p.tracks.iter().map(|t| {
@@ -920,8 +946,7 @@ impl Studio {
             "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing(),
             "melody_busy":self.melody_busy,
             "transport":self.transport_state(),
-            "view":{"start":self.ui.start,"beats":self.ui.beats,"grid":self.ui.grid,"record_snap":self.ui.record_snap,"param":self.ui.param,"octave":self.ui.octave,
-                "follow":self.ui.follow,"track_offset":self.ui.live.layout.get().offset(self),"visible_tracks":self.ui.live.layout.get().visible},
+            "view":self.view_state(),
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),
             "variation":self.session.variation().map(|v|json!({"label":v.entry.label,"side":v.side,"author":v.entry.author})),
         });

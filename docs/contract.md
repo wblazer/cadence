@@ -257,6 +257,14 @@ chord would exceed it, `tracks.voice_warning` advises thinning or soloing,
 and offline renders refuse rather than silently omitting parts. These are
 memory safeguards, not a guarantee of glitch-free real-time DSP.
 
+`view` can frame the shared arrangement without changing the selection or
+history. Pass `track_offset` as a zero-based index, not a track ID; it
+clamps to the last visible page. `start` and `beats` pan and zoom in
+quarter-note units and suspend follow unless `follow:true` is supplied.
+`follow:true` brings the playhead into view. The reply and `status.view`
+include `track_offset`, `visible_tracks` (zero in a windowless session)
+and `follow`. Read `tracks` instead to inspect without moving the view.
+
 Patch `graph` replaces the primary source with a validated, acyclic modular
 instrument, leaving envelopes, layer, modulation and inserts intact. Use
 `clear_graph:true` to return. Inspect `library.graphs` for editable examples.

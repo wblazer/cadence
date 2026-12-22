@@ -364,6 +364,8 @@ fn changing_agent_view_mid_drag_cancels_the_transaction() {
     rt.state.act(Command::View {
         start: None,
         beats: None,
+        track_offset: None,
+        follow: None,
         grid: Some(0.0625),
         record_snap: None,
         param: None,

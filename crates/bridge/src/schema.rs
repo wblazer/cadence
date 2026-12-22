@@ -252,7 +252,7 @@ fn description(op: &str) -> &'static str {
             "Change the human's visible track, clip, notes or editor panel. With panel=grid set grid_fx=true for stereo effects or false for instruments."
         }
         "view" => {
-            "Set the shared viewport, grid, octave, automation lane or record_snap (false keeps the next keyboard performance off grid)."
+            "Set the shared viewport: start or beats suspend follow unless follow=true. track_offset is the zero-based first visible track, clamped at the last page. Also sets grid, octave, automation lane or record_snap (false keeps the next keyboard performance off grid)."
         }
         "play" => "Start playback from the current position on the user's studio.",
         "pause" => "Pause the studio without resetting the playhead.",

@@ -2,6 +2,31 @@ use super::*;
 use crate::storage;
 use std::path::Path;
 
+#[test]
+fn agent_can_frame_the_view_and_restore_follow_without_changing_the_song() {
+    let mut s = Studio::new();
+    let mut layout = s.ui.live.layout.get();
+    layout.visible = 7;
+    s.ui.live.layout.set(layout);
+    let before = s.session.revision();
+    let view = |args: Value| -> Command { serde_json::from_value(args).unwrap() };
+    let change = view(json!({"op":"view","start":72,"beats":32,"track_offset":9}));
+    let Outcome::Ready(manual) = s.run_command(change, Author::Agent).unwrap() else {
+        panic!()
+    };
+    assert_eq!(manual["track_offset"], 3);
+    assert_eq!(manual["follow"], false);
+    assert_eq!(s.ui.start, 72.);
+    let bad = view(json!({"op":"view","start":58,"track_offset":10,"follow":true}));
+    assert!(s.run_command(bad, Author::Agent).is_err());
+    assert_eq!(s.summary()["view"], manual);
+    let reset = view(json!({"op":"view","follow":true}));
+    s.run_command(reset, Author::Agent).unwrap();
+    assert!(s.ui.follow);
+    assert_eq!(s.ui.start, 0.);
+    assert_eq!(s.session.revision(), before);
+}
+
 fn with_phrase() -> Studio {
     let mut s = Studio::startup(true);
     let sample = Arc::new(Sample {
