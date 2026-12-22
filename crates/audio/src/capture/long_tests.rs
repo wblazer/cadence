@@ -166,7 +166,7 @@ fn long_capture_and_simultaneous_streams() {
             for _ in 0..256 {
                 let f = r.frame();
                 assert!(f.into_iter().all(f32::is_finite));
-                for (t, x) in r.track_frames().enumerate() {
+                for (t, x) in r.active_frames() {
                     peak[t] = peak[t].max(x[0].abs());
                 }
             }
@@ -200,7 +200,7 @@ fn long_capture_and_simultaneous_streams() {
     let start = Instant::now();
     for _ in 0..450 * 48000 {
         r.frame();
-        for (i, x) in r.track_frames().enumerate() {
+        for (i, x) in r.active_frames() {
             energy[i] += x[0].abs() as f64;
         }
     }
