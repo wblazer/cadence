@@ -82,6 +82,7 @@ impl Studio {
             Command::NoteOff { track, pitch } => self.release(track, pitch),
             Command::Panic => {
                 self.release_all();
+                self.midi_input.output.panic();
                 if let Some(engine) = &mut self.engine {
                     engine.panic();
                 }
@@ -114,10 +115,12 @@ impl Studio {
             engine.play();
         }
         self.status.playing = true;
+        self.sync_output();
     }
 
     pub fn stop(&mut self, reset: bool) {
         self.release_all();
+        self.midi_input.output.stop();
         if let Some(engine) = &mut self.engine {
             engine.pause();
         }
@@ -129,11 +132,13 @@ impl Studio {
 
     pub fn seek(&mut self, beat: f64) {
         self.release_all();
+        self.midi_input.output.stop();
         let beat = beat.clamp(0., self.timeline().length);
         if let Some(engine) = &mut self.engine {
             engine.seek(beat);
         }
         self.status.beat = beat;
+        self.sync_output();
     }
 
     pub fn audition(&mut self, pitch: u8) {
@@ -210,6 +215,9 @@ impl Studio {
         if let Some(engine) = &mut self.engine {
             engine.note_on(track, pitch, velocity);
         }
+        self.midi_input
+            .output
+            .key(track, pitch, (velocity * 127.).round().max(1.) as u8);
         Ok(())
     }
 
@@ -224,6 +232,7 @@ impl Studio {
         if let Some(engine) = &mut self.engine {
             engine.note_off(track, pitch);
         }
+        self.midi_input.output.key(track, pitch, 0);
         if let Some(take) = &mut self.recording
             && take.track == track
             && key.release.is_none()

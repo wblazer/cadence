@@ -450,6 +450,7 @@ impl Studio {
         }
         changed |= self.pump_capture();
         changed |= self.pump_midi();
+        changed |= self.pump_output();
         let now = Instant::now();
         if self
             .notice

@@ -1,4 +1,5 @@
 mod device;
+mod output;
 mod performance;
 
 use crate::studio::Studio;
@@ -80,6 +81,7 @@ pub(crate) struct MidiInput {
     controls: performance::Controls,
     pub learn: Option<(u64, Param)>,
     pub activity: String,
+    pub output: output::Hardware,
 }
 
 impl MidiInput {
@@ -198,6 +200,9 @@ impl Studio {
         self.midi_input.connection = None;
         self.midi_input.error = None;
         self.midi_event(Message::Silence(u16::MAX), Instant::now());
+        if let Some(id) = self.midi_input.output.track() {
+            self.midi_input.output.expression(id, Expression::default());
+        }
         self.midi_input.reset();
         self.midi_input.activity.clear();
     }

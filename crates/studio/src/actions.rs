@@ -540,6 +540,7 @@ impl Studio {
                 };
                 if switches_song {
                     self.disconnect_midi();
+                    self.midi_input.output.disconnect();
                     self.opened_at = self.session.revision();
                     self.stop(true);
                     self.selection = Selection::first(self.session.project());
@@ -646,6 +647,7 @@ impl Studio {
         self.no_pending()?;
         self.session.open_document(label, author, project)?;
         self.disconnect_midi();
+        self.midi_input.output.disconnect();
         self.saved = saved;
         self.opened_at = self.session.revision();
         self.stop(true);

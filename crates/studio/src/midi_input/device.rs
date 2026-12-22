@@ -36,7 +36,7 @@ impl Port {
 
 pub(super) type Updates<T> = Receiver<Result<T, String>>;
 
-fn worker<T: Send + 'static>(
+pub(super) fn worker<T: Send + 'static>(
     wake: Waker,
     run: impl FnOnce(&dyn Fn(T)) -> Result<(), String> + Send + 'static,
 ) -> Result<Updates<T>, String> {
@@ -52,10 +52,10 @@ fn worker<T: Send + 'static>(
             match catch_unwind(AssertUnwindSafe(|| run(&|value| notify(Ok(value))))) {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => notify(Err(error)),
-                Err(_) => notify(Err("MIDI input stopped. Refresh to try again.".into())),
+                Err(_) => notify(Err("MIDI service stopped. Refresh to try again.".into())),
             }
         })
-        .map_err(|e| format!("Couldn't start MIDI input: {e}"))?;
+        .map_err(|e| format!("Couldn't start MIDI service: {e}"))?;
     Ok(rx)
 }
 

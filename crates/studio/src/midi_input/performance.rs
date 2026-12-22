@@ -113,6 +113,7 @@ impl Studio {
         let setup = &self.session.project().midi;
         json!({
             "input":m.connected(), "busy":m.busy(), "error":m.error(), "setup":setup,
+            "output":m.output.status(),
             "monitor_track":self.midi_target(),
             "record_clip":self.midi_record_target().ok().filter(|(_,c)|c.audio.is_none()).map(|(_,c)|c.id),
             "learn":m.learn, "activity":m.activity,
@@ -193,6 +194,11 @@ impl Studio {
             Message::Up(..) => return Some(message),
         };
         self.midi_input.changed_channels |= mask;
+        if let Some(id) = self.midi_target() {
+            self.midi_input
+                .output
+                .expression(id, self.midi_input.expression[(ch - 1) as usize]);
+        }
         if let Some(take) = &mut self.recording
             && self
                 .session
@@ -201,7 +207,11 @@ impl Studio {
                 .channel
                 .is_none_or(|want| want == ch)
         {
-            take.capture(at, self.status.beat, *state);
+            take.capture(
+                at,
+                self.status.beat,
+                self.midi_input.expression[(ch - 1) as usize],
+            );
         }
         response
     }
