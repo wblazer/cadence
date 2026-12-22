@@ -323,6 +323,9 @@ impl Project {
             Edit::Patch { track, patch } => {
                 let t = self.track_mut(*track)?;
                 patch.apply_to(&mut t.patch)?;
+                if patch.instrument.is_some() || patch.graph.is_some() {
+                    t.use_builtin_voice();
+                }
                 if let Some(id) = patch.sample_source {
                     ensure!(
                         t.plays_samples(),
@@ -346,11 +349,7 @@ impl Project {
                     .with_context(|| format!("Unknown preset “{name}”"))?;
                 let t = self.track_mut(*track)?;
                 t.patch = p.clone();
-                if let Some(slot) = t.plugins.first_mut()
-                    && slot.kind == PluginKind::Instrument
-                {
-                    slot.bypass = true;
-                }
+                t.use_builtin_voice();
             }
             Edit::PluginRack { track, plugins } => {
                 validate_plugins(plugins)?;

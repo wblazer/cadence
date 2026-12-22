@@ -33,7 +33,7 @@ enum Open {
 enum Ready {
     List(Vec<String>),
     Probe(Descriptor),
-    Play,
+    Play(usize),
 }
 
 fn write_until(socket: &mut UnixStream, mut buf: &[u8], deadline: Instant) -> Result<()> {
@@ -203,7 +203,7 @@ impl Worker {
         Ok((worker, list))
     }
 
-    pub fn open(slots: &[Plugin], rate: u32) -> Result<Self> {
+    pub fn open(slots: &[Plugin], rate: u32, latency: usize) -> Result<Self> {
         check(slots)?;
         let devices = slots
             .iter()
@@ -218,11 +218,15 @@ impl Worker {
             })
             .collect::<Result<Vec<_>>>()?;
         ensure!(!devices.is_empty(), "No active CLAP devices");
-        let (worker, Ready::Play) =
+        let (worker, Ready::Play(reported)) =
             Self::start(Open::Play { devices, rate }, Instant::now() + START)?
         else {
             anyhow::bail!("CLAP worker could not activate this chain")
         };
+        ensure!(
+            reported == latency,
+            "CLAP latency changed at {rate} Hz; try another rate or bypass"
+        );
         Ok(worker)
     }
 

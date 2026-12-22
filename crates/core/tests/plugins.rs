@@ -33,6 +33,34 @@ fn optional_racks_round_trip_without_changing_legacy_songs() {
 }
 
 #[test]
+fn switching_to_builtin_keeps_the_instrument_and_leaves_effects_running() {
+    let mut song = Project::blank("Keys");
+    let fx = Plugin {
+        kind: PluginKind::Effect,
+        ..device()
+    };
+    song.tracks[0].plugins = vec![device(), fx.clone()];
+    let session = Session::new(song).unwrap();
+    let patch = |p| {
+        session
+            .stage(&[Edit::Patch { track: 1, patch: p }], &[])
+            .unwrap()
+            .project
+    };
+    let moved = patch(PatchUpdate {
+        motion: Some(0.6),
+        ..Default::default()
+    });
+    assert!(!moved.tracks[0].plugins[0].bypass);
+    let changed = patch(PatchUpdate {
+        instrument: Some(Instrument::Kit),
+        ..Default::default()
+    });
+    assert!(changed.tracks[0].plugins[0].bypass);
+    assert_eq!(changed.tracks[0].plugins[1], fx);
+}
+
+#[test]
 fn no_native_paths_or_opaque_state_in_songs_or_agent_edits() {
     for field in [
         "path",

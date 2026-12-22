@@ -37,6 +37,16 @@ pub struct Plugin {
     pub params: Vec<PluginParam>,
 }
 
+impl crate::Track {
+    pub(crate) fn use_builtin_voice(&mut self) {
+        if let Some(slot) = self.plugins.first_mut()
+            && slot.kind == PluginKind::Instrument
+        {
+            slot.bypass = true;
+        }
+    }
+}
+
 pub fn validate_plugins(rack: &[Plugin]) -> Result<()> {
     ensure!(rack.len() <= 64, "Use up to 64 CLAP devices per track");
     for (slot, device) in rack.iter().enumerate() {

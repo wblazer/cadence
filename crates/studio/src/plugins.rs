@@ -25,7 +25,9 @@ impl Studio {
                 {
                     continue;
                 }
-                if author == Author::You && slot.bypass {
+                if author == Author::You
+                    && (slot.bypass || existing.is_some_and(|t| t.plugins.contains(slot)))
+                {
                     continue;
                 }
                 let entry = cadence_clap::lookup(&slot.id)
@@ -44,6 +46,7 @@ impl Studio {
     ) -> Result<Value> {
         let offset = offset.unwrap_or(0);
         let limit = limit.unwrap_or(48);
+        let rate = self.status.sample_rate;
         ensure!((1..=256).contains(&limit), "Use limit 1–256");
         if let Some(id) = id {
             let entry =
@@ -51,7 +54,8 @@ impl Studio {
             let p = &entry.descriptor.params;
             let params = &p[offset.min(p.len())..offset.saturating_add(limit).min(p.len())];
             return Ok(
-                json!({"slot":entry.slot(),"offset":offset,"total":p.len(),"params":params}),
+                json!({"slot":entry.slot(),"offset":offset,"total":p.len(),"params":params,
+                    "sample_rate":rate,"latency_frames":entry.descriptor.latency(rate)}),
             );
         }
         let shelf = cadence_clap::approved();
@@ -73,10 +77,14 @@ impl Studio {
                     Some(h) if h.error.is_some() => "unavailable",
                     Some(_) => "starting",
                 };
-                json!({"track":t.id,"status":health,"missed_blocks":state.map_or(0,|h|h.missed)})
+                json!({"track":t.id,"status":health,
+                    "aligned_frames":state.as_ref().map_or(0,|h|h.aligned_frames),
+                    "missed_blocks":state.map_or(0,|h|h.missed)})
             })
             .collect();
-        Ok(json!({"offset":offset,"total":shelf.len(),"devices":devices,"tracks":tracks}))
+        Ok(
+            json!({"offset":offset,"total":shelf.len(),"devices":devices,"tracks":tracks,"sample_rate":rate}),
+        )
     }
 }
 
@@ -123,4 +131,35 @@ pub fn print(project: &Project, track: u64, next: u64, rate: u32) -> Result<Proj
     result.tracks.insert(index + 1, target);
     result.validate()?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn musicians_can_recover_two_missing_devices_one_at_a_time() {
+        let mut studio = Studio::startup(true);
+        let mut song = Project::blank("Offline");
+        let mut rack: Vec<_> = ["1", "2"]
+            .into_iter()
+            .map(|id| Plugin {
+                id: id.repeat(64),
+                kind: PluginKind::Effect,
+                name: "Unavailable".into(),
+                bypass: false,
+                wet: 1.,
+                params: vec![],
+            })
+            .collect();
+        song.tracks[0].plugins = rack.clone();
+        studio.session = Session::new(song).unwrap();
+        rack[0].bypass = true;
+        let edits = [Edit::PluginRack {
+            track: 1,
+            plugins: rack,
+        }];
+        studio.check_plugin_edits(&edits, Author::You).unwrap();
+        assert!(studio.check_plugin_edits(&edits, Author::Agent).is_err());
+    }
 }

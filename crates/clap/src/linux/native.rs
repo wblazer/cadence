@@ -157,6 +157,8 @@ impl Bundle {
                 processing: false,
                 params: vec![],
                 changes: vec![],
+                dry: vec![],
+                cursor: 0,
                 wet: 1.,
                 steady: 0,
                 events: events::List::default(),
@@ -215,6 +217,8 @@ struct Device {
     processing: bool,
     params: Vec<Parameter>,
     changes: Vec<Change>,
+    dry: Vec<[f32; 2]>,
+    cursor: usize,
     wet: f32,
     steady: i64,
     events: events::List,
@@ -314,10 +318,9 @@ impl Device {
             );
             self.active = true;
             if let Some(latency) = self.extension::<clap_plugin_latency>(CLAP_EXT_LATENCY) {
-                ensure!(
-                    latency.get.context("Missing latency")?(p) == 0,
-                    "Choose a zero-latency CLAP device"
-                );
+                let frames = latency.get.context("Missing latency")?(p);
+                ensure!(frames <= 192000, "Excessive CLAP latency");
+                self.dry.resize(frames as usize, [0.; 2]);
             }
             self.state.audio.set(true);
             ensure!(
@@ -338,6 +341,8 @@ impl Device {
                 name: text(desc.name, 256).chars().take(64).collect(),
                 vendor: text(desc.vendor, 256),
                 version: text(desc.version, 256),
+                latency_48k: self.dry.len() as u32,
+                latency_44100: self.dry.len() as u32,
                 kind: if self.inputs == 0 {
                     PluginKind::Instrument
                 } else {
@@ -385,6 +390,8 @@ impl Device {
         self.state.audio.set(true);
         if block.reset {
             unsafe { p.reset.context("Missing CLAP reset")?(p) };
+            self.dry.fill([0.; 2]);
+            self.cursor = 0;
             for change in &mut self.changes {
                 change.sent = None;
             }
@@ -426,6 +433,10 @@ impl Device {
         self.steady += BLOCK as i64;
         for (i, dry) in block.frames.iter_mut().enumerate() {
             let wet = [a[i], if self.outputs == 1 { a[i] } else { b[i] }];
+            if !self.dry.is_empty() {
+                std::mem::swap(dry, &mut self.dry[self.cursor]);
+                self.cursor = (self.cursor + 1) % self.dry.len();
+            }
             for (value, out) in dry.iter_mut().zip(wet) {
                 ensure!(out.is_finite() && out.abs() <= 64., "Unsafe CLAP output");
                 if self.inputs == 0 {
@@ -517,10 +528,18 @@ pub(super) fn open(request: Open) -> Result<(Ready, Chain)> {
             Ready::List(ids)
         }
         Open::Probe(binary, id) => {
-            let mut device = chain.bundles[&binary.sha256].create(&id, 48000)?;
-            let desc = device.descriptor()?;
+            let bundle = &chain.bundles[&binary.sha256];
+            let mut device = bundle.create(&id, 48000)?;
+            let mut desc = device.descriptor()?;
             device.process(&mut Block::default())?;
-            chain.devices.push(device);
+            if desc.latency_48k != 0 {
+                drop(device);
+                if let Ok(second) = bundle.create(&id, 44100) {
+                    desc.latency_44100 = second.dry.len() as u32;
+                }
+            } else {
+                chain.devices.push(device);
+            }
             Ready::Probe(desc)
         }
         Open::Play { devices, rate } => {
@@ -529,7 +548,7 @@ pub(super) fn open(request: Open) -> Result<(Ready, Chain)> {
                 device.update(&slot)?;
                 chain.devices.push(device);
             }
-            Ready::Play
+            Ready::Play(chain.devices.iter().map(|d| d.dry.len()).sum())
         }
     };
     Ok((response, chain))

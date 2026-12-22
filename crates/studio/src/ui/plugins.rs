@@ -221,6 +221,7 @@ fn rail(track: &Track, selected: Option<usize>, w: f32, h: f32) -> El {
         };
         let text = if slot.bypass { "OFF" } else { kind };
         let item = row()
+            .key(format!("plug-item-{i}-{}", slot.id))
             .size(w - 5., 39.)
             .center_y()
             .radius(6.)

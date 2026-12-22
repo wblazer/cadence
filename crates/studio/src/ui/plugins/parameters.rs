@@ -33,7 +33,10 @@ fn number(n: f64) -> String {
     } else if n.abs() < 0.001 {
         format!("{n:.2e}")
     } else {
-        format!("{n:.3}").trim_end_matches('0').to_owned()
+        format!("{n:.3}")
+            .trim_end_matches('0')
+            .trim_end_matches('.')
+            .to_owned()
     }
 }
 
@@ -177,7 +180,8 @@ pub(super) fn view(s: &Studio, track: &Track, i: usize, w: f32, h: f32) -> El {
         && health.ready
     {
         if health.missed == 0 {
-            ("Live".into(), mint())
+            let ms = health.aligned_frames as f64 * 1000. / s.status.sample_rate.max(1) as f64;
+            (format!("Live · {ms:.0} ms aligned"), mint())
         } else {
             (format!("Live · {} late blocks", health.missed), accent())
         }
@@ -306,7 +310,10 @@ pub(super) fn view(s: &Studio, track: &Track, i: usize, w: f32, h: f32) -> El {
     };
     let width = (w - 8. - (columns - 1) as f32 * 6.) / columns as f32;
     for chunk in params[page * PAGE..params.len().min((page + 1) * PAGE)].chunks(columns) {
-        let mut line = row().size(w - 8., 55.).gap(6.);
+        let mut line = row()
+            .key(format!("plug-row-{}", chunk[0].id))
+            .size(w - 8., 55.)
+            .gap(6.);
         for p in chunk {
             line = line.child(control(i, slot, p, width));
         }

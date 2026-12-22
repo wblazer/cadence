@@ -20,7 +20,8 @@ not a Cadence musical extension or preset.
    mixed alongside it. Effects process that signal in order, before the FX
    Grid, internal inserts, fader and sends. Click **Add plug-in** to add
    another effect, use arrows to move it, or the dot to bypass a device.
-   Choosing a built-in preset bypasses the external instrument.
+   Choosing a built-in source, Grid instrument or preset bypasses the
+   external instrument without removing it or its effects.
 4. Drag a control, **Shift**-drag for fine adjustment or double-click for
    its initial value. A drag is one Undo. **Mix** blends dry and processed
    audio on effects and sets output level on instruments. The branching
@@ -53,8 +54,9 @@ unavailable active devices rather than silently baking a different sound.
 
 ### Shared controls
 
-`cadence_plugins {}` lists approved devices, identity, kind and live track
-health. Pass `id` for `slot`, parameter IDs, native ranges and stepping;
+`cadence_plugins {}` lists approved devices, identity, kind, sample rate,
+live track health and aligned frames. Pass `id` for `slot`, device latency
+in frames, parameter IDs, native ranges and stepping;
 both queries page with `offset` and `limit`. `cadence_track` returns the
 current `plugins` array. Preserve unrelated devices when replacing it.
 For example, after inspecting the track and finding an approved effect:
@@ -78,14 +80,26 @@ by path or change the approved shelf.
 ### Compatibility and boundaries
 
 - CLAP 1.x native Linux single-file binaries, one mono or stereo main
-  output, zero or one mono/stereo input, 32-bit float, zero reported
-  latency. Instruments need CLAP notes or MIDI 1 on the first input port.
+  output, zero or one mono/stereo input, 32-bit float. Instruments need
+  CLAP notes or MIDI 1 on the first input port.
   Cadence uses its own parameter editor. There is no vendor window,
   hardware authorization, external sample browser, multibus/sidechain,
   returned MIDI, dynamic port changes, opaque state load, VST or LV2.
-- An isolated worker runs each active track rack. With any rack active,
+- An isolated worker runs each active track rack. Each rack takes up to
+  64 devices and 128 held notes. Up to 64 workers can run at once across
+  playback, probing and offline jobs. If all are busy, print or bypass a
+  rack first. With any rack active,
   the audio path uses aligned delay across tracks and click: three
-  256-frame blocks (16 ms at 48 kHz), plus the output device buffer.
+  256-frame blocks (16 ms at 48 kHz) plus the longest reported rack delay
+  rounded up to a block, plus the output device buffer. The editor shows
+  the aligned time before the output buffer. For playing live, bypass
+  high-latency effects or print them. Cadence also aligns each effect's
+  dry blend to its wet output. Only fixed latency is supported: up to a
+  second per rack and 64 MiB of additional compensation per mix. Cadence
+  probes at 48 kHz and checks nonzero latency at 44.1 kHz to identify
+  rate scaling. If activation reports an unexpected value or a device
+  requests a live restart, the rack goes offline rather than sliding out
+  of sync.
   Late blocks use dry input, never wait on the worker. The editor and
   `cadence_plugins` show missed blocks. Notes carry frame offsets;
   parameter/macro changes and tempo use block boundaries. Offline render

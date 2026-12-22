@@ -10,6 +10,8 @@ pub(crate) use live::Pool;
 
 const DELAY: usize = BLOCK * 3;
 const POLYPHONY: usize = 128;
+const ALIGNMENT_BUDGET: usize = 64 << 20;
+const EXCESS_LATENCY: &str = "CLAP latency exceeds one second or the 64 MiB alignment budget. Print or bypass the high-latency device.";
 
 struct Held {
     hit: Trigger,
@@ -18,6 +20,7 @@ struct Held {
 
 struct Route {
     instrument: bool,
+    latency: Option<usize>,
     held: Vec<Held>,
     next: i32,
     block: Block,
@@ -28,8 +31,16 @@ struct Route {
 }
 
 impl Route {
-    fn new(track: &Track) -> Self {
+    fn new(track: &Track, rate: u32, limit: usize) -> Self {
+        let frames: usize = track
+            .plugins
+            .iter()
+            .filter(|p| !p.bypass)
+            .filter_map(|p| cadence_clap::lookup(&p.id))
+            .map(|p| p.descriptor.latency(rate))
+            .sum();
         Self {
+            latency: (frames <= limit).then_some(frames),
             instrument: track
                 .plugins
                 .first()
@@ -76,9 +87,17 @@ impl Route {
 
     fn reset(&mut self) {
         self.held.clear();
+        self.resend();
+    }
+
+    fn resend(&mut self) {
         self.block.count = 0;
         self.block.reset = true;
         self.overflow = false;
+        for j in 0..self.held.len() {
+            let h = &self.held[j];
+            self.event(h.token, h.hit.pitch, h.hit.velocity, 0);
+        }
     }
 }
 
@@ -93,8 +112,15 @@ struct Clock {
     frames: u64,
     phase: usize,
     seq: u64,
-    beats: [f64; DELAY],
-    clicks: [f32; DELAY],
+    beats: Vec<f64>,
+    clicks: Vec<f32>,
+}
+
+fn store_wet(ring: &mut [Frame], start: usize, back: usize, wet: &Frames) {
+    let at = (start + ring.len() - back) % ring.len();
+    let first = BLOCK.min(ring.len() - at);
+    ring[at..at + first].copy_from_slice(&wet[..first]);
+    ring[..BLOCK - first].copy_from_slice(&wet[first..]);
 }
 
 pub(super) struct Board {
@@ -114,22 +140,33 @@ impl Board {
         if !project.tracks.iter().any(enabled) {
             return None;
         }
-        let active = project
+        let active: Vec<_> = project
             .tracks
             .iter()
             .enumerate()
             .filter_map(|(i, t)| enabled(t).then_some(i))
             .collect();
-        let lanes = project
+        let cap = ALIGNMENT_BUDGET / (size_of::<Frame>() * project.tracks.len() + 12);
+        let limit = (rate as usize).min(cap / BLOCK * BLOCK);
+        let mut lanes: Vec<_> = project
             .tracks
             .iter()
             .map(|track| Lane {
-                delay: vec![SILENCE; DELAY],
+                delay: Vec::new(),
                 filled: 0,
                 pending: 0,
-                route: enabled(track).then(|| Box::new(Route::new(track))),
+                route: enabled(track).then(|| Box::new(Route::new(track, rate as u32, limit))),
             })
             .collect();
+        let max_latency = active
+            .iter()
+            .filter_map(|&i| lanes[i].route.as_ref()?.latency)
+            .max()
+            .unwrap_or(0);
+        let delay = DELAY + max_latency.next_multiple_of(BLOCK);
+        for lane in &mut lanes {
+            lane.delay = vec![SILENCE; delay];
+        }
         Some(Box::new(Self {
             lanes,
             active,
@@ -137,8 +174,8 @@ impl Board {
                 frames: 0,
                 phase: 0,
                 seq: 0,
-                beats: [0.; DELAY],
-                clicks: [0.; DELAY],
+                beats: vec![0.; delay],
+                clicks: vec![0.; delay],
             }),
             error: None,
             first: SILENCE,
@@ -164,7 +201,11 @@ impl Board {
     }
 
     pub(super) fn inherit(&mut self, old: &mut Self) {
-        std::mem::swap(&mut self.clock, &mut old.clock);
+        if self.clock.beats.len() == old.clock.beats.len() {
+            std::mem::swap(&mut self.clock, &mut old.clock);
+        } else {
+            self.clock.seq = old.clock.seq.wrapping_add(4);
+        }
         self.armed = old.armed;
         self.tail = old.tail;
     }
@@ -178,11 +219,14 @@ impl Board {
         beat: f64,
     ) -> bool {
         let (a, b) = (&mut old.lanes[i], &mut self.lanes[j]);
-        std::mem::swap(&mut a.delay, &mut b.delay);
-        std::mem::swap(&mut a.filled, &mut b.filled);
-        std::mem::swap(&mut a.pending, &mut b.pending);
+        let realign = a.delay.len() != b.delay.len();
+        if !realign {
+            std::mem::swap(&mut a.delay, &mut b.delay);
+            std::mem::swap(&mut a.filled, &mut b.filled);
+            std::mem::swap(&mut a.pending, &mut b.pending);
+        }
         let (Some(prev), Some(next)) = (&mut a.route, &mut b.route) else {
-            return a.route.is_some() || b.route.is_some();
+            return realign || a.route.is_some() || b.route.is_some();
         };
         if let (Some(left), Some(right)) = (&prev.live, &next.live)
             && Arc::ptr_eq(left, right)
@@ -195,7 +239,10 @@ impl Board {
                 hit.off = e.hit.off;
                 e.hit.track != j || e.hit.pitch != hit.pitch || e.start >= beat || hit.off <= beat
             });
-            return false;
+            if realign {
+                next.resend();
+            }
+            return realign;
         }
         true
     }
@@ -250,8 +297,10 @@ impl Board {
     }
 
     pub(super) fn delayed(&self, beat: f64) -> f64 {
-        if self.clock.frames < DELAY as u64 {
+        if self.clock.frames == 0 {
             beat
+        } else if self.clock.frames < self.clock.beats.len() as u64 {
+            self.clock.beats[0]
         } else {
             self.clock.beats[self.clock.phase]
         }
@@ -285,7 +334,8 @@ impl Board {
             beats,
             clicks,
         } = self.clock.as_mut();
-        let ready = *frames >= DELAY as u64;
+        let delay = beats.len();
+        let ready = *frames >= delay as u64;
         let offset = *phase % BLOCK;
         let start = *phase - offset;
         let delayed_click = if ready { clicks[*phase] } else { 0. };
@@ -295,18 +345,16 @@ impl Board {
             let lane = &mut self.lanes[i];
             let input = *bus;
             if offset == 0
-                && ready
+                && *frames >= DELAY as u64
                 && let Some(route) = &mut lane.route
                 && let Some(link) = &route.live
                 && let Some(port) = &mut route.endpoint
+                && let Some(latency) = route.latency
+                && let Some(wet) = link.read(port, seq.wrapping_sub(3))
             {
-                link.read(
-                    port,
-                    seq.wrapping_sub(3),
-                    &mut lane.delay[start..start + BLOCK],
-                );
+                store_wet(&mut lane.delay, start, DELAY + latency, &wet);
             }
-            *bus = if ready && lane.filled == DELAY {
+            *bus = if ready && lane.filled == delay {
                 lane.delay[*phase]
             } else {
                 SILENCE
@@ -319,12 +367,12 @@ impl Board {
                 self.first = *bus;
             }
             lane.delay[*phase] = input;
-            lane.filled = (lane.filled + 1).min(DELAY);
+            lane.filled = (lane.filled + 1).min(delay);
             let Some(route) = &mut lane.route else {
                 lane.pending = if input == SILENCE {
                     lane.pending.saturating_sub(1)
                 } else {
-                    DELAY
+                    delay
                 };
                 if lane.pending == 0 {
                     lane.filled = 0;
@@ -355,7 +403,9 @@ impl Board {
                         self.error = Some(anyhow::anyhow!("Too many CLAP events at once"));
                     } else {
                         match worker.process(&route.block) {
-                            Ok(wet) => lane.delay[start..start + BLOCK].copy_from_slice(&wet),
+                            Ok(wet) => {
+                                store_wet(&mut lane.delay, start, route.latency.unwrap_or(0), &wet)
+                            }
                             Err(err) => {
                                 self.error = Some(err.context(project.tracks[i].name.clone()))
                             }
@@ -365,11 +415,7 @@ impl Board {
                 route.block.count = 0;
                 route.block.reset = reset;
                 if reset {
-                    route.overflow = false;
-                    for j in 0..route.held.len() {
-                        let h = &route.held[j];
-                        route.event(h.token, h.hit.pitch, h.hit.velocity, 0);
-                    }
+                    route.resend();
                 }
             }
             false
@@ -377,7 +423,7 @@ impl Board {
         if offset + 1 == BLOCK {
             *seq = seq.wrapping_add(1);
         }
-        *phase = (*phase + 1) % DELAY;
+        *phase = (*phase + 1) % delay;
         *frames = frames.saturating_add(1);
         (delayed, delayed_click)
     }
@@ -444,14 +490,7 @@ pub fn print_plugins(project: &Project, track: u64, rate: u32) -> Result<cadence
 impl Plan {
     pub(crate) fn live(project: Arc<Project>, rate: u32, pool: &mut Pool) -> Self {
         let mut plan = Self::new(project, rate as f32);
-        pool.prepare(&plan.project, rate);
-        if let Some(board) = &mut plan.plugins {
-            for (lane, track) in board.lanes.iter_mut().zip(&plan.project.tracks) {
-                if let Some(route) = &mut lane.route {
-                    route.live = pool.get(track.id);
-                }
-            }
-        }
+        pool.prepare(&plan.project, rate, plan.plugins.as_deref_mut());
         plan
     }
 }
@@ -467,12 +506,15 @@ impl Renderer {
         );
         for (lane, track) in board.lanes.iter_mut().zip(&self.plan.project.tracks) {
             if let Some(route) = &mut lane.route {
-                route.offline = Some(Worker::open(&track.plugins, self.sr as u32).with_context(
-                    || format!("{} · CLAP unavailable; restore or bypass it", track.name),
-                )?);
+                let latency = route.latency.context(EXCESS_LATENCY)?;
+                route.offline = Some(
+                    Worker::open(&track.plugins, self.sr as u32, latency).with_context(|| {
+                        format!("{} · CLAP unavailable; restore or bypass it", track.name)
+                    })?,
+                );
             }
         }
-        for _ in 0..DELAY {
+        for _ in 0..board.clock.beats.len() {
             self.frame();
         }
         self.check_plugins()
@@ -501,6 +543,48 @@ mod tests {
             params: vec![],
         });
         song
+    }
+
+    #[test]
+    fn non_block_latencies_align_live_offline_and_dry_fallback() {
+        for latency in [0, 1, 111, 256, 257, 8820, 9600] {
+            let delay = DELAY + 9600_usize.next_multiple_of(BLOCK);
+            let mut live = vec![SILENCE; delay];
+            let mut offline = live.clone();
+            let raw = |t: usize| [t as f32 + 1., -(t as f32)];
+            let process = |time: usize| {
+                std::array::from_fn(|j| {
+                    (time + j)
+                        .checked_sub(latency)
+                        .map_or(SILENCE, |t| raw(t).map(|x| x * 0.5))
+                })
+            };
+            let usage = allocation_counter::measure(|| {
+                for t in 0..delay * 4 {
+                    let phase = t % delay;
+                    if t.is_multiple_of(BLOCK) && t >= DELAY && t - DELAY != delay {
+                        store_wet(&mut live, phase, DELAY + latency, &process(t - DELAY));
+                    }
+                    if let Some(dry) = t.checked_sub(delay) {
+                        let wet = raw(dry).map(|x| x * 0.5);
+                        let late = (dry + latency) / BLOCK == delay / BLOCK;
+                        assert_eq!(live[phase], if late { raw(dry) } else { wet });
+                        assert_eq!(offline[phase], wet);
+                    }
+                    live[phase] = raw(t);
+                    offline[phase] = raw(t);
+                    if (t + 1).is_multiple_of(BLOCK) {
+                        store_wet(
+                            &mut offline,
+                            phase + 1 - BLOCK,
+                            latency,
+                            &process(t + 1 - BLOCK),
+                        );
+                    }
+                }
+            });
+            assert_eq!(usage.count_total, 0);
+        }
     }
 
     #[test]

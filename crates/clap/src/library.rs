@@ -40,10 +40,24 @@ pub struct Descriptor {
     pub vendor: String,
     pub version: String,
     pub kind: PluginKind,
+    #[serde(default)]
+    pub latency_48k: u32,
+    #[serde(default)]
+    pub latency_44100: u32,
     pub params: Vec<Parameter>,
 }
 
 impl Descriptor {
+    pub fn latency(&self, rate: u32) -> usize {
+        if rate == 44100 {
+            self.latency_44100 as usize
+        } else if self.latency_48k == self.latency_44100 {
+            self.latency_48k as usize
+        } else {
+            (self.latency_48k as f64 * rate as f64 / 48000.).round() as usize
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let text = |s: &str| s.len() <= 512 && !s.chars().any(char::is_control);
         cadence_core::check_name(&self.name)?;
@@ -52,6 +66,8 @@ impl Descriptor {
                 && !self.clap_id.is_empty()
                 && text(&self.vendor)
                 && text(&self.version)
+                && self.latency_48k <= 192000
+                && self.latency_44100 <= 192000
                 && self.params.len() <= 16384,
             "Invalid CLAP descriptor"
         );
@@ -79,11 +95,14 @@ impl Descriptor {
             "Use the approved name and type for {}",
             self.name
         );
+        if slot.params.is_empty() {
+            return Ok(());
+        }
+        let parameters: std::collections::HashMap<_, _> =
+            self.params.iter().map(|p| (p.id, p)).collect();
         for value in &slot.params {
-            let p = self
-                .params
-                .iter()
-                .find(|p| p.id == value.id)
+            let p = parameters
+                .get(&value.id)
                 .with_context(|| format!("Unknown parameter {} on {}", value.id, self.name))?;
             ensure!(
                 p.accepts(value.value)

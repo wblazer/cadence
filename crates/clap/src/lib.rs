@@ -62,7 +62,7 @@ mod unsupported {
         anyhow::bail!("Hosting CLAP requires x86-64 Linux")
     }
     impl Worker {
-        pub fn open(_: &[Plugin], _: u32) -> Result<Self> {
+        pub fn open(_: &[Plugin], _: u32, _: usize) -> Result<Self> {
             anyhow::bail!("Hosting CLAP requires x86-64 Linux")
         }
         pub fn update(&mut self, _: &[Plugin]) -> Result<()> {

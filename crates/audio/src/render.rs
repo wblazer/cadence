@@ -437,9 +437,16 @@ impl Renderer {
 
     pub fn meters(&self) -> Meters {
         self.plan.mix.publish(&self.plan.strips);
+        let beat = if self.playing
+            && let Some(board) = &self.plan.plugins
+        {
+            board.delayed(self.beat)
+        } else {
+            self.beat
+        };
         Meters {
             playing: self.playing,
-            beat: self.beat,
+            beat,
             master: self.meter,
         }
     }
