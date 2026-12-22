@@ -1,6 +1,6 @@
 use crate::render::{Meters, Plan, Renderer};
 use anyhow::{Context, bail, ensure};
-use cadence_core::Project;
+use cadence_core::{Expression, Project};
 use cpal::{
     BufferSize, Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -48,11 +48,38 @@ struct Key {
     epoch: u64,
 }
 
+enum LiveEvent {
+    Note(Key),
+    Expression {
+        track: u64,
+        pitches: u128,
+        state: Expression,
+        epoch: u64,
+    },
+}
+
+impl LiveEvent {
+    fn epoch(&self) -> u64 {
+        match self {
+            Self::Note(key) => key.epoch,
+            Self::Expression { epoch, .. } => *epoch,
+        }
+    }
+}
+
+struct Keys(Producer<LiveEvent>);
+
+impl Keys {
+    fn push(&mut self, key: Key) -> Result<(), rtrb::PushError<LiveEvent>> {
+        self.0.push(LiveEvent::Note(key))
+    }
+}
+
 struct Remote {
     plans: Input<Option<Plan>>,
     requests: Input<Request>,
     desired: Request,
-    keys: Producer<Key>,
+    keys: Keys,
     status: Output<(Request, Meters)>,
 }
 
@@ -60,7 +87,7 @@ struct Callback {
     plans: Output<Option<Plan>>,
     requests: Output<Request>,
     applied: Request,
-    keys: Consumer<Key>,
+    keys: Consumer<LiveEvent>,
     status: Input<(Request, Meters)>,
     renderer: Renderer,
 }
@@ -77,7 +104,7 @@ impl Callback {
                 plans,
                 requests,
                 desired: Request::default(),
-                keys,
+                keys: Keys(keys),
                 status,
             },
             Self {
@@ -113,16 +140,23 @@ impl Callback {
         self.applied = req;
         for _ in 0..self.keys.slots() {
             let Ok(event) = self.keys.peek() else { break };
-            if event.epoch > req.reset_id {
+            if event.epoch() > req.reset_id {
                 break;
             }
-            if let Ok(key) = self.keys.pop()
-                && key.epoch == req.reset_id
+            if let Ok(event) = self.keys.pop()
+                && event.epoch() == req.reset_id
             {
-                if key.velocity > 0. {
-                    self.renderer.note_on(key.track, key.pitch, key.velocity);
-                } else {
-                    self.renderer.note_off(key.track, key.pitch);
+                match event {
+                    LiveEvent::Note(key) if key.velocity > 0. => {
+                        self.renderer.note_on(key.track, key.pitch, key.velocity)
+                    }
+                    LiveEvent::Note(key) => self.renderer.note_off(key.track, key.pitch),
+                    LiveEvent::Expression {
+                        track,
+                        pitches,
+                        state,
+                        ..
+                    } => self.renderer.express(track, pitches, state),
                 }
             }
         }
@@ -406,6 +440,19 @@ impl Engine {
 
     pub fn note_off(&mut self, track: u64, pitch: u8) {
         self.note_on(track, pitch, 0.);
+    }
+
+    pub fn express(&mut self, track: u64, pitches: u128, state: Expression) {
+        let remote = &mut self.session.get_mut().remote;
+        let event = LiveEvent::Expression {
+            track,
+            pitches,
+            state,
+            epoch: remote.desired.reset_id,
+        };
+        if remote.keys.0.push(event).is_err() {
+            self.panic();
+        }
     }
 
     pub fn panic(&mut self) {
