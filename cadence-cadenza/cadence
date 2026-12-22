@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$root/scripts/env.sh"
+export CADENCE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/cadence-cadenza"
+socket="${XDG_RUNTIME_DIR:-/tmp}/cadence-cadenza-$UID/studio.sock"
+if [[ "${1:-}" == ctl || "${1:-}" == mcp ]]; then
+    if [[ "${CADENCE_SOCKET:-}" == */cadence-cadenza-"$UID"/studio.sock ]]; then
+        socket="$CADENCE_SOCKET"
+    fi
+fi
+export CADENCE_SOCKET="$socket"
+exec "$root/target/release/cadence" "$@"

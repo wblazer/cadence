@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$root/scripts/env.sh"
+export CADENCE_HOME="${CADENCE_PREVIEW_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/cadence-preview}"
+export CADENCE_SOCKET="${CADENCE_PREVIEW_SOCKET:-${XDG_RUNTIME_DIR:-/tmp}/cadence-preview-$UID/studio.sock}"
+exec "$root/target/release/cadence" "$@"
