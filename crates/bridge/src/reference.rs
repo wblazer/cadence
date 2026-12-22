@@ -228,6 +228,20 @@ pub fn spark() -> Value {
     }}})
 }
 
+pub fn groove() -> Value {
+    json!({"op":"patch","track":1,"patch":{"sustain":0.8,"graph":{
+        "name":"Five in the air","left":7,"nodes":[
+            {"id":1,"unit":{"kind":"phase","sync":"bar","cycles":2}},
+            {"id":2,"unit":{"kind":"lane","phase":1,"values":[0,12,7,0,14,7,12,19]}},
+            {"id":3,"unit":{"kind":"control","source":"wheel"}},
+            {"id":4,"unit":{"kind":"pulse","phase":1,"steps":8,"hits":5,"fill":3}},
+            {"id":5,"unit":{"kind":"envelope","gate":4,"sustain":0.32,"release":0.08}},
+            {"id":6,"unit":{"kind":"osc","wave":"triangle","pitch":2}},
+            {"id":7,"unit":{"kind":"multiply","a":5,"b":6}}
+        ]
+    }}})
+}
+
 pub fn recipes() -> Value {
     json!({
         "how":"Pass one recipe to propose with if_revision from status. Replace all IDs and beat ranges with real ones. New IDs 81 and 82 must be unused. A proposal switches to B; let the human decide.",

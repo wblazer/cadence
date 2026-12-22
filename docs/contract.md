@@ -308,6 +308,9 @@ for Master), `send_count` and `duck_source`. `track` returns the saved
 Patch `graph` replaces the primary source with a validated, acyclic modular
 instrument, leaving envelopes, layer, modulation and inserts intact. Use
 `clear_graph:true` to return. Inspect `library.graphs` for editable examples.
+For beat-synced instruments see [Play the clock](grid-rhythm.md) and
+`describe graph` → `rhythm_example`. Phase drives pitch/accent lanes and
+pulses; Control reads the wheel, pressure and other MIDI gestures.
 The parallel `fx_graph` processes the track's stereo signal before inserts;
 use `library.fx_graphs` for examples with audio inputs and beat modulation.
 `fx_wet` is 0–1 (0 bypasses the graph; 1 by default). `clear_fx_graph:true`
