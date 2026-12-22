@@ -8,7 +8,7 @@ mod vm;
 
 use anyhow::{Result, ensure};
 use cadence_core::Project;
-pub use catalog::{Catalog, Diagnostic, Entry};
+pub use catalog::{Catalog, Diagnostic, Entry, TEMPLATE, install, previous, read_drop};
 pub use manifest::{Control, Manifest, Target};
 pub use score::{Plan, Summary};
 use std::collections::BTreeMap;

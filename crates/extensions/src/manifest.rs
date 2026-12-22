@@ -164,7 +164,7 @@ pub(super) fn parse(source: &str) -> Result<(Manifest, usize)> {
             }
             "@api" | "@id" | "@name" | "@version" | "@about" | "@target" => {
                 ensure!(
-                    tags.insert(tag, value).is_none(),
+                    tags.insert(tag, (value, header)).is_none(),
                     "Line {header}: duplicate {tag}"
                 );
             }
@@ -176,11 +176,12 @@ pub(super) fn parse(source: &str) -> Result<(Manifest, usize)> {
             .copied()
             .with_context(|| format!("Missing {tag} header"))
     };
+    let (api, line) = get("@api")?;
     ensure!(
-        get("@api")? == API.to_string(),
-        "Unsupported extension API; expected @api {API}"
+        api == API.to_string(),
+        "Line {line}: unsupported extension API; expected @api {API}"
     );
-    let id = get("@id")?;
+    let (id, line) = get("@id")?;
     ensure!(
         id.len() <= 64
             && id.contains('.')
@@ -190,9 +191,9 @@ pub(super) fn parse(source: &str) -> Result<(Manifest, usize)> {
                         .bytes()
                         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             }),
-        "Use a lowercase publisher.tool ID, e.g. jams.bounce"
+        "Line {line}: use a lowercase publisher.tool ID, e.g. jams.bounce"
     );
-    let version = get("@version")?;
+    let (version, line) = get("@version")?;
     ensure!(
         version.len() <= 17
             && version.split('.').count() == 3
@@ -201,21 +202,26 @@ pub(super) fn parse(source: &str) -> Result<(Manifest, usize)> {
                 .all(|v| (v.len() == 1 || !v.starts_with('0'))
                     && v.bytes().all(|b| b.is_ascii_digit())
                     && v.parse::<u16>().is_ok()),
-        "Use @version major.minor.patch"
+        "Line {line}: use @version major.minor.patch"
     );
-    let target = match get("@target")? {
+    let (target, line) = get("@target")?;
+    let target = match target {
         "notes" => Target::Notes,
         "midi" => Target::Midi,
         "clip" => Target::Clip,
-        _ => bail!("Use @target notes, midi or clip"),
+        _ => bail!("Line {line}: use @target notes, midi or clip"),
+    };
+    let label = |tag, max| {
+        let (value, line) = get(tag)?;
+        text(value, max).with_context(|| format!("Line {line}: {tag}"))
     };
     Ok((
         Manifest {
             api: API,
             id: id.into(),
             version: version.into(),
-            name: text(get("@name")?, 48).context("@name")?,
-            about: text(get("@about")?, 220).context("@about")?,
+            name: label("@name", 48)?,
+            about: label("@about", 220)?,
             target,
             controls,
         },
