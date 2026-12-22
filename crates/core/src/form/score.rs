@@ -254,6 +254,10 @@ impl Score<'_> {
                         length,
                         notes,
                     });
+                    let points = clip.performance_slice(from - clip.start, length);
+                    if !points.is_empty() {
+                        self.edits.push(Edit::Performance { clip: id, points });
+                    }
                 }
                 let audio = if !keep && let Some(mut a) = clip.audio {
                     if !whole {

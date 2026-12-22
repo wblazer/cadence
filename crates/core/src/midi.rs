@@ -154,22 +154,32 @@ impl Clip {
 
     pub(crate) fn split_performance(&mut self, split: f64) -> Vec<PerformancePoint> {
         let index = self.performance.partition_point(|p| p.beat < split);
-        let mut right = self.performance.split_off(index);
-        for p in &mut right {
-            p.beat -= split;
-        }
-        if let Some(last) = self.performance.last()
+        let right = self.performance_slice(split, self.length - split);
+        self.performance.truncate(index);
+        right
+    }
+
+    pub fn performance_slice(&self, from: f64, length: f64) -> Vec<PerformancePoint> {
+        let index = self.performance.partition_point(|p| p.beat < from);
+        let mut right = vec![];
+        if let Some(last) = self.performance[..index].last()
             && last.state != Expression::default()
-            && right.first().is_none_or(|p| p.beat > 0.)
+            && self.performance.get(index).is_none_or(|p| p.beat > from)
         {
-            right.insert(
-                0,
-                PerformancePoint {
-                    beat: 0.,
-                    state: last.state,
-                },
-            );
+            right.push(PerformancePoint {
+                beat: 0.,
+                state: last.state,
+            });
         }
+        right.extend(
+            self.performance[index..]
+                .iter()
+                .take_while(|p| p.beat - from < length)
+                .map(|p| PerformancePoint {
+                    beat: p.beat - from,
+                    state: p.state,
+                }),
+        );
         right
     }
 

@@ -98,3 +98,27 @@ fn one_undo_per_sweep_never_absorbs_an_intervening_edit() {
     s.undo().unwrap();
     assert_eq!(s.project(), &start);
 }
+
+#[test]
+fn form_chases_expression_across_repeated_cuts() {
+    let p = apply(
+        &Project::blank("Repeat"),
+        json!([
+            {"op":"add_notes","clip":2,"notes":[{"start":4,"length":4,"pitch":64,"velocity":0.7}]},
+            {"op":"performance","clip":2,"points":[{"beat":2,"state":{"bend":4096}},{"beat":5,"state":{}}]}
+        ]),
+    );
+    let block = crate::form::Block {
+        start: 4.,
+        beats: 4.,
+        mute: vec![],
+    };
+    let plan = crate::form::plan(&p, p.next_id(), &[block.clone(), block]).unwrap();
+    let change = p.apply(&plan.edits, p.next_id(), &[]).unwrap();
+    let clips = &change.project.tracks[0].clips;
+    assert_eq!(clips.len(), 2);
+    for clip in clips {
+        assert_eq!(clip.expression_at(0.).bend, 4096);
+        assert_eq!(clip.expression_at(1.2).bend, 0);
+    }
+}
