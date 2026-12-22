@@ -173,6 +173,9 @@ impl Cue {
 
 impl Studio {
     pub fn prepare_comparison(&mut self, span: Option<(f64, f64)>) {
+        if self.clip_ids().is_empty() {
+            self.selection.clips.clear();
+        }
         self.compare_selection = Some(self.selection.clone());
         self.cue = self
             .session

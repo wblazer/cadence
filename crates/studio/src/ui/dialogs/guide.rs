@@ -44,6 +44,34 @@ pub(super) fn help(w: f32) -> El {
             ][..],
         ),
         (
+            "Arrange across tracks",
+            &[
+                (
+                    "Ctrl-click / drag",
+                    "Toggle a clip / draw a selection box, even over clips",
+                ),
+                ("Shift-click", "Span rows and time from the first clip"),
+                (
+                    "Ctrl Shift + drag",
+                    "Add another box · Hold at an edge to scroll",
+                ),
+                ("Alt + drag", "Copy the selection, keeping the gaps"),
+                (
+                    "N / Shift + drag",
+                    "Free timing / fine grid. Ctrl after grabbing bypasses snap.",
+                ),
+                (
+                    "Ctrl A / M",
+                    "With clip focus, select all clips / mute the selection",
+                ),
+                (
+                    "Right-click empty",
+                    "Arrange tools · Isolate or ripple the ruler loop",
+                ),
+                ("Drag a header", "Move a track, including its automation"),
+            ][..],
+        ),
+        (
             "Edit",
             &[
                 ("Click / right-click", "Draw a note / erase a note"),

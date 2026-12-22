@@ -3,6 +3,9 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::{collections::HashSet, sync::Arc};
 
+mod arrange;
+pub use arrange::{ClipAction, ClipBundle};
+
 pub const MAX_EDITS: usize = 1024;
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -158,6 +161,10 @@ impl Project {
                 .with_context(|| format!("Edit {}", i + 1))?;
             new.check_size()?;
         }
+        self.finish_change(new, ids)
+    }
+
+    fn finish_change(&self, mut new: Project, ids: Allocator) -> Result<Change> {
         for t in &mut new.tracks {
             if self.track(t.id).is_some_and(|old| old.clips == t.clips) {
                 continue;
@@ -375,6 +382,7 @@ impl Project {
                     },
                 )?;
             }
+            Edit::Arrange { clips, action } => self.arrange(clips, *action, ids)?,
             Edit::RemoveClip { clip } => {
                 self.take_clip(*clip)?;
             }

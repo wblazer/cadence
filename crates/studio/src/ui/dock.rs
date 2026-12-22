@@ -127,6 +127,9 @@ fn toolbar(s: &Studio, l: Layout) -> El {
         x += width + 2.;
     }
     let y = (h - 32.) * 0.5;
+    if s.multiple_clips() {
+        return super::phrases::toolbar(s, t, x, l.w - 10., y);
+    }
     let mut end = l.w - 11.;
     let ideas_w = if l.tiny { 32. } else { 82. };
     end -= ideas_w;

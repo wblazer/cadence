@@ -226,6 +226,7 @@ fn drag(s: &mut Studio, id: u64, d: &mut Drag) {
     let focus = s.ui.audio_focus;
     let handles = r.handles(d.w, focus);
     if d.phase == Phase::Down {
+        s.selection.clips.clear();
         s.ui.clip_focus = true;
         d.data = Handle::at(d, handles) as u8 as f32;
     }

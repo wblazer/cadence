@@ -14,6 +14,7 @@ mod layout;
 mod live;
 mod mixer;
 mod navigation;
+mod phrases;
 mod piano;
 mod shell;
 mod shortcuts;
@@ -60,6 +61,7 @@ pub enum Modal {
     AddTrack,
     Track,
     Clip,
+    Phrases,
     Ideas,
     Chords,
     Form,
@@ -105,7 +107,8 @@ pub struct Ui {
     keys: HashMap<PlayingKey, u8>,
     pub center_pitch: i32,
     pub track_offset: usize,
-    pub arrange_drag: Option<arrange::Gesture>,
+    pub arrange_drag: Option<phrases::Gesture>,
+    phrases: phrases::State,
     pub overview_drag: Option<arrange::Overview>,
     pub follow: bool,
     navigation: navigation::Navigation,
@@ -122,6 +125,7 @@ impl Ui {
             Some(
                 Modal::Track
                     | Modal::Clip
+                    | Modal::Phrases
                     | Modal::SongSettings
                     | Modal::Pick(_)
                     | Modal::Presets
@@ -172,6 +176,7 @@ impl Ui {
             center_pitch: 64,
             track_offset: 0,
             arrange_drag: None,
+            phrases: Default::default(),
             overview_drag: None,
             follow: true,
             navigation: Default::default(),
@@ -327,6 +332,7 @@ pub fn run(args: &[String]) {
     .on_focus(|s, focused, _| {
         if !focused {
             s.cancel_pan();
+            s.cancel_arrangement();
             s.ui.navigation.hovered = false;
             chords::stop(s);
             form::stop(s);
@@ -357,6 +363,7 @@ pub fn run(args: &[String]) {
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     let mut changed = s.pump();
+    changed |= phrases::poll(s, tx);
     changed |= chords::poll(s);
     changed |= form::poll(s);
     if s.ui.follow
@@ -417,7 +424,7 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
     }
-    if navigation::key(s, k) || shortcuts::key(s, k) {
+    if navigation::key(s, k) || phrases::key(s, k) || shortcuts::key(s, k) {
         return true;
     }
     match &k.key {

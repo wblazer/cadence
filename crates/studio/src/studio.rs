@@ -28,6 +28,8 @@ pub(crate) fn presets() -> &'static [(String, Patch)] {
 pub(crate) struct Selection {
     pub track: Option<u64>,
     pub clip: Option<u64>,
+    #[serde(skip)]
+    pub clips: std::collections::BTreeSet<u64>,
     pub notes: Vec<u64>,
     pub panel: Panel,
 }
@@ -325,6 +327,20 @@ impl Studio {
             .map_or(p, |c| c.aligned(p));
         let s = &mut self.selection;
         let before = s.clip;
+        if self.ui.clip_focus && !s.clips.is_empty() {
+            let live: std::collections::HashSet<_> = p
+                .tracks
+                .iter()
+                .flat_map(|t| &t.clips)
+                .map(|c| c.id)
+                .collect();
+            s.clips.retain(|id| live.contains(id));
+            if let Some((track, _)) = s.clip.and_then(|id| p.clip(id)) {
+                s.track = Some(track.id);
+            }
+        } else {
+            s.clips.clear();
+        }
         if s.track.and_then(|id| p.track(id)).is_none() {
             s.track = p.tracks.first().map(|t| t.id);
         }
@@ -336,6 +352,7 @@ impl Studio {
             s.clip = None;
         }
         if s.clip != before {
+            s.clips.clear();
             self.ui.clip_focus = false;
             self.ui.focus_clip(p, s);
         }
@@ -366,6 +383,9 @@ impl Studio {
     ) -> Result<()> {
         let p = self.session.project();
         let mut s = self.selection.clone();
+        if track.is_some() || clip.is_some() || notes.is_some() {
+            s.clips.clear();
+        }
         if let Some(id) = track {
             let t = p.track(id).with_context(|| format!("No track {id}"))?;
             if s.track != track {
