@@ -539,6 +539,7 @@ impl Studio {
                     self.session.redo()?
                 };
                 if switches_song {
+                    self.disconnect_midi();
                     self.opened_at = self.session.revision();
                     self.stop(true);
                     self.selection = Selection::first(self.session.project());
@@ -644,6 +645,7 @@ impl Studio {
     ) -> Result<()> {
         self.no_pending()?;
         self.session.open_document(label, author, project)?;
+        self.disconnect_midi();
         self.saved = saved;
         self.opened_at = self.session.revision();
         self.stop(true);
@@ -865,6 +867,9 @@ impl Studio {
             let clips: Vec<_> = t.clips.iter().enumerate().filter(|(i,c)|*i<16 || Some(c.id)==self.selection.clip)
                 .map(|(_,c)| {
                     let mut v = json!({"id":c.id,"name":c.name,"start":c.start,"length":c.length,"notes":c.notes.len(),"muted":c.muted});
+                    if !c.performance.is_empty() {
+                        v["performance_points"] = c.performance.len().into();
+                    }
                     if let Some(a) = c.audio {
                         v["audio"] = json!(a);
                     }

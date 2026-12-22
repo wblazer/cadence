@@ -3,7 +3,7 @@ mod audio;
 mod automation;
 mod beats;
 mod chords;
-mod controls;
+pub(crate) mod controls;
 mod dialogs;
 mod dock;
 mod effects;
@@ -120,6 +120,7 @@ impl Ui {
             self.modal,
             Some(
                 Modal::Track
+                    | Modal::Midi
                     | Modal::Clip
                     | Modal::SongSettings
                     | Modal::Pick(_)

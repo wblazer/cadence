@@ -55,6 +55,8 @@ pub(crate) struct Recording {
     pub track: u64,
     pub clip: u64,
     pub notes: Vec<NoteInput>,
+    pub performance: Vec<PerformancePoint>,
+    pub started: Instant,
     pub backing: Arc<Project>,
     pub grid: Option<f64>,
     pub capacity: usize,
@@ -423,6 +425,7 @@ impl Studio {
         if self.status.playing
             || !self.held.is_empty()
             || self.recording.is_some()
+            || self.midi_input.controls_pending()
             || self.ui.meter_active
         {
             return Some(Duration::from_millis(16));

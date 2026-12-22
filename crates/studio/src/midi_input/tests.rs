@@ -4,13 +4,13 @@ use std::{
     time::Duration,
 };
 
-fn instrument() -> Studio {
+pub(super) fn instrument() -> Studio {
     let mut studio = Studio::new();
     studio.act(Command::New { name: None });
     studio
 }
 
-fn keyboard(s: &mut Studio) -> (device::Callback, mpsc::Receiver<()>) {
+pub(super) fn keyboard(s: &mut Studio) -> (device::Callback, mpsc::Receiver<()>) {
     let (notify, wakes) = mpsc::channel();
     let (tx, rx) = mpsc::channel();
     let conn = Connection::start(

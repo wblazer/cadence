@@ -111,7 +111,7 @@ impl Callback {
     }
 
     pub fn receive(&mut self, bytes: &[u8], at: Instant) {
-        let Some(message) = Message::parse(bytes) else {
+        let Some(message) = Message::packet(bytes) else {
             return;
         };
         if self.signal.overflow.load(Ordering::Acquire) || self.queue.is_abandoned() {

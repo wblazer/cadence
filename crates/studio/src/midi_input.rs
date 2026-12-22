@@ -1,20 +1,39 @@
 mod device;
+mod performance;
 
 use crate::studio::Studio;
-use cadence_core::{Author, Command};
+use cadence_core::{Expression, Param};
 use device::{Connection, Port, Updates};
 use rune::Waker;
 use std::{collections::HashMap, sync::mpsc::TryRecvError, time::Instant};
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Message {
     Down(u16, u8, u8),
     Up(u16, u8),
     Pedal(u16, bool),
     Silence(u16),
+    Cc(u16, u8, u8),
+    Bend(u16, i16),
+    Pressure(u16, u8),
 }
 
 impl Message {
+    fn packet(bytes: &[u8]) -> Option<Self> {
+        match *bytes {
+            [s @ 0xb0..=0xbf, cc @ 0..=119, value @ 0..=127] if cc != 64 => {
+                Some(Self::Cc(1 << (s & 15), cc, value))
+            }
+            [s @ 0xb0..=0xbf, 121, value @ 0..=127] => Some(Self::Cc(1 << (s & 15), 121, value)),
+            [s @ 0xe0..=0xef, lo @ 0..=127, hi @ 0..=127] => Some(Self::Bend(
+                1 << (s & 15),
+                ((hi as i16) << 7 | lo as i16) - 8192,
+            )),
+            [s @ 0xd0..=0xdf, value @ 0..=127] => Some(Self::Pressure(1 << (s & 15), value)),
+            _ => Self::parse(bytes),
+        }
+    }
+
     fn parse(bytes: &[u8]) -> Option<Self> {
         if bytes == [0xff] {
             return Some(Self::Silence(u16::MAX));
@@ -27,7 +46,6 @@ impl Message {
             (8, _, _) | (9, _, 0) => Some(Self::Up(channel, key)),
             (9, _, _) => Some(Self::Down(channel, key, value)),
             (11, 64, _) => Some(Self::Pedal(channel, value >= 64)),
-            (11, 121, _) => Some(Self::Pedal(channel, false)),
             (11, 120 | 123..=127, _) => Some(Self::Silence(channel)),
             _ => None,
         }
@@ -57,6 +75,11 @@ pub(crate) struct MidiInput {
     connection: Option<Connection>,
     pedals: u16,
     voices: Vec<Voice>,
+    expression: [Expression; 16],
+    changed_channels: u16,
+    controls: performance::Controls,
+    pub learn: Option<(u64, Param)>,
+    pub activity: String,
 }
 
 impl MidiInput {
@@ -89,6 +112,10 @@ impl MidiInput {
     pub fn reset(&mut self) {
         self.voices.clear();
         self.pedals = 0;
+        self.learn = None;
+        self.controls = Default::default();
+        self.expression = Default::default();
+        self.changed_channels = 0;
         if let Some(c) = &mut self.connection {
             c.reset();
         }
@@ -171,6 +198,8 @@ impl Studio {
         self.midi_input.connection = None;
         self.midi_input.error = None;
         self.midi_event(Message::Silence(u16::MAX), Instant::now());
+        self.midi_input.reset();
+        self.midi_input.activity.clear();
     }
 
     pub fn pump_midi(&mut self) -> bool {
@@ -221,6 +250,7 @@ impl Studio {
         if connection.overflowed() {
             connection.reset();
             self.midi_event(Message::Silence(u16::MAX), Instant::now());
+            self.midi_input.reset();
             self.error("MIDI input overloaded. Keys released; play again.");
             return true;
         }
@@ -236,15 +266,15 @@ impl Studio {
                 changed = true;
             }
         }
-        changed
+        self.apply_expression();
+        changed | self.commit_controls()
     }
 
     fn midi_event(&mut self, message: Message, at: Instant) {
-        let target = self
-            .recording
-            .as_ref()
-            .map(|r| r.track)
-            .or(self.selection.track);
+        let target = self.midi_target();
+        let Some(message) = self.performance_message(message, at) else {
+            return;
+        };
         match message {
             Message::Pedal(channel, true) => {
                 self.midi_input.pedals |= channel;
@@ -304,17 +334,15 @@ impl Studio {
                 pressed: pressed | channel,
                 sustained,
             };
-            self.press_midi(voice, velocity);
+            self.press_midi(voice, channel, velocity);
         }
     }
 
-    fn press_midi(&mut self, voice: Voice, velocity: u8) {
-        let command = Command::NoteOn {
-            track: voice.track,
-            pitch: voice.pitch,
-            velocity: Some(velocity as f32 / 127.),
-        };
-        if let Err(e) = self.transport(command, Author::You) {
+    fn press_midi(&mut self, voice: Voice, channel: u16, velocity: u8) {
+        if self.input.take.is_some() {
+            return;
+        }
+        if let Err(e) = self.press(voice.track, voice.pitch, velocity as f32 / 127., None) {
             self.error(format!("{e:#}"));
             return;
         }
@@ -324,10 +352,20 @@ impl Studio {
                 key.start_beat -= lag * self.session.project().bpm / 60.;
             }
             key.down = voice.down;
+            if self.midi_input.expression[channel.trailing_zeros() as usize]
+                != Expression::default()
+            {
+                self.midi_input.changed_channels |= channel;
+            }
             self.midi_input.voices.push(voice);
         }
     }
 }
 
 #[cfg(test)]
+use cadence_core::{Author, Command};
+#[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod performance_tests;
