@@ -9,7 +9,9 @@ use hound::{SampleFormat, WavSpec};
 use serde_json::{Value, json};
 use std::fs::File;
 
+mod plan;
 mod zip;
+pub use plan::StemPlan;
 use zip::Archive;
 
 #[cfg(test)]
@@ -51,10 +53,10 @@ pub fn stem_bytes_upper_bound(project: &Project, sample_rate: u32) -> u64 {
     let Ok(graph) = project.mix_graph() else {
         return u64::MAX;
     };
-    estimate_bytes(project, &graph, wav::frames(project, sample_rate))
+    estimate_bytes(project, &graph, wav::frames(project, sample_rate)).0
 }
 
-fn estimate_bytes(project: &Project, graph: &MixGraph, frames: u64) -> u64 {
+fn estimate_bytes(project: &Project, graph: &MixGraph, frames: u64) -> (u64, usize) {
     let tracks = project
         .tracks
         .iter()
@@ -64,11 +66,12 @@ fn estimate_bytes(project: &Project, graph: &MixGraph, frames: u64) -> u64 {
     let bytes_per_frame = 8 * (tracks as u64 + 2) + 6;
     let map = &project.conductor;
     let changes = map.tempos().len() + map.meters().len();
-    frames
+    let bytes = frames
         .saturating_mul(bytes_per_frame)
         .saturating_add(METADATA_BUDGET)
         .saturating_add(changes as u64 * 160)
-        .saturating_add(project.tracks.len() as u64 * 2048)
+        .saturating_add(project.tracks.len() as u64 * 2048);
+    (bytes, tracks)
 }
 
 fn track_path(index: usize, name: &str, digits: usize) -> String {
@@ -147,6 +150,7 @@ impl Wave {
             let mut header = spec.into_header_for_infinite_file();
             let len = header.len();
             let size = frames * stride + len as u64;
+            ensure!(size < zip::OFFSET_LIMIT, "Individual WAV exceeds 4 GiB");
             header[4..8].copy_from_slice(&((size - 8) as u32).to_le_bytes());
             header[len - 4..].copy_from_slice(&((frames * stride) as u32).to_le_bytes());
             let index = archive.reserve(&self.path, size)?;
@@ -185,27 +189,31 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
 impl Bounce<'_> {
     pub fn stem_bytes_upper_bound(self) -> Result<u64> {
         let graph = self.project.mix_graph()?;
-        Ok(estimate_bytes(self.project, &graph, self.frames()))
+        Ok(estimate_bytes(self.project, &graph, self.frames()).0)
     }
 
     pub fn stems(self, file: &mut File) -> Result<Value> {
-        render(self, file)
+        Ok(self.stems_with_budget(file, None)?.0)
+    }
+
+    pub fn stems_with_budget(
+        self,
+        file: &mut File,
+        max_zip_bytes: Option<u64>,
+    ) -> Result<(Value, bool)> {
+        self.project.validate()?;
+        self.project.require_audio()?;
+        let graph = self.project.mix_graph()?;
+        let plan = StemPlan::for_file(self, &graph, file)?;
+        plan.check_budget(max_zip_bytes)?;
+        render(self, &graph, Archive::new(file, plan.upper_bytes)?)
     }
 }
 
-fn render(bounce: Bounce<'_>, file: &mut File) -> Result<Value> {
+fn render(bounce: Bounce<'_>, graph: &MixGraph, mut archive: Archive<'_>) -> Result<(Value, bool)> {
     let project = bounce.project;
     let sample_rate = bounce.rate;
-    project.validate()?;
-    project.require_audio()?;
-    let graph = project.mix_graph()?;
     let frames = bounce.frames();
-    let estimate = estimate_bytes(project, &graph, frames);
-    ensure!(
-        estimate < u32::MAX as u64,
-        "Stems may need {:.2} GiB, above the 4 GiB ZIP limit. Choose a shorter range, lower the rate or solo fewer outputs.",
-        estimate as f64 / 1073741824.
-    );
     let digits = project.tracks.len().to_string().len().max(2);
     let mut channels: Vec<_> = project
         .tracks
@@ -231,7 +239,6 @@ fn render(bounce: Bounce<'_>, file: &mut File) -> Result<Value> {
         "No audio in the stems. Add clips, unmute a track or check Solo."
     );
     let block = (BLOCK_BYTES / 8 / (writers.len() + 3)).clamp(1, BLOCK as usize);
-    let mut archive = Archive::new(file)?;
     let mut returns = [
         Wave::new("Stems/FX 1 Delay.wav".into()),
         Wave::new("Stems/FX 2 Reverb.wav".into()),
@@ -367,6 +374,6 @@ fn render(bounce: Bounce<'_>, file: &mut File) -> Result<Value> {
     }
     archive.add("Import.txt", note.as_bytes())?;
     archive.add("manifest.json", &serde_json::to_vec_pretty(&manifest)?)?;
-    archive.finish()?;
-    Ok(manifest)
+    let zip64 = archive.finish()?;
+    Ok((manifest, zip64))
 }

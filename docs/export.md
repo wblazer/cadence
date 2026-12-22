@@ -66,14 +66,28 @@ audio job; the studio doesn't silently substitute a different mix.
   Overlapping expressions share a MIDI channel; more than 15 melodic
   parts reuse channels. Use stems to preserve the mix.
 
-The ZIP is stored, not compressed or ZIP64. For `N` candidate final
-outputs and `F` stereo frames, allow `F × (8 × (N + 2) + 6)` bytes plus
-headers and metadata. The estimate budgets both returns and all
-potentially audible outputs, even ones that end up silent in this cut.
-At 48 kHz, 64 outputs for five minutes would need about 7.2 GiB even
-without tails. Two seconds need about 49 MiB. The preflight refuses an
-estimate at or above the standard ZIP limit; shorten the range, choose a
-lower rate or solo fewer outputs. Disk space is separate.
+## Large stem transfers
+
+Ctrl+E checks free space and shows a size ceiling before export. For
+large prints it also shows the timeline to process at 1× (including
+pre-roll and tails) and the write time at an example 100 MiB/s. These
+are **work estimates, not an ETA**. The actual speed depends on the
+session, plug-ins and drive. For example, 64 outputs for five minutes
+at 48 kHz plus four seconds of tails can need **7.26 GiB**: 5:04 at
+1× and about 75 seconds of writes at 100 MiB/s.
+
+The archive stores audio uncompressed and switches to **ZIP64** as
+needed. Use an extractor with ZIP64 support and a drive that can hold
+large files (not FAT32). Each WAV must still fit below 4 GiB. All files
+start together. Small transfers retain the standard ZIP layout.
+
+For `N` candidate final outputs and `F` stereo frames, allow
+`F × (8 × (N + 2) + 6)` bytes plus headers and metadata. That includes
+both possible returns and even outputs that turn out to be silent.
+The temporary ZIP needs that space **in addition to** any existing file
+it will replace. It becomes the final file on success. Allow space again
+when extracting. To reduce the budget use a shorter range or lower rate,
+or solo only the outputs you want.
 
 ## CLI and MCP
 
@@ -95,8 +109,26 @@ for a bounce; substitute current bounds, names and revision.
 
 `preview:true` returns `data.bounce` without writing, not an audio
 audition. Check the side, beats, frames or ticks, duration and, for stems,
-`zip_upper_bytes` and `fits_zip`. This doesn't test free space, media,
-plug-ins or destination availability. To audition use `listen` separately.
+`zip_upper_bytes` and `fits_zip`. If false, read `zip_issue`. For stems,
+`candidate_outputs` excludes the two possible FX returns and master;
+`wave_upper_bytes` and `fits_wav` check the largest possible WAV.
+`disk_available_bytes` is a snapshot for the exports volume; null means
+unknown. `file_limit_bytes` is the process file-size limit if set.
+`fits_zip32:false` means ZIP64 **may** be needed, not a refusal. The
+receipt's `data.zip64` is the actual choice after dropping silent files.
+
+Report `zip_upper_bytes`, `render_seconds_at_1x` and
+`write_seconds_at_100_mib_s` before a large transfer. If
+`zip_budget_required` is true (the estimate reaches the ZIP32 boundary),
+get the musician's approval for that space and pass the preview's exact
+`zip_upper_bytes` as `max_zip_bytes` with the **write**, not the preview.
+This optional cap also works on smaller prints. Don't pass a blanket
+maximum. A larger estimate fails rather than silently exceeding it.
+The worker checks the actual temporary file's volume before rendering
+and rechecks space during large writes. Space isn't reserved. Quotas,
+filesystem limits and concurrent use can still cause failure. A large
+print is refused if space cannot be checked. Preview doesn't open media,
+test plug-ins or guarantee a filename. To audition use `listen` separately.
 Changing side or selection doesn't bump the revision. Pin `if_side`
 (`a` also means the current song with no proposal), `if_revision` and
 explicit custom beats when reproducing a preview. Overwriting needs

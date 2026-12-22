@@ -68,3 +68,46 @@ fn invalid_ranges_do_not_fall_back_to_whole_song() {
     s.ui.modal = Some(crate::ui::Modal::Export);
     assert!(request(&mut s, json!({"range":"loop"})).is_err());
 }
+
+#[test]
+fn stem_preview_budget_and_failed_replacement_use_the_same_snapshot() {
+    let mut s = with_phrase();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let mut args = json!({"format":"stems","range":"custom","start":3.5,"end":4.0,
+        "sample_rate":8000,"name":"Guide","preview":true});
+    let Outcome::Ready(info) = request(&mut s, args.clone()).unwrap() else {
+        panic!()
+    };
+    let plan = &info["bounce"];
+    let budget = plan["zip_upper_bytes"].as_u64().unwrap();
+    assert_eq!(plan["fits_zip"], true);
+    assert_eq!(plan["fits_zip32"], true);
+    assert_eq!(plan["zip_budget_required"], false);
+    assert!(plan["render_seconds_at_1x"].as_f64() > plan["duration_seconds"].as_f64());
+    args["max_zip_bytes"] = budget.into();
+    assert!(request(&mut s, args.clone()).is_err());
+    assert!(request(&mut s, json!({"format":"wav","max_zip_bytes":42})).is_err());
+    args["preview"] = false.into();
+    let Outcome::Later(job) = request(&mut s, args.clone()).unwrap() else {
+        panic!()
+    };
+    let mut recovery = storage::Recovery::default();
+    let Done::Exported(path, data) =
+        storage::run(root, &mut recovery, job, s.session.project()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(data["zip64"], false);
+    assert!(data["bytes"].as_u64().unwrap() <= budget);
+    let before = std::fs::read(&path).unwrap();
+    args["max_zip_bytes"] = (budget - 1).into();
+    args["overwrite"] = true.into();
+    let Outcome::Later(job) = request(&mut s, args).unwrap() else {
+        panic!()
+    };
+    let result = storage::run(root, &mut recovery, job, s.session.project());
+    assert!(result.err().unwrap().to_string().contains("max_zip_bytes"));
+    assert!(std::fs::read(&path).unwrap() == before);
+    assert_eq!(root.join("exports").read_dir().unwrap().count(), 1);
+}

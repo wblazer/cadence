@@ -74,7 +74,9 @@ Levels are in dBFS, floored at −120. Track peaks/RMS are post-fader, **before*
 
 `Recorder::prepare_input` is called only on the musician's explicit Start; the capture thread drains a three-second input ring into checkpointed WAVs. `Recorder::meter` runs an explicit eight-second level check without queueing PCM. `Recorder::from_fixture` reads only the supplied sample. See [audio setup](../../docs/audio-setup.md) and [media storage and streaming](../../docs/media.md).
 
-`export_stems` prints only final channels feeding Master, including group buses and parallel returns, plus nonzero shared delay and reverb. Sum every float32 WAV in `Stems/` once at unity for the pre-master mix. Routed children and sidechain processing are already in the prints. Do **not** add `Reference.wav`: that separate PCM24 file includes mastering. The manifest lists omissions and output IDs. The ZIP must fit below 4 GiB.
+`export_stems` prints only final channels feeding Master, including group buses and parallel returns, plus nonzero shared delay and reverb. Sum every float32 WAV in `Stems/` once at unity for the pre-master mix. Routed children and sidechain processing are already in the prints. Do **not** add `Reference.wav`: that separate PCM24 file includes mastering. The manifest lists omissions and output IDs.
+
+For [large transfers](../../docs/export.md#large-stem-transfers), inspect `Bounce::stem_plan` on the destination directory and pass the approved byte ceiling to `Bounce::stems_with_budget`. This returns the manifest and whether ZIP64 was necessary. The convenience calls without a budget continue to refuse an estimate reaching 4 GiB. The archive uses one seekable file, interleaved blocks and a streamed directory; it never stages a file per output. Each individual WAV is still standard RIFF.
 
 ## Reproduce from the workspace root
 

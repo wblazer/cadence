@@ -8,6 +8,7 @@ use std::{io::Write, path::Path};
 
 pub struct Export {
     pub format: Format,
+    pub max_zip_bytes: Option<u64>,
     pub rate: u32,
     pub range: ExportRange,
     pub span: ExportSpan,
@@ -101,7 +102,7 @@ impl Export {
         Ok(())
     }
 
-    pub fn describe(&self, p: &Project) -> Result<Value> {
+    pub fn describe(&self, p: &Project, dir: &Path) -> Result<Value> {
         let span = self.span;
         let side = self.variation.as_ref().map_or(Side::A, |v| v.0);
         let mut info = json!({
@@ -130,9 +131,22 @@ impl Export {
             info["scope"] = "Entire audible mix, respecting mute, solo and routing.".into();
             if self.format == Format::Stems {
                 info["scope"] = "Final outputs and shared FX before mastering; play the master reference separately.".into();
-                let upper = bounce.stem_bytes_upper_bound()?;
-                info["zip_upper_bytes"] = upper.into();
-                info["fits_zip"] = (upper < u32::MAX as u64).into();
+                let plan = bounce.stem_plan(dir)?;
+                info["zip_upper_bytes"] = plan.upper_bytes.into();
+                info["zip_budget_required"] = plan.needs_budget().into();
+                info["fits_zip32"] = plan.fits_zip32().into();
+                info["candidate_outputs"] = plan.outputs.into();
+                info["wave_upper_bytes"] = plan.wave_bytes.into();
+                info["fits_wav"] = plan.fits_wav().into();
+                info["disk_available_bytes"] = plan.available_bytes.into();
+                info["file_limit_bytes"] = plan.file_limit_bytes.into();
+                info["render_seconds_at_1x"] = plan.render_seconds.into();
+                info["write_seconds_at_100_mib_s"] = plan.write_seconds().into();
+                let check = plan.check();
+                info["fits_zip"] = check.is_ok().into();
+                if let Err(error) = check {
+                    info["zip_issue"] = error.to_string().into();
+                }
             } else if self.format == Format::Wav {
                 info["fits_wav"] = (bounce.frames() * 6 + 128 <= u32::MAX as u64).into();
                 info["pcm_bytes"] = (bounce.frames() * 6).into();
@@ -144,14 +158,17 @@ impl Export {
     pub(super) fn run(self, p: &Project, dir: &Path, name: &str, overwrite: bool) -> Result<Done> {
         self.validate(p)?;
         let path = named_file(dir, name, self.format.extension())?;
-        let mut data = json!({"bounce":self.describe(p)?});
+        let mut data = json!({"bounce":self.describe(p, dir)?});
         atomic(&path, overwrite, |f| {
             match self.format {
                 Format::Wav => self.audio(p)?.wav(f.path())?,
                 Format::Flac => self.audio(p)?.flac(f.as_file_mut())?,
                 Format::Midi => midi::write_span(p, self.span, f.as_file_mut())?,
                 Format::Stems => {
-                    let manifest = self.audio(p)?.stems(f.as_file_mut())?;
+                    let (manifest, zip64) = self
+                        .audio(p)?
+                        .stems_with_budget(f.as_file_mut(), self.max_zip_bytes)?;
+                    data["zip64"] = zip64.into();
                     let mut len = Size(0);
                     serde_json::to_writer(&mut len, &manifest)?;
                     if len.0 <= 7 * 1024 * 1024 {

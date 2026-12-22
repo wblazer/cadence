@@ -269,8 +269,9 @@ values for isolation.
   Projects support changing meters and 30–300 BPM, up to 4,096 clips, 65,536 notes
   with up to 96 overlapping audio regions. Each source must fit in a
   4 GiB stereo float WAV (over three hours at 48 kHz) and the arrangement.
-  JSON and MIDI input files are limited to 160 MiB. WAV and stems exports
-  must fit below 4 GiB each.
+  JSON and MIDI input files are limited to 160 MiB. Each WAV must fit
+  below 4 GiB. [Stems ZIP](docs/export.md#large-stem-transfers) switches
+  to ZIP64 as needed; check free space and the estimate before exporting.
 - **Large sessions** have no fixed track count. Scroll the mixer or drag its
   lower rail; click the range to return to the selected channel. The master
   stays pinned. Empty dry tracks don't run a signal chain. Dense chords,

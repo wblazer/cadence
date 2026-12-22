@@ -241,7 +241,7 @@ fn description(op: &str) -> &'static str {
             "Recall a saved sound on a track. Use propose=true to stage take B; default commits directly as one undo. Clips, gain and pan stay intact."
         }
         "export" => {
-            "Bounce active side to managed wav, flac, stems ZIP or midi. Range: song (release tail), loop, selection (clip bounds, not solo) or custom (start, end in quarter beats). Excerpts default to exact length. preview=true checks timing without writing. Overwrite only with approval and if_revision."
+            "Bounce active side to managed wav, flac, stems ZIP or midi. Range: song (release tail), loop, selection (clip bounds, not solo) or custom (start, end in quarter beats). Excerpts default to exact length. Use preview=true before large stems; report disk/time costs, then set max_zip_bytes to the approved budget. Overwrite only with approval and if_revision."
         }
         "import" => {
             "Use a name from cadence_files.imports, never a path. Add mono/stereo WAV, FLAC, MP3, AIFF or Ogg Vorbis at beat (default 0); track keeps its patch and clips. Or set sampler=true for a new playable sampler. Or pass alongside=[other audio names] to stack stems on new tracks as one Undo. MIDI creates new tracks. With missing_media, audio only relinks exact matches."
@@ -550,6 +550,7 @@ fn tool_input(op: &str) -> Value {
         let p = &mut v["properties"];
         p["start"] = json!({"type":"number","minimum":0,"description":"First project beat for custom; zero-based quarters."});
         p["end"] = json!({"type":"number","exclusiveMinimum":0,"description":"Exclusive project beat for custom."});
+        p["max_zip_bytes"] = json!({"type":"integer","minimum":0,"description":"Stems write only. Preview first. Check data.bounce.fits_zip and disk/time costs. Required when zip_budget_required; set to the approved zip_upper_bytes. Never bypass with an unlimited value."});
         p["if_side"]["description"] =
             json!("Optional guard. a also means the current song without a comparison.");
         p["tail"]["description"] = json!(

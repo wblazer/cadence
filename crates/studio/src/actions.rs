@@ -378,9 +378,14 @@ impl Studio {
                 start,
                 end,
                 tail,
+                max_zip_bytes,
                 preview,
                 overwrite,
             } => {
+                ensure!(
+                    max_zip_bytes.is_none() || (format == Format::Stems && !preview),
+                    "Use max_zip_bytes only when writing a stems ZIP, not during preview."
+                );
                 let p = self.session.project();
                 let side = self.session.variation().map_or(Side::A, |v| v.side);
                 ensure!(
@@ -390,6 +395,7 @@ impl Studio {
                 let (span, clips) = self.export_span(range, start, end)?;
                 let plan = crate::storage::export::Export {
                     format,
+                    max_zip_bytes,
                     rate: sample_rate.unwrap_or(48000),
                     range,
                     span,
@@ -408,7 +414,7 @@ impl Studio {
                 if preview {
                     ensure!(!overwrite, "Do not set overwrite for an export preview.");
                     return Ok(Outcome::Ready(
-                        json!({"preview":true,"bounce":plan.describe(p)?}),
+                        json!({"preview":true,"bounce":plan.describe(p, &crate::storage::home().join("exports"))?}),
                     ));
                 }
                 ensure!(

@@ -31,6 +31,6 @@ pub use media::MediaWriter;
 pub use output::{Engine, OutputInfo, PreparedOutput, Status};
 pub use render::launcher::{LaunchControl, LaunchMove, LaunchReceipt};
 pub use render::plugins::{Health as PluginHealth, print_plugins};
-pub use stems::{export_stems, stem_bytes_upper_bound};
+pub use stems::{StemPlan, export_stems, stem_bytes_upper_bound};
 pub use stretch::Stretch;
 pub use wav::{export_wav, frames as export_frames};

@@ -229,7 +229,12 @@ float32 WAVs for final channels feeding Master (including buses and parallel
 returns, not their routed children) and nonzero shared FX returns, a separate
 24-bit `Reference.wav` with the master chain and `Import.txt`. Add the stems
 and returns once each at unity to recover the pre-master signal. Reference is
-for comparison, not another stem. A conservative 4 GiB limit applies; no ZIP64.
+for comparison, not another stem. Each WAV is below 4 GiB. ZIP64 is automatic
+when the actual archive needs it (`data.zip64`); small archives stay ZIP32.
+`preview:true` checks the conservative budget against the WAV, file-size
+and free-space limits (`data.bounce.fits_zip`). If `zip_budget_required`,
+report [disk and time costs](export.md#large-stem-transfers) before writing;
+pass the approved `max_zip_bytes` on the stems write, not on the preview.
 If the manifest alone would exceed 7 MiB, `data.manifest_in_zip` points to
 `manifest.json` instead of duplicating it in the bounded reply.
 
