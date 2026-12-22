@@ -19,6 +19,10 @@ The launcher reuses the optimized binary. A fresh checkout builds on first
 launch; `./cadence --build` explicitly rebuilds it after source changes.
 `./cadence --dev` builds and starts a development version.
 
+For live playing, `CADENCE_LOW_LATENCY=1 ./cadence` requests 128 frames
+instead of 256 on supported Linux mono or stereo outputs at 44.1 or 48 kHz.
+If the mix breaks up, launch normally with `./cadence`.
+
 **Space** plays or pauses *Apricot Radio*. **Home** goes back to the
 beginning. Click a clip to see its notes, drag a velocity stem to change
 its feel, or press **M** on a track strip to hear what it contributes by

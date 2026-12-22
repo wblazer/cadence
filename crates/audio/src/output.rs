@@ -210,6 +210,19 @@ impl Session {
             SampleFormat::F64 => Self::build::<f64>,
             format => bail!("Unsupported output format: {format:?}"),
         };
+        #[cfg(target_os = "linux")]
+        if matches!(config.sample_rate, 44_100 | 48_000)
+            && config.channels <= 2
+            && let cpal::SupportedBufferSize::Range { min, max } = *supported.buffer_size()
+            && (min..=max).contains(&128)
+            && std::env::var("CADENCE_LOW_LATENCY").as_deref() == Ok("1")
+        {
+            config.buffer_size = BufferSize::Fixed(128);
+            match build(&device, config, project.clone()) {
+                Err(err) if err.kind() == ErrorKind::UnsupportedConfig => {}
+                result => return result.context("Could not open the default audio output"),
+            }
+        }
         config.buffer_size = BufferSize::Fixed(BLOCK);
         build(&device, config, project.clone())
             .or_else(|_| {
