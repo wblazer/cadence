@@ -1,0 +1,23 @@
+@api 1
+@id cadence.orbit
+@version 1.0.0
+@name Tidal Orbit
+@about Trace a stereo spiral across this phrase. Pan rotates while the reverb swells on the far side. Replaces these two lanes inside the clip.
+@target clip
+@choice period 2 | One turn | 1 beat | 2 beats | 4 beats | 8 beats | 16 beats
+@knob depth 0 100 1 72 | Width | %
+@knob wash 0 80 1 32 | Distance | %
+@choice turn 0 | Direction | Right first | Left first
+
+let cycles = length / pow(2, period);
+let steps = min(2048, max(8, ceil(cycles * 24)));
+for i in steps + 1 {
+    let x = i / steps;
+    let t = length * x;
+    let phase = 2 * pi * cycles * x;
+    let edge = min(1, min(x, 1 - x) * 14);
+    let orbit = sin(phase) * (1 - 2 * turn);
+    let haze = .5 - .5 * cos(phase);
+    point(pan, t, lerp(read(pan, t), orbit, edge * depth / 100));
+    point(reverb, t, lerp(read(reverb, t), 1, haze * edge * wash / 100));
+}

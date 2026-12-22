@@ -8,6 +8,7 @@ publish.workspace = true
 cadence-core.workspace = true
 cadence-audio.workspace = true
 cadence-bridge.workspace = true
+cadence-extensions = { path = "../extensions" }
 cadence-grid.workspace = true
 tempfile = "3"
 midly = { version = "0.5.3", default-features = false, features = ["std"] }

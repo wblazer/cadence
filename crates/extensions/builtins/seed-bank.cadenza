@@ -1,0 +1,25 @@
+@api 1
+@id cadence.seed-bank
+@version 1.0.0
+@name Seed Bank
+@about Sow an interlocking Euclidean pattern over a MIDI clip. A second clock climbs the scale on every hit. Reroll for new accents.
+@target midi
+@knob root 24 84 1 48 | Root | MIDI
+@choice scale 0 | Notes | Minor pentatonic | Major pentatonic | Fifths | One pitch
+@knob steps 3 23 1 16 | Steps per cycle
+@knob hits 1 16 1 7 | Hits
+@knob turn 0 22 1 0 | Rotate
+@knob gate 5 100 1 68 | Gate | %
+
+let j = 0;
+for i in ceil(length * 4) {
+    let t = i / 4;
+    if ((i + turn) * min(hits, steps)) % steps < min(hits, steps) {
+        let k = j % 5;
+        let p = root + pick(scale, pick(k, 0, 7, 3, 10, 5), pick(k, 0, 7, 4, 9, 2), 7 * (j % 2), 0);
+        let d = min(gate / 400, length - t);
+        let v = .51 + .21 * (i % 4 == 0) + .14 * random();
+        if d >= tick { add(t, d, p, v); }
+        j = j + 1;
+    }
+}
