@@ -60,9 +60,9 @@ const ACTIONS: &[Action] = &[
         Target::Open(Modal::Presets),
     ),
     item(
-        "Import audio or MIDI",
+        "Browse samples · Import audio or MIDI",
         "",
-        "wav sample file",
+        "wav sample file browser",
         &OPEN,
         Target::Open(Modal::Import),
     ),
@@ -93,6 +93,13 @@ const ACTIONS: &[Action] = &[
         "script cadenza tools add refresh custom notes midi",
         &EXTENSIONS,
         Target::Run(Studio::open_extensions),
+    ),
+    item(
+        "Tempo & meter",
+        "",
+        "bpm conductor changes ramp curve time signature map",
+        &CLOCK,
+        Target::Run(Studio::open_conductor),
     ),
     item(
         "Song settings",

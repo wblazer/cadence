@@ -129,6 +129,7 @@ async function vocabulary(call, index) {
     { op: "tempo_point", beat: 16, bpm: 144, ramp: true },
     { op: "meter", beat: 8, numerator: 7, denominator: 8 },
     { op: "remove_tempo", beat: 16 }, { op: "remove_meter", beat: 8 },
+    { op: "time_map", bpm: 108, map: { tempos: [{ beat: 16, bpm: 144, ramp: true }], meters: [{ beat: 8, numerator: 7, denominator: 8 }] } },
     { op: "swing", amount: 0.2 }, { op: "metronome", enabled: false }, { op: "master", gain: 0.78 },
     { op: "add_track", id: track, name: "Lift", instrument: "keys" },
     { op: "preset", track, name: library.presets[0].name },
@@ -158,6 +159,10 @@ async function vocabulary(call, index) {
   const batch = await call("edit", { label: "Across all editors", if_revision: blank.revision, edits });
   assert.equal(batch.data.undo.label, "Across all editors");
   assert.equal(batch.data.undo.author, "agent");
+  const map = await call("conductor", { bar: 4, sample_rate: 48000 });
+  assert.equal(map.data.beat, 11.5);
+  assert.equal(map.data.bpm, 133.875);
+  assert.equal(map.revision, batch.revision);
   assert.equal((await call("project")).data.name, "Overpass");
   const sound = (await call("track", { track })).data;
   assert.equal(sound.inserts[1].kind, "delay");
