@@ -111,6 +111,11 @@ pub enum Command {
     Clip {
         clip: u64,
     },
+    Takes {
+        clip: u64,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    },
     Library,
     Plugins {
         id: Option<String>,
@@ -580,6 +585,10 @@ pub enum Edit {
         length: f64,
         #[serde(default)]
         notes: Vec<NoteInput>,
+    },
+    Comp {
+        clip: u64,
+        action: CompAction,
     },
     Arrange {
         clips: Vec<u64>,

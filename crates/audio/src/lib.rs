@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod comp;
 pub mod devices;
 mod dsp;
 mod flac;
@@ -21,6 +22,7 @@ mod wav;
 mod tests;
 
 pub use capture::{Recorder, RecordingStatus};
+pub use comp::print_comp;
 pub use flac::export_flac;
 pub use listen::{Listen, listen};
 pub use media::MediaWriter;

@@ -1,3 +1,4 @@
+mod comp;
 mod conductor;
 mod edit;
 pub mod form;
@@ -16,6 +17,7 @@ mod session;
 mod stretch;
 mod validation;
 
+pub use comp::*;
 pub use conductor::*;
 pub use edit::*;
 pub use launcher::*;

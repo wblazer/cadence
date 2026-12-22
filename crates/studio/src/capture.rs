@@ -38,6 +38,7 @@ pub struct Take {
 
 #[derive(Default)]
 pub struct Input {
+    pub editor: Option<crate::takes::Editor>,
     pub fixture: Option<String>,
     pub backing: bool,
     pub take: Option<Take>,
@@ -68,11 +69,21 @@ fn record(
     }
     let mut writer = storage::take_writer(&name, recorder.sample_rate())?;
     recorder.begin()?;
+    let mut last_input = std::time::Instant::now();
+    let mut last_seconds = 0.;
+    let mut stalled = false;
     loop {
         recorder
             .drain(&mut writer)
             .context("Write interrupted · Check Imports for the last complete audio")?;
         let status = recorder.status();
+        if status.seconds > last_seconds {
+            last_input = std::time::Instant::now();
+            last_seconds = status.seconds;
+        } else if last_input.elapsed() > Duration::from_secs(4) {
+            stalled = true;
+            break;
+        }
         if matches!(
             reports.try_send(Report::Levels(status, recorder.limit_seconds())),
             Err(mpsc::TrySendError::Disconnected(_))
@@ -89,9 +100,14 @@ fn record(
         }
     }
     let duration = recorder.limit_seconds();
-    let status = recorder
+    let mut status = recorder
         .stop_into(&mut writer)
         .context("Check Imports for the last complete audio")?;
+    status.failed |= stalled;
+    ensure!(
+        !stalled || status.seconds > 0.,
+        "Input stalled · Check the selected device"
+    );
     let audio = writer
         .finish(name, embed)
         .context("Check Imports for the last complete audio")?;
@@ -119,17 +135,30 @@ impl Studio {
             "Keep or discard the pending variation first"
         );
         ensure!(self.preview.is_none(), "Finish your current edit first");
-        let project = self.session.project();
+        let project = self
+            .input
+            .editor
+            .as_ref()
+            .map_or(self.session.project(), |e| &e.doc);
         ensure!(
-            project.clip_count() < MAX_CLIPS,
+            self.input.editor.is_some() || project.clip_count() < MAX_CLIPS,
             "Make room for one more clip first"
         );
         ensure!(
-            self.session.next_id() <= MAX_ID - 2,
+            project.media.len() < MAX_CLIPS,
+            "Make room for another recording first"
+        );
+        let reserve = if self.input.editor.is_some() { 0 } else { 2 };
+        ensure!(
+            self.session.next_id().max(project.next_id()) <= MAX_ID - reserve,
             "The song has run out of object IDs"
         );
         let frames = WAV_FRAMES;
-        let seconds = project.seconds_between(self.status.beat, MAX_BEATS);
+        let seconds = if self.input.editor.is_some() {
+            WAV_FRAMES as f64 / 8000.
+        } else {
+            project.seconds_between(self.status.beat, MAX_BEATS)
+        };
         ensure!(
             seconds >= 0.1 && frames >= 800,
             "Not enough room for a recording at this position"
@@ -143,7 +172,7 @@ impl Studio {
         }
     }
 
-    fn begin_capture(&mut self) -> Result<()> {
+    pub(crate) fn begin_capture(&mut self) -> Result<()> {
         ensure!(
             self.input.take.is_none(),
             "An audio take is already in progress"
@@ -151,7 +180,12 @@ impl Studio {
         ensure!(self.busy == 0, "Wait for file operations to finish");
         let (seconds, frames) = self.capture_limits()?;
         self.ensure_audio_ready()?;
-        let embed = MAX_SAMPLE_FRAMES.saturating_sub(self.session.project().sample_frames());
+        let draft = self
+            .input
+            .editor
+            .as_ref()
+            .map_or(self.session.project(), |e| &e.doc);
+        let embed = MAX_SAMPLE_FRAMES.saturating_sub(draft.sample_frames());
         let wake = self
             .services
             .as_ref()
@@ -170,7 +204,11 @@ impl Studio {
             .max()
             .unwrap_or(0)
             .saturating_add(1);
-        let name = format!("Take {number:02}");
+        let name = if self.input.editor.is_some() {
+            format!("Punch {number:02}")
+        } else {
+            format!("Take {number:02}")
+        };
         self.stop(false);
         self.notice = None;
         std::thread::Builder::new()
@@ -263,11 +301,17 @@ impl Studio {
                     take.peak = take.peak.max(levels.peak[0]).max(levels.peak[1]);
                     take.levels = Some(levels);
                     take.limit = limit;
-                    if take.phase == Phase::Opening {
+                    let opening = take.phase == Phase::Opening;
+                    if opening && self.input.editor.is_some() && levels.started.is_none() {
+                        continue;
+                    }
+                    if opening {
                         take.phase = Phase::Recording;
-                        if self.input.backing {
-                            self.play();
-                        }
+                    }
+                    if self.input.editor.is_some() {
+                        self.punch_levels(levels, opening);
+                    } else if opening && self.input.backing {
+                        self.play();
                     }
                 }
                 Report::Finished(result) => {
@@ -286,6 +330,9 @@ impl Studio {
                         } else if matches!(result, Ok(Some(_))) {
                             self.message("Take set aside · Find its WAV in Imports");
                         }
+                    }
+                    if self.input.editor.is_some() {
+                        self.finish_punch();
                     }
                     break;
                 }

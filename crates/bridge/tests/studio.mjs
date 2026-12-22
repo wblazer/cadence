@@ -165,7 +165,8 @@ async function vocabulary(call, index) {
     { op: "duck", track: note + 20, sidechain: { source: track } },
   ];
   const take = { op: "launch_take", runs: [{ clip, start: 0, end: 12 }], end: 12 };
-  assert.deepEqual([...edits, take].map(e => e.op).sort(), [...index.edits].sort());
+  const comp = { op: "comp", action: { kind: "add", mute: true } };
+  assert.deepEqual([...edits, take, comp].map(e => e.op).sort(), [...index.edits].sort());
   const batch = await call("edit", { label: "Across all editors", if_revision: blank.revision, edits });
   assert.equal(batch.data.undo.label, "Across all editors");
   assert.equal(batch.data.undo.author, "agent");
@@ -248,6 +249,22 @@ async function vocabulary(call, index) {
   await call("discard", { if_revision: staged.revision });
   assert.deepEqual((await call("project")).data, original);
   console.log("Launcher: generation and export guards, isolated take, expression, MIDI pin, routing and discard: OK");
+  const lead = await call("import", { name: "Spark.wav", if_revision: (await call("status")).revision });
+  const donor = await call("import", { name: "Spark.wav", if_revision: lead.revision });
+  comp.clip = lead.data.selection.clip;
+  comp.action.take = donor.data.selection.clip;
+  const proposal = { label: "Add a pass", edits: [comp], if_revision: donor.revision };
+  await assert.rejects(call("edit", proposal), /propose/);
+  const passes = await call("propose", proposal);
+  assert.equal((await call("takes", { clip: comp.clip })).data.lane_count, 1);
+  const kept = await call("keep", { if_revision: passes.revision });
+  const pads = (await call("launcher")).data.pads;
+  assert.equal(pads.find(p => p.clip === comp.clip)?.playable, false);
+  const run = { ...take, runs: [{ ...take.runs[0], clip: comp.clip }] };
+  await assert.rejects(call("propose", { label: "Unprinted", if_revision: kept.revision, edits: [run] }), /print the comp/i);
+  await call("undo", { if_revision: kept.revision });
+  assert.equal((await call("takes", { clip: comp.clip })).data.lane_count, 0);
+  console.log("Comp: proposal-only, read, launcher pad and launch take exclusions, undo: OK");
 }
 
 try {

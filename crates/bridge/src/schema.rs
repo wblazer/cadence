@@ -122,6 +122,7 @@ fn read_only(op: &str) -> bool {
             | "launcher"
             | "track"
             | "clip"
+            | "takes"
             | "chord_palette"
             | "form_chart"
             | "library"
@@ -192,6 +193,9 @@ fn description(op: &str) -> &'static str {
             "Page the tempo and meter maps; convert a project beat (quarter note), seconds, sample or 1-based bar. Omit position for playhead. Rate defaults to engine Hz. Offset and limit (1–256) apply to both arrays. Measure index is zero-based. Use edits tempo, tempo_point, meter, remove_tempo, remove_meter, time_map."
         }
         "track" => "Inspect the sound recipe, mix, automation and clips for one track ID.",
+        "takes" => {
+            "Page take lanes and phrase picks for a lead clip. Visible ranges are absolute beats. Lane 0 is the original. Offset and limit (1–256) apply to both arrays. Use propose with comp edits; never opens an input."
+        }
         "clip" => {
             "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
         }
@@ -528,7 +532,7 @@ fn tool_input(op: &str) -> Value {
         keys.push(json!("if_revision"));
     }
     v["properties"]["if_revision"] = json!({"type":"integer","minimum":0});
-    if matches!(op, "inspect" | "tracks" | "launcher") {
+    if matches!(op, "inspect" | "tracks" | "launcher" | "takes") {
         v["properties"]["limit"] = json!({"type":"integer","minimum":1,"maximum":256});
     }
     if op == "idea" {

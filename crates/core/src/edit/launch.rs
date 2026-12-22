@@ -25,6 +25,7 @@ impl Project {
         let mut last = HashMap::new();
         for run in runs {
             let &(track, source) = sources.get(&run.clip).context("Clip no longer exists")?;
+            ensure!(source.takes.is_none(), "Print the comp before launching it");
             ensure!(!source.muted, "Unmute the source clip first");
             ensure!(
                 run.start >= *last.get(&track).unwrap_or(&0.)

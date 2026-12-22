@@ -511,6 +511,10 @@ impl Renderer {
         ready & self.plan.regions.preload_keys(project, &mut self.reader)
     }
 
+    pub(crate) fn priming(&self) -> bool {
+        self.prime_frames > 0
+    }
+
     pub fn meters(&self) -> Meters {
         self.plan.mix.publish(&self.plan.strips);
         let beat = if self.playing

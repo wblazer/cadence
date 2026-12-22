@@ -1,4 +1,5 @@
 use super::Mix;
+use crate::comp::Comp;
 use crate::stream::Reader;
 use cadence_core::{AudioRegion, Project};
 use std::collections::HashMap;
@@ -6,6 +7,7 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Span {
     track: usize,
+    comp: Option<usize>,
     media: usize,
     start: f64,
     end: f64,
@@ -36,6 +38,7 @@ impl Span {
         let hi = ((source.offset + end * source.speed) * rate).round() as usize;
         (lo < hi && hi <= sample.frame_count() && !sample.missing()).then_some(Self {
             track,
+            comp: None,
             media,
             source,
             lo,
@@ -50,19 +53,34 @@ impl Span {
         })
     }
 
-    pub(super) fn sound(&self, project: &Project, beat: f64, reader: &mut Reader, buses: &mut Mix) {
+    pub(super) fn sound(
+        &self,
+        project: &Project,
+        beat: f64,
+        reader: &mut Reader,
+        buses: &mut Mix,
+        comps: &[Comp],
+    ) {
         let sample = &project.media[self.media].sample;
         let elapsed = (beat - self.start).max(0.) * self.seconds_per_beat;
         let gain = self
             .source
             .gain_at(elapsed, (self.end - beat) * self.seconds_per_beat);
-        if let Some(frame) = reader.interpolate(
-            sample,
-            self.lo..self.hi,
-            self.position(beat),
-            self.stride,
-            gain,
-        ) {
+        let lead = |r: &mut Reader| {
+            r.interpolate(
+                sample,
+                self.lo..self.hi,
+                self.position(beat),
+                self.stride,
+                gain,
+            )
+        };
+        if let Some(i) = self.comp {
+            let frame = comps[i].mix(project, reader, self.coordinate(beat), gain, |r| {
+                lead(r).unwrap_or_default()
+            });
+            buses.add(self.track, frame);
+        } else if let Some(frame) = lead(reader) {
             buses.add(self.track, frame);
         }
     }
@@ -74,12 +92,31 @@ impl Span {
         if self.source.reverse { last - pos } else { pos }
     }
 
-    pub(super) fn prime(&self, project: &Project, beat: f64, reader: &mut Reader) -> bool {
-        reader.prime(
+    fn coordinate(&self, beat: f64) -> f64 {
+        let distance = if self.source.reverse {
+            self.end - beat
+        } else {
+            beat - self.start
+        };
+        self.source.offset + distance * self.seconds_per_beat * self.source.speed
+    }
+
+    pub(super) fn prime(
+        &self,
+        project: &Project,
+        beat: f64,
+        reader: &mut Reader,
+        comps: &[Comp],
+    ) -> bool {
+        let mut ready = reader.prime(
             &project.media[self.media].sample,
             self.lo + self.position(beat) as usize,
             self.source.reverse,
-        )
+        );
+        if let Some(i) = self.comp {
+            ready &= comps[i].prime(project, self.coordinate(beat), self.source.reverse, reader);
+        }
+        ready
     }
 
     fn follows(&self, prior: &Self) -> bool {
@@ -130,6 +167,7 @@ fn join_interpolation_windows(spans: &mut [Span]) {
 }
 
 pub(super) struct Regions {
+    comps: Vec<Comp>,
     spans: Vec<Span>,
     active: Vec<usize>,
     next: usize,
@@ -144,6 +182,7 @@ pub(super) struct Regions {
 impl Regions {
     pub fn new(project: &Project, sr: f32, score: &super::Score) -> Self {
         let mut spans = Vec::new();
+        let mut comps = Vec::new();
         let fixed = project.conductor.tempos().is_empty();
         let position = |beat| {
             if fixed {
@@ -179,6 +218,10 @@ impl Regions {
                     }
                     spans.push(Span {
                         track,
+                        comp: Comp::new(project, c, &by_id, sr as f64).map(|comp| {
+                            comps.push(comp);
+                            comps.len() - 1
+                        }),
                         media,
                         source,
                         lo,
@@ -251,13 +294,14 @@ impl Regions {
                 .collect(),
             streaming: project.sources().any(|s| s.disk.is_some()),
             active: Vec::with_capacity(spans.len()),
+            comps,
             spans,
             next: 0,
         }
     }
 
     pub fn changed(&self, previous: &Self) -> bool {
-        self.spans != previous.spans
+        self.spans != previous.spans || self.comps != previous.comps
     }
 
     pub fn seek(&mut self, beat: f64) {
@@ -286,13 +330,13 @@ impl Regions {
         }
         let mut ready = true;
         for &i in &self.active {
-            ready &= self.spans[i].prime(project, beat, reader);
+            ready &= self.spans[i].prime(project, beat, reader, &self.comps);
         }
         let approaching_loop =
             project.looping && beat < self.loop_end && beat + ahead >= self.loop_end;
         if approaching_loop {
             for &i in &self.loop_entry {
-                self.spans[i].prime(project, self.loop_start, reader);
+                self.spans[i].prime(project, self.loop_start, reader, &self.comps);
             }
             for &(track, at) in &self.loop_keys {
                 if let Some(sample) = &project.tracks[track].patch.sample {
@@ -308,7 +352,7 @@ impl Regions {
             if span.start > beat + ahead || (approaching_loop && span.start >= self.loop_end) {
                 break;
             }
-            let primed = span.prime(project, span.start, reader);
+            let primed = span.prime(project, span.start, reader, &self.comps);
             if span.start <= beat + ahead / 32. {
                 ready &= primed;
             }
@@ -336,7 +380,7 @@ impl Regions {
             if beat < span.start && span.origin < span.start {
                 return true;
             }
-            span.sound(project, beat, reader, buses);
+            span.sound(project, beat, reader, buses, &self.comps);
             true
         });
     }

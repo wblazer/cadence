@@ -93,13 +93,18 @@ impl PreparedOutput {
         let errors = health.clone();
         let stream = device.build_output_stream(
             config,
-            move |data: &mut [T], _| {
+            move |data: &mut [T], info| {
                 if callback.is_none() {
                     callback = next.pop().ok();
                 }
                 if let Some(renderer) = &mut callback
                     && !state.retired.load(Ordering::Acquire)
                 {
+                    let t = info.timestamp();
+                    renderer.punch.latency = t
+                        .playback
+                        .saturating_duration_since(t.callback)
+                        .min(Duration::from_secs(2));
                     renderer.render(data, channels);
                 } else {
                     data.fill(T::EQUILIBRIUM);

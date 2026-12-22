@@ -293,6 +293,19 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
         )
         .fill(raised()),
     );
+    if c.audio.is_some() {
+        content = content.child(
+            command_row(
+                "tools-takes",
+                "Punch & comp takes",
+                &MIC,
+                mint(),
+                w,
+                Studio::open_takes,
+            )
+            .fill(raised()),
+        );
+    }
     if let Some(t) = s.track() {
         let layers: Vec<_> = t
             .clips

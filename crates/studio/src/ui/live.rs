@@ -144,6 +144,17 @@ pub fn cursors(s: &Studio) {
             0.,
         ]);
     }
+    if let Some(e) = &s.input.editor {
+        let t = (beat - e.view[0]) / (e.view[1] - e.view[0]);
+        live.audition.set([
+            if (0. ..=1.).contains(&t) {
+                (t as f32 * live.audition_width.get()).round()
+            } else {
+                -2000.
+            },
+            0.,
+        ]);
+    }
     if let Some(take) = &s.input.take
         && take.audition
         && let Some(sample) = &take.audio

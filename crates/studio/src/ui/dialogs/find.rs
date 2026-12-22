@@ -90,6 +90,13 @@ const ACTIONS: &[Action] = &[
         Target::Run(Studio::open_launcher),
     ),
     item(
+        "Punch & comp takes",
+        "",
+        "record loop passes audio crossfade performance",
+        &MIC,
+        Target::Run(Studio::open_takes),
+    ),
+    item(
         "Mixer",
         "",
         "master volume gain pan levels sends",

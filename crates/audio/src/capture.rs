@@ -20,6 +20,7 @@ use std::{
 
 #[derive(Clone, Copy, Debug)]
 pub struct RecordingStatus {
+    pub started: Option<Instant>,
     pub seconds: f64,
     pub peak: Frame,
     pub full: bool,
@@ -32,6 +33,7 @@ pub struct RecordingStatus {
 
 #[derive(Default)]
 struct Levels {
+    started: std::sync::OnceLock<Instant>,
     captured: AtomicU64,
     stop: AtomicBool,
     peak: [AtomicU32; 2],
@@ -290,7 +292,17 @@ impl Recorder {
         let levels = recorder.levels.clone();
         let stream = device.build_input_stream(
             config,
-            move |data: &[T], _| capture.accept(data, channels),
+            move |data: &[T], info| {
+                if !data.is_empty() && capture.levels.started.get().is_none() {
+                    let t = info.timestamp();
+                    let lag = t
+                        .callback
+                        .saturating_duration_since(t.capture)
+                        .min(Duration::from_secs(2));
+                    let _ = capture.levels.started.set(Instant::now() - lag);
+                }
+                capture.accept(data, channels)
+            },
             move |error| match error.kind() {
                 ErrorKind::RealtimeDenied => {}
                 _ => levels.failed.store(true, Ordering::Release),
@@ -324,6 +336,7 @@ impl Recorder {
                 .name("cadence-fixture".into())
                 .spawn(move || {
                     let start = Instant::now();
+                    let _ = capture.levels.started.set(start);
                     let mut offset = 0;
                     let mut block = vec![[0.; 2]; 8192];
                     while offset < sample.frame_count()
@@ -359,6 +372,7 @@ impl Recorder {
             }
         }
         RecordingStatus {
+            started: self.levels.started.get().copied(),
             seconds: n as f64 / self.rate as f64,
             full: n == self.limit,
             peak: std::array::from_fn(|i| {

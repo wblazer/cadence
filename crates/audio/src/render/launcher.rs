@@ -242,7 +242,11 @@ impl Plan {
                 tracks.insert(t.id, i);
             }
             for (index, c) in t.clips.iter().enumerate() {
-                let span = Span::launch(project, i, c, sr);
+                let span = if c.takes.is_none() {
+                    Span::launch(project, i, c, sr)
+                } else {
+                    None
+                };
                 if !c.muted && (c.audio.is_none() || span.is_some()) {
                     clips.insert(c.id, (i, index));
                 }
@@ -354,15 +358,20 @@ impl Deck {
             if let Some(cue) = lane.queued
                 && let Some(span) = cue.source.and_then(|i| lane.spans[i])
             {
-                let primed = span.prime(project, 0., reader);
+                let primed = span.prime(project, 0., reader, &[]);
                 if cue.beat <= beat {
                     ready &= primed;
                 }
             }
             if let (Some(span), Some(live)) = (lane.current(), &lane.live) {
-                ready &= span.prime(project, project.seconds_between(live.start, beat), reader);
+                ready &= span.prime(
+                    project,
+                    project.seconds_between(live.start, beat),
+                    reader,
+                    &[],
+                );
                 if !live.once && project.seconds_between(beat, live.end) < 0.12 {
-                    span.prime(project, 0., reader);
+                    span.prime(project, 0., reader, &[]);
                 }
             }
         }
@@ -466,7 +475,13 @@ impl Renderer {
                     .as_ref()
                     .map_or_else(|| p.seconds_at(self.beat), |t| t.seconds);
                 for &(span, start) in &deck.audio {
-                    span.sound(p, seconds - start, &mut self.reader, &mut self.plan.mix);
+                    span.sound(
+                        p,
+                        seconds - start,
+                        &mut self.reader,
+                        &mut self.plan.mix,
+                        &[],
+                    );
                 }
             }
         }

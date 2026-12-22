@@ -50,6 +50,9 @@ impl Resources {
             self.score += clip.name.len()
                 + size_of_val(clip.notes.as_slice())
                 + size_of_val(clip.performance.as_slice());
+            if let Some(takes) = &clip.takes {
+                self.score += takes.bytes();
+            }
         }
         for lane in &track.automation {
             self.score += size_of_val(lane.points.as_slice());

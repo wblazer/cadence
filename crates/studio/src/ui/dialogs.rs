@@ -10,6 +10,7 @@ mod song;
 mod sound;
 mod sources;
 mod stretch;
+pub(super) mod takes;
 mod tools;
 pub(super) use input::keybed;
 
@@ -88,8 +89,11 @@ impl Default for State {
 }
 
 impl Studio {
-    pub(super) fn open(&mut self, m: Modal) {
-        if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
+    pub(crate) fn open(&mut self, m: Modal) {
+        if self.ui.dialog.waiting.is_some()
+            || self.input.take.is_some()
+            || self.input.editor.is_some()
+        {
             return;
         }
         if m == Modal::AudioSetup && self.recording.is_some() {
@@ -175,6 +179,10 @@ impl Studio {
     }
 
     pub(crate) fn dismiss(&mut self) {
+        if self.input.editor.is_some() {
+            self.cancel_takes();
+            return;
+        }
         if self.input.take.is_some() {
             self.stop_capture();
             return;
@@ -299,6 +307,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::AudioSetup => ("Audio setup", &SOUND, 552.),
         Modal::Midi => ("MIDI performance", &KEYS, 560.),
         Modal::Capture => ("Record audio", &MIC, 516.),
+        Modal::Takes => ("Punch & comp takes", &MIC, 936.),
         Modal::Pick(p) => (p.title(), &TUNE, p.width()),
     };
     let width = (l.w - 28.).min(ideal_w);
@@ -332,6 +341,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::AudioSetup => audio_setup::view(s, w, l.h),
         Modal::Midi => midi::view(s, w),
         Modal::Capture => input::capture(s, w),
+        Modal::Takes => takes::view(s, w, l.h),
         Modal::Pick(p) => super::sound::picker(s, p, w),
     };
     let color = if matches!(

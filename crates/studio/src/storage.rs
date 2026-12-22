@@ -34,6 +34,10 @@ pub struct Catalog {
 }
 
 pub enum Job {
+    PrintComp {
+        clip: u64,
+        next_id: u64,
+    },
     Extension(crate::actions::extensions::Task),
     Files,
     PrintPlugins {
@@ -98,6 +102,7 @@ pub enum Job {
 }
 
 pub enum Done {
+    Printed(Project, u64),
     Extension(crate::actions::extensions::Answer),
     Files(Catalog),
     Melody {
@@ -369,6 +374,10 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                 recovery: !recovery_slots.is_empty(),
                 recovery_slots,
             }))
+        }
+        Job::PrintComp { clip, next_id } => {
+            let (project, id) = crate::takes::print(root, project, clip, next_id)?;
+            Ok(Done::Printed(project, id))
         }
         Job::Open(name) => {
             let path = named_file(&projects, &name, "cadence")?;

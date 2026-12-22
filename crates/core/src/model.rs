@@ -435,6 +435,8 @@ pub struct Clip {
     pub audio: Option<AudioRegion>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub performance: Vec<crate::PerformancePoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub takes: Option<Arc<crate::TakeStack>>,
     pub notes: Vec<Note>,
 }
 
@@ -448,6 +450,7 @@ impl Default for Clip {
             muted: false,
             audio: None,
             performance: vec![],
+            takes: None,
             notes: vec![],
         }
     }
@@ -666,6 +669,9 @@ impl Project {
                 *id = *new;
             }
             for c in &mut t.clips {
+                if let Some(takes) = &mut c.takes {
+                    Arc::make_mut(takes).remap(&map);
+                }
                 if let Some(a) = &mut c.audio
                     && let Some(new_id) = map.get(&a.source)
                 {

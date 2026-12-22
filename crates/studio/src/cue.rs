@@ -1,6 +1,6 @@
 use crate::Studio;
 use anyhow::{Context, Result, ensure};
-use cadence_core::{Project, Variation, form::Block};
+use cadence_core::{CompAction, Edit, Project, Variation, form::Block};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -60,6 +60,21 @@ fn conductor_phrase(a: &Project, b: &Project) -> Option<(f64, f64)> {
 }
 
 fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
+    if take.edits.iter().all(|e| matches!(e, Edit::Comp { .. })) {
+        let mut span = (f64::INFINITY, 0_f64);
+        for e in &take.edits {
+            if let Edit::Comp {
+                action: CompAction::Pick { start, end, .. },
+                ..
+            } = e
+            {
+                span = (span.0.min(*start), span.1.max(*end));
+            }
+        }
+        if span.1 > span.0 {
+            return Some(span);
+        }
+    }
     let b = &take.change.project;
     let mut first = f64::INFINITY;
     let mut last: f64 = 0.;
@@ -82,6 +97,7 @@ fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
             }
             if (c.start, c.length, c.muted, c.audio)
                 != (old.start, old.length, old.muted, old.audio)
+                || c.takes != old.takes
             {
                 mark(c.start, c.length);
                 continue;

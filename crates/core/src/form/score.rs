@@ -52,6 +52,7 @@ pub fn plan(project: &Project, next_id: u64, order: &[Block]) -> Result<Idea> {
     let mut score = Score {
         p: project,
         next: next_id.max(project.next_id()),
+        copies: vec![],
         removals: vec![],
         edits: vec![],
         clips: 0,
@@ -91,8 +92,9 @@ pub fn plan(project: &Project, next_id: u64, order: &[Block]) -> Result<Idea> {
             || (length - project.length).abs() > EPS,
         "That’s the original. Repeat, move or change a section first."
     );
-    score.removals.extend(score.edits);
-    let mut edits = score.removals;
+    let mut edits = score.copies;
+    edits.extend(score.removals);
+    edits.extend(score.edits);
     edits.push(Edit::Length { beats: length });
     edits.push(Edit::Loop {
         start: Some(0.),
@@ -289,6 +291,7 @@ fn automation(t: &Track, param: Param, points: &[Point], runs: &[Run]) -> Result
 struct Score<'a> {
     p: &'a Project,
     next: u64,
+    copies: Vec<Edit>,
     removals: Vec<Edit>,
     edits: Vec<Edit>,
     clips: usize,
@@ -332,17 +335,26 @@ impl Score<'_> {
                 let notes = self.notes(clip, from - clip.start, start, length, keep)?;
                 if !keep {
                     self.next = self.next.saturating_add(1);
-                    self.edits.push(Edit::AddClip {
-                        track: t.id,
-                        id: Some(id),
-                        name: Some(clip.name.clone()),
-                        start,
-                        length,
-                        notes,
-                    });
-                    let points = clip.performance_slice(from - clip.start, length);
-                    if !points.is_empty() {
-                        self.edits.push(Edit::Performance { clip: id, points });
+                    if clip.takes.is_some() {
+                        self.copies.push(Edit::DuplicateClip {
+                            clip: clip.id,
+                            id: Some(id),
+                            start: Some(clip.start),
+                            track: None,
+                        });
+                    } else {
+                        self.edits.push(Edit::AddClip {
+                            track: t.id,
+                            id: Some(id),
+                            name: Some(clip.name.clone()),
+                            start,
+                            length,
+                            notes,
+                        });
+                        let points = clip.performance_slice(from - clip.start, length);
+                        if !points.is_empty() {
+                            self.edits.push(Edit::Performance { clip: id, points });
+                        }
                     }
                 }
                 let audio = if !keep && let Some(mut a) = clip.audio {
@@ -364,7 +376,7 @@ impl Score<'_> {
                 } else {
                     None
                 };
-                let moved = keep && (start - clip.start).abs() > EPS;
+                let moved = (keep || clip.takes.is_some()) && (start - clip.start).abs() > EPS;
                 if moved || muted != (keep && clip.muted) || audio.is_some() {
                     self.edits.push(Edit::Clip {
                         clip: id,
@@ -377,7 +389,7 @@ impl Score<'_> {
                     });
                 }
                 ensure!(
-                    self.edits.len() + self.removals.len() <= MAX_EDITS,
+                    self.copies.len() + self.edits.len() + self.removals.len() <= MAX_EDITS,
                     "Too many cuts for one take. Use fewer or longer sections."
                 );
             }

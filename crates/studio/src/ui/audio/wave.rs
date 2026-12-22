@@ -3,6 +3,7 @@ use cadence_core::{Clip, Project, Sample};
 use rune::{Color, Shape};
 use std::{
     cell::RefCell,
+    rc::Rc,
     sync::{Arc, Weak},
 };
 
@@ -109,27 +110,142 @@ impl Cache {
 }
 
 thread_local! {
-    static PEAKS: RefCell<Vec<Cache>> = const {RefCell::new(Vec::new())};
+    static PEAKS: RefCell<Vec<Rc<Cache>>> = const {RefCell::new(Vec::new())};
 }
 
-fn cached(sample: &Arc<Sample>, f: impl FnOnce(&Cache) -> Shape) -> Shape {
-    PEAKS.with_borrow_mut(|items| {
+fn cached<R>(sample: &Arc<Sample>, f: impl FnOnce(&Cache) -> R) -> R {
+    let hit = PEAKS.with_borrow_mut(|items| {
         let key = Arc::as_ptr(sample);
         if let Some(cache) = items.iter().find(|c| c.sample.as_ptr() == key) {
-            return f(cache);
+            return cache.clone();
         }
         items.retain(|c| c.sample.strong_count() != 0);
         while items.len() > 63 || items.iter().map(|c| c.blocks.len()).sum::<usize>() > 600_000 {
             items.remove(0);
         }
-        items.push(Cache::new(sample));
-        f(items.last().unwrap())
-    })
+        let item = Rc::new(Cache::new(sample));
+        items.push(item.clone());
+        item
+    });
+    f(&hit)
+}
+
+fn peak_reader<'a>(
+    p: &'a Project,
+    clip: &'a Clip,
+    sample: &'a Sample,
+    cache: &'a Cache,
+) -> impl FnMut(f64, f64) -> (Peak, Option<Color>) + 'a {
+    let mut last = None;
+    move |a, b| {
+        let raw = || (cache.read(sample, a, b), None);
+        let Some(t) = &clip.takes else { return raw() };
+        let (lo, hi) = (a * sample.seconds(), b * sample.seconds());
+        let mix = t.weights((lo + hi) * 0.5);
+        let mut combined = Peak::default();
+        let mut tint = None;
+        for (idx, weight) in mix {
+            if weight == 0. {
+                continue;
+            }
+            let (peak, gain) = if idx == 0 {
+                (cache.read(sample, a, b), 1.)
+            } else {
+                let take = &t.lanes[idx - 1];
+                let audio = take.audio;
+                let media = match last {
+                    Some((i, s)) if i == idx => s,
+                    _ => {
+                        let Some(s) = p.sample(audio.source) else {
+                            return raw();
+                        };
+                        last = Some((idx, s));
+                        s
+                    }
+                };
+                let at = |x| {
+                    let t = take.elapsed(x);
+                    let frame = if audio.reverse { take.seconds - t } else { t };
+                    (audio.offset + frame * audio.speed) / media.seconds()
+                };
+                let elapsed = take.elapsed((lo + hi) * 0.5);
+                if weight >= 0.5 {
+                    tint = Some(super::lane(((idx - 1) % 10) as u8));
+                }
+                (
+                    cached(media, |c| c.read(media, at(lo), at(hi))),
+                    audio.gain_at(elapsed, take.seconds - elapsed),
+                )
+            };
+            for ch in 0..2 {
+                combined.lo[ch] += peak.lo[ch] * weight * gain;
+                combined.hi[ch] += peak.hi[ch] * weight * gain;
+            }
+        }
+        (combined, tint)
+    }
 }
 
 fn scale(r: Region, progress: f64) -> f32 {
     r.source
         .gain_at(progress * r.seconds, (1. - progress) * r.seconds)
+}
+
+pub(in crate::ui) fn take_shape(
+    p: &Project,
+    c: &Clip,
+    lane: usize,
+    range: [f64; 2],
+    size: [f32; 2],
+    color: Color,
+) -> Shape {
+    let [w, h] = size;
+    let Ok(axis) = cadence_core::TakeAxis::new(p, c) else {
+        return Shape::new();
+    };
+    let take = c.takes.as_ref().and_then(|s| s.lane(lane).ok());
+    let (a, duration) = take.map_or((c.audio.unwrap(), p.duration(c.start, c.length)), |t| {
+        (t.audio, t.seconds)
+    });
+    let Some(sample) = p.sample(a.source) else {
+        return Shape::new();
+    };
+    cached(sample, |cache| {
+        let n = (w / 1.65).clamp(1., 2048.) as usize;
+        let at = |i| {
+            let beat = range[0] + (range[1] - range[0]) * (i as f64 / n as f64);
+            let elapsed = take.map_or_else(
+                || p.seconds_between(c.start, beat),
+                |t| t.elapsed(axis.source(p, beat)),
+            );
+            let offset = if a.reverse {
+                duration - elapsed
+            } else {
+                elapsed
+            };
+            ((a.offset + a.speed * offset) / sample.seconds(), elapsed)
+        };
+        let mut shape = Shape::new();
+        let mut start = at(0);
+        for i in 0..n {
+            let end = at(i + 1);
+            let level = cache.read(sample, start.0, end.0).height()
+                * cache.scale
+                * a.gain_at(start.1, duration - start.1);
+            let height = (h * level.min(1.)).max(0.8);
+            shape = shape.rect(
+                [
+                    w * (i as f32 / n as f32),
+                    (h - height) * 0.5,
+                    (w / n as f32 - 0.3).max(0.6),
+                    height,
+                ],
+                color,
+            );
+            start = end;
+        }
+        shape
+    })
 }
 
 pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
@@ -143,12 +259,13 @@ pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
         let n = (w / 1.7).floor().clamp(2., 1024.) as usize;
         let mut shape = Shape::new();
         let progress = |i: f64| p.duration(r.start, r.beats * i / n as f64) / r.seconds;
+        let mut read = peak_reader(p, c, sample, cache);
         let at = |i: usize| {
             let t = r.lo + (r.hi - r.lo) * progress(i as f64);
             if r.source.reverse { 1. - t } else { t }
         };
         for i in 0..n {
-            let peak = cache.read(sample, at(i), at(i + 1));
+            let (peak, tint) = read(at(i), at(i + 1));
             let gain = scale(r, progress(i as f64 + 0.5));
             let height = (h * (peak.height() * cache.scale * gain).min(1.)).max(0.85);
             shape = shape.rect(
@@ -158,7 +275,7 @@ pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
                     (w / n as f32 - 0.35).max(0.7),
                     height,
                 ],
-                color,
+                tint.unwrap_or(color),
             );
         }
         shape
@@ -168,9 +285,9 @@ pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
 pub(super) fn detail(
     p: &Project,
     sample: &Arc<Sample>,
+    clip: &Clip,
     r: Region,
-    w: f32,
-    h: f32,
+    [w, h]: [f32; 2],
     color: Color,
     focus: bool,
 ) -> Shape {
@@ -198,13 +315,15 @@ pub(super) fn detail(
             beat += grid;
         }
         let n = (w / 1.45).ceil().clamp(2., 2048.) as usize;
+        let mut read = peak_reader(p, clip, sample, cache);
         let at = |i: usize| {
             let t = i as f64 / n as f64;
             let t = if focus { r.lo + (r.hi - r.lo) * t } else { t };
             if r.source.reverse { 1. - t } else { t }
         };
         for i in 0..n {
-            let peak = cache.read(sample, at(i), at(i + 1));
+            let (peak, tint) = read(at(i), at(i + 1));
+            let color = tint.unwrap_or(color);
             let x = w * i as f32 / n as f32;
             let progress = ((x + 0.5 - left) / span) as f64;
             let gain = if (0. ..=1.).contains(&progress) {

@@ -274,6 +274,11 @@ impl Project {
                     "Clip “{}” must fit the song",
                     c.name
                 );
+                if let Some(takes) = &c.takes {
+                    let a = c.audio.context("Only audio clips can have takes")?;
+                    takes.validate(a.source, &media)?;
+                    used.extend(takes.sources());
+                }
                 if let Some(a) = c.audio {
                     ensure!(
                         c.notes.is_empty(),
@@ -318,6 +323,9 @@ impl Project {
                     used.insert(a.source);
                     if !c.muted {
                         edges.extend([(c.start, 1i32), (c.start + c.length, -1)]);
+                        if c.takes.as_ref().is_some_and(|t| !t.picks.is_empty()) {
+                            edges.extend([(c.start, 1i32), (c.start + c.length, -1)]);
+                        }
                     }
                 }
                 for n in &c.notes {

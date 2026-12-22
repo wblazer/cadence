@@ -284,7 +284,7 @@ impl Studio {
     }
 
     fn midi_event(&mut self, message: Message, at: Instant) {
-        if self.auditioning_source() || self.launcher.active() {
+        if self.auditioning_source() || self.launcher.active() || self.input.editor.is_some() {
             return;
         }
         let target = self.midi_target();

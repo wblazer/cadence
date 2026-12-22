@@ -112,6 +112,10 @@ impl StretchRequest {
             .or(selected)
             .context("Select an audio clip first")?;
         let (_, c) = p.clip(id).context("No such clip")?;
+        ensure!(
+            c.takes.is_none(),
+            "Print the comp first to stretch, transpose or restore this clip"
+        );
         let a = c.audio.context("Stretch needs an audio clip")?;
         let sample = p.sample(a.source).context("Missing audio source")?;
         ensure!(!sample.missing(), "Relink this recording before stretching");

@@ -354,7 +354,21 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
             }
             Err(e) => content = content.child(info(e.to_string(), w)),
         }
-        return content.child(actions);
+        content = content.child(actions);
+        if s.audio_clip() {
+            content = content.child(
+                command_row(
+                    "capture-takes",
+                    "Punch & comp the selected lead…",
+                    &REPEAT,
+                    mint(),
+                    w,
+                    Studio::open_takes,
+                )
+                .fill(raised()),
+            );
+        }
+        return content;
     };
     if let Some(sample) = &take.audio {
         let time = timecode(sample.seconds());

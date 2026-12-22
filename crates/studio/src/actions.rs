@@ -49,6 +49,7 @@ impl Studio {
                 | Command::Plugins { .. }
                 | Command::Track { .. }
                 | Command::Clip { .. }
+                | Command::Takes { .. }
                 | Command::ChordPalette { .. }
                 | Command::FormChart { .. }
                 | Command::History
@@ -88,6 +89,7 @@ impl Studio {
                 | Command::Conductor { .. }
                 | Command::Track { .. }
                 | Command::Clip { .. }
+                | Command::Takes { .. }
                 | Command::ChordPalette { .. }
                 | Command::FormChart { .. }
                 | Command::Library
@@ -199,6 +201,16 @@ impl Studio {
                     .context("No such track")?;
                 readable_track(self.session.project(), t)
             }
+            Command::Takes {
+                clip,
+                offset,
+                limit,
+            } => crate::takes::describe(
+                self.session.project(),
+                clip,
+                offset.unwrap_or(0),
+                limit.unwrap_or(48),
+            )?,
             Command::Clip { clip } => {
                 let (t, c) = self.session.project().clip(clip).context("No such clip")?;
                 let mut v = serde_json::to_value(c)?;
@@ -403,6 +415,11 @@ impl Studio {
             }
             Command::Edit { label, edits } => {
                 self.check_plugin_edits(&edits, author)?;
+                ensure!(
+                    author != Author::Agent
+                        || !edits.iter().any(|e| matches!(e, Edit::Comp { .. })),
+                    "Use propose to audition a comp before keeping it"
+                );
                 let change = self.session.stage(&edits, presets())?;
                 let label = label.unwrap_or_else(|| {
                     if author == Author::Agent {
@@ -497,6 +514,14 @@ impl Studio {
                 let target = clip
                     .or(self.selection.clip)
                     .context("Select an audio clip first")?;
+                ensure!(
+                    !self
+                        .session
+                        .project()
+                        .clip(target)
+                        .is_some_and(|(_, c)| c.takes.is_some()),
+                    "Print the comp before extracting Melody"
+                );
                 ensure!(
                     self.session
                         .project()
@@ -887,6 +912,14 @@ impl Studio {
                     self.catalog = catalog;
                     serde_json::to_value(&self.catalog)?
                 }
+                Done::Printed(project,id) => {
+                    ensure!(can_stage, "Song changed during print. Try again.");
+                    self.session.commit("Print comp", author, Arc::new(project))?;
+                    self.changed();
+                    self.select(None,Some(id),Some(vec![]),Some(Panel::Notes))?;
+                    self.message("Printed · Editable comp muted underneath");
+                    self.summary()
+                }
                 Done::Opened(project, name) => {
                     ensure!(
                         can_stage,
@@ -1056,6 +1089,10 @@ impl Studio {
                     if let Some(a) = c.audio {
                         v["audio"] = json!(a);
                     }
+                    if let Some(stack)=&c.takes {
+                        v["take_count"]=stack.lanes.len().into();
+                        v["phrase_count"]=stack.picks.len().into();
+                    }
                     v
                 }).collect();
             json!({"id":t.id,"name":t.name,"instrument":t.patch.instrument,"muted":t.muted,"solo":t.solo,
@@ -1083,6 +1120,21 @@ impl Studio {
         });
         if self.ui.editing_dialog() {
             status["editing_dialog"] = true.into();
+        }
+        if let Some(e) = &self.input.editor {
+            let progress = self
+                .input
+                .take
+                .as_ref()
+                .and_then(|t| t.levels)
+                .and_then(|l| e.progress(l.seconds));
+            status["take_editor"] = json!({
+                "clip":e.clip,"range":e.range,"view":e.view,"lane_count":e.count(),
+                "phrase_count":e.stack().map_or(0,|t|t.picks.len()),"selected_lane":e.selected,
+                "setup":e.setup,"cycle":e.cycle,"count_left":e.count_left(),"pass_progress":progress,
+                "audition":e.listening.map(|l|match l{crate::takes::Listen::Comp=>"comp".to_string(),crate::takes::Listen::Lane(id)=>format!("lane {id}")}),
+                "draft":e.changed()
+            });
         }
         let missing: Vec<_> = p
             .sources()

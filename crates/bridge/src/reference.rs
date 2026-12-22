@@ -155,6 +155,10 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "Start in project beats; note starts are relative to this clip. Omit IDs to allocate. MIDI C4=60. Velocity 0–1.",
             json!({"track":1,"name":"Reply","start":16,"length":4,"notes":[{"pitch":67,"start":0.5,"length":0.7,"velocity":0.64}]}),
         ),
+        "comp" => (
+            "Propose only: edit an audio clip’s take lanes. Read takes for the aligned comp map. add attaches an existing audio clip by ID (optional at beat overrides its timeline start, mute=true silences only that source clip). Pick by absolute project beats; lane 0 restores the lead. nudge shifts a lane later by signed milliseconds, blend sets 1–250 ms crossfades. No input access.",
+            json!({"clip":2,"action":{"kind":"pick","lane":1,"start":8,"end":12}}),
+        ),
         "arrange" => (
             "One gesture on distinct clip IDs. Move or duplicate by signed beats/rows (positive is later/down), paste a copy at beat with its top lane on track, resize by beats, mute, delete, split at beat or isolate [start,end). Split skips non-crossing clips. Track automation stays in place. New IDs follow input order.",
             json!({"clips":[2,5],"action":{"kind":"duplicate","beats":8,"rows":1}}),

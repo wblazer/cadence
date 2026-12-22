@@ -301,6 +301,7 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                         .into_iter()
                         .filter(|p| p.beat < length)
                         .collect(),
+                    takes: None,
                     notes: part.notes,
                 }],
                 ..Default::default()

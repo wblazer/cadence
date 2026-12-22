@@ -12,6 +12,7 @@ mod plugins;
 mod storage;
 mod stretch;
 mod studio;
+mod takes;
 mod transport;
 mod ui;
 

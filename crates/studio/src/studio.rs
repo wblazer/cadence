@@ -345,7 +345,8 @@ impl Studio {
     }
 
     pub fn hand_editing(&self) -> bool {
-        self.preview.is_some()
+        self.input.editor.is_some()
+            || self.preview.is_some()
             || self.panning()
             || self.confirming_plugin()
             || self.grid.editing()

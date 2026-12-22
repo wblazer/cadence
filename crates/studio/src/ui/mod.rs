@@ -85,6 +85,7 @@ pub enum Modal {
     AudioSetup,
     Midi,
     Capture,
+    Takes,
     Pick(sound::Pick),
 }
 
@@ -146,6 +147,7 @@ impl Ui {
                     | Modal::Stretch
                     | Modal::SongSettings
                     | Modal::Conductor
+                    | Modal::Takes
                     | Modal::Pick(_)
                     | Modal::Presets
                     | Modal::AddTrack
@@ -383,6 +385,8 @@ pub fn run(args: &[String]) {
     .on_close_request(|s, tx| {
         if s.launcher.active() {
             launcher::back(s);
+        } else if s.input.editor.is_some() {
+            s.cancel_takes();
             return CloseResponse::Defer;
         }
         if s.input.take.is_some() {
@@ -435,6 +439,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
 fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     if s.launcher.active() {
         return launcher::key(s, k, tx);
+    }
+    if s.input.editor.is_some() {
+        return dialogs::takes::key(s, k, tx);
     }
     if tx.key_repeat()
         && matches!(

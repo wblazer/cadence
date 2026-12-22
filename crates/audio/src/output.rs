@@ -1,4 +1,5 @@
 mod device;
+mod punch;
 use crate::{
     devices,
     render::{Meters, Peaks, Plan, Renderer},
@@ -79,6 +80,7 @@ impl Keys {
 
 struct Remote {
     plugins: crate::render::plugins::Pool,
+    punch: punch::Monitor,
     plans: Input<Option<Plan>>,
     requests: Input<Request>,
     desired: Request,
@@ -97,6 +99,7 @@ impl Remote {
 }
 
 struct Callback {
+    punch: punch::Clock,
     plans: Output<Option<Plan>>,
     requests: Output<Request>,
     applied: Request,
@@ -115,9 +118,11 @@ impl Callback {
         let (requests, commands) = triple_buffer(&Request::default());
         let (keys, events) = RingBuffer::new(KEY_QUEUE);
         let (snapshot, status) = triple_buffer(&(Request::default(), renderer.meters()));
+        let (monitor, clock) = punch::pair(sr);
         (
             Remote {
                 plugins,
+                punch: monitor,
                 plans,
                 requests,
                 desired: Request::default(),
@@ -127,6 +132,7 @@ impl Callback {
                 voice_warning,
             },
             Self {
+                punch: clock,
                 plans: incoming,
                 requests: commands,
                 applied: Request::default(),
@@ -145,6 +151,9 @@ impl Callback {
         }
         let req = *self.requests.read();
         let transport_changed = req.play_id != self.applied.play_id;
+        if transport_changed {
+            self.punch.start(req.play_id);
+        }
         if transport_changed && !req.playing {
             self.renderer.pause();
         }
@@ -184,8 +193,22 @@ impl Callback {
 
     fn render<T: SizedSample + FromSample<f32>>(&mut self, samples: &mut [T], channels: usize) {
         self.begin();
-        for frame in samples.chunks_mut(channels) {
-            let [left, right] = self.renderer.frame();
+        let mut anchor = self.punch.block();
+        for (i, frame) in samples.chunks_mut(channels).enumerate() {
+            let [left, right] = if let Some(base) = anchor {
+                if let Some(count) = self.punch.count() {
+                    count
+                } else {
+                    let out = self.renderer.frame();
+                    if !self.renderer.priming() {
+                        self.punch.mark(base, i);
+                        anchor = None;
+                    }
+                    out
+                }
+            } else {
+                self.renderer.frame()
+            };
             if frame.len() == 1 {
                 frame[0] = T::from_sample((left + right) * 0.5);
             } else {

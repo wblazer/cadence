@@ -22,6 +22,10 @@ impl Studio {
     }
 
     pub(in crate::ui) fn drop_file(&mut self, path: PathBuf) {
+        if self.input.editor.is_some() {
+            self.error("Finish the take editor before importing a file");
+            return;
+        }
         if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }

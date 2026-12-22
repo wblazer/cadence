@@ -46,6 +46,9 @@ impl Default for Editor {
 
 pub(super) fn open(s: &mut Studio) {
     let Some(c) = s.clip() else { return };
+    if c.takes.is_some() {
+        return;
+    }
     let Some(region) = c.audio else { return };
     let Some(source) = s.project().sample(region.source) else {
         return;
@@ -404,6 +407,12 @@ pub(super) fn view(s: &Studio, w: f32, short: bool) -> El {
     let Some(c) = s.clip().filter(|c| c.audio.is_some()) else {
         return body(w).child(info("Choose an audio clip first.", w));
     };
+    if c.takes.is_some() {
+        return body(w).child(info(
+            "Print the comp in Punch & comp takes before stretching or changing key.",
+            w,
+        ));
+    }
     let d = &s.ui.dialog.stretch;
     if let Some((job, percent, _)) = s.stretch.progress() {
         return body(w)

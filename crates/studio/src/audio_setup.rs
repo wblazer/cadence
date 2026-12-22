@@ -258,6 +258,7 @@ impl Studio {
         self.silent
             || self.engine.is_none()
             || self.input.take.is_some()
+            || self.input.editor.is_some()
             || self.recording.is_some()
             || self.launcher.active()
             || self.auditioning_source()

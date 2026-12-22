@@ -59,6 +59,9 @@ impl ClipBundle {
                     sources.insert(a.source);
                     sources.extend(a.original.map(|o| o.source));
                 }
+                if let Some(takes) = &c.takes {
+                    sources.extend(takes.sources());
+                }
                 Item {
                     row,
                     clip: c.clone(),
@@ -133,6 +136,9 @@ impl ClipBundle {
         for item in &self.items {
             let mut c = item.clip.clone();
             ids.copy_clip(&mut c, None)?;
+            if let Some(takes) = &mut c.takes {
+                Arc::make_mut(takes).remap(&remap);
+            }
             if let Some(a) = &mut c.audio {
                 a.source = *remap
                     .get(&a.source)

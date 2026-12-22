@@ -11,6 +11,7 @@ use rune::{Cursor, Drag, El, Phase, canvas, el, row};
 
 mod wave;
 pub use wave::miniature;
+pub(super) use wave::take_shape;
 
 pub fn edit(clip: u64, audio: AudioUpdate) -> Edit {
     Edit::Clip {
@@ -301,6 +302,7 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
             &MORE,
             (|s: &mut Studio| s.open(Modal::Clip)) as fn(&mut Studio),
         ),
+        ("takes", "Punch & comp takes", &MIC, Studio::open_takes),
         (
             "duplicate",
             "Duplicate audio · Ctrl D",
@@ -319,13 +321,17 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
         if end - x < 35. {
             break;
         }
-        let size = if key == "split" && end - x > 150. {
+        let size = if key == "takes" && end - x > 184. {
+            77.
+        } else if key == "split" && end - x > 150. {
             72.
         } else {
             32.
         };
         end -= size + 2.;
-        let b = if size > 32. {
+        let b = if key == "takes" && size > 32. {
+            titled("audio-takes", "Takes", icon, size, mint(), f).help(label)
+        } else if size > 32. {
             titled("audio-split", "Split", icon, size, main(), f).help(label)
         } else {
             tool(
@@ -576,7 +582,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let height = (h - 48. - if stripe { 24. } else { 0. }).max(52.);
     let [left, right, fade_in, fade_out] = r.handles(width, focus);
     s.ui.live.audio_range.set((left, right));
-    let signal = wave::detail(s.project(), sample, r, width, height, color, focus);
+    let signal = wave::detail(s.project(), sample, c, r, [width, height], color, focus);
     let mut plot = panel(width,height,base()).radius(6.).clip_rounded(6.)
         .key("audio-wave").label("Stereo waveform")
         .child(canvas(signal).size(width,height).absolute(0.,0.).inert())

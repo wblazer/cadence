@@ -51,8 +51,9 @@ impl Board {
             for (k, c) in t.clips.iter().enumerate() {
                 clips.insert(c.id, (i, k));
                 order.push((c.start, i, c.id));
-                if c.audio
-                    .is_some_and(|a| p.sample(a.source).is_none_or(|s| s.missing()))
+                if c.takes.is_some()
+                    || c.audio
+                        .is_some_and(|a| p.sample(a.source).is_none_or(|s| s.missing()))
                     || c.audio.is_none() && c.notes.iter().all(|n| n.velocity <= 0.)
                 {
                     unavailable.insert(c.id);

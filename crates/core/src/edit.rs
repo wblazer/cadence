@@ -206,6 +206,9 @@ impl Project {
         }
         let mut used = HashSet::new();
         for t in &mut self.tracks {
+            for stack in t.clips.iter().filter_map(|c| c.takes.as_ref()) {
+                used.extend(stack.sources());
+            }
             let mut regions = t.clips.iter().filter_map(|c| c.audio.map(|a| a.source));
             let first = regions.next();
             used.extend(first);
@@ -448,10 +451,12 @@ impl Project {
                         muted: false,
                         audio: None,
                         performance: vec![],
+                        takes: None,
                         notes: ids.notes(notes)?,
                     },
                 )?;
             }
+            Edit::Comp { clip, action } => self.comp(*clip, *action)?,
             Edit::Arrange { clips, action } => self.arrange(clips, *action, ids)?,
             Edit::LaunchTake { runs, end } => self.launch_take(runs, *end, ids)?,
             Edit::RemoveClip { clip } => {
@@ -497,6 +502,10 @@ impl Project {
                     let existing = c.audio.is_some();
                     let info = c.audio.get_or_insert_with(AudioRegion::default);
                     let original = info.offset + original_seconds * info.speed;
+                    ensure!(
+                        c.takes.is_none() || update.source.is_none_or(|id| id == info.source),
+                        "Print the comp first to replace its lead source"
+                    );
                     if update.source.is_some_and(|id| id != info.source) {
                         info.original = update.original;
                     }
@@ -560,6 +569,7 @@ impl Project {
                     name: left.name.clone(),
                     audio: left.audio,
                     performance: left.split_performance(split),
+                    takes: left.takes.clone(),
                     notes: vec![],
                 };
                 left.length = split;
