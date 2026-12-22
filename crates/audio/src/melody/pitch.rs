@@ -27,11 +27,10 @@ pub(super) fn analyze(sample: &Sample, a: AudioRegion, seconds: f64) -> Result<S
     let rate = f64::from(sample.sample_rate);
     let lo = (a.offset * rate).round() as usize;
     let hi = ((a.offset + seconds * a.speed) * rate).round() as usize;
-    let data = sample
-        .frames
-        .get(lo..hi)
-        .filter(|s| !s.is_empty())
-        .context("Trim inside the recording")?;
+    ensure!(
+        lo < hi && hi <= sample.frame_count(),
+        "Trim inside the recording"
+    );
     let stride = rate * a.speed / RATE as f64;
     ensure!(
         (0.16..=64.).contains(&stride),
@@ -40,13 +39,29 @@ pub(super) fn analyze(sample: &Sample, a: AudioRegion, seconds: f64) -> Result<S
     let filter = (stride > 1.).then(|| LowPass::new(stride));
     let len = (seconds * RATE as f64).round() as usize;
     let mut channels = [Vec::with_capacity(len), Vec::with_capacity(len)];
-    let last = (data.len() - 1) as f64;
+    let last = (hi - lo - 1) as f64;
+    let mut window = Vec::new();
+    let mut page = usize::MAX;
+    let mut offset = 0;
     let mut dc = [0.; 2];
     for i in 0..len {
         let t = i as f64 / RATE as f64;
         let p = (i as f64 * stride).min(last);
         let gain = a.gain_at(t, seconds - t);
         let position = if a.reverse { last - p } else { p };
+        let (data, position) = if sample.disk.is_some() {
+            let current = position as usize / 16384;
+            if current != page {
+                page = current;
+                offset = (page * 16384).saturating_sub(322);
+                let end = ((page + 1) * 16384 + 322).min(hi - lo);
+                window.resize(end - offset, [0.; 2]);
+                sample.read_frames(lo + offset, &mut window)?;
+            }
+            (window.as_slice(), position - offset as f64)
+        } else {
+            (&sample.frames[lo..hi], position)
+        };
         let frame = match &filter {
             Some(filter) => filter.read(data, position, gain),
             None => interpolate(data, position, stride, gain).context("Missing audio frames")?,

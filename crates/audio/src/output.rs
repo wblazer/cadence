@@ -416,6 +416,10 @@ impl Engine {
         self.session.borrow().xruns.load(Ordering::Relaxed)
     }
 
+    pub fn media_status(&self) -> (u64, u64) {
+        self.session.borrow().remote.status.output_buffer().1.media
+    }
+
     pub fn status(&self) -> Status {
         let mut session = self.session.borrow_mut();
         let mut status = session.status();

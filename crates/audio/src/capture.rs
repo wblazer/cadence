@@ -1,6 +1,6 @@
 use crate::dsp::{Frame, SILENCE, finite};
 use anyhow::{Context, Result, bail, ensure};
-use cadence_core::{MAX_SAMPLE_FRAMES, Sample};
+use cadence_core::{MAX_SAMPLE_FRAMES, Sample, WAV_FRAMES};
 use cpal::{
     Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -25,6 +25,8 @@ pub struct RecordingStatus {
 
 #[derive(Default)]
 struct Levels {
+    captured: AtomicU64,
+    stop: AtomicBool,
     peak: [AtomicU32; 2],
     failed: AtomicBool,
     dropped: AtomicU64,
@@ -34,6 +36,7 @@ struct Capture {
     ring: Producer<Frame>,
     levels: Arc<Levels>,
     rate: u32,
+    remaining: usize,
 }
 
 impl Capture {
@@ -41,11 +44,11 @@ impl Capture {
     where
         f32: FromSample<T>,
     {
-        let available = self.ring.slots();
-        if available == 0 {
+        if self.remaining == 0 || self.levels.failed.load(Ordering::Relaxed) {
             return;
         }
-        let count = (samples.len() / channels).min(available);
+        let wanted = (samples.len() / channels).min(self.remaining);
+        let count = wanted.min(self.ring.slots());
         let mut peak = SILENCE;
         for frame in samples.chunks_exact(channels).take(count) {
             let mut pair = SILENCE;
@@ -63,11 +66,22 @@ impl Capture {
             let before = f32::from_bits(meter.load(Ordering::Relaxed));
             meter.store(value.max(before * decay).to_bits(), Ordering::Relaxed);
         }
+        self.remaining -= count;
+        self.levels
+            .captured
+            .fetch_add(count as u64, Ordering::Release);
+        if count < wanted {
+            self.levels
+                .dropped
+                .fetch_add((wanted - count) as u64, Ordering::Relaxed);
+            self.levels.failed.store(true, Ordering::Release);
+        }
     }
 }
 
 pub struct Recorder {
     stream: Option<Stream>,
+    fixture: Option<std::thread::JoinHandle<()>>,
     ring: Consumer<Frame>,
     levels: Arc<Levels>,
     rate: u32,
@@ -82,6 +96,14 @@ impl Recorder {
     }
 
     pub fn prepare(max_seconds: f64, max_frames: usize) -> Result<Self> {
+        Self::configure(max_seconds, max_frames.min(MAX_SAMPLE_FRAMES), false)
+    }
+
+    pub fn prepare_stream(max_seconds: f64, max_frames: usize) -> Result<Self> {
+        Self::configure(max_seconds, max_frames.min(WAV_FRAMES), true)
+    }
+
+    fn configure(max_seconds: f64, max_frames: usize, stream: bool) -> Result<Self> {
         ensure!(
             max_seconds > 0. && max_seconds.is_finite() && max_frames > 0,
             "Set a positive recording duration"
@@ -111,11 +133,9 @@ impl Recorder {
             SampleFormat::F64 => Self::build::<f64>,
             format => bail!("Unsupported input format: {format:?}"),
         };
-        let limit = ((max_seconds * config.sample_rate as f64) as usize)
-            .min(max_frames)
-            .min(MAX_SAMPLE_FRAMES);
+        let limit = ((max_seconds * config.sample_rate as f64) as usize).min(max_frames);
         ensure!(limit > 0, "No space left for an audio take");
-        build(&device, config, limit)
+        build(&device, config, limit, stream)
     }
 
     pub fn begin(&self) -> Result<()> {
@@ -130,16 +150,26 @@ impl Recorder {
     }
 
     fn pair(limit: usize, rate: u32) -> (Self, Capture) {
-        let (write, ring) = RingBuffer::new(limit);
+        Self::buffered(limit, rate, false)
+    }
+
+    fn buffered(limit: usize, rate: u32, stream: bool) -> (Self, Capture) {
+        let (write, ring) = RingBuffer::new(if stream {
+            limit.min(rate as usize * 3)
+        } else {
+            limit
+        });
         let levels = Arc::new(Levels::default());
         let capture = Capture {
             ring: write,
             levels: levels.clone(),
             rate,
+            remaining: limit,
         };
         (
             Self {
                 stream: None,
+                fixture: None,
                 ring,
                 levels,
                 rate,
@@ -149,11 +179,16 @@ impl Recorder {
         )
     }
 
-    fn build<T: SizedSample>(device: &Device, config: StreamConfig, limit: usize) -> Result<Self>
+    fn build<T: SizedSample>(
+        device: &Device,
+        config: StreamConfig,
+        limit: usize,
+        stream: bool,
+    ) -> Result<Self>
     where
         f32: FromSample<T>,
     {
-        let (mut recorder, mut capture) = Self::pair(limit, config.sample_rate);
+        let (mut recorder, mut capture) = Self::buffered(limit, config.sample_rate, stream);
         let channels = config.channels as usize;
         let levels = recorder.levels.clone();
         let stream = device
@@ -177,31 +212,50 @@ impl Recorder {
             "Unsupported fixture sample rate"
         );
         ensure!(
-            (1..=MAX_SAMPLE_FRAMES).contains(&sample.frames.len()),
+            (1..=WAV_FRAMES).contains(&sample.frame_count()) && !sample.missing(),
             "Invalid fixture length"
         );
-        let (recorder, mut capture) = Self::pair(sample.frames.len(), sample.sample_rate);
-        std::thread::Builder::new()
-            .name("cadence-fixture".into())
-            .spawn(move || {
-                let start = Instant::now();
-                let mut offset = 0;
-                while offset < sample.frames.len() && !capture.ring.is_abandoned() {
-                    let count =
-                        (start.elapsed().as_secs_f64() * sample.sample_rate as f64) as usize;
-                    let end = count.min(sample.frames.len());
-                    if end > offset {
-                        capture.accept(sample.frames[offset..end].as_flattened(), 2);
-                        offset = end;
+        let (mut recorder, mut capture) = if sample.disk.is_some() {
+            Self::buffered(sample.frame_count(), sample.sample_rate, true)
+        } else {
+            ensure!(
+                sample.frames.len() <= MAX_SAMPLE_FRAMES,
+                "Invalid embedded fixture length"
+            );
+            Self::pair(sample.frames.len(), sample.sample_rate)
+        };
+        recorder.fixture = Some(
+            std::thread::Builder::new()
+                .name("cadence-fixture".into())
+                .spawn(move || {
+                    let start = Instant::now();
+                    let mut offset = 0;
+                    let mut block = vec![[0.; 2]; 8192];
+                    while offset < sample.frame_count()
+                        && !capture.ring.is_abandoned()
+                        && !capture.levels.stop.load(Ordering::Acquire)
+                    {
+                        let count =
+                            (start.elapsed().as_secs_f64() * sample.sample_rate as f64) as usize;
+                        let end = count.min(sample.frame_count()).min(offset + block.len());
+                        if end > offset {
+                            let part = &mut block[..end - offset];
+                            if sample.read_frames(offset, part).is_err() {
+                                capture.levels.failed.store(true, Ordering::Release);
+                                break;
+                            }
+                            capture.accept(part.as_flattened(), 2);
+                            offset = end;
+                        }
+                        std::thread::sleep(Duration::from_millis(3));
                     }
-                    std::thread::sleep(Duration::from_millis(3));
-                }
-            })?;
+                })?,
+        );
         Ok(recorder)
     }
 
     pub fn status(&self) -> RecordingStatus {
-        let n = self.ring.slots();
+        let n = self.levels.captured.load(Ordering::Acquire) as usize;
         RecordingStatus {
             seconds: n as f64 / self.rate as f64,
             full: n == self.limit,
@@ -211,6 +265,40 @@ impl Recorder {
             failed: self.levels.failed.load(Ordering::Acquire),
             dropped_frames: self.levels.dropped.load(Ordering::Relaxed),
         }
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
+    pub fn drain(&mut self, writer: &mut crate::MediaWriter) -> Result<()> {
+        let n = self.ring.slots();
+        if n == 0 {
+            return Ok(());
+        }
+        let chunk = self
+            .ring
+            .read_chunk(n)
+            .map_err(|_| anyhow::anyhow!("Input queue changed"))?;
+        let (a, b) = chunk.as_slices();
+        writer.write(a)?;
+        if !b.is_empty() {
+            writer.write(b)?;
+        }
+        chunk.commit_all();
+        Ok(())
+    }
+
+    pub fn stop_into(mut self, writer: &mut crate::MediaWriter) -> Result<RecordingStatus> {
+        self.levels.stop.store(true, Ordering::Release);
+        if let Some(fixture) = self.fixture.take() {
+            fixture
+                .join()
+                .map_err(|_| anyhow::anyhow!("Fixture worker stopped"))?;
+        }
+        drop(self.stream.take());
+        self.drain(writer)?;
+        Ok(self.status())
     }
 
     pub fn finish(mut self, name: String) -> Result<Arc<Sample>> {
@@ -231,6 +319,9 @@ impl Recorder {
         }))
     }
 }
+
+#[cfg(test)]
+mod long_tests;
 
 #[cfg(test)]
 mod tests {

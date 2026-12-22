@@ -151,6 +151,7 @@ impl Wave {
 
 pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Result<Value> {
     project.validate()?;
+    project.require_audio()?;
     ensure!(
         (8_000..=192_000).contains(&sample_rate),
         "Stem sample rate must be 8000–192000 Hz"
@@ -212,6 +213,7 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
             }
             reference.reference(master, fade);
         }
+        renderer.check_media()?;
         for wave in channels.iter_mut().flatten().chain(&mut returns) {
             wave.flush(&mut archive, start, frames, stem_spec)?;
         }

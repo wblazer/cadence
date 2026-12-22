@@ -1,6 +1,6 @@
 use crate::{
     dsp::{Frame, add},
-    voice::interpolate,
+    stream::Reader,
 };
 use cadence_core::{AudioRegion, MAX_TRACKS, Project};
 use std::collections::HashMap;
@@ -22,6 +22,21 @@ struct Span {
 }
 
 impl Span {
+    fn position(&self, beat: f64) -> f64 {
+        let elapsed = (beat - self.origin).max(0.) * self.seconds_per_beat;
+        let last = (self.hi - self.lo - 1) as f64;
+        let pos = (elapsed * self.playback_rate).min(last);
+        if self.source.reverse { last - pos } else { pos }
+    }
+
+    fn prime(&self, project: &Project, beat: f64, reader: &mut Reader) -> bool {
+        reader.prime(
+            &project.media[self.media].sample,
+            self.lo + self.position(beat) as usize,
+            self.source.reverse,
+        )
+    }
+
     fn follows(&self, prior: &Self) -> bool {
         if self.track != prior.track
             || self.media != prior.media
@@ -73,10 +88,14 @@ pub(super) struct Regions {
     spans: Vec<Span>,
     active: Vec<usize>,
     next: usize,
+    streaming: bool,
+    loop_entry: Vec<usize>,
+    loop_keys: Vec<(usize, usize)>,
+    keys: Vec<(usize, usize)>,
 }
 
 impl Regions {
-    pub fn new(project: &Project, sr: f32) -> Self {
+    pub fn new(project: &Project, sr: f32, score: &super::Score) -> Self {
         let mut spans = Vec::new();
         if !project.media.is_empty() {
             let by_id: HashMap<_, _> = project
@@ -97,7 +116,7 @@ impl Regions {
                     let playback_rate = rate * source.speed;
                     let lo = (source.offset * rate).round() as usize;
                     let hi = (source.end(c.length, project.bpm) * rate).round() as usize;
-                    if lo >= hi || hi > sample.frames.len() {
+                    if lo >= hi || hi > sample.frame_count() {
                         continue;
                     }
                     spans.push(Span {
@@ -119,7 +138,60 @@ impl Regions {
             spans.sort_by(|a, b| a.start.total_cmp(&b.start));
             join_interpolation_windows(&mut spans);
         }
+        let mut loop_keys = Vec::new();
+        if project.looping {
+            let start = project.loop_start;
+            let held = score.events[..score.cursor(start)]
+                .iter()
+                .rev()
+                .take_while(|e| e.last_off > start)
+                .filter(|e| e.hit.off > start)
+                .take(super::POLYPHONY);
+            for event in held {
+                let track = event.hit.track;
+                let patch = &project.tracks[track].patch;
+                let Some(sample) = patch.sample.as_ref().filter(|s| s.disk.is_some()) else {
+                    continue;
+                };
+                let offset = (patch.sample_start as f64 * sample.frame_count() as f64) as usize;
+                let pitch = event.hit.pitch as i16;
+                for (kind, key) in [
+                    (Some(patch.instrument), pitch),
+                    (patch.layer, pitch + patch.layer_semitones as i16),
+                ] {
+                    if kind == Some(cadence_core::Instrument::Sampler) {
+                        let ratio = crate::voice::sample_ratio(sample.sample_rate as f32, sr, key);
+                        let position = event.elapsed(project, start) * sr as f64 * ratio;
+                        loop_keys.push((track, offset.saturating_add(position as usize)));
+                    }
+                }
+            }
+        }
         Self {
+            loop_keys,
+            keys: project
+                .tracks
+                .iter()
+                .enumerate()
+                .filter_map(|(i, t)| {
+                    let s = t.patch.sample.as_ref()?;
+                    s.disk.as_ref()?;
+                    Some((
+                        i,
+                        (t.patch.sample_start as f64 * s.frame_count() as f64) as usize,
+                    ))
+                })
+                .take(super::POLYPHONY)
+                .collect(),
+            loop_entry: spans
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| {
+                    project.looping && s.start <= project.loop_start && s.end > project.loop_start
+                })
+                .map(|(i, _)| i)
+                .collect(),
+            streaming: project.sources().any(|s| s.disk.is_some()),
             active: Vec::with_capacity(spans.len()),
             spans,
             next: 0,
@@ -140,11 +212,58 @@ impl Regions {
         }
     }
 
+    pub fn preload_keys(&self, project: &Project, reader: &mut Reader) -> bool {
+        let mut ready = true;
+        for &(i, start) in &self.keys {
+            if let Some(sample) = &project.tracks[i].patch.sample {
+                ready &= reader.prime(sample, start, false);
+            }
+        }
+        ready
+    }
+
+    pub fn prime(&self, project: &Project, beat: f64, ahead: f64, reader: &mut Reader) -> bool {
+        if !self.streaming {
+            return true;
+        }
+        let mut ready = true;
+        for &i in &self.active {
+            ready &= self.spans[i].prime(project, beat, reader);
+        }
+        let approaching_loop =
+            project.looping && beat < project.loop_end && beat + ahead >= project.loop_end;
+        if approaching_loop {
+            for &i in &self.loop_entry {
+                self.spans[i].prime(project, project.loop_start, reader);
+            }
+            for &(track, at) in &self.loop_keys {
+                if let Some(sample) = &project.tracks[track].patch.sample {
+                    reader.prime(sample, at, false);
+                }
+            }
+            self.preload_keys(project, reader);
+        }
+        for span in self.spans[self.next..]
+            .iter()
+            .take(cadence_core::MAX_AUDIO_VOICES)
+        {
+            if span.start > beat + ahead || (approaching_loop && span.start >= project.loop_end) {
+                break;
+            }
+            let primed = span.prime(project, span.start, reader);
+            if span.start <= beat + ahead / 32. {
+                ready &= primed;
+            }
+        }
+        ready
+    }
+
     pub fn mix(
         &mut self,
         project: &Project,
         beat: f64,
         until: f64,
+        reader: &mut Reader,
         buses: &mut [Frame; MAX_TRACKS],
     ) {
         while self.next < self.spans.len() && self.spans[self.next].start <= until {
@@ -160,14 +279,13 @@ impl Regions {
                 return true;
             }
             let a = span.source;
-            let frames = &project.media[span.media].sample.frames[span.lo..span.hi];
+            let sample = &project.media[span.media].sample;
             let elapsed = (beat - span.start).max(0.) * span.seconds_per_beat;
-            let last = (frames.len() - 1) as f64;
-            let from_origin = (beat - span.origin).max(0.) * span.seconds_per_beat;
-            let position = (from_origin * span.playback_rate).min(last);
-            let position = if a.reverse { last - position } else { position };
+            let position = span.position(beat);
             let gain = a.gain_at(elapsed, (span.end - beat) * span.seconds_per_beat);
-            if let Some(frame) = interpolate(frames, position, span.stride, gain) {
+            if let Some(frame) =
+                reader.interpolate(sample, span.lo..span.hi, position, span.stride, gain)
+            {
                 add(&mut buses[span.track], frame, 1.);
             }
             true

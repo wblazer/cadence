@@ -10,6 +10,7 @@ pub mod melody;
 mod output;
 mod render;
 mod stems;
+mod stream;
 mod voice;
 mod wav;
 

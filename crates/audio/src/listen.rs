@@ -109,6 +109,7 @@ fn preview(input: &[f32]) -> Result<Vec<u8>> {
 
 pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<Listen> {
     project.validate()?;
+    project.require_audio()?;
     ensure!(
         start >= 0. && start < project.length,
         "Listen start must be inside the project"
@@ -161,6 +162,7 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
             samples.push((frame[0] + frame[1]) * 0.5);
         }
     }
+    render.check_media()?;
     let track_levels: Vec<_> = project
         .tracks
         .iter()
