@@ -12,6 +12,8 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl conductor bar=5            Tempo, meter, beats, seconds and samples
   cadence ctl describe add_bus           Group tracks or add a parallel FX return
   cadence ctl describe duck              Sidechain from another track
+  cadence ctl launcher                   Scene index, cues, clock and generation
+  cadence ctl launch generation=2 'action={"kind":"scene","scene":1}' --if-revision 7
   cadence ctl inspect track=1            Sound, mix and clip index (no notes)
   cadence ctl clip clip=42               Read one phrase; use a real clip ID
   cadence ctl describe                   Commands and batch edit vocabulary

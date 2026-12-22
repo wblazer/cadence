@@ -157,6 +157,7 @@ impl Callback {
             self.renderer.play();
         }
         self.applied = req;
+        self.renderer.launch_block();
         for _ in 0..self.keys.slots() {
             let Ok(event) = self.keys.peek() else { break };
             if event.epoch() > req.reset_id {
@@ -375,6 +376,15 @@ impl Engine {
 
     pub fn plugin_health(&self, track: u64) -> Option<crate::PluginHealth> {
         self.session.borrow().remote.plugins.status(track)
+    }
+
+    pub fn start_launcher(&mut self, project: &Project) -> crate::LaunchControl {
+        let session = self.session.get_mut();
+        self.project = Plan::launcher_backing(project);
+        let mut plan = Plan::new(self.project.clone(), session.rate as f32);
+        let control = plan.enable_launcher(project, session.rate as f32);
+        session.remote.update(plan);
+        control
     }
 
     fn request(&mut self, f: impl FnOnce(&mut Request)) {

@@ -83,6 +83,13 @@ const ACTIONS: &[Action] = &[
         Target::Open(Modal::AudioSetup),
     ),
     item(
+        "Clip launcher",
+        "",
+        "perform scenes jam loop pads capture arrangement live",
+        &GRID,
+        Target::Run(Studio::open_launcher),
+    ),
+    item(
         "Mixer",
         "",
         "master volume gain pan levels sends",

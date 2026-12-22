@@ -20,6 +20,8 @@ Keep what the musician loves, make one audible choice and leave them the notes a
 
 For an arrangement selection, use `selection.clips` (anchor first), not just `selection.clip`. [Arrange across tracks](references/arranging.md) covers the `arrange` batch edit, shared selection, clipboard timing, cuts and ripple.
 
+For live scenes read `launcher` first. `launch` requires the latest generation and if_revision. Never open, start or interrupt a jam without permission. Respect the musician's lock. Use `describe launch` for examples, or propose one `launch_take` edit to audition an arrangement without commandeering playback.
+
 Pin dependent reads and writes to the source `revision` with `if_revision`. **Recheck the target before writing**: selection, transport and side can move without a revision change. On conflict or lost reply, re-read `inspect`, `variation` and `history`. Reconcile with the musician; never retry an old plan with a new number.
 
 - Measure the source with `listen {start,beats}`. Count quarter-note beats from zero; `conductor {bar:5}` locates a one-based bar and reads the tempo and meter maps. Never assume four beats per bar. For changes use `tempo` (opening), `tempo_point` (`ramp:true` glides from the previous BPM), or `meter`. Clip starts and automation use project time; note starts are clip-relative. Respect swing, pickups and tails. An audio region without MIDI rows isn’t a rest.

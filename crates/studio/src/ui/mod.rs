@@ -10,6 +10,7 @@ mod effects;
 mod form;
 mod history;
 mod icons;
+mod launcher;
 mod layout;
 mod live;
 mod mixer;
@@ -88,6 +89,7 @@ pub enum Modal {
 }
 
 pub struct Ui {
+    pub launch: launcher::View,
     pub live: live::Readouts,
     pub modal: Option<Modal>,
     pub dialog: dialogs::State,
@@ -161,6 +163,7 @@ impl Ui {
 
     pub fn new(p: &Project) -> Self {
         let mut ui = Self {
+            launch: Default::default(),
             live: Default::default(),
             modal: None,
             dialog: Default::default(),
@@ -378,6 +381,10 @@ pub fn run(args: &[String]) {
         }
     })
     .on_close_request(|s, tx| {
+        if s.launcher.active() {
+            launcher::back(s);
+            return CloseResponse::Defer;
+        }
         if s.input.take.is_some() {
             s.stop_capture();
             return CloseResponse::Defer;
@@ -400,6 +407,9 @@ pub fn run(args: &[String]) {
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     let mut changed = s.pump();
+    if s.launcher.active() {
+        return launcher::poll(s, tx) || changed;
+    }
     changed |= phrases::poll(s, tx);
     changed |= chords::poll(s);
     changed |= form::poll(s);
@@ -423,6 +433,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
 }
 
 fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.launcher.active() {
+        return launcher::key(s, k, tx);
+    }
     if tx.key_repeat()
         && matches!(
             s.ui.modal,
@@ -610,6 +623,9 @@ impl Studio {
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let l = layout::Layout::new(s, cx.window_size());
+    if let Some(jam) = &s.launcher.jam {
+        return launcher::view(s, jam, l.w, l.h);
+    }
     l.reframe_tracks(s);
     s.ui.live.layout.set(l);
     let mut body = panel(l.w, l.h, base())

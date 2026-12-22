@@ -41,6 +41,7 @@ impl Studio {
             Command::Status
                 | Command::Tracks { .. }
                 | Command::Project
+                | Command::Launcher { .. }
                 | Command::Conductor { .. }
                 | Command::Library
                 | Command::Extension { .. }
@@ -83,6 +84,7 @@ impl Studio {
             Command::Status
                 | Command::Tracks { .. }
                 | Command::Project
+                | Command::Launcher { .. }
                 | Command::Conductor { .. }
                 | Command::Track { .. }
                 | Command::Clip { .. }
@@ -98,6 +100,15 @@ impl Studio {
                 | Command::Files
                 | Command::Listen { .. }
         );
+        if self.launcher.active()
+            && !observing
+            && !matches!(
+                command,
+                Command::Launch { .. } | Command::Panic | Command::NoteOff { .. }
+            )
+        {
+            bail!("Clip launcher owns playback. Finish the jam or go back to the timeline first.");
+        }
         if self.input.take.is_some() && !observing {
             bail!(
                 "A musician is recording or reviewing audio. Wait until the take is added or discarded."
@@ -141,6 +152,10 @@ impl Studio {
         }
         let data = match command {
             Command::Status => self.summary(),
+            Command::Launcher { offset, limit } => {
+                self.launcher_info(offset.unwrap_or(0), limit.unwrap_or(48))?
+            }
+            Command::Launch { generation, action } => self.launch(generation, action, author)?,
             Command::Extensions { .. }
             | Command::Extension { .. }
             | Command::RunExtension { .. }
@@ -833,6 +848,7 @@ impl Studio {
         let answer = done.and_then(|done| -> Result<Value> {
             let mut refresh = false;
             let can_stage = revision == self.session.revision()
+                && !self.launcher.active()
                 && Arc::ptr_eq(&snapshot, self.session.project())
                 && self.session.variation().is_none()
                 && !self.hand_editing()

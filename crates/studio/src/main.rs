@@ -5,6 +5,7 @@ mod audio_setup;
 mod capture;
 mod cue;
 mod grid_editor;
+mod launcher;
 mod midi;
 mod midi_input;
 mod plugins;

@@ -111,6 +111,10 @@ Try **Brocade** with a long chord, then open its **FX Grid**.
 
 ## Turn a loop into a song
 
+To perform rather than plan, use **Ctrl+P → [Clip launcher](docs/launcher.md)**.
+Launch pads or whole scenes, pin a mix, then **Finish → Make take B** to turn
+your moves into editable clips. **Timeline** gets you back without changing the song.
+
 Open **Form** beside the overview, or press **Ctrl+F**. Try **Reprise** on
 *Apricot Radio*: its opening returns just before *Hush*, taking the song
 from 56 to 64 bars. Or start blank, use **Ideas → Start** with Pocket and

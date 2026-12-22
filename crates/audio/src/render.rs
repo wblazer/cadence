@@ -8,6 +8,7 @@ use cadence_core::{Instrument, Param, Project, Track};
 use cadence_grid::{Effect as GridEffect, Program};
 use std::sync::Arc;
 
+pub(crate) mod launcher;
 mod mix;
 pub(crate) mod plugins;
 mod regions;
@@ -275,6 +276,7 @@ impl Strip {
 }
 
 pub struct Plan {
+    deck: Option<Box<launcher::Deck>>,
     project: Arc<Project>,
     plugins: Option<Box<plugins::Board>>,
     score: Score,
@@ -317,6 +319,7 @@ impl Plan {
         by_id.sort_unstable();
         let score = Score::new(&project, &mix);
         Self {
+            deck: None,
             voice_pool: score.voice_pool(),
             mix,
             by_id,
@@ -485,6 +488,9 @@ impl Renderer {
     }
 
     fn prime_regions(&mut self) -> bool {
+        if let Some(deck) = self.plan.deck.as_ref() {
+            return deck.prime(&self.plan.project, self.beat, &mut self.reader);
+        }
         let (position, ahead) = self
             .time
             .as_ref()
@@ -592,6 +598,11 @@ impl Renderer {
     }
 
     pub fn replace(&mut self, incoming: &mut Plan) {
+        if incoming.deck.is_some() || self.plan.deck.is_some() {
+            self.pause();
+            self.quiet = u64::MAX;
+            self.beat = 0.;
+        }
         if (self.voices.is_empty() && incoming.voice_pool.capacity() >= BASE_VOICES)
             || incoming.voice_pool.capacity() > self.voices.capacity()
         {
@@ -923,6 +934,10 @@ impl Renderer {
     }
 
     fn schedule(&mut self) {
+        if self.plan.deck.is_some() {
+            self.launch_frame();
+            return;
+        }
         let project = &self.plan.project;
         let looping = project.looping && !self.offline && !self.after_loop;
         let end = if looping {

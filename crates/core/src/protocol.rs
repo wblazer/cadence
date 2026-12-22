@@ -88,6 +88,14 @@ pub enum Command {
         limit: Option<usize>,
     },
     Project,
+    Launcher {
+        offset: Option<usize>,
+        limit: Option<usize>,
+    },
+    Launch {
+        generation: u64,
+        action: LaunchAction,
+    },
     Conductor {
         beat: Option<f64>,
         seconds: Option<f64>,
@@ -311,6 +319,7 @@ impl Command {
                 | Self::Edit { .. }
                 | Self::Propose { .. }
                 | Self::RunExtension { .. }
+                | Self::Launch { .. }
                 | Self::Idea { .. }
                 | Self::Chords { .. }
                 | Self::Form { .. }
@@ -575,6 +584,10 @@ pub enum Edit {
     Arrange {
         clips: Vec<u64>,
         action: ClipAction,
+    },
+    LaunchTake {
+        runs: Vec<LaunchRun>,
+        end: f64,
     },
     RemoveClip {
         clip: u64,

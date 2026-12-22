@@ -92,6 +92,7 @@ pub(crate) struct Services {
 }
 
 pub(crate) struct Studio {
+    pub launcher: crate::launcher::State,
     pub session: Session,
     pub selection: Selection,
     pub clipboard: Option<ui::Copied>,
@@ -141,6 +142,7 @@ impl Studio {
         let ui = ui::Ui::new(&song);
         let session = Session::new(song).expect("Factory project must be valid");
         Self {
+            launcher: Default::default(),
             session,
             selection,
             clipboard: None,
@@ -306,6 +308,10 @@ impl Studio {
     }
 
     pub fn install_preview(&mut self, project: Arc<Project>) {
+        if self.launcher.active() {
+            self.error("Return to the timeline before previewing an edit.");
+            return;
+        }
         if let Some(engine) = &mut self.engine {
             engine.update(project.clone());
         }
@@ -319,6 +325,9 @@ impl Studio {
     }
 
     pub fn update_engine(&mut self) {
+        if self.launcher.active() {
+            return;
+        }
         self.preview = None;
         self.grid.cancel_wire();
         let resume = self.sync_cue();
@@ -476,7 +485,8 @@ impl Studio {
     }
 
     pub fn next_poll(&self) -> Option<Duration> {
-        if self.status.playing
+        if self.launcher.waiting()
+            || self.status.playing
             || self.source_active()
             || !self.held.is_empty()
             || self.recording.is_some()
@@ -529,6 +539,7 @@ impl Studio {
                 changed = true;
             }
         }
+        changed |= self.pump_launcher();
         changed |= self.pump_capture();
         changed |= self.pump_plugins();
         changed |= self.pump_midi();

@@ -159,6 +159,10 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "One gesture on distinct clip IDs. Move or duplicate by signed beats/rows (positive is later/down), paste a copy at beat with its top lane on track, resize by beats, mute, delete, split at beat or isolate [start,end). Split skips non-crossing clips. Track automation stays in place. New IDs follow input order.",
             json!({"clips":[2,5],"action":{"kind":"duplicate","beats":8,"rows":1}}),
         ),
+        "launch_take" => (
+            "Replace the arrangement with clip-ID performances from beat zero; runs use absolute start/end beats. Repeats MIDI by beats and audio by seconds until interrupted; once=true plays a single pass. Include as the only edit in a proposal.",
+            json!({"runs":[{"clip":2,"start":0,"end":8}],"end":8}),
+        ),
         "remove_clip" => ("Remove one clip and its notes.", json!({"clip":2})),
         "duplicate_clip" => (
             "Copy a clip to a project beat and optionally another track. id sets the copy's ID.",

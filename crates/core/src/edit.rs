@@ -7,6 +7,7 @@ use std::{
 };
 
 mod arrange;
+mod launch;
 pub use arrange::{ClipAction, ClipBundle};
 
 pub const MAX_EDITS: usize = 1024;
@@ -159,6 +160,10 @@ impl Project {
             "Use 1–{MAX_EDITS} edits per change"
         );
         let mut new = self.clone();
+        ensure!(
+            batch.len() == 1 || !batch.iter().any(|e| matches!(e, Edit::LaunchTake { .. })),
+            "Apply a launcher take on its own"
+        );
         let mut ids = Allocator::new(next_id.max(self.next_id()), batch);
         for (i, edit) in batch.iter().enumerate() {
             new.apply_one(edit, &mut ids, presets)
@@ -448,6 +453,7 @@ impl Project {
                 )?;
             }
             Edit::Arrange { clips, action } => self.arrange(clips, *action, ids)?,
+            Edit::LaunchTake { runs, end } => self.launch_take(runs, *end, ids)?,
             Edit::RemoveClip { clip } => {
                 self.take_clip(*clip)?;
                 self.midi.forget_clip(*clip);

@@ -271,6 +271,13 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
                 ),
         )
         .child(divider(w))
+        .child(
+            command_row("song-launch", "Clip launcher", &GRID, mint(), w, |s| {
+                s.dismiss();
+                s.open_launcher();
+            })
+            .fill(raised()),
+        )
         .child(heading("From the studio"));
     let compact = s.ui.live.layout.get().h < 620.;
     let width = if compact { (w - 4.) / 2. } else { w };

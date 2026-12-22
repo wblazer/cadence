@@ -119,6 +119,7 @@ fn read_only(op: &str) -> bool {
             | "tracks"
             | "project"
             | "conductor"
+            | "launcher"
             | "track"
             | "clip"
             | "chord_palette"
@@ -149,6 +150,7 @@ fn revision_required(op: &str) -> bool {
             | "idea"
             | "chords"
             | "form"
+            | "launch"
             | "melody"
             | "stretch"
             | "cancel_stretch"
@@ -180,6 +182,12 @@ fn description(op: &str) -> &'static str {
             "Page channels with stable IDs, index, levels, mix, output (null = Master), send_count and duck_source. Inspect a track for routing details. See add_bus, output, send and duck. Pass offset and limit (1–256, default 48); pass next_offset with the same if_revision until null."
         }
         "project" => "Read the complete project. Large; prefer status or a single clip.",
+        "launcher" => {
+            "Read clip pads, one-based scenes and track playback, queued switches and exact clock. No playback. Offset and limit (1–256) page each array. Use current generation and revision for launch."
+        }
+        "launch" => {
+            "Control a clip jam, only with permission. Pass generation from launcher and if_revision. Open pauses the timeline; fire clip IDs or scene starts playback and logs decisions, not audio input. Fire replaces only those tracks unless replace=true. Scene stops empty tracks. Finish on the grid, then take stages an ordinary arrangement in B. Back restores the paused timeline; discard=true abandons a jam. Never interrupt a human jam."
+        }
         "conductor" => {
             "Page the tempo and meter maps; convert a project beat (quarter note), seconds, sample or 1-based bar. Omit position for playhead. Rate defaults to engine Hz. Offset and limit (1–256) apply to both arrays. Measure index is zero-based. Use edits tempo, tempo_point, meter, remove_tempo, remove_meter, time_map."
         }
@@ -352,6 +360,18 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
         "conductor" => {
             result["examples"] = json!([{"op":"conductor","bar":5},{"op":"conductor","sample":96000,"sample_rate":48000}]);
         }
+        "launcher" => {
+            result["examples"] = json!([{"op":"launcher","offset":0,"limit":32}]);
+        }
+        "launch" => {
+            result["examples"] = json!([
+                {"op":"launch","generation":0,"action":{"kind":"open"}},
+                {"op":"launch","generation":1,"action":{"kind":"fire","clips":[2],"grid":"bar"}},
+                {"op":"launch","generation":2,"action":{"kind":"scene","scene":2}},
+                {"op":"launch","generation":3,"action":{"kind":"finish","grid":"pulse"}},
+                {"op":"launch","generation":4,"action":{"kind":"take"}}
+            ]);
+        }
         "form_chart" => {
             result["examples"] = json!([{"op":"form_chart"},{"op":"form_chart","bars":4}])
         }
@@ -508,7 +528,7 @@ fn tool_input(op: &str) -> Value {
         keys.push(json!("if_revision"));
     }
     v["properties"]["if_revision"] = json!({"type":"integer","minimum":0});
-    if matches!(op, "inspect" | "tracks") {
+    if matches!(op, "inspect" | "tracks" | "launcher") {
         v["properties"]["limit"] = json!({"type":"integer","minimum":1,"maximum":256});
     }
     if op == "idea" {

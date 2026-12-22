@@ -77,6 +77,7 @@ impl Studio {
         });
         json!({
             "playing":status.playing,"beat":self.song_beat(),"sample_rate":status.sample_rate,
+            "launcher":self.launcher.summary(),
             "seconds":p.seconds_at(beat),"bpm":p.bpm_at(beat),"measure":p.measure(beat),
             "position":p.stamp(beat),"sample":p.sample_at(beat,status.sample_rate),
             "device":status.device,"silent":self.silent,"master_peak":status.master,

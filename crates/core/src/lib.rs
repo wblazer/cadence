@@ -3,6 +3,7 @@ mod edit;
 pub mod form;
 pub mod harmony;
 pub mod ideas;
+mod launcher;
 pub mod library;
 mod media;
 mod midi;
@@ -17,6 +18,7 @@ mod validation;
 
 pub use conductor::*;
 pub use edit::*;
+pub use launcher::*;
 pub use media::*;
 pub use midi::*;
 pub use model::*;

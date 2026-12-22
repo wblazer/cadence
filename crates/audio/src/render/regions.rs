@@ -4,7 +4,7 @@ use cadence_core::{AudioRegion, Project};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq)]
-struct Span {
+pub(super) struct Span {
     track: usize,
     media: usize,
     start: f64,
@@ -20,6 +20,53 @@ struct Span {
 }
 
 impl Span {
+    pub(super) fn launch(
+        project: &Project,
+        track: usize,
+        clip: &cadence_core::Clip,
+        sr: f32,
+    ) -> Option<Self> {
+        let source = clip.audio?;
+        let media = project.media.iter().position(|m| m.id == source.source)?;
+        let sample = &project.media[media].sample;
+        let rate = f64::from(sample.sample_rate);
+        let playback_rate = rate * source.speed;
+        let lo = (source.offset * rate).round() as usize;
+        let end = project.duration(clip.start, clip.length);
+        let hi = ((source.offset + end * source.speed) * rate).round() as usize;
+        (lo < hi && hi <= sample.frame_count() && !sample.missing()).then_some(Self {
+            track,
+            media,
+            source,
+            lo,
+            hi,
+            playback_rate,
+            seconds_per_beat: 1.,
+            start: 0.,
+            end,
+            origin: 0.,
+            continues: false,
+            stride: playback_rate / f64::from(sr),
+        })
+    }
+
+    pub(super) fn sound(&self, project: &Project, beat: f64, reader: &mut Reader, buses: &mut Mix) {
+        let sample = &project.media[self.media].sample;
+        let elapsed = (beat - self.start).max(0.) * self.seconds_per_beat;
+        let gain = self
+            .source
+            .gain_at(elapsed, (self.end - beat) * self.seconds_per_beat);
+        if let Some(frame) = reader.interpolate(
+            sample,
+            self.lo..self.hi,
+            self.position(beat),
+            self.stride,
+            gain,
+        ) {
+            buses.add(self.track, frame);
+        }
+    }
+
     fn position(&self, beat: f64) -> f64 {
         let elapsed = (beat - self.origin).max(0.) * self.seconds_per_beat;
         let last = (self.hi - self.lo - 1) as f64;
@@ -27,7 +74,7 @@ impl Span {
         if self.source.reverse { last - pos } else { pos }
     }
 
-    fn prime(&self, project: &Project, beat: f64, reader: &mut Reader) -> bool {
+    pub(super) fn prime(&self, project: &Project, beat: f64, reader: &mut Reader) -> bool {
         reader.prime(
             &project.media[self.media].sample,
             self.lo + self.position(beat) as usize,
@@ -289,16 +336,7 @@ impl Regions {
             if beat < span.start && span.origin < span.start {
                 return true;
             }
-            let a = span.source;
-            let sample = &project.media[span.media].sample;
-            let elapsed = (beat - span.start).max(0.) * span.seconds_per_beat;
-            let position = span.position(beat);
-            let gain = a.gain_at(elapsed, (span.end - beat) * span.seconds_per_beat);
-            if let Some(frame) =
-                reader.interpolate(sample, span.lo..span.hi, position, span.stride, gain)
-            {
-                buses.add(span.track, frame);
-            }
+            span.sound(project, beat, reader, buses);
             true
         });
     }
