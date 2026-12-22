@@ -26,7 +26,7 @@ pub fn plan(project: &Project, next_id: u64, clip: u64, snap: bool) -> Result<Me
         .context("Missing audio source")?;
     let start = c.start;
     let beats = c.length;
-    let seconds = beats * 60. / project.bpm;
+    let seconds = project.duration(start, beats);
     ensure!(
         seconds >= 0.1 - 1e-8,
         "Choose a longer phrase (at least 100 ms)"
@@ -151,14 +151,16 @@ fn align(
     project: &Project,
     snap: bool,
 ) -> Result<()> {
-    let bps = project.bpm / 60.;
     let mut until = beats;
     let mut next_sound = beats;
     for n in notes.iter_mut().rev() {
-        let at = n.start * bps;
+        let at = project.beat_span(start, n.start);
         let grid = (4. * (start + at)).round() * 0.25 - start;
         let shift = if snap {
-            ((grid - at) * 0.55).clamp(-0.025 * bps, 0.025 * bps)
+            ((grid - at) * 0.55).clamp(
+                project.beat_span(start + at, -0.025),
+                project.beat_span(start + at, 0.025),
+            )
         } else {
             0.
         };
@@ -170,11 +172,12 @@ fn align(
             0.
         };
         let sound = n.start + swing;
-        n.length = (n.length * bps)
+        n.length = project
+            .beat_span(start + n.start, n.length)
             .min(until - n.start)
             .min(next_sound - sound);
         ensure!(
-            n.length >= MIN_BEAT.max(0.025 * bps),
+            n.length >= MIN_BEAT.max(project.beat_span(start + n.start, 0.025)),
             "Lower Swing so every note can play in this phrase"
         );
         until = n.start;

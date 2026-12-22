@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 mod mix;
 mod regions;
+mod time;
 use mix::Mix;
 pub(crate) use mix::Peaks;
 use regions::Regions;
+use time::Time;
 
 const BASE_VOICES: usize = 96;
 const VOICE_BYTES: usize = 2 * 1024 * 1024;
@@ -353,10 +355,11 @@ struct Click {
 }
 
 impl Click {
-    fn tick(&mut self, beat: f64, sr: f32) -> f32 {
+    fn tick(&mut self, beat: f64, sr: f32, project: &Project) -> f32 {
         if beat >= self.next {
-            let strong = (self.next as i64) % 4 == 0;
-            self.next = beat.floor() + 1.;
+            let bar = project.measure(self.next);
+            let strong = self.next == bar.start;
+            self.next = (self.next + bar.pulse()).min(bar.end);
             self.step = if strong { 1720. } else { 1150. };
             self.age = 0.;
             self.active = true;
@@ -383,6 +386,7 @@ pub struct Renderer {
     pub playing: bool,
     pub beat: f64,
     beat_error: f64,
+    time: Option<Time>,
     after_loop: bool,
     fx_beat: f64,
     step: f64,
@@ -403,9 +407,12 @@ impl Renderer {
     pub fn new(mut plan: Plan, sr: f32, offline: bool) -> Self {
         let bpm = plan.project.bpm;
         let gain = plan.project.master;
+        let time = Time::new(&plan.project, 0., sr);
+        let step = time.map_or(bpm / (60. * sr as f64), |t| t.step(&plan.project, 0.));
         Self {
             sr,
             voices: std::mem::take(&mut plan.voice_pool),
+            time,
             plan,
             offline,
             returns: Returns::new(sr, bpm as f32),
@@ -417,7 +424,7 @@ impl Renderer {
             beat_error: 0.,
             after_loop: false,
             fx_beat: 0.,
-            step: bpm / (60. * sr as f64),
+            step,
             next: 0,
             tick: 0,
             fade: 1.,
@@ -470,9 +477,17 @@ impl Renderer {
         if snap {
             self.gain = self.plan.project.master;
         }
+        let p = &self.plan.project;
+        if self.time.is_some() {
+            self.returns.sync(p, self.beat, snap);
+            self.plan.master.sync(p, self.beat, snap);
+        }
         for &i in &self.plan.mix.active {
             let strip = &mut self.plan.strips[i];
-            let track = &self.plan.project.tracks[i];
+            let track = &p.tracks[i];
+            if self.time.is_some() {
+                strip.rack.sync(p, self.beat, snap);
+            }
             let c = Controls::from_track(track, self.beat, strip.audible);
             strip.target = c;
             if snap {
@@ -546,6 +561,8 @@ impl Renderer {
         edge |= incoming.master.inherit(&mut old.master);
         edge |= incoming.regions.changed(&old.regions);
         std::mem::swap(old, incoming);
+        self.beat = self.beat.min(self.plan.project.length);
+        self.sync_time();
         self.controls(false);
         self.voices.retain_mut(|voice| {
             let Some((track, rebuild)) = incoming.strips[voice.hit.track].moved else {
@@ -588,8 +605,14 @@ impl Renderer {
         if edge {
             self.declick();
         }
-        self.beat = self.beat.min(self.plan.project.length);
         self.reposition(self.beat - 0.5 * self.step, self.playing);
+    }
+
+    fn sync_time(&mut self) {
+        self.time = Time::new(&self.plan.project, self.beat, self.sr);
+        if let Some(time) = &self.time {
+            self.step = time.step(&self.plan.project, self.beat);
+        }
     }
 
     pub fn panic(&mut self) {
@@ -619,6 +642,7 @@ impl Renderer {
         };
         self.after_loop = self.beat >= self.plan.project.loop_end;
         self.fx_beat = self.beat;
+        self.sync_time();
         self.controls(true);
         self.reposition(self.beat, self.playing);
     }
@@ -643,8 +667,12 @@ impl Renderer {
 
     fn reposition(&mut self, from: f64, chase: bool) {
         self.next = self.plan.score.cursor(from);
-        self.plan.regions.seek(from);
-        self.click.next = from.ceil();
+        self.plan.regions.seek(if self.time.is_some() {
+            self.plan.project.seconds_at(from)
+        } else {
+            from
+        });
+        self.click.next = self.plan.project.measure(from).click_at_or_after(from);
         if !chase {
             return;
         }
@@ -667,7 +695,7 @@ impl Renderer {
                 continue;
             }
             let mut hit = e.hit;
-            hit.elapsed = (from - e.start) * 60. / self.plan.project.bpm;
+            hit.elapsed = self.plan.project.seconds_between(e.start, from);
             self.strike(hit);
         }
     }
@@ -769,8 +797,13 @@ impl Renderer {
                 return;
             }
             let start = project.loop_start;
-            let carry = self.beat - end;
-            self.beat = start + if carry.abs() <= self.step { carry } else { 0. };
+            if let Some(time) = &mut self.time {
+                self.beat = time.wrap(project);
+                self.step = time.step(project, self.beat);
+            } else {
+                let carry = self.beat - end;
+                self.beat = start + if carry.abs() <= self.step { carry } else { 0. };
+            }
             self.reposition(start, true);
             self.controls(false);
         }
@@ -809,7 +842,11 @@ impl Renderer {
         let project = &self.plan.project;
         let now = self.beat + self.step * 0.5;
         if self.playing {
-            self.plan.regions.mix(project, self.beat, now, buses);
+            let (position, until) = self
+                .time
+                .as_ref()
+                .map_or((self.beat, now), |t| (t.seconds, t.seconds + t.half_sample));
+            self.plan.regions.mix(project, position, until, buses);
         }
         self.voices.retain_mut(|voice| {
             if now >= voice.hit.off {
@@ -838,7 +875,7 @@ impl Renderer {
         tap(returns, main);
         main = self.plan.master.process(main, self.fx_beat);
         if !self.offline && project.metronome && self.playing {
-            let click = self.click.tick(now, self.sr);
+            let click = self.click.tick(now, self.sr, project);
             add(&mut main, [click; 2], 1.);
         }
         self.gain = mix(self.gain, project.master, self.smooth);
@@ -854,10 +891,15 @@ impl Renderer {
             *peak = clean(x.abs().max(*peak * self.meter_decay));
         }
         if self.playing {
-            let delta = self.step - self.beat_error;
-            let next = self.beat + delta;
-            self.beat_error = (next - self.beat) - delta;
-            self.beat = next;
+            if let Some(time) = &mut self.time {
+                self.beat = time.advance(project);
+                self.step = time.step(project, self.beat);
+            } else {
+                let delta = self.step - self.beat_error;
+                let next = self.beat + delta;
+                self.beat_error = (next - self.beat) - delta;
+                self.beat = next;
+            }
         } else {
             self.fx_beat += self.step;
         }

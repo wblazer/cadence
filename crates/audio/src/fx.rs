@@ -1,5 +1,5 @@
 use crate::dsp::*;
-use cadence_core::{Effect, EffectKind};
+use cadence_core::{Effect, EffectKind, Project};
 use mixers::{Bell, LowCut, Motion, Phaser, Tape};
 use std::f32::consts::TAU;
 
@@ -125,11 +125,15 @@ struct Params {
 }
 
 impl Params {
+    fn delay_beats(time: f32) -> f32 {
+        let eighths = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0];
+        eighths[(time.clamp(0., 1.) * 8.0).round() as usize]
+    }
+
     fn new(effect: &Effect, sr: f32, bpm: f32) -> Self {
         let tone = effect.tone;
         let time = effect.time;
-        let eighths = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0];
-        let beats = eighths[(time.clamp(0., 1.) * 8.0).round() as usize];
+        let beats = Self::delay_beats(time);
         let hz = 540. * (tone * 4.66).exp2();
         Self {
             mix: if effect.bypass { 0. } else { effect.mix },
@@ -181,6 +185,16 @@ struct Insert {
 }
 
 impl Insert {
+    fn sync(&mut self, project: &Project, beat: f64, snap: bool) {
+        if self.kind == EffectKind::Delay {
+            let start = beat - f64::from(Params::delay_beats(self.goal.time));
+            self.goal.delay = self.sr * project.seconds_between(start, beat).min(2.) as f32;
+            if snap {
+                self.params.delay = self.goal.delay;
+            }
+        }
+    }
+
     fn new(effect: &Effect, sr: f32, bpm: f32) -> Self {
         let processor = match effect.kind {
             EffectKind::Drive => Processor::Drive(SILENCE),
@@ -348,6 +362,12 @@ impl Insert {
 pub struct Rack(Vec<Insert>);
 
 impl Rack {
+    pub fn sync(&mut self, project: &Project, beat: f64, snap: bool) {
+        for insert in &mut self.0 {
+            insert.sync(project, beat, snap);
+        }
+    }
+
     pub fn new(effects: &[Effect], sr: f32, bpm: f32) -> Self {
         Self(
             effects
@@ -388,6 +408,10 @@ pub struct Returns {
 }
 
 impl Returns {
+    pub fn sync(&mut self, project: &Project, beat: f64, snap: bool) {
+        self.delay.sync(project, beat, snap);
+    }
+
     pub fn new(sr: f32, bpm: f32) -> Self {
         let delay = Effect {
             kind: EffectKind::Delay,

@@ -83,7 +83,15 @@ impl Regions {
                 .enumerate()
                 .map(|(i, m)| (m.id, i))
                 .collect();
-            let seconds_per_beat = 60. / project.bpm;
+            let fixed = project.conductor.tempos().is_empty();
+            let seconds_per_beat = if fixed { 60. / project.bpm } else { 1. };
+            let position = |beat| {
+                if fixed {
+                    beat
+                } else {
+                    project.seconds_at(beat)
+                }
+            };
             for (track, t) in project.tracks.iter().enumerate() {
                 for c in t.clips.iter().filter(|c| !c.muted) {
                     let Some(source) = c.audio else { continue };
@@ -94,7 +102,8 @@ impl Regions {
                     let rate = f64::from(sample.sample_rate);
                     let playback_rate = rate * source.speed;
                     let lo = (source.offset * rate).round() as usize;
-                    let hi = (source.end(c.length, project.bpm) * rate).round() as usize;
+                    let seconds = project.duration(c.start, c.length);
+                    let hi = ((source.offset + seconds * source.speed) * rate).round() as usize;
                     if lo >= hi || hi > sample.frames.len() {
                         continue;
                     }
@@ -106,9 +115,9 @@ impl Regions {
                         hi,
                         playback_rate,
                         seconds_per_beat,
-                        start: c.start,
-                        end: c.start + c.length,
-                        origin: c.start,
+                        start: position(c.start),
+                        end: position(c.start + c.length),
+                        origin: position(c.start),
                         continues: false,
                         stride: playback_rate / f64::from(sr),
                     });

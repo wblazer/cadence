@@ -271,9 +271,11 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
             info
         })
         .collect();
-    let song_frames = (project.length * 60. / project.bpm * sample_rate as f64).round() as u64;
-    let manifest = json!({
-        "version":1, "song":project.name, "bpm":project.bpm, "time_signature":"4/4",
+    let song_frames = project.sample_at(project.length, sample_rate);
+    let meter = project.measure(0.);
+    let signature = format!("{}/{}", meter.numerator, meter.denominator);
+    let mut manifest = json!({
+        "version":1, "song":project.name, "bpm":project.bpm, "time_signature":signature,
         "sample_rate":sample_rate, "channels":2, "start_frame":0, "frames":frames,
         "beats":project.length, "tail_frames":frames-song_frames,
         "duration_seconds":frames as f64 / sample_rate as f64,
@@ -282,8 +284,8 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         "reference":reference.levels(frames),
         "master":{"gain":project.master, "inserts":project.inserts},
     });
-    let note = format!(
-        "{}\n{} BPM · 4/4 · {} Hz · stereo · {} frames including tails\n\n\
+    let mut note = format!(
+        "{}\n{} BPM · {signature} · {} Hz · stereo · {} frames including tails\n\n\
          To hear the finished mix, play Reference.wav on its own.\n\
          It includes the master effects, gain and limiter (24-bit stereo).\n\n\
          To mix the song yourself:\n\
@@ -304,6 +306,10 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         returns.len(),
         omitted.len()
     );
+    if !project.conductor.is_empty() {
+        manifest["conductor"] = json!(project.conductor);
+        note.push_str("\nTempo or meter changes are printed into these WAVs. Use the map in manifest.json or import the song's MIDI first for a matching ruler. Beats are quarter notes; ramp=true means linear BPM from the preceding point.\n");
+    }
     archive.add("Import.txt", note.as_bytes())?;
     archive.add("manifest.json", &serde_json::to_vec_pretty(&manifest)?)?;
     archive.finish()?;

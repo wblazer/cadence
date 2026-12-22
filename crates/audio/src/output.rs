@@ -447,11 +447,12 @@ impl Engine {
                 && applied.seek_id == desired.seek_id
             {
                 let before_end = status.beat < self.project.loop_end;
-                status.beat += gap.as_secs_f64() * self.project.bpm / 60.;
+                status.beat = self.project.beat_after(status.beat, gap.as_secs_f64());
                 if self.project.looping && before_end && status.beat >= self.project.loop_end {
-                    let span = self.project.loop_end - self.project.loop_start;
-                    status.beat = self.project.loop_start
-                        + (status.beat - self.project.loop_end).rem_euclid(span);
+                    let p = &self.project;
+                    let span = p.seconds_between(p.loop_start, p.loop_end);
+                    let carry = p.seconds_between(p.loop_end, status.beat).rem_euclid(span);
+                    status.beat = p.beat_after(p.loop_start, carry);
                 } else if status.beat >= self.project.length {
                     status.playing = false;
                     status.beat = self.project.length;

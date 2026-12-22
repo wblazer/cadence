@@ -118,20 +118,19 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         "Listen duration must be positive and finite"
     );
     let sr = RATE as f64;
-    let per_beat = sr * 60. / project.bpm;
-    let from = (start * per_beat).round() as u64;
+    let from = project.sample_at(start, RATE);
     let max_seconds = if audio { 6. } else { 12. };
     let end = (start + beats)
         .min(project.length)
-        .min(start + max_seconds * project.bpm / 60.);
-    let count = ((end * per_beat).round() as u64 - from).min((max_seconds * sr) as u64) as usize;
+        .min(project.beat_after(start, max_seconds));
+    let count = (project.sample_at(end, RATE) - from).min((max_seconds * sr) as u64) as usize;
     ensure!(count > 0, "Listen range must include at least one frame");
     let warmup = from.min(12 * RATE as u64);
     let plan = Plan::new(Arc::new(project.clone()), RATE as f32);
     plan.check_bounce()?;
     let mut render = Renderer::new(plan, RATE as f32, true);
     if from > warmup {
-        render.seek((from - warmup) as f64 / per_beat);
+        render.seek(project.beat_at_sample(from - warmup, RATE));
     }
     render.play();
     for _ in 0..warmup {

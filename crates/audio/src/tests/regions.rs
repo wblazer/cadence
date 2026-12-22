@@ -1,4 +1,5 @@
 use super::*;
+mod conductor;
 
 fn channel(r: &mut Renderer, n: usize) -> Vec<Frame> {
     (0..n)

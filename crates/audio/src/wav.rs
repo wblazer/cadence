@@ -10,7 +10,7 @@ pub fn frames(project: &Project, sample_rate: u32) -> u64 {
         .iter()
         .map(|t| t.patch.release as f64 + 2.0)
         .fold(4., f64::max);
-    ((project.length * 60. / project.bpm + tail) * sample_rate as f64).round() as u64
+    ((project.seconds_at(project.length) + tail) * sample_rate as f64).round() as u64
 }
 
 pub(crate) fn fade(frames_left: u64, sample_rate: u32) -> f32 {
