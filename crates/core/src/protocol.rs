@@ -401,6 +401,27 @@ pub enum Edit {
     RemoveTrack {
         track: u64,
     },
+    AddBus {
+        id: Option<u64>,
+        name: Option<String>,
+        tracks: Vec<u64>,
+        return_fx: Option<EffectKind>,
+    },
+    Output {
+        track: u64,
+        target: Option<u64>,
+    },
+    Send {
+        track: u64,
+        target: u64,
+        db: Option<f32>,
+        #[serde(default)]
+        pre: bool,
+    },
+    Duck {
+        track: u64,
+        sidechain: Option<crate::Ducker>,
+    },
     DuplicateTrack {
         track: u64,
         id: Option<u64>,

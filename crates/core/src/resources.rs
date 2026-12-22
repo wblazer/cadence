@@ -33,6 +33,8 @@ impl Resources {
             size_of::<Track>() + track.name.len() + size_of_val(track.patch.mods.as_slice());
         self.score +=
             size_of_val(track.clips.as_slice()) + size_of_val(track.automation.as_slice());
+        self.score += size_of_val(track.routing.sends.as_slice());
+        self.fx += track.routing.plan_bytes();
         for clip in &track.clips {
             self.score += clip.name.len() + size_of_val(clip.notes.as_slice());
         }

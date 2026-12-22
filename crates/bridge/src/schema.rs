@@ -168,7 +168,7 @@ fn description(op: &str) -> &'static str {
             "Arrangement overview: up to 16 clips per track plus selection, revision and pending variation. Use tracks to page large arrangements."
         }
         "tracks" => {
-            "Page channels in arrangement order with stable IDs, zero-based index, clip counts, levels and mix. Pass offset and limit (1–256, default 48); pass next_offset with the same if_revision until null."
+            "Page channels with stable IDs, index, levels, mix, output (null = Master), send_count and duck_source. Inspect a track for routing details. See add_bus, output, send and duck. Pass offset and limit (1–256, default 48); pass next_offset with the same if_revision until null."
         }
         "project" => "Read the complete project. Large; prefer status or a single clip.",
         "track" => "Inspect the sound recipe, mix, automation and clips for one track ID.",

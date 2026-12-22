@@ -68,8 +68,24 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"id":81,"instrument":"pluck","name":"Answer","color":3}),
         ),
         "remove_track" => (
-            "Remove a track ID including its clips and automation.",
+            "Remove this channel and its clips. Members inherit its output. Sends and keys to the removed channel disconnect.",
             json!({"track":81}),
+        ),
+        "add_bus" => (
+            "Group track IDs through a new unity strip. A common output is preserved; otherwise the group goes to Master. For parallel FX instead, set return_fx (insert kind) to create a 100% wet return plus −12 dB post sends. Optional id for later edits in this batch.",
+            json!({"id":81,"tracks":[1,7],"name":"Drums"}),
+        ),
+        "output" => (
+            "Replace a strip's main output with a track ID. Set target:null for Master. Receives enter before Grid and inserts. No feedback through outputs, sends or sidechain.",
+            json!({"track":1,"target":81}),
+        ),
+        "send" => (
+            "Add or update a parallel feed by source and destination track IDs. db ranges −90 to +12; db:null removes it. Post-fader by default, pre:true taps after FX and ducking before volume/pan. Mute cuts either. Use a fully wet return.",
+            json!({"track":1,"target":81,"db":-12,"pre":false}),
+        ),
+        "duck" => (
+            "Replace the track's stereo sidechain compressor, or sidechain:null to remove. Key from source track after FX, pre-fader by default. threshold_db −72..0, ratio 1..40, depth_db 0..48, attack_ms 0.1..200, release_ms 5..3000. Example shows defaults.",
+            json!({"track":7,"sidechain":{"source":1,"pre":true,"threshold_db":-30,"ratio":6,"depth_db":9,"attack_ms":3,"release_ms":160}}),
         ),
         "duplicate_track" => (
             "Copy a track; id sets the new track ID.",

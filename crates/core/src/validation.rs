@@ -322,6 +322,9 @@ impl Project {
             }
         }
         ensure!(used.len() == media.len(), "Unreferenced audio source");
+        if self.has_routing() {
+            self.mix_graph()?;
+        }
         if edges.len() > 2 * MAX_AUDIO_VOICES {
             edges.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
             let mut count = 0;
