@@ -44,7 +44,23 @@ pub fn effects() -> Result<Value> {
 
 pub fn edit(op: &str) -> (&'static str, Value) {
     let (description, mut example) = match op {
-        "tempo" => ("Set tempo, 30–300 BPM.", json!({"bpm":108})),
+        "tempo" => (
+            "Set the initial quarter-note tempo, 30–300 BPM. Later points stay in place.",
+            json!({"bpm":108}),
+        ),
+        "tempo_point" => (
+            "Insert or replace a tempo after beat 0 (quarter notes, 30–300 BPM). ramp=true arrives via linear BPM from the preceding point; false steps here. Supply from to move an existing point. Notes stay beat-locked; audio keeps source duration.",
+            json!({"beat":16,"bpm":140,"ramp":true}),
+        ),
+        "remove_tempo" => ("Remove a tempo change after beat 0.", json!({"beat":16})),
+        "meter" => (
+            "Start a new measure at beat, even partway through a bar. Default 4/4. Numerator 1–255, denominator a power of two (1–128). Supply from to move a change. All timeline units remain quarter notes.",
+            json!({"beat":8,"numerator":7,"denominator":8}),
+        ),
+        "remove_meter" => (
+            "Remove this meter change. Before the first change, 4/4 applies.",
+            json!({"beat":8}),
+        ),
         "rename" => (
             "Rename the project, 1–64 printable characters.",
             json!({"name":"Late Checkout"}),

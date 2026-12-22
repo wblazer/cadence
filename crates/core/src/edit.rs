@@ -128,7 +128,7 @@ impl Project {
     pub fn extend_to(&mut self, end: f64) {
         if end > self.length + 1e-8 {
             let whole_song = self.loop_start == 0. && self.loop_end == self.length;
-            self.length = (end / 4.).ceil() * 4.;
+            self.length = self.bar_start(self.bars_until(end)).min(MAX_BEATS);
             if whole_song {
                 self.loop_end = self.length;
             }
@@ -219,21 +219,11 @@ impl Project {
         presets: &[(String, Patch)],
     ) -> Result<()> {
         match edit {
-            Edit::Tempo { bpm } => {
-                ensure!((30. ..=300.).contains(bpm), "Tempo must be 30–300 BPM");
-                let mut end = self.length;
-                for clip in self
-                    .tracks
-                    .iter_mut()
-                    .flat_map(|t| &mut t.clips)
-                    .filter(|c| c.audio.is_some())
-                {
-                    clip.length *= *bpm / self.bpm;
-                    end = end.max(clip.start + clip.length);
-                }
-                self.extend_to(end);
-                self.bpm = *bpm;
-            }
+            Edit::Tempo { .. }
+            | Edit::TempoPoint { .. }
+            | Edit::RemoveTempo { .. }
+            | Edit::Meter { .. }
+            | Edit::RemoveMeter { .. } => self.edit_conductor(edit)?,
             Edit::Rename { name } => self.name = name.clone(),
             Edit::Length { beats } => {
                 self.length = *beats;
@@ -400,6 +390,9 @@ impl Project {
                 let mut copy = c.clone();
                 ids.copy_clip(&mut copy, *id)?;
                 copy.start = start.unwrap_or(c.start + c.length);
+                if copy.audio.is_some() && !self.conductor.tempos().is_empty() {
+                    copy.length = self.beat_span(copy.start, self.duration(c.start, c.length));
+                }
                 self.add_clip(track.unwrap_or(source.id), copy)?;
             }
             Edit::Clip {
@@ -412,6 +405,7 @@ impl Project {
                 audio,
             } => {
                 let (prev, mut c) = self.take_clip(*clip)?;
+                let original_seconds = self.duration(c.start, c.length);
                 set(&mut c.name, name);
                 set(&mut c.start, start);
                 set(&mut c.muted, muted);
@@ -419,7 +413,7 @@ impl Project {
                     let update = audio.unwrap_or_default();
                     let existing = c.audio.is_some();
                     let info = c.audio.get_or_insert_with(AudioRegion::default);
-                    let original = info.end(c.length, self.bpm);
+                    let original = info.offset + original_seconds * info.speed;
                     set(&mut info.source, &update.source);
                     set(&mut info.speed, &update.speed);
                     set(&mut info.gain, &update.gain);
@@ -431,16 +425,18 @@ impl Project {
                     if let Some(length) = length {
                         c.length = *length;
                         if info.reverse && update.offset.is_none() {
-                            info.offset = original - c.length * 60. / self.bpm * info.speed;
+                            info.offset = original - self.duration(c.start, c.length) * info.speed;
                             if info.offset.abs() < 1e-9 {
                                 info.offset = 0.;
                             }
                         }
                     } else if existing && update.speed.is_some() {
-                        c.length = (original - info.offset) / info.speed * self.bpm / 60.;
+                        c.length = self.beat_span(c.start, (original - info.offset) / info.speed);
+                    } else if existing && start.is_some() && !self.conductor.tempos().is_empty() {
+                        c.length = self.beat_span(c.start, original_seconds);
                     }
                     set(&mut info.offset, &update.offset);
-                    let seconds = c.length * 60. / self.bpm;
+                    let seconds = self.duration(c.start, c.length);
                     info.fade_in = update.fade_in.unwrap_or_else(|| info.fade_in.min(seconds));
                     info.fade_out = update
                         .fade_out
@@ -480,8 +476,8 @@ impl Project {
                 };
                 left.length = split;
                 if let Some(a) = left.audio {
-                    let left_seconds = left.length * 60. / self.bpm;
-                    let seconds = (left.length + right.length) * 60. / self.bpm;
+                    let left_seconds = self.duration(left.start, left.length);
+                    let seconds = self.duration(left.start, left.length + right.length);
                     left.audio = Some(a.slice(0., left_seconds, seconds));
                     right.audio = Some(a.slice(left_seconds, seconds, seconds));
                 }

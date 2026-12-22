@@ -537,6 +537,8 @@ pub struct Project {
     pub version: u32,
     pub name: String,
     pub bpm: f64,
+    #[serde(skip_serializing_if = "crate::Conductor::is_empty")]
+    pub conductor: crate::Conductor,
     pub length: f64,
     pub loop_start: f64,
     pub loop_end: f64,
@@ -557,6 +559,7 @@ impl Default for Project {
             version: FORMAT_VERSION,
             name: "Untitled".into(),
             bpm: 112.,
+            conductor: crate::Conductor::default(),
             length: 64.,
             loop_start: 0.,
             loop_end: 64.,

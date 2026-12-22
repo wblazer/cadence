@@ -368,6 +368,24 @@ pub enum Edit {
     Tempo {
         bpm: f64,
     },
+    TempoPoint {
+        beat: f64,
+        bpm: f64,
+        ramp: Option<bool>,
+        from: Option<f64>,
+    },
+    RemoveTempo {
+        beat: f64,
+    },
+    Meter {
+        beat: f64,
+        numerator: u8,
+        denominator: u8,
+        from: Option<f64>,
+    },
+    RemoveMeter {
+        beat: f64,
+    },
     Rename {
         name: String,
     },

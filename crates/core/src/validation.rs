@@ -186,6 +186,7 @@ impl Project {
             (0.25..=MAX_BEATS).contains(&self.length),
             "Length must be 0.25–{MAX_BEATS} beats"
         );
+        self.conductor.check_length(self.length)?;
         ensure!(
             self.loop_start >= 0.
                 && self.loop_end <= self.length
@@ -275,12 +276,12 @@ impl Project {
                         c.notes.is_empty(),
                         "Draw notes in a separate MIDI clip, not an audio region"
                     );
-                    let seconds = c.length * 60. / self.bpm;
+                    let seconds = self.duration(c.start, c.length);
                     let sample = media.get(&a.source).context("Unknown audio source")?;
                     ensure!((0.25..=4.).contains(&a.speed), "Audio speed must be 0.25–4");
                     ensure!((0. ..=2.).contains(&a.gain), "Audio gain must be 0–2");
                     ensure!(
-                        a.offset >= 0. && a.end(c.length, self.bpm) <= sample.seconds() + 1e-8,
+                        a.offset >= 0. && a.offset + seconds * a.speed <= sample.seconds() + 1e-8,
                         "Trim must stay inside the source recording"
                     );
                     ensure!(

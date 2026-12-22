@@ -1,3 +1,4 @@
+mod conductor;
 mod edit;
 pub mod form;
 pub mod harmony;
@@ -8,6 +9,7 @@ mod protocol;
 mod session;
 mod validation;
 
+pub use conductor::*;
 pub use edit::*;
 pub use model::*;
 pub use protocol::*;
