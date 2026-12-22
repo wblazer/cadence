@@ -1,0 +1,7 @@
+/target/
+/.env-local/
+/sessions/
+/renders/
+*.log
+*.tmp
+.DS_Store

@@ -1,0 +1,273 @@
+use crate::*;
+use anyhow::{Context, Result, ensure};
+use std::collections::HashSet;
+
+pub const MAX_ID: u64 = 9_000_000_000_000_000;
+pub const MAX_NOTES: usize = 65536;
+pub const MAX_CLIPS: usize = 4096;
+pub const MAX_POINTS: usize = 4096;
+pub const MAX_SAMPLE_FRAMES: usize = 9_600_000;
+pub const MIN_BEAT: f64 = 1. / 3840.;
+pub const COLOR_COUNT: u8 = 10;
+
+pub fn check_name(name: &str) -> Result<()> {
+    ensure!(!name.trim().is_empty(), "Enter a name");
+    ensure!(
+        name.chars().count() <= 64 && !name.chars().any(char::is_control),
+        "Names must be 1–64 printable characters"
+    );
+    Ok(())
+}
+
+pub fn check_unit(n: f32, label: &str) -> Result<()> {
+    ensure!((0. ..=1.).contains(&n), "{label} must be between 0 and 1");
+    Ok(())
+}
+
+impl Param {
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Param::Gain => (0., 2.),
+            Param::Pan => (-1., 1.),
+            _ => (0., 1.),
+        }
+    }
+
+    fn check(self, value: f32) -> Result<()> {
+        let (lo, hi) = self.range();
+        ensure!(
+            (lo..=hi).contains(&value),
+            "{} must be in {lo}..{hi}",
+            self.name()
+        );
+        Ok(())
+    }
+}
+
+impl Patch {
+    pub fn validate(&self) -> Result<()> {
+        for (v, name) in [
+            (self.layer_mix, "Layer blend"),
+            (self.morph, "Morph"),
+            (self.fm, "FM"),
+            (self.tone, "Tone"),
+            (self.resonance, "Resonance"),
+            (self.motion, "Motion"),
+            (self.width, "Width"),
+            (self.sustain, "Sustain"),
+        ] {
+            check_unit(v, name)?;
+        }
+        ensure!(
+            (-100. ..=100.).contains(&self.detune),
+            "Detune must be ±100 cents or less"
+        );
+        ensure!(
+            (-24..=24).contains(&self.interval) && (-24..=24).contains(&self.layer_semitones),
+            "Layer and oscillator intervals must fit two octaves"
+        );
+        ensure!(
+            (0. ..=10.).contains(&self.attack),
+            "Attack must be 0–10 seconds"
+        );
+        ensure!(
+            (0. ..=12.).contains(&self.decay) && (0. ..=12.).contains(&self.release),
+            "Decay and release must be 0–12 seconds"
+        );
+        ensure!(
+            (0.01..=30.).contains(&self.lfo_rate),
+            "LFO rate must be 0.01–30 Hz"
+        );
+        ensure!(
+            self.mods.len() <= MAX_MODS,
+            "Up to {MAX_MODS} modulations per sound"
+        );
+        for route in &self.mods {
+            ensure!(
+                (-1. ..=1.).contains(&route.amount),
+                "Modulation amount must be in -1..1"
+            );
+        }
+        if let Some(sample) = &self.sample {
+            ensure!(
+                (8000..=192000).contains(&sample.sample_rate),
+                "Unsupported sample rate"
+            );
+            ensure!(!sample.frames.is_empty(), "Empty sample");
+        }
+        Ok(())
+    }
+}
+
+fn inserts(effects: &[Effect]) -> Result<()> {
+    ensure!(
+        effects.len() <= MAX_INSERTS,
+        "Up to {MAX_INSERTS} inserts per chain"
+    );
+    for fx in effects {
+        check_unit(fx.mix, "Mix")?;
+        check_unit(fx.amount, "Amount")?;
+        check_unit(fx.tone, "Tone")?;
+        check_unit(fx.time, "Time")?;
+    }
+    Ok(())
+}
+
+impl Project {
+    pub fn blank(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            loop_end: 16.,
+            tracks: vec![Track {
+                id: 1,
+                clips: vec![Clip {
+                    id: 2,
+                    name: "First phrase".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| {
+                std::iter::once(t.id).chain(
+                    t.clips
+                        .iter()
+                        .flat_map(|c| std::iter::once(c.id).chain(c.notes.iter().map(|n| n.id))),
+                )
+            })
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1)
+    }
+
+    pub fn note_count(&self) -> usize {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(|c| c.notes.len())
+            .sum()
+    }
+
+    pub fn clip_count(&self) -> usize {
+        self.tracks.iter().map(|t| t.clips.len()).sum()
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.version == FORMAT_VERSION,
+            "Unsupported project version {}",
+            self.version
+        );
+        check_name(&self.name)?;
+        ensure!(
+            (30. ..=300.).contains(&self.bpm),
+            "Tempo must be 30–300 BPM"
+        );
+        ensure!(
+            (0.25..=MAX_BEATS).contains(&self.length),
+            "Length must be 0.25–{MAX_BEATS} beats"
+        );
+        ensure!(
+            self.loop_start >= 0.
+                && self.loop_end <= self.length
+                && self.loop_end - self.loop_start >= 1. / 16.,
+            "Loop must fit the song and span at least 1/16 beat"
+        );
+        check_unit(self.swing, "Swing")?;
+        Param::Gain.check(self.master)?;
+        inserts(&self.inserts)?;
+        self.check_size()?;
+
+        let mut object_ids = HashSet::new();
+        let mut register = |id| {
+            ensure!((1..=MAX_ID).contains(&id), "Invalid object ID {id}");
+            ensure!(object_ids.insert(id), "Object ID {id} is already in use");
+            Ok(())
+        };
+        let mut frames = 0;
+        for t in &self.tracks {
+            register(t.id)?;
+            check_name(&t.name)?;
+            ensure!(t.color < COLOR_COUNT, "Choose a color between 0 and 9");
+            t.patch.validate().with_context(|| t.name.clone())?;
+            frames += t.patch.sample.as_ref().map_or(0, |s| s.frames.len());
+            ensure!(
+                frames <= MAX_SAMPLE_FRAMES,
+                "Samples exceed {MAX_SAMPLE_FRAMES} frames"
+            );
+            for p in Param::ALL {
+                p.check(t.base(*p))?;
+            }
+            inserts(&t.inserts)?;
+            let mut targets = HashSet::new();
+            for line in &t.automation {
+                ensure!(
+                    targets.insert(line.param),
+                    "More than one curve for {}",
+                    line.param.name()
+                );
+                ensure!(
+                    line.points.len() <= MAX_POINTS,
+                    "Too many automation points"
+                );
+                let mut prev = -1.;
+                for p in &line.points {
+                    ensure!(
+                        (0. ..=self.length).contains(&p.beat) && p.beat > prev,
+                        "Automation points must be ordered, unique and within the song"
+                    );
+                    line.param.check(p.value)?;
+                    prev = p.beat;
+                }
+            }
+            for c in &t.clips {
+                register(c.id)?;
+                check_name(&c.name)?;
+                ensure!(
+                    c.start >= 0.
+                        && c.length >= MIN_BEAT
+                        && c.start + c.length <= self.length + 1e-8,
+                    "Clip “{}” must fit the song",
+                    c.name
+                );
+                for n in &c.notes {
+                    register(n.id)?;
+                    ensure!(n.pitch <= 127, "Pitch must be 0–127");
+                    check_unit(n.velocity, "Velocity")?;
+                    ensure!(
+                        n.start >= 0.
+                            && n.length >= MIN_BEAT
+                            && n.start + n.length <= c.length + 1e-8,
+                        "Note {} must fit clip “{}” ({} beats)",
+                        n.id,
+                        c.name,
+                        c.length
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_size(&self) -> Result<()> {
+        ensure!(
+            self.tracks.len() <= MAX_TRACKS,
+            "Up to {MAX_TRACKS} tracks per song"
+        );
+        ensure!(
+            self.clip_count() <= MAX_CLIPS,
+            "Up to {MAX_CLIPS} clips per song"
+        );
+        ensure!(
+            self.note_count() <= MAX_NOTES,
+            "Up to {MAX_NOTES} notes per song"
+        );
+        Ok(())
+    }
+}

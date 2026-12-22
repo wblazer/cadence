@@ -1,0 +1,153 @@
+use serde_json::{Value, json};
+
+pub fn edit(op: &str) -> (&'static str, Value) {
+    let (description, mut example) = match op {
+        "tempo" => ("Set tempo, 30–300 BPM.", json!({"bpm":108})),
+        "rename" => (
+            "Rename the project, 1–64 printable characters.",
+            json!({"name":"Late Checkout"}),
+        ),
+        "length" => (
+            "Set song length in beats, 0.25–16384. Clips and loop must fit.",
+            json!({"beats":128}),
+        ),
+        "loop" => (
+            "Set the loop in project beats [start,end). At least 1/16 beat long.",
+            json!({"start":8,"end":24,"enabled":true}),
+        ),
+        "swing" => (
+            "Delay odd sixteenths by up to 0.15 beats; amount 0–1.",
+            json!({"amount":0.32}),
+        ),
+        "metronome" => ("Set the studio click.", json!({"enabled":true})),
+        "master" => ("Set linear output gain, 0–2.", json!({"gain":0.85})),
+        "add_track" => (
+            "Create a track (up to 32). Omit id to allocate; for same-batch references use a free ID from status.next_id.",
+            json!({"id":81,"instrument":"pluck","name":"Answer","color":3}),
+        ),
+        "remove_track" => (
+            "Remove a track ID including its clips and automation.",
+            json!({"track":81}),
+        ),
+        "duplicate_track" => (
+            "Copy a track; id sets the new track ID.",
+            json!({"track":1,"id":81}),
+        ),
+        "move_track" => (
+            "Reorder a track by ID; index is zero-based.",
+            json!({"track":81,"index":1}),
+        ),
+        "track" => (
+            "Partial mixer edit. Linear gain 0–2, pan -1–1, sends 0–1, color 0–9.",
+            json!({"track":1,"gain":0.72,"pan":-0.15,"delay":0.22}),
+        ),
+        "patch" => (
+            "Change only supplied sound fields. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes with amount -1–1.",
+            json!({"track":1,"patch":{"instrument":"synth","wave_a":"triangle","wave_b":"saw","fm":0.16,"tone":0.43,"lfo_rate":0.28,"mods":[{"source":"lfo","target":"morph","amount":0.31}]}}),
+        ),
+        "preset" => (
+            "Apply a named sound. Use an exact preset name from library.",
+            json!({"track":1,"name":"<preset name>"}),
+        ),
+        "inserts" => (
+            "Replace the ordered effects chain, up to 6. Omit track for master. Knobs 0–1; [] clears the chain.",
+            json!({"track":1,"effects":[{"kind":"chorus","mix":0.2},{"kind":"delay","mix":0.13,"time":0.36}]}),
+        ),
+        "automate" => (
+            "Replace a curve. Use strictly increasing project beats. Linear gain 0–2; pan -1–1; others 0–1. [] removes the curve.",
+            json!({"track":1,"param":"tone","points":[{"beat":0,"value":0.28},{"beat":16,"value":0.78}]}),
+        ),
+        "add_clip" => (
+            "Start in project beats; note starts are relative to this clip. Omit IDs to allocate. MIDI C4=60. Velocity 0–1.",
+            json!({"track":1,"name":"Reply","start":16,"length":4,"notes":[{"pitch":67,"start":0.5,"length":0.7,"velocity":0.64}]}),
+        ),
+        "remove_clip" => ("Remove one clip and its notes.", json!({"clip":2})),
+        "duplicate_clip" => (
+            "Copy a clip to a project beat and optionally another track. id sets the copy's ID.",
+            json!({"clip":2,"id":81,"start":16}),
+        ),
+        "clip" => (
+            "Move, resize, mute, or rename a clip by ID. start is in project beats.",
+            json!({"clip":2,"start":8,"name":"Refrain"}),
+        ),
+        "split" => (
+            "Divide at a project beat inside this clip; id sets the right clip's ID.",
+            json!({"clip":2,"beat":8,"id":81}),
+        ),
+        "add_notes" => (
+            "Add notes inside a clip. MIDI 0–127, C4=60. Starts and lengths in clip beats, velocity 0–1.",
+            json!({"clip":2,"notes":[{"pitch":67,"start":0.75,"length":0.2,"velocity":0.4}]}),
+        ),
+        "replace_notes" => (
+            "Replace all notes with this clip-relative phrase. [] clears the clip.",
+            json!({"clip":2,"notes":[{"pitch":60,"start":0,"length":1},{"pitch":64,"start":1.5,"length":0.4}]}),
+        ),
+        "remove_notes" => (
+            "Remove only the listed note IDs in this clip.",
+            json!({"clip":2,"notes":[3,5]}),
+        ),
+        "note" => (
+            "Change one note by ID, keeping omitted fields. start is clip-relative.",
+            json!({"clip":2,"note":3,"length":0.45,"velocity":0.7}),
+        ),
+        "transpose" => (
+            "Shift pitches by signed semitones. Omit notes to target the whole clip.",
+            json!({"clip":2,"notes":[3,5],"semitones":7}),
+        ),
+        "quantize" => (
+            "Snap timing toward a beat grid (0.25 = sixteenths), strength 0–1. Omit notes for all.",
+            json!({"clip":2,"grid":0.25,"strength":0.66}),
+        ),
+        "humanize" => (
+            "Vary timing in beats and velocity; use a seed to reproduce. Omit notes for all.",
+            json!({"clip":2,"timing":0.018,"velocity":0.055,"seed":73}),
+        ),
+        "reverse" => (
+            "Reverse phrase timing. Omit notes for all.",
+            json!({"clip":2}),
+        ),
+        "velocity" => (
+            "Set velocity 0–1. Omit notes for all.",
+            json!({"clip":2,"notes":[3,4],"velocity":0.72}),
+        ),
+        _ => ("Use this operation inside edits.", json!({})),
+    };
+    example["op"] = json!(op);
+    (description, example)
+}
+
+pub fn recipes() -> Value {
+    json!({
+        "how":"Pass one recipe to propose with if_revision from status. Replace all IDs and beat ranges with real ones. New IDs 81 and 82 must be unused. A proposal switches to B; let the human decide.",
+        "drums":"MIDI kick 36, rim 37, snare 38, clap 39, tom 41, closed/open hats 42/46, crash 49, ride 51, shaker 70, perc 75",
+        "recipes":[
+            {"label":"Behind the beat","edits":[
+                {"op":"quantize","clip":2,"grid":0.25,"strength":0.62},
+                {"op":"humanize","clip":2,"timing":0.023,"velocity":0.06,"seed":41}
+            ]},
+            {"label":"Orbital glass","edits":[
+                {"op":"patch","track":1,"patch":{
+                    "layer":"bell","layer_mix":0.2,"layer_semitones":12,"lfo_rate":0.16,
+                    "mods":[{"source":"lfo","target":"pan","amount":0.24},{"source":"velocity","target":"tone","amount":0.38}]
+                }},
+                {"op":"track","track":1,"reverb":0.21,"delay":0.12}
+            ]},
+            {"label":"Mirror answer","edits":[
+                {"op":"duplicate_clip","clip":2,"id":81,"start":16},
+                {"op":"reverse","clip":81},
+                {"op":"transpose","clip":81,"semitones":-12},
+                {"op":"velocity","clip":81,"velocity":0.52}
+            ]},
+            {"label":"Four-beat lift","edits":[
+                {"op":"add_track","id":81,"instrument":"pluck","name":"Lantern"},
+                {"op":"add_clip","track":81,"id":82,"name":"Afterglow","start":0,"length":4,"notes":[
+                    {"pitch":62,"start":0.5,"length":0.2,"velocity":0.64},
+                    {"pitch":69,"start":1.25,"length":0.15,"velocity":0.51},
+                    {"pitch":72,"start":2,"length":0.7,"velocity":0.7},
+                    {"pitch":76,"start":3.5,"length":0.2,"velocity":0.41}
+                ]},
+                {"op":"automate","track":81,"param":"tone","points":[{"beat":0,"value":0.25},{"beat":4,"value":0.81}]}
+            ]}
+        ]
+    })
+}

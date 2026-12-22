@@ -1,0 +1,279 @@
+use crate::*;
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use std::{collections::VecDeque, sync::Arc, time::SystemTime};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Author {
+    You,
+    Agent,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Entry {
+    pub label: String,
+    pub author: Author,
+    pub tracks: Vec<u64>,
+    pub notes_delta: i64,
+    pub clips_delta: i64,
+    pub revision: u64,
+}
+
+impl Entry {
+    fn new(
+        old: &Project,
+        new: &Project,
+        label: &str,
+        author: Author,
+        revision: u64,
+    ) -> Result<Self> {
+        check_name(label)?;
+        let mut tracks: Vec<_> = new
+            .tracks
+            .iter()
+            .filter(|t| old.track(t.id) != Some(*t))
+            .map(|t| t.id)
+            .collect();
+        tracks.extend(
+            old.tracks
+                .iter()
+                .filter(|t| new.track(t.id).is_none())
+                .map(|t| t.id),
+        );
+        Ok(Self {
+            label: label.into(),
+            author,
+            tracks,
+            revision,
+            notes_delta: new.note_count() as i64 - old.note_count() as i64,
+            clips_delta: new.clip_count() as i64 - old.clip_count() as i64,
+        })
+    }
+}
+
+struct Checkpoint {
+    document: Arc<Project>,
+    entry: Entry,
+}
+
+pub struct Variation {
+    pub entry: Entry,
+    pub side: Side,
+    pub edits: Vec<Edit>,
+    pub change: Change,
+}
+
+pub struct Session {
+    document: Arc<Project>,
+    clean: Arc<Project>,
+    past: VecDeque<Checkpoint>,
+    future: Vec<Checkpoint>,
+    pending: Option<Variation>,
+    revision: u64,
+    next_id: u64,
+}
+
+impl Session {
+    pub fn new(project: Project) -> Result<Self> {
+        project.validate()?;
+        let revision = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_micros() as u64;
+        let next_id = project.next_id();
+        let document = Arc::new(project);
+        Ok(Self {
+            document: document.clone(),
+            clean: document,
+            past: VecDeque::new(),
+            future: vec![],
+            pending: None,
+            revision,
+            next_id,
+        })
+    }
+
+    pub fn project(&self) -> &Arc<Project> {
+        match &self.pending {
+            Some(v) if v.side == Side::B => &v.change.project,
+            _ => &self.document,
+        }
+    }
+
+    pub fn original(&self) -> &Arc<Project> {
+        &self.document
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+    pub fn dirty(&self) -> bool {
+        !Arc::ptr_eq(&self.document, &self.clean)
+    }
+    pub fn mark_saved(&mut self, document: Arc<Project>) {
+        self.clean = document;
+    }
+    pub fn variation(&self) -> Option<&Variation> {
+        self.pending.as_ref()
+    }
+    pub fn undoable(&self) -> Option<&Entry> {
+        self.past.back().map(|c| &c.entry)
+    }
+    pub fn redoable(&self) -> Option<&Entry> {
+        self.future.last().map(|c| &c.entry)
+    }
+    pub fn history(&self) -> impl DoubleEndedIterator<Item = &Entry> {
+        self.past.iter().rev().map(|c| &c.entry)
+    }
+
+    pub fn check_revision(&self, request: &Request) -> Result<()> {
+        if let Some(revision) = request.if_revision {
+            ensure!(
+                revision == self.revision,
+                "Stale revision {revision}; now {}. Inspect status and rebuild the change.",
+                self.revision
+            );
+        } else {
+            ensure!(
+                !request.command.requires_revision(),
+                "Provide if_revision from status (currently {})",
+                self.revision
+            );
+        }
+        Ok(())
+    }
+
+    pub fn stage(&self, edits: &[Edit], presets: &[(String, Patch)]) -> Result<Change> {
+        ensure!(
+            !self.pending.as_ref().is_some_and(|v| v.side == Side::B),
+            "Keep or discard take B before editing"
+        );
+        self.document.apply(edits, self.next_id, presets)
+    }
+
+    pub fn propose(
+        &mut self,
+        label: &str,
+        author: Author,
+        edits: Vec<Edit>,
+        presets: &[(String, Patch)],
+    ) -> Result<()> {
+        ensure!(
+            self.pending.is_none(),
+            "Keep or discard the current take first"
+        );
+        let change = self.stage(&edits, presets)?;
+        ensure!(change.project != self.document, "Take B is identical to A");
+        let entry = Entry::new(
+            &self.document,
+            &change.project,
+            label,
+            author,
+            self.revision + 1,
+        )?;
+        self.pending = Some(Variation {
+            entry,
+            side: Side::B,
+            edits,
+            change,
+        });
+        self.revision += 1;
+        Ok(())
+    }
+
+    pub fn compare(&mut self, side: Side) -> Result<()> {
+        self.pending
+            .as_mut()
+            .context("No variation to compare")?
+            .side = side;
+        Ok(())
+    }
+
+    pub fn discard(&mut self) -> Result<()> {
+        self.pending.take().context("No take to discard")?;
+        self.revision += 1;
+        Ok(())
+    }
+
+    pub fn keep(&mut self) -> Result<()> {
+        let take = self.pending.take().context("No take to keep")?;
+        self.commit(&take.entry.label, take.entry.author, take.change.project)?;
+        Ok(())
+    }
+
+    pub fn commit(&mut self, label: &str, author: Author, document: Arc<Project>) -> Result<bool> {
+        ensure!(
+            !self.pending.as_ref().is_some_and(|v| v.side == Side::B),
+            "Keep or discard take B before editing"
+        );
+        document.validate()?;
+        if document == self.document {
+            return Ok(false);
+        }
+        let entry = Entry::new(&self.document, &document, label, author, self.revision + 1)?;
+        self.pending = None;
+        self.future.clear();
+        self.next_id = self.next_id.max(document.next_id());
+        self.revision += 1;
+        self.past.push_back(Checkpoint {
+            document: std::mem::replace(&mut self.document, document),
+            entry,
+        });
+        self.trim();
+        Ok(true)
+    }
+
+    fn trim(&mut self) {
+        let mut units = 0;
+        let mut frames = 0;
+        let mut samples = std::collections::HashSet::new();
+        for (i, item) in self.past.iter().rev().enumerate() {
+            let p = &item.document;
+            units += p.note_count() + p.clip_count() * 3;
+            for track in &p.tracks {
+                units += track
+                    .automation
+                    .iter()
+                    .map(|a| a.points.len())
+                    .sum::<usize>();
+                if let Some(sample) = &track.patch.sample
+                    && samples.insert(Arc::as_ptr(sample))
+                {
+                    frames += sample.frames.len();
+                }
+            }
+            if i > 0 && (i >= 128 || units > 1_000_000 || frames > MAX_SAMPLE_FRAMES * 2) {
+                self.past.drain(..self.past.len() - i);
+                break;
+            }
+        }
+    }
+
+    pub fn undo(&mut self) -> Result<String> {
+        ensure!(
+            self.pending.is_none(),
+            "Keep or discard the take before undo"
+        );
+        let mut item = self.past.pop_back().context("Nothing to undo")?;
+        let label = item.entry.label.clone();
+        std::mem::swap(&mut self.document, &mut item.document);
+        self.future.push(item);
+        self.revision += 1;
+        Ok(label)
+    }
+
+    pub fn redo(&mut self) -> Result<String> {
+        ensure!(
+            self.pending.is_none(),
+            "Keep or discard the take before redo"
+        );
+        let mut item = self.future.pop().context("Nothing to redo")?;
+        let label = item.entry.label.clone();
+        std::mem::swap(&mut self.document, &mut item.document);
+        self.past.push_back(item);
+        self.revision += 1;
+        Ok(label)
+    }
+}

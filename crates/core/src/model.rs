@@ -1,0 +1,355 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub const MAX_TRACKS: usize = 32;
+pub const MAX_INSERTS: usize = 6;
+pub const MAX_MODS: usize = 8;
+pub const MAX_BEATS: f64 = 16384.;
+pub const FORMAT_VERSION: u32 = 1;
+
+macro_rules! choices {
+    ($name:ident { $first:ident $(, $choice:ident)* $(,)? }) => {
+        #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, JsonSchema)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { #[default] $first, $($choice),* }
+        impl $name {
+            pub const ALL: &'static [Self] = &[Self::$first, $(Self::$choice),*];
+            pub fn name(self) -> &'static str {
+                match self { Self::$first => stringify!($first), $(Self::$choice => stringify!($choice)),* }
+            }
+        }
+    }
+}
+choices!(Instrument {
+    Keys,
+    Kit,
+    Bass,
+    Sub,
+    Pluck,
+    Pad,
+    Lead,
+    Bell,
+    Synth,
+    Sampler
+});
+choices!(Wave {
+    Sine,
+    Triangle,
+    Saw,
+    Pulse,
+    Noise
+});
+choices!(Source {
+    Lfo,
+    Velocity,
+    Envelope,
+    Key,
+    Random
+});
+choices!(Target {
+    Tone,
+    Tune,
+    Pan,
+    Amplitude,
+    Morph
+});
+choices!(EffectKind {
+    Drive,
+    Filter,
+    Chorus,
+    Delay,
+    Reverb,
+    Compressor
+});
+choices!(Param {
+    Gain,
+    Pan,
+    Tone,
+    Resonance,
+    Morph,
+    Motion,
+    Width,
+    Reverb,
+    Delay
+});
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Modulation {
+    pub source: Source,
+    pub target: Target,
+    pub amount: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Effect {
+    pub kind: EffectKind,
+    pub bypass: bool,
+    pub mix: f32,
+    pub amount: f32,
+    pub tone: f32,
+    pub time: f32,
+}
+
+impl Default for Effect {
+    fn default() -> Self {
+        Self {
+            kind: EffectKind::Drive,
+            bypass: false,
+            mix: 0.35,
+            amount: 0.4,
+            tone: 0.55,
+            time: 0.5,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    pub name: String,
+    pub sample_rate: u32,
+    pub frames: Vec<[f32; 2]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Patch {
+    pub instrument: Instrument,
+    pub layer: Option<Instrument>,
+    pub layer_mix: f32,
+    pub layer_semitones: i8,
+    pub wave_a: Wave,
+    pub wave_b: Wave,
+    pub detune: f32,
+    pub interval: i8,
+    pub morph: f32,
+    pub fm: f32,
+    pub tone: f32,
+    pub resonance: f32,
+    pub motion: f32,
+    pub width: f32,
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+    pub lfo_rate: f32,
+    pub mods: Vec<Modulation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub sample: Option<Arc<Sample>>,
+}
+
+impl Default for Patch {
+    fn default() -> Self {
+        Self {
+            instrument: Instrument::Keys,
+            layer: None,
+            layer_mix: 0.35,
+            layer_semitones: 0,
+            wave_a: Wave::Saw,
+            wave_b: Wave::Triangle,
+            detune: 7.,
+            interval: 0,
+            morph: 0.3,
+            fm: 0.08,
+            tone: 0.65,
+            resonance: 0.12,
+            motion: 0.15,
+            width: 0.35,
+            attack: 0.004,
+            decay: 0.35,
+            sustain: 0.6,
+            release: 0.32,
+            lfo_rate: 2.,
+            mods: vec![],
+            sample: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Point {
+    pub beat: f64,
+    pub value: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Automation {
+    pub param: Param,
+    pub points: Vec<Point>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Note {
+    pub id: u64,
+    pub start: f64,
+    pub length: f64,
+    pub pitch: u8,
+    pub velocity: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Clip {
+    pub id: u64,
+    pub name: String,
+    pub start: f64,
+    pub length: f64,
+    pub muted: bool,
+    pub notes: Vec<Note>,
+}
+
+impl Default for Clip {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            start: 0.,
+            length: 16.,
+            muted: false,
+            notes: vec![],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Track {
+    pub id: u64,
+    pub name: String,
+    pub color: u8,
+    pub patch: Patch,
+    pub gain: f32,
+    pub pan: f32,
+    pub muted: bool,
+    pub solo: bool,
+    pub reverb: f32,
+    pub delay: f32,
+    pub inserts: Vec<Effect>,
+    pub automation: Vec<Automation>,
+    pub clips: Vec<Clip>,
+}
+
+impl Default for Track {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: "Keys".into(),
+            color: 0,
+            patch: Patch::default(),
+            gain: 0.7,
+            pan: 0.,
+            muted: false,
+            solo: false,
+            reverb: 0.1,
+            delay: 0.,
+            inserts: vec![],
+            automation: vec![],
+            clips: vec![],
+        }
+    }
+}
+
+impl Track {
+    pub fn base(&self, param: Param) -> f32 {
+        match param {
+            Param::Gain => self.gain,
+            Param::Pan => self.pan,
+            Param::Tone => self.patch.tone,
+            Param::Resonance => self.patch.resonance,
+            Param::Morph => self.patch.morph,
+            Param::Motion => self.patch.motion,
+            Param::Width => self.patch.width,
+            Param::Reverb => self.reverb,
+            Param::Delay => self.delay,
+        }
+    }
+
+    pub fn value_at(&self, param: Param, beat: f64) -> f32 {
+        let Some(curve) = self
+            .automation
+            .iter()
+            .find(|c| c.param == param && !c.points.is_empty())
+        else {
+            return self.base(param);
+        };
+        let i = curve.points.partition_point(|p| p.beat <= beat);
+        if i == 0 {
+            return curve.points[0].value;
+        }
+        let a = curve.points[i - 1];
+        let Some(b) = curve.points.get(i) else {
+            return a.value;
+        };
+        a.value + (b.value - a.value) * ((beat - a.beat) / (b.beat - a.beat)) as f32
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Project {
+    pub version: u32,
+    pub name: String,
+    pub bpm: f64,
+    pub length: f64,
+    pub loop_start: f64,
+    pub loop_end: f64,
+    pub looping: bool,
+    pub metronome: bool,
+    pub swing: f32,
+    pub master: f32,
+    pub inserts: Vec<Effect>,
+    pub tracks: Vec<Track>,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            version: FORMAT_VERSION,
+            name: "Untitled".into(),
+            bpm: 112.,
+            length: 64.,
+            loop_start: 0.,
+            loop_end: 64.,
+            looping: true,
+            metronome: false,
+            swing: 0.,
+            master: 0.85,
+            inserts: vec![],
+            tracks: vec![],
+        }
+    }
+}
+
+impl Project {
+    pub fn track(&self, id: u64) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+
+    pub fn clip(&self, id: u64) -> Option<(&Track, &Clip)> {
+        self.tracks
+            .iter()
+            .find_map(|t| t.clips.iter().find(|c| c.id == id).map(|c| (t, c)))
+    }
+
+    pub fn number_objects(&mut self) {
+        let mut id = 1;
+        for t in &mut self.tracks {
+            t.id = id;
+            id += 1;
+            for c in &mut t.clips {
+                c.id = id;
+                id += 1;
+                for n in &mut c.notes {
+                    n.id = id;
+                    id += 1;
+                }
+            }
+        }
+    }
+}

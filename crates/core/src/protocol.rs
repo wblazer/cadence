@@ -1,0 +1,395 @@
+use crate::*;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    #[serde(default)]
+    pub if_revision: Option<u64>,
+    pub command: Command,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Response {
+    pub ok: bool,
+    pub revision: u64,
+    pub data: serde_json::Value,
+    pub error: Option<String>,
+}
+
+impl Response {
+    pub fn success(revision: u64, data: serde_json::Value) -> Self {
+        Self {
+            ok: true,
+            revision,
+            data,
+            error: None,
+        }
+    }
+
+    pub fn failure(revision: u64, error: impl Into<String>) -> Self {
+        Self {
+            ok: false,
+            revision,
+            data: serde_json::Value::Null,
+            error: Some(error.into()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Panel {
+    #[default]
+    Notes,
+    Sound,
+    Mix,
+    Automation,
+    History,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    A,
+    #[default]
+    B,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    #[default]
+    Wav,
+    Midi,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Status,
+    Project,
+    Track {
+        track: u64,
+    },
+    Clip {
+        clip: u64,
+    },
+    Library,
+    Files,
+    History,
+    Variation,
+    New {
+        name: Option<String>,
+    },
+    Song {
+        name: String,
+    },
+    Open {
+        name: String,
+    },
+    Save {
+        name: Option<String>,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    Export {
+        name: Option<String>,
+        #[serde(default)]
+        format: Format,
+        sample_rate: Option<u32>,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    Import {
+        name: String,
+        track: Option<u64>,
+        beat: Option<f64>,
+    },
+    Edit {
+        label: Option<String>,
+        edits: Vec<Edit>,
+    },
+    Propose {
+        label: String,
+        edits: Vec<Edit>,
+    },
+    Compare {
+        side: Side,
+    },
+    Keep,
+    Discard,
+    Select {
+        track: Option<u64>,
+        clip: Option<u64>,
+        notes: Option<Vec<u64>>,
+        panel: Option<Panel>,
+    },
+    View {
+        start: Option<f64>,
+        beats: Option<f64>,
+        grid: Option<f64>,
+        param: Option<Param>,
+        octave: Option<i8>,
+    },
+    Play,
+    Pause,
+    Stop,
+    Seek {
+        beat: f64,
+    },
+    Preview {
+        track: u64,
+        pitch: u8,
+        velocity: Option<f32>,
+        seconds: Option<f32>,
+    },
+    NoteOn {
+        track: u64,
+        pitch: u8,
+        velocity: Option<f32>,
+    },
+    NoteOff {
+        track: u64,
+        pitch: u8,
+    },
+    Record {
+        enabled: bool,
+    },
+    Panic,
+    Undo,
+    Redo,
+}
+
+impl Command {
+    pub fn requires_revision(&self) -> bool {
+        matches!(
+            self,
+            Self::New { .. }
+                | Self::Song { .. }
+                | Self::Open { .. }
+                | Self::Import { .. }
+                | Self::Edit { .. }
+                | Self::Propose { .. }
+                | Self::Keep
+                | Self::Discard
+                | Self::Undo
+                | Self::Redo
+                | Self::Record { .. }
+                | Self::Save {
+                    overwrite: true,
+                    ..
+                }
+                | Self::Export {
+                    overwrite: true,
+                    ..
+                }
+        )
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PatchUpdate {
+    pub instrument: Option<Instrument>,
+    pub layer: Option<Instrument>,
+    pub clear_layer: Option<bool>,
+    pub layer_mix: Option<f32>,
+    pub layer_semitones: Option<i8>,
+    pub wave_a: Option<Wave>,
+    pub wave_b: Option<Wave>,
+    pub detune: Option<f32>,
+    pub interval: Option<i8>,
+    pub morph: Option<f32>,
+    pub fm: Option<f32>,
+    pub tone: Option<f32>,
+    pub resonance: Option<f32>,
+    pub motion: Option<f32>,
+    pub width: Option<f32>,
+    pub attack: Option<f32>,
+    pub decay: Option<f32>,
+    pub sustain: Option<f32>,
+    pub release: Option<f32>,
+    pub lfo_rate: Option<f32>,
+    pub mods: Option<Vec<Modulation>>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NoteInput {
+    #[serde(default)]
+    pub id: u64,
+    pub start: f64,
+    pub length: f64,
+    pub pitch: u8,
+    #[serde(default = "normal_velocity")]
+    pub velocity: f32,
+}
+
+fn normal_velocity() -> f32 {
+    0.8
+}
+
+impl From<Note> for NoteInput {
+    fn from(n: Note) -> Self {
+        Self {
+            id: n.id,
+            start: n.start,
+            length: n.length,
+            pitch: n.pitch,
+            velocity: n.velocity,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Edit {
+    Tempo {
+        bpm: f64,
+    },
+    Rename {
+        name: String,
+    },
+    Length {
+        beats: f64,
+    },
+    Loop {
+        start: Option<f64>,
+        end: Option<f64>,
+        enabled: Option<bool>,
+    },
+    Swing {
+        amount: f32,
+    },
+    Metronome {
+        enabled: bool,
+    },
+    Master {
+        gain: f32,
+    },
+    AddTrack {
+        id: Option<u64>,
+        name: Option<String>,
+        instrument: Option<Instrument>,
+        color: Option<u8>,
+    },
+    RemoveTrack {
+        track: u64,
+    },
+    DuplicateTrack {
+        track: u64,
+        id: Option<u64>,
+    },
+    MoveTrack {
+        track: u64,
+        index: usize,
+    },
+    Track {
+        track: u64,
+        name: Option<String>,
+        color: Option<u8>,
+        muted: Option<bool>,
+        solo: Option<bool>,
+        gain: Option<f32>,
+        pan: Option<f32>,
+        reverb: Option<f32>,
+        delay: Option<f32>,
+    },
+    Patch {
+        track: u64,
+        patch: PatchUpdate,
+    },
+    Preset {
+        track: u64,
+        name: String,
+    },
+    Inserts {
+        track: Option<u64>,
+        effects: Vec<Effect>,
+    },
+    Automate {
+        track: u64,
+        param: Param,
+        points: Vec<Point>,
+    },
+    AddClip {
+        track: u64,
+        id: Option<u64>,
+        name: Option<String>,
+        start: f64,
+        length: f64,
+        #[serde(default)]
+        notes: Vec<NoteInput>,
+    },
+    RemoveClip {
+        clip: u64,
+    },
+    DuplicateClip {
+        clip: u64,
+        id: Option<u64>,
+        start: Option<f64>,
+        track: Option<u64>,
+    },
+    Clip {
+        clip: u64,
+        track: Option<u64>,
+        name: Option<String>,
+        start: Option<f64>,
+        length: Option<f64>,
+        muted: Option<bool>,
+    },
+    Split {
+        clip: u64,
+        beat: f64,
+        id: Option<u64>,
+    },
+    AddNotes {
+        clip: u64,
+        notes: Vec<NoteInput>,
+    },
+    ReplaceNotes {
+        clip: u64,
+        notes: Vec<NoteInput>,
+    },
+    RemoveNotes {
+        clip: u64,
+        notes: Vec<u64>,
+    },
+    Note {
+        clip: u64,
+        note: u64,
+        start: Option<f64>,
+        length: Option<f64>,
+        pitch: Option<u8>,
+        velocity: Option<f32>,
+    },
+    Transpose {
+        clip: u64,
+        notes: Option<Vec<u64>>,
+        semitones: i16,
+    },
+    Quantize {
+        clip: u64,
+        notes: Option<Vec<u64>>,
+        grid: f64,
+        strength: Option<f64>,
+    },
+    Humanize {
+        clip: u64,
+        notes: Option<Vec<u64>>,
+        timing: f64,
+        velocity: f32,
+        seed: Option<u64>,
+    },
+    Reverse {
+        clip: u64,
+        notes: Option<Vec<u64>>,
+    },
+    Velocity {
+        clip: u64,
+        notes: Option<Vec<u64>>,
+        velocity: f32,
+    },
+}

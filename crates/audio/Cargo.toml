@@ -1,0 +1,12 @@
+[package]
+name = "cadence-audio"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow.workspace = true
+cadence-core.workspace = true
+cpal = "0.18.2"
+hound = "3.5.1"
+rtrb = "0.4.1"
+triple_buffer = "9.0.1"
