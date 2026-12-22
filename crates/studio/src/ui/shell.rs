@@ -248,6 +248,22 @@ fn master(s: &Studio) -> El {
 
 fn transport(s: &Studio, space: f32) -> (El, f32) {
     let p = s.project();
+    let timeline = s.timeline();
+    let bar_digits = (timeline.measure(timeline.length).index + 1)
+        .ilog10()
+        .max(1)
+        + 1;
+    let pulse_digits = timeline
+        .conductor
+        .meters()
+        .iter()
+        .map(|meter| meter.numerator.ilog10() + 1)
+        .max()
+        .unwrap_or(1);
+    let digits = bar_digits + pulse_digits + 1;
+    let extra = digits.saturating_sub(5) as f32 * 7.;
+    let extra = if space >= 291. + extra { extra } else { 0. };
+    let space = space - extra;
     let large = space >= 397.;
     let full = space >= 432.;
     let size = if large { 40. } else { 34. };
@@ -368,9 +384,11 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
             if large { 8. } else { 6. },
         );
     }
-    let pos_w = if large { 74. } else { 61. };
+    let pos_w = if large { 74. } else { 61. } + extra;
     if space >= 291. {
-        let readout = txt("01.1.1", if large { 18. } else { 15. }, 620., main())
+        let size =
+            ((pos_w - 7.) / (0.69 * digits as f32 + 0.68)).min(if large { 18. } else { 15. });
+        let readout = txt("01.1.1", size, 620., main())
             .key("clock")
             .w(pos_w - 7.)
             .live_text(&s.ui.live.position);
