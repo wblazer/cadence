@@ -178,18 +178,16 @@ impl Span {
         notes
     }
 
-    fn audible(self, project: &Project, track: &Track) -> bool {
-        !track.muted
-            && (track.solo || !project.tracks.iter().any(|t| t.solo))
-            && (track.value_at(Param::Gain, self.start) > 0.
-                || track.value_at(Param::Gain, self.end) > 0.
-                || track.automation.iter().any(|line| {
-                    line.param == Param::Gain
-                        && line
-                            .points
-                            .iter()
-                            .any(|p| p.beat > self.start && p.beat < self.end && p.value > 0.)
-                }))
+    fn gain_up(self, track: &Track) -> bool {
+        track.value_at(Param::Gain, self.start) > 0.
+            || track.value_at(Param::Gain, self.end) > 0.
+            || track.automation.iter().any(|line| {
+                line.param == Param::Gain
+                    && line
+                        .points
+                        .iter()
+                        .any(|p| p.beat > self.start && p.beat < self.end && p.value > 0.)
+            })
     }
 }
 
@@ -216,7 +214,9 @@ impl Take<'_> {
                     "Choose a MIDI phrase to answer, not an audio clip"
                 );
                 ensure!(
-                    !selected.muted && span.audible(self.project, track),
+                    !selected.muted
+                        && span.gain_up(track)
+                        && self.project.audible_parts().any(|t| t.id == track.id),
                     "Unmute the call and check solo and gain before answering"
                 );
             }
@@ -235,8 +235,8 @@ impl Take<'_> {
             return Ok(full);
         }
         let (mut first, mut last) = (full.end, full.start);
-        for track in &self.project.tracks {
-            if full.audible(self.project, track) {
+        for track in self.project.audible_parts() {
+            if full.gain_up(track) {
                 for note in full.events(track, if answer { clip } else { None }) {
                     first = first.min(full.start + note.start);
                     last = last.max(full.start + note.start + note.length);
