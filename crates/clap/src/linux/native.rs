@@ -118,7 +118,7 @@ impl Bundle {
             name: c"Cadence".as_ptr(),
             vendor: c"Cadence".as_ptr(),
             url: c"".as_ptr(),
-            version: c"0.1".as_ptr(),
+            version: concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(),
             get_extension: Some(host_extension),
             request_restart: Some(restart),
             request_process: Some(wake),

@@ -116,7 +116,7 @@ checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "cadence"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "allocation-counter",
  "anyhow",
@@ -162,7 +162,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-bridge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-clap"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cadence-core",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-extensions"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cadence-core",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-grid"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "schemars",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "cadence-stretch"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "cc",

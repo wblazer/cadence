@@ -18,6 +18,7 @@ Use **`./cadence`**, not the unrelated KXStudio program named `cadence`.
 The launcher reuses the optimized binary. A fresh checkout builds on first
 launch; `./cadence --build` explicitly rebuilds it after source changes.
 `./cadence --dev` builds and starts a development version.
+`./cadence --version` prints this build's version without opening a window.
 
 For live playing, **Ctrl+I → Audio setup → Live → Apply** requests 128
 frames instead of 256 on supported mono or stereo devices at 44.1 or 48 kHz.

@@ -24,9 +24,13 @@ fn main() -> anyhow::Result<()> {
         Some("--clap-worker") => return cadence_clap::worker_main(),
         Some("ctl") => return cadence_bridge::run_ctl(&args[1..]),
         Some("mcp") => return cadence_bridge::run_mcp(),
+        Some("--version" | "-V") => {
+            println!("Cadence Studio {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         Some("--help" | "-h") => {
             println!(
-                "Cadence · native music workstation\n\n  ./cadence                 Open the studio\n  ./cadence --blank         Start with an empty phrase\n  ./cadence --silent        Run without an output device\n  ./cadence ctl status      Inspect the open song\n  ./cadence ctl help        List live commands\n  ./cadence mcp             Start the stdio MCP bridge\n  ./cadence --serve         Serve a silent session without a window\n  ./cadence --snap FILE     Render the studio offscreen"
+                "Cadence · native music workstation\n\n  ./cadence                 Open the studio\n  ./cadence --blank         Start with an empty phrase\n  ./cadence --silent        Run without an output device\n  ./cadence --version       Show the installed studio version\n  ./cadence ctl status      Inspect the open song\n  ./cadence ctl help        List live commands\n  ./cadence mcp             Start the stdio MCP bridge\n  ./cadence --serve         Serve a silent session without a window\n  ./cadence --snap FILE     Render the studio offscreen"
             );
             return Ok(());
         }

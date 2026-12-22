@@ -134,6 +134,7 @@ rustPlatform.buildRustPackage {
     for file in SKILL.md START.md references/five-past.md references/extensions.md references/arranging.md; do
       cmp "skills/cadence/$file" "$out/libexec/skills/cadence/$file"
     done
+    test "$("$out/bin/cadence-studio" --version)" = "Cadence Studio $version"
     "$out/bin/cadence-studio" --help
     "$out/libexec/cadence-studio" mcp </dev/null
     runHook postInstallCheck
