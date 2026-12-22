@@ -1,120 +1,52 @@
-use super::{Modal, controls::Control, icons::*, layout::Layout, live, style::*};
+use super::{Modal, controls::Control, icons::*, layout::Layout, live, navigation, style::*};
 use crate::Studio;
 use cadence_core::*;
 use rune::{Cursor, Drag, El, Phase, ScrollSpec, Shape, canvas, col, row};
 
-#[derive(Clone, Copy)]
-struct Canvas {
-    track: u64,
-    param: Param,
-    start: f64,
-    span: f64,
-    w: f32,
-    h: f32,
-}
+mod data;
+mod gesture;
+mod graph;
+mod toolbar;
 
-pub struct Gesture {
-    view: Canvas,
-    original: Vec<Point>,
-    index: Option<usize>,
+#[cfg(test)]
+mod tests;
+
+pub(super) use data::Lane;
+use data::Source;
+pub use gesture::Gesture;
+pub(super) use toolbar::Settings;
+use toolbar::Tool;
+
+#[derive(Clone, Copy)]
+pub(super) struct Canvas {
+    pub lane: Lane,
+    pub start: f64,
+    pub span: f64,
+    pub length: f64,
+    pub grid: f64,
+    pub w: f32,
+    pub h: f32,
 }
 
 fn points(t: &Track, param: Param) -> &[Point] {
     t.curve(param).map_or(&[], |a| a.points.as_slice())
 }
 
-impl Canvas {
-    fn ctrl(self) -> Control {
-        Control::Track(self.track, self.param)
-    }
-    fn x(self, beat: f64) -> f32 {
-        ((beat - self.start) / self.span) as f32 * self.w
-    }
-    fn y(self, value: f32) -> f32 {
-        11. + (1. - self.ctrl().position(value)) * (self.h - 22.)
-    }
-    fn nearest(self, line: &[Point], x: f32, y: f32) -> Option<usize> {
-        line.iter()
-            .enumerate()
-            .map(|(i, p)| (i, (self.x(p.beat) - x).hypot(self.y(p.value) - y)))
-            .filter(|(_, d)| *d < 11.)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    }
-
-    fn erase(self, s: &mut Studio, x: f32, y: f32) {
-        let Some(track) = s.track() else {
-            return;
-        };
-        let mut list = points(track, self.param).to_vec();
-        if let Some(i) = self.nearest(&list, x, y) {
-            list.remove(i);
-            s.edit(
-                "Remove automation point",
+impl Studio {
+    pub(super) fn clear_automation(&mut self) {
+        if !self.hand_editing()
+            && gesture::editable(self)
+            && let Some(track) = self.selection.track
+        {
+            self.edit(
+                "Clear automation",
                 vec![Edit::Automate {
-                    track: self.track,
-                    param: self.param,
-                    points: list,
+                    track,
+                    param: self.ui.param,
+                    points: vec![],
                 }],
             );
         }
-    }
-
-    fn drag(self, s: &mut Studio, d: &Drag) {
-        if d.phase == Phase::Down {
-            let Some(t) = s.track() else {
-                return;
-            };
-            let original = points(t, self.param).to_owned();
-            let index = self.nearest(&original, d.x, d.y);
-            s.ui.auto_drag = Some(Gesture {
-                view: self,
-                original,
-                index,
-            });
-        }
-        if d.phase == Phase::Up {
-            s.ui.auto_drag = None;
-            s.end_trial(&format!("Automate {}", self.param.name()), d);
-            return;
-        }
-        let Some(g) = &s.ui.auto_drag else {
-            return;
-        };
-        let view = g.view;
-        let mut list = g.original.clone();
-        let (x, y) = if let Some(i) = g.index {
-            if d.phase == Phase::Down {
-                return;
-            }
-            let p = list.remove(i);
-            (view.x(p.beat) + d.dx, view.y(p.value) + d.dy)
-        } else {
-            (d.x, d.y)
-        };
-        let raw = view.start + view.span * f64::from(x / view.w);
-        let time = if d.press_mods.alt {
-            raw
-        } else {
-            (raw / s.ui.grid).round() * s.ui.grid
-        };
-        let beat = time.clamp(0., s.session.project().length);
-        let value = view.ctrl().value(1. - (y - 11.) / (view.h - 22.));
-        list.retain(|p| (p.beat - beat).abs() > 1e-6);
-        let pos = list.partition_point(|p| p.beat < beat);
-        list.insert(pos, Point { beat, value });
-        let label = format!(
-            "{}    {}    ·    {}",
-            view.ctrl().name(),
-            view.ctrl().format(value),
-            s.timeline().stamp(beat)
-        );
-        s.ui.value_tip = Some(label);
-        s.trial(&[Edit::Automate {
-            track: view.track,
-            param: view.param,
-            points: list,
-        }]);
     }
 }
 
@@ -163,18 +95,7 @@ fn rail(s: &Studio, t: &Track, w: f32, h: f32) -> El {
             .gap(6.)
             .child(glyph(&TRASH, 12., sub()))
             .child(txt(format!("Clear {count} points"), 11., 550., sub()))
-            .on_press(|s: &mut Studio| {
-                if let Some(track) = s.selection.track {
-                    s.edit(
-                        "Clear automation",
-                        vec![Edit::Automate {
-                            track,
-                            param: s.ui.param,
-                            points: vec![],
-                        }],
-                    );
-                }
-            }),
+            .on_press(Studio::clear_automation),
         );
     }
     col()
@@ -198,138 +119,76 @@ pub fn view(s: &Studio, l: Layout) -> El {
     };
     let color = lane(t.color);
     let w = l.timeline();
-    let height = (h - 26.).max(60.);
+    let height = h - 51.;
     let view = Canvas {
-        track: t.id,
-        param: s.ui.param,
+        lane: Lane::Track(t.id, s.ui.param),
         start: s.ui.start,
         span: s.ui.beats,
+        length: s.timeline().length,
+        grid: s.ui.grid,
         w,
         h: height,
     };
     s.ui.live.motion_width.set(w);
-    let line = points(t, s.ui.param);
-    let mut graph = panel(w, height, c(0x1b1b20))
-        .key("automation-canvas")
-        .clip_rounded(0.)
-        .role("group")
-        .label(format!("{} automation", view.ctrl().name()))
-        .help("Click to add · Alt for free timing · Drag to move · Right-click to remove")
-        .cursor(Cursor::Crosshair)
-        .on_drag(move |s: &mut Studio, d, tx| {
-            tx.instant();
-            view.drag(s, d);
-        })
-        .on_secondary_press_local(move |s: &mut Studio, e, _| view.erase(s, e.x, e.y));
-    let mut shape = Shape::new();
-    for i in 0..=4 {
-        let y = view.y(view.ctrl().value(i as f32 * 0.25));
-        shape = shape.rect(
-            [0., y, w, 1.],
-            main().alpha(if i == 2 { 0.13 } else { 0.062 }),
-        );
-    }
-    let mut time = panel(w, 25., surface())
+    let mut time = panel(w, 24., surface())
         .key("auto-time")
         .clip_rounded(0.)
         .cursor(Cursor::Pointer)
+        .help("Click to cue · Ctrl + wheel zooms · Middle-drag or scroll to pan")
         .on_drag(move |s: &mut Studio, d, _| {
-            if !d.cancelled() {
+            if !d.cancelled() && !s.hand_editing() {
                 s.act(Command::Seek {
-                    beat: view.start + view.span * (d.x / w).clamp(0., 1.) as f64,
+                    beat: view.time(d.x).clamp(0., view.length),
                 });
             }
         });
-    let beat_w = w / view.span as f32;
     let mut last_label = -100.;
-    for tick in super::music_grid::ticks(s.timeline(), view.start, view.span, 11. / beat_w as f64) {
+    for tick in super::music_grid::ticks(
+        s.timeline(),
+        view.start,
+        view.span,
+        11. * view.span / f64::from(w),
+    ) {
         let x = view.x(tick.beat);
-        let bar = tick.pulse == 0;
-        shape = shape.rect(
-            [x.round(), 0., 1., height],
-            main().alpha(if bar { 0.12 } else { 0.04 }),
-        );
-        if bar && x - last_label > 42. {
+        if tick.pulse == 0 && x - last_label > 42. {
             time =
-                time.child(txt(format!("{}", tick.bar + 1), 11., 570., sub()).absolute(x + 5., 6.));
+                time.child(txt((tick.bar + 1).to_string(), 11., 570., sub()).absolute(x + 5., 6.));
             last_label = x;
         }
     }
-    let mut path = vec![[0., view.y(t.value_at(view.param, view.start))]];
-    for p in line {
-        if p.beat >= view.start && p.beat <= view.start + view.span {
-            path.push([view.x(p.beat), view.y(p.value)]);
-        }
-    }
-    path.push([w, view.y(t.value_at(view.param, view.start + view.span))]);
-    for pair in path.windows(2) {
-        let ([xa, ya], [xb, yb]) = (pair[0], pair[1]);
-        for i in 0..((xb - xa) / 2.).floor().max(0.) as usize {
-            let x = xa + i as f32 * 2.;
-            let y = ya + (yb - ya) * (x - xa) / (xb - xa);
-            shape = shape.rect(
-                [x, y, 2., height - y],
-                color.alpha(if line.is_empty() { 0.025 } else { 0.082 }),
-            );
-        }
-    }
-    shape = shape.stroke(
-        path.clone(),
-        1.9,
-        if line.is_empty() {
-            color.alpha(0.53)
-        } else {
-            color
-        },
-    );
-    let dense = path.len() > 240;
-    if dense {
-        for p in path.iter().skip(1).take(path.len() - 2) {
-            shape = shape.rect([p[0] - 2., p[1] - 2., 4., 4.], color);
-        }
-    }
-    graph = graph.child(canvas(shape).size(w, height).absolute(0., 0.).inert());
-    if !dense {
-        for p in path.iter().skip(1).take(path.len() - 2) {
-            graph = graph.child(
-                panel(9., 9., color)
-                    .radius(4.5)
-                    .border(1.5, base())
-                    .absolute(p[0] - 4.5, p[1] - 4.5)
-                    .inert(),
-            );
-        }
-    }
-    if line.is_empty() {
-        let width = 238f32.min(w - 8.);
-        graph = graph.child(
-            panel(width, 27., base().alpha(0.82))
-                .radius(6.)
-                .center()
-                .child(txt(
-                    format!("Click to automate {}", view.ctrl().name().to_lowercase()),
-                    12.,
-                    580.,
-                    sub(),
-                ))
-                .absolute((w - width) / 2., height * 0.53 - 14.)
-                .inert(),
-        );
-    }
+    let mut graph = view.graph(s, color);
     for v in [0., 1.] {
-        let y = if v == 0. { height - 20. } else { 4. };
+        let y = if v == 0. { height - 19. } else { 4. };
         graph = graph.child(
-            txt(view.ctrl().format(view.ctrl().value(v)), 10.5, 600., sub())
+            txt(view.lane.format(view.lane.value(v)), 10.5, 600., sub())
                 .absolute(7., y)
                 .inert(),
         );
     }
-    let box_ = panel(w, h, base())
+    let width = if w < 540. { 223. } else { 280. };
+    let title = if w < 450. {
+        view.lane.name().to_string()
+    } else {
+        format!("Track   ·   {}", view.lane.name())
+    };
+    let bar = panel(w, 27., c(0x25252b))
+        .child(
+            txt(title, 11.5, 640., color)
+                .max_w(w - width - 24.)
+                .absolute(10., 6.),
+        )
+        .child(
+            view.tools(s, if w < 540. { width + 25. } else { 310. })
+                .absolute(w - width, 2.),
+        );
+    let body = panel(w, h, base())
+        .key("track-curves")
         .clip_rounded(0.)
-        .child(time.absolute(0., 0.))
-        .child(graph.absolute(0., 25.))
-        .child(live::cursor(h, &s.ui.live.motion, false));
+        .child(bar.absolute(0., 0.))
+        .child(view.readout_bar(s, time).absolute(0., 27.))
+        .child(graph.absolute(0., 51.))
+        .child(live::cursor(h - 27., &s.ui.live.motion, false).absolute(0., 27.));
     panel(l.w, h, base())
         .child(rail(s, t, l.rail, h).absolute(0., 0.))
-        .child(box_.absolute(l.rail, 0.))
+        .child(navigation::curve(body, l).absolute(l.rail, 0.))
 }

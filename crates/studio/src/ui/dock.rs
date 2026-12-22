@@ -330,18 +330,14 @@ fn toolbar(s: &Studio, l: Layout) -> El {
             }
             if end - x > 181. {
                 t = t.child(
-                    titled("clear-line", "Clear line", &TRASH, 102., sub(), |s| {
-                        if let Some(track) = s.selection.track {
-                            s.edit(
-                                "Clear automation",
-                                vec![Edit::Automate {
-                                    track,
-                                    param: s.ui.param,
-                                    points: vec![],
-                                }],
-                            );
-                        }
-                    })
+                    titled(
+                        "clear-line",
+                        "Clear line",
+                        &TRASH,
+                        102.,
+                        sub(),
+                        Studio::clear_automation,
+                    )
                     .absolute(end - 178., y),
                 );
             }

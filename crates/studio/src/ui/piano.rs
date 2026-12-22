@@ -8,6 +8,7 @@ use std::{
 };
 
 mod guide;
+mod performance;
 mod ruler;
 mod touch;
 mod viewport;
@@ -29,6 +30,7 @@ pub(super) struct Settings {
     restore: Option<Window>,
     follow: bool,
     large_velocity: bool,
+    pub(super) controller: Option<Controller>,
     edge: Option<(Drag, std::time::Instant)>,
     ramp: Option<[f32; 4]>,
     hover: Option<(u64, bool)>,
@@ -42,6 +44,7 @@ impl Default for Settings {
             restore: None,
             follow: true,
             large_velocity: false,
+            controller: None,
             edge: None,
             ramp: None,
             hover: None,
@@ -53,6 +56,7 @@ impl Settings {
     pub fn reset(&mut self) {
         *self = Self {
             large_velocity: self.large_velocity,
+            controller: self.controller,
             ..Default::default()
         };
     }
@@ -333,7 +337,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 );
             }
         }
-        if origin >= 0. {
+        if origin >= 0. && s.ui.roll.controller.is_none() {
             let top = spec.velocity_y(n.velocity);
             let stem = |st: Shape| {
                 st.rect([origin + 1., top, 2., stems - top], fill.alpha(0.85))
@@ -429,6 +433,36 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             .on_press(Studio::fit_roll)
             .absolute(0., 0.),
         );
+    let (lane, button) = if let Some(cc) = s.ui.roll.controller {
+        (spec.curve(s).unwrap().graph(s, color), spec.scale(cc))
+    } else {
+        velocity_lane(s, &spec, velocities, selected_stems)
+    };
+    roll = roll
+        .child(lane.absolute(spec.keys, h - stems))
+        .child(button.absolute(0., h - stems))
+        .child(rule(0., h - stems, w, 1.));
+    roll = roll.child(
+        el().size(width, h)
+            .absolute(spec.keys, 0.)
+            .clip_rounded(0.)
+            .inert()
+            .child(live::cursor(h, &s.ui.live.piano, true)),
+    );
+    if spec.tabs > 0. {
+        roll = roll.child(spec.tabs(s, clip).absolute(0., h - stems - spec.tabs));
+    }
+    spec.navigable(roll)
+}
+
+fn velocity_lane(
+    s: &Studio,
+    spec: &Roll,
+    velocities: Shape,
+    mut selected_stems: Shape,
+) -> (El, El) {
+    let width = spec.width();
+    let stems = spec.velocities;
     let velocity = spec.clone();
     if let Some([ax, ay, bx, by]) = s.ui.roll.ramp {
         selected_stems = selected_stems.stroke(vec![[ax, ay], [bx, by]], 1.5, mint());
@@ -454,11 +488,13 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     for part in [velocities, selected_stems] {
         lane = lane.child(canvas(part).size(width, stems).absolute(0., 0.).inert());
     }
+    let compact = spec.tabs == 0.;
+    let size = if compact { (stems * 0.56).ceil() } else { 30. };
     let expand = action(
         "velocity-size",
         "Expand or reduce velocity lane",
         spec.keys,
-        30.,
+        size,
     )
     .fill(surface())
     .gap(3.)
@@ -469,26 +505,29 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         sub(),
     ))
     .on_press(|s: &mut Studio| s.ui.roll.large_velocity = !s.ui.roll.large_velocity);
-    let mut button =
-        panel(spec.keys, stems, surface()).child(expand.absolute(0., (stems - 30.) * 0.5));
+    let mut button = panel(spec.keys, stems, surface())
+        .child(expand.absolute(0., if compact { 0. } else { (stems - 30.) * 0.5 }));
+    if compact {
+        button = button.child(
+            action(
+                "open-performance",
+                "MIDI · Pitch bend, CC and pressure for this clip",
+                spec.keys,
+                stems - size,
+            )
+            .gap(3.)
+            .child(txt("MIDI", 10., 650., accent_for(s)))
+            .child(glyph(&NEXT, 10., accent_for(s)))
+            .on_press(|s: &mut Studio| s.show_performance(Controller::Bend))
+            .absolute(0., size),
+        );
+    }
     if s.ui.roll.large_velocity && stems > 68. {
         for (value, y) in [("100%", 5.), ("0%", stems - 18.)] {
             button = button.child(txt(value, 10., 510., dim()).absolute(10., y));
         }
     }
-    roll = roll
-        .child(lane.absolute(spec.keys, h - stems))
-        .child(button.absolute(0., h - stems))
-        .child(rule(0., h - stems, w, 1.));
-    spec.navigable(
-        roll.child(
-            el().size(width, h)
-                .absolute(spec.keys, 0.)
-                .clip_rounded(0.)
-                .inert()
-                .child(live::cursor(h, &s.ui.live.piano, true)),
-        ),
-    )
+    (lane, button)
 }
 
 fn black(pitch: u8) -> bool {

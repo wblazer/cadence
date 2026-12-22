@@ -33,6 +33,7 @@ pub(super) struct Roll {
     pub keys: f32,
     pub ruler: f32,
     pub velocities: f32,
+    pub tabs: f32,
     pub pitches: Arc<[u8]>,
     pub rows: Rows,
     pub clip: u64,
@@ -49,12 +50,20 @@ impl Roll {
             .track()
             .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none());
         let ruler = 24.;
-        let velocities = if s.ui.roll.large_velocity {
+        let midi = s.ui.roll.controller.is_some();
+        let tabs = if midi || s.ui.roll.large_velocity || !clip.performance.is_empty() {
+            performance::BAR
+        } else {
+            0.
+        };
+        let velocities = if midi {
+            (h * 0.49).round().min(h - ruler - tabs - 16.)
+        } else if s.ui.roll.large_velocity {
             (h * 0.4).clamp(39., 162.).round()
         } else {
             (h * 0.18).clamp(30., 59.).round()
         };
-        let usable = (h - ruler - velocities).max(1.);
+        let usable = (h - ruler - tabs - velocities).max(1.);
         let source = s.session.project().clip(clip.id).map_or(clip, |(_, c)| c);
         let pitches = s.ui.roll.guide.pitches(source, kit);
         let rows = if let Some(rows) = s.ui.roll.rows {
@@ -71,7 +80,13 @@ impl Roll {
                 .max()
                 .unwrap_or(0)
                 .saturating_sub(source.notes.iter().map(|n| n.pitch).min().unwrap_or(0));
-            let row_min = if s.ui.roll.guide.folded() { 11. } else { 9. };
+            let row_min = if midi {
+                6.
+            } else if s.ui.roll.guide.folded() {
+                11.
+            } else {
+                9.
+            };
             let count = (usable / 15.)
                 .floor()
                 .clamp(4., 40.)
@@ -89,6 +104,7 @@ impl Roll {
             keys: if kit { 68. } else { 52. },
             ruler,
             velocities,
+            tabs,
             pitches,
             rows,
             clip: clip.id,
@@ -115,7 +131,7 @@ impl Roll {
         self.w - self.keys
     }
     pub fn height(&self) -> f32 {
-        self.h - self.ruler - self.velocities
+        self.h - self.ruler - self.tabs - self.velocities
     }
     pub fn row(&self) -> f32 {
         self.height() / self.rows.count
@@ -207,7 +223,7 @@ impl Roll {
             self.zoom(s, factor, e.x, e.y, keys || e.mods.shift);
             return;
         }
-        let (dx, dy) = if e.mods.shift {
+        let (dx, dy) = if e.mods.shift || e.y >= self.h - self.velocities - self.tabs {
             (dominant, 0.)
         } else if (e.precise || e.touch) && !e.notch {
             (e.dx, e.dy)
@@ -301,7 +317,8 @@ impl Studio {
             "start":r.start,"beats":r.span,"follow": self.ui.roll.follow,
             "high":r.pitch(0.),"low":r.pitch(r.height()-0.01),
             "reference":guide.reference,"scale":guide.name(),
-            "fold":guide.folded(),"velocity_expanded":self.ui.roll.large_velocity
+            "fold":guide.folded(),"velocity_expanded":self.ui.roll.large_velocity,
+            "controller":self.ui.roll.controller
         }))
     }
 
