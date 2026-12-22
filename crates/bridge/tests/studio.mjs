@@ -164,7 +164,8 @@ async function vocabulary(call, index) {
     { op: "send", track, target: blank.data.selection.track, db: -18, pre: true },
     { op: "duck", track: note + 20, sidechain: { source: track } },
   ];
-  assert.deepEqual(edits.map(e => e.op).sort(), [...index.edits].sort());
+  const take = { op: "launch_take", runs: [{ clip, start: 0, end: 12 }], end: 12 };
+  assert.deepEqual([...edits, take].map(e => e.op).sort(), [...index.edits].sort());
   const batch = await call("edit", { label: "Across all editors", if_revision: blank.revision, edits });
   assert.equal(batch.data.undo.label, "Across all editors");
   assert.equal(batch.data.undo.author, "agent");
@@ -224,6 +225,29 @@ async function vocabulary(call, index) {
   assert.equal(latest.data.bpm, 115);
   assert.equal(latest.data.variation, null);
   console.log(`All ${edits.length} edit kinds in one transaction, selection, view and silent key recording: OK`);
+  const if_revision = latest.revision;
+  const original = (await call("project")).data;
+  const bank = await call("launcher", { if_revision });
+  assert.equal(bank.data.active, false);
+  assert(bank.data.pads.find(p => p.clip === clip)?.playable);
+  const open = { action: { kind: "open" }, generation: bank.data.generation, if_revision };
+  const jam = await call("launch", open);
+  assert.equal(jam.data.phase, "ready");
+  await assert.rejects(call("launch", open), /generation/i);
+  await assert.rejects(call("export", { name: "During jam", format: "wav", if_revision }), /launcher owns/i);
+  const back = await call("launch", { if_revision, generation: jam.data.generation, action: { kind: "back" } });
+  assert.equal(back.data.active, false);
+  assert.equal(back.revision, if_revision);
+  await assert.rejects(call("edit", { if_revision, edits: [take, { op: "tempo", bpm: 100 }] }), /on its own/);
+  const staged = await call("propose", { if_revision, label: "Scene performance", edits: [take] });
+  const part = (await call("track", { track })).data;
+  assert.deepEqual(part.clips.map(c => [c.start, c.length]), [[0, 8], [8, 4]]);
+  assert.equal((await call("status")).data.transport.midi.record_clip, part.clips[0].id);
+  assert.equal(part.clips[1].performance[0].state.bend, 4096);
+  assert.deepEqual(part.routing, sound.routing);
+  await call("discard", { if_revision: staged.revision });
+  assert.deepEqual((await call("project")).data, original);
+  console.log("Launcher: generation and export guards, isolated take, expression, MIDI pin, routing and discard: OK");
 }
 
 try {

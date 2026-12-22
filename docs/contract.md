@@ -151,6 +151,7 @@ files are untouched.
 
 For every command, a supplied `if_revision` must match; it is required on
 `new`, `song`, `open`, `recover`, `import`, `edit`, `propose`, `idea`, `chords`, `melody`, `form`, `cue`,
+`launch`, `run_extension`, `stretch`, `cancel_stretch`, `print_plugins`,
 `recall_patch`, `keep`, `discard`, `undo`, `redo`, `record`, and
 `save`/`save_patch`/`export` when overwrite is true. Inspect status
 again after a conflict. Seek, play, stop, select, view, and compare do not
@@ -159,6 +160,13 @@ propose, discard, keep, undo and redo). A new GUI session begins at a fresh
 revision, not necessarily 0. Substitute actual `revision` and `next_id`
 from `status` in examples. Atomic `edit` validates all or commits none in a single undo.
 All direct human actions and live agent commands edit the same objects.
+
+Read `launcher` for the clip bank, scene IDs and current generation. Every
+`launch` action needs both that generation and `if_revision`. A musician’s
+intervention takes priority. An active launcher locks ordinary transport,
+recording, edits and exports; `listen` still renders the timeline, not the jam.
+To propose an arrangement without playing, use `launch_take` as the sole
+edit in `propose`. See [Clip launcher](launcher.md).
 
 `propose` stages one named take **B** and switches to it without a document
 commit. `compare` side `a` / `b` swaps the audible and visible snapshot,
