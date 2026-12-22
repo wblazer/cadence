@@ -35,14 +35,10 @@ presets. You can mix both formats on the same track.
    for Motion 0 and right for Motion 1, then draw **Automation → Motion**.
    Several controls can move together, including in opposite directions.
 5. **Save sound** remembers the rack, or save the complete project. For a
-   portable copy click **Print audio**. Cadence renders the song span through
-   the rack onto a new audio track with the internal effects, routing and
-   mix controls still editable. It mutes the source but keeps its notes,
-   devices and settings. This is one undo. Save the resulting project. If
-   you run out of embedded sample space, export aligned stems instead;
-   stems include mix processing and tail time beyond the song end.
-   If the source was a sidechain key, its listeners follow the printed
-   track instead of the muted original. Undo restores those links too.
+   portable copy choose [Print audio](print.md). The printed track keeps
+   internal effects, mix controls and routing live. The original is muted,
+   its rack stops, and sidechain keys follow the print. **Return to source**
+   switches back. Save the project and keep any adjacent `.media` folder.
 
 ### Opening elsewhere or recovering
 
@@ -83,9 +79,10 @@ await call("propose", {
 });
 ```
 
-Compare takes with `cadence_listen`. Use `cadence_print_plugins` with
-`track` and a fresh `if_revision` to print a committed track with the
-musician's permission. Neither MCP nor a project can browse, trust, load
+Compare takes with `cadence_listen`. With the musician's permission use
+`cadence_print_track` with `track` and a fresh `if_revision`; see [Print](print.md)
+for progress and the older `cadence_print_plugins` command.
+Neither MCP nor a project can browse, trust, load
 by path or change the approved shelf.
 
 ### Compatibility and boundaries
@@ -113,8 +110,9 @@ by path or change the approved shelf.
   the audio path uses aligned delay across tracks and click: three
   256-frame blocks (16 ms at 48 kHz) plus the longest reported rack delay
   rounded up to a block, plus the output device buffer. The editor shows
-  the aligned time before the output buffer. For playing live, bypass
-  high-latency effects or print them. Cadence also aligns each effect's
+  the aligned time before the output buffer. For low-latency monitoring,
+  bypass slow effects before printing. Printing stops the worker but
+  retains the rack's timing. Cadence also aligns each effect's
   dry blend to its wet output. Only fixed latency is supported: up to a
   second per rack and 64 MiB of additional compensation per mix. Cadence
   probes at 48 kHz and checks nonzero latency at 44.1 kHz to identify

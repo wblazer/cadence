@@ -71,13 +71,15 @@ impl Span {
             .source
             .gain_at(elapsed, (self.end - beat) * self.seconds_per_beat);
         let lead = |r: &mut Reader| {
-            r.interpolate(
-                sample,
-                self.lo..self.hi,
-                self.position(beat),
-                self.stride,
-                gain,
-            )
+            let position = self.position(beat);
+            if self.source.print_end.is_some()
+                && self.stride == 1.
+                && (position - position.round()).abs() < 1e-6
+            {
+                r.aligned(sample, self.lo + position.round() as usize, gain)
+            } else {
+                r.interpolate(sample, self.lo..self.hi, position, self.stride, gain)
+            }
         };
         if let Some(i) = self.comp {
             let frame = comps[i].mix(project, reader, self.coordinate(beat), gain, |r| {
@@ -181,6 +183,8 @@ fn join_interpolation_windows(spans: &mut [Span]) {
 pub(super) struct Regions {
     comps: Vec<Comp>,
     spans: Vec<Span>,
+    endings: Vec<Span>,
+    tail: Option<(f64, u64)>,
     active: Vec<usize>,
     next: usize,
     streaming: bool,
@@ -215,9 +219,10 @@ fn simultaneous(spans: &[Span], sr: f32) -> usize {
 }
 
 impl Regions {
-    pub fn new(project: &Project, sr: f32, score: &super::Score, ahead: f64) -> Self {
+    pub fn new(project: &Project, sr: f32, score: &super::Score, mix: &Mix, ahead: f64) -> Self {
         let mut spans = Vec::new();
         let mut comps = Vec::new();
+        let mut endings = Vec::new();
         let fixed = project.conductor.tempos().is_empty();
         let position = |beat| {
             if fixed {
@@ -243,6 +248,9 @@ impl Regions {
                 .collect();
             let seconds_per_beat = if fixed { 60. / project.bpm } else { 1. };
             for (track, t) in project.tracks.iter().enumerate() {
+                if mix.parked(track) {
+                    continue;
+                }
                 for c in t.clips.iter().filter(|c| !c.muted) {
                     let Some(source) = c.audio else { continue };
                     let Some(&media) = by_id.get(&source.source) else {
@@ -257,7 +265,7 @@ impl Regions {
                     if lo >= hi || hi > sample.frame_count() {
                         continue;
                     }
-                    spans.push(Span {
+                    let span = Span {
                         track,
                         comp: Comp::new(project, c, &by_id, sr as f64).map(|comp| {
                             comps.push(comp);
@@ -274,7 +282,18 @@ impl Regions {
                         origin: position(c.start),
                         continues: false,
                         stride: playback_rate / f64::from(sr),
-                    });
+                    };
+                    if span.comp.is_none()
+                        && source.print_end == Some(hi as u32)
+                        && hi < sample.frame_count()
+                        && (c.start + c.length - project.length).abs() < 1e-8
+                        && !source.reverse
+                        && source.speed == 1.
+                        && source.fade_out == 0.
+                    {
+                        endings.push(span);
+                    }
+                    spans.push(span);
                 }
             }
             spans.sort_by(|a, b| a.start.total_cmp(&b.start));
@@ -310,6 +329,8 @@ impl Regions {
             }
         }
         Self {
+            endings,
+            tail: None,
             loop_start,
             loop_end,
             loop_keys,
@@ -318,6 +339,9 @@ impl Regions {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, t)| {
+                    if mix.parked(i) {
+                        return None;
+                    }
                     let s = t.patch.sample.as_ref()?;
                     s.disk.as_ref()?;
                     Some((
@@ -351,6 +375,7 @@ impl Regions {
     }
 
     pub fn seek(&mut self, beat: f64) {
+        self.stop_tail();
         self.active.clear();
         self.next = self.spans.partition_point(|s| s.start < beat);
         for (i, span) in self.spans[..self.next].iter().enumerate() {
@@ -404,6 +429,49 @@ impl Regions {
             ready &= span.prime(project, span.start, reader, &self.comps);
         }
         ready
+    }
+
+    pub fn start_tail(&mut self, at: f64) {
+        self.tail = (!self.endings.is_empty()).then_some((at, 0));
+    }
+
+    pub fn stop_tail(&mut self) {
+        self.tail = None;
+    }
+
+    pub fn ringing(&self) -> bool {
+        self.tail.is_some()
+    }
+
+    pub fn mix_tail(&mut self, project: &Project, reader: &mut Reader, buses: &mut Mix) {
+        let Some((at, n)) = self.tail else { return };
+        self.tail = None;
+        for span in &self.endings {
+            let sample = &project.media[span.media].sample;
+            let offset = (at - span.start).max(0.) * span.seconds_per_beat * span.playback_rate;
+            let position = span.lo as f64 + offset.round() + n as f64 * span.stride;
+            if position >= sample.frame_count() as f64 {
+                continue;
+            }
+            self.tail = Some((at, n + 1));
+            if n.is_multiple_of(64) {
+                reader.prime(sample, position as usize, false);
+            }
+            let frame = if span.stride == 1. {
+                reader.aligned(sample, position as usize, span.source.gain)
+            } else {
+                reader.interpolate(
+                    sample,
+                    0..sample.frame_count(),
+                    position,
+                    span.stride,
+                    span.source.gain,
+                )
+            };
+            if let Some(frame) = frame {
+                buses.add(span.track, frame);
+            }
+        }
     }
 
     pub fn mix(

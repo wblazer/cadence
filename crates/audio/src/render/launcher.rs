@@ -247,8 +247,12 @@ impl Plan {
                 tracks.insert(t.id, i);
             }
             for (index, c) in t.clips.iter().enumerate() {
+                if self.mix.parked(i) || c.takes.is_some() || c.muted {
+                    lane.spans.push(None);
+                    continue;
+                }
                 let span = Span::launch(project, i, c, &by_id, sr);
-                if c.takes.is_none() && !c.muted && (c.audio.is_none() || span.is_some()) {
+                if c.audio.is_none() || span.is_some() {
                     clips.insert(c.id, (i, index));
                 }
                 lane.spans.push(span);
@@ -258,7 +262,7 @@ impl Plan {
         }
         let buffer = buffer::Buffer::new(project, &lanes);
         let audio_cache_bytes = buffer.limit * STREAM_PAGE_BYTES;
-        self.cache = Cache::prepare(buffer.limit, disk_keys(&self.project));
+        self.cache = Cache::prepare(buffer.limit, disk_keys(&self.project, &self.mix));
         self.voice_pool = Vec::with_capacity((project.note_count() + BASE_VOICES).min(VOICE_LIMIT));
         self.deck = Some(Box::new(Deck {
             commands: incoming,

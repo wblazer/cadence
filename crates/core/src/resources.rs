@@ -40,6 +40,7 @@ impl Resources {
             self.score += slot.id.len() + slot.name.len() + size_of_val(slot.params.as_slice());
         }
         self.alignment_bytes += 6400;
+        self.aligned |= !track.muted && track.print_latency.is_some();
         if !track.muted && track.plugins.iter().any(|slot| !slot.bypass) {
             self.aligned = true;
             self.fx += 160 * 1024;

@@ -158,6 +158,7 @@ impl Project {
                 ensure!((0. ..=self.length).contains(&at), "Align inside the song");
                 let mut audio = other.audio.context("Choose an audio take")?;
                 audio.original = None;
+                audio.print_end = None;
                 let lane = axis.lane(
                     self,
                     at,
@@ -260,8 +261,8 @@ impl TakeStack {
             check_name(&l.name)?;
             let a = l.audio;
             ensure!(
-                a.original.is_none(),
-                "Takes cannot contain a stretch original"
+                a.original.is_none() && a.print_end.is_none(),
+                "Takes cannot contain a stretch original or print release"
             );
             let sample = media.get(&a.source).context("Unknown take source")?;
             ensure!(

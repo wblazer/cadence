@@ -38,6 +38,10 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl stretch clip=42 bars=2 semitones=-3 --if-revision 7
   cadence ctl status                     Check stretch.state before A/B
   cadence ctl cancel_stretch job=1 --if-revision 7
+  cadence ctl print_track track=1 --if-revision 7
+  cadence ctl inspect                    Check print.state and the new revision
+  cadence ctl cancel_print job=9 --if-revision 7
+  cadence ctl return_to_source track=42 source=1 --if-revision 8
   cadence ctl propose --if-revision 7 --label "Pocket" humanize clip=42 timing=0.02 velocity=0.05 seed=5
   cadence ctl variation                  Inspect before accepting
   cadence ctl listen start=0 beats=4     Analyze the active take without playback

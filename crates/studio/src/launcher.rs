@@ -272,6 +272,10 @@ impl Studio {
         self.ensure_audio_ready()?;
         ensure!(!self.source_active(), "Finish browsing audio first");
         ensure!(
+            !self.printing.active(),
+            "Wait for the print to finish first"
+        );
+        ensure!(
             !self.stretch.active(),
             "Wait for the stretch job to finish first"
         );

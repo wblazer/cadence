@@ -168,6 +168,14 @@ pub struct Approved {
 }
 
 impl Approved {
+    pub fn verify_binary(&self) -> Result<()> {
+        ensure!(
+            digest(&self.binary.path, &mut std::io::sink())? == self.binary.sha256,
+            "Plug-in changed since approval"
+        );
+        Ok(())
+    }
+
     pub fn slot(&self) -> Plugin {
         Plugin {
             id: self.id.clone(),

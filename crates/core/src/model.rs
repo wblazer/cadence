@@ -196,6 +196,8 @@ pub struct Media {
 pub struct AudioRegion {
     pub source: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_end: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub original: Option<crate::StretchSource>,
     pub offset: f64,
     pub speed: f64,
@@ -217,6 +219,7 @@ impl Default for AudioRegion {
     fn default() -> Self {
         Self {
             source: 0,
+            print_end: None,
             original: None,
             offset: 0.,
             speed: 1.,
@@ -460,6 +463,10 @@ impl Default for Clip {
 #[serde(default, deny_unknown_fields)]
 pub struct Track {
     pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_source: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub print_latency: Option<f64>,
     pub name: String,
     pub color: u8,
     pub patch: Patch,
@@ -484,6 +491,8 @@ impl Default for Track {
     fn default() -> Self {
         Self {
             id: 0,
+            print_source: None,
+            print_latency: None,
             name: "Keys".into(),
             color: 0,
             patch: Patch::default(),
@@ -663,6 +672,7 @@ impl Project {
         }
         for t in &mut self.tracks {
             t.routing.remap(&tracks);
+            t.print_source = t.print_source.and_then(|id| tracks.get(&id).copied());
             if let Some(id) = &mut t.sample_source
                 && let Some(new) = map.get(id)
             {

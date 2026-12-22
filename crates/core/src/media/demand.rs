@@ -52,9 +52,11 @@ impl Project {
         }
         let mut reads = Vec::new();
         let mut cursors = HashSet::new();
+        let prints = self.print_sources();
         for c in self
             .tracks
             .iter()
+            .filter(|t| !t.parked(&prints))
             .flat_map(|t| &t.clips)
             .filter(|c| !c.muted)
         {

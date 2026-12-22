@@ -180,6 +180,17 @@ pub(super) fn track(s: &Studio, w: f32) -> El {
         .child(pos)
         .child(
             command_row(
+                "track-print",
+                print::title(s),
+                &SOUND,
+                mint(),
+                w,
+                Studio::open_print,
+            )
+            .fill(mint().alpha(0.09)),
+        )
+        .child(
+            command_row(
                 "track-routing",
                 "Routing · Bus, send & sidechain",
                 &MOTION,

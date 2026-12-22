@@ -41,11 +41,6 @@ pub enum Job {
     },
     Extension(crate::actions::extensions::Task),
     Files,
-    PrintPlugins {
-        track: u64,
-        next_id: u64,
-        rate: u32,
-    },
     Melody {
         clip: u64,
         next_id: u64,
@@ -358,18 +353,6 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         directory(path)?;
     }
     match job {
-        Job::PrintPlugins {
-            track,
-            next_id,
-            rate,
-        } => {
-            let printed = crate::plugins::print(project, track, next_id, rate)?;
-            Ok(Done::Imported(
-                printed,
-                "Print plug-ins · source muted".into(),
-                next_id,
-            ))
-        }
         Job::Extension(_) | Job::PrepareSource(..) | Job::Listen { .. } | Job::Melody { .. } => {
             unreachable!()
         }

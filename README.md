@@ -96,8 +96,10 @@ for script controls, updates and live agent tools.
   [Audio and routing](crates/audio/README.md) describes the signal path.
 - **Sound → Plug-ins** hosts [Linux instruments and effects](docs/plugins.md).
   Drop a trusted `.clap` file or `.vst3` bundle, review it, then insert it
-  on the selected track. **Print audio** makes an editable recording and
-  mutes the original.
+  on the selected track.
+- To free up a busy synth or share a song without its plug-ins, select the
+  track and find [Print track to audio](docs/print.md) with **Ctrl+P**.
+  Edit the recording or choose **Track → Return to source**.
 - In **Mixer**, drag a fader or its rail to change volume from the current
   level. Hold **Shift** for fine adjustments or double-click for unity.
   The stereo meters just show levels. Lilac controls follow your automation.

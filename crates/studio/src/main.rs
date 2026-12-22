@@ -9,6 +9,7 @@ mod launcher;
 mod midi;
 mod midi_input;
 mod plugins;
+mod printing;
 mod storage;
 mod stretch;
 mod studio;

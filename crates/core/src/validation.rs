@@ -222,8 +222,17 @@ impl Project {
             media.insert(source.id, sample);
         }
         let mut used = HashSet::new();
+        let mut prints = self.print_sources();
         for t in &self.tracks {
             register(t.id)?;
+            ensure!(
+                t.print_source != Some(t.id),
+                "A print cannot be its own source"
+            );
+            prints.remove(&t.id);
+            if let Some(seconds) = t.print_latency {
+                ensure!((0. ..=1.).contains(&seconds), "Invalid print latency");
+            }
             check_name(&t.name)?;
             ensure!(t.color < COLOR_COUNT, "Choose a color between 0 and 9");
             t.patch.validate().with_context(|| t.name.clone())?;
@@ -284,6 +293,7 @@ impl Project {
                     );
                     let seconds = self.duration(c.start, c.length);
                     let sample = media.get(&a.source).context("Unknown audio source")?;
+                    sample.check_print_end(a.print_end)?;
                     if let Some(original) = a.original {
                         let source = media
                             .get(&original.source)
@@ -336,6 +346,7 @@ impl Project {
                 }
             }
         }
+        ensure!(prints.is_empty(), "Missing print source track");
         ensure!(used.len() == media.len(), "Unreferenced audio source");
         if self.has_routing() {
             let graph = self.mix_graph()?;

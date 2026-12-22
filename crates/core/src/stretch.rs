@@ -8,6 +8,8 @@ use std::sync::Arc;
 #[serde(deny_unknown_fields)]
 pub struct StretchSource {
     pub source: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub print_end: Option<u32>,
     pub offset: f64,
     pub seconds: f64,
     pub speed: f64,
@@ -22,6 +24,7 @@ pub struct StretchSource {
 
 impl StretchSource {
     pub(crate) fn validate(self, sample: &Sample) -> Result<()> {
+        sample.check_print_end(self.print_end)?;
         ensure!(
             (0.25..=4.).contains(&self.speed)
                 && (0. ..=2.).contains(&self.gain)
@@ -48,6 +51,7 @@ impl StretchSource {
     fn region(self) -> AudioRegion {
         AudioRegion {
             source: self.source,
+            print_end: self.print_end,
             original: None,
             offset: self.offset,
             speed: self.speed,
@@ -129,6 +133,7 @@ impl StretchRequest {
         let before = p.duration(start, c.length);
         let mut original = a.original.unwrap_or(StretchSource {
             source: a.source,
+            print_end: a.print_end,
             offset: a.offset,
             seconds: before,
             speed: a.speed,
@@ -307,6 +312,7 @@ impl StretchPlan {
             AudioRegion {
                 source,
                 original: Some(self.original),
+                print_end: None,
                 offset: 0.,
                 reverse: false,
                 fade_in: a.fade_in.min(self.seconds),

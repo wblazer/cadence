@@ -41,6 +41,7 @@ impl Peaks {
 
 #[derive(Default)]
 struct Bus {
+    parked: bool,
     input: Frame,
     routed: Frame,
     key: f32,
@@ -68,6 +69,7 @@ fn continuous(track: &Track) -> bool {
 impl Mix {
     pub fn new(project: &Project, sr: f32) -> Self {
         let tracks = &project.tracks;
+        let sources = project.print_sources();
         let graph = project
             .has_routing()
             .then(|| project.mix_graph())
@@ -79,13 +81,16 @@ impl Mix {
             .iter()
             .enumerate()
             .map(|(i, track)| {
-                let continuous = continuous(track)
-                    || track.routing.duck.is_some()
-                    || graph.as_ref().is_some_and(|g| g.receives(i));
+                let parked = track.parked(&sources);
+                let continuous = !parked
+                    && (continuous(track)
+                        || track.routing.duck.is_some()
+                        || graph.as_ref().is_some_and(|g| g.receives(i)));
                 if continuous {
                     active.push(i);
                 }
                 Bus {
+                    parked,
                     rank: graph.as_ref().map_or(i, |g| g.nodes[i].rank),
                     running: continuous,
                     continuous,
@@ -122,6 +127,14 @@ impl Mix {
         }
     }
 
+    pub fn parked(&self, i: usize) -> bool {
+        self.buses[i].parked
+    }
+
+    pub fn take_print(&mut self) -> Frame {
+        std::mem::take(&mut self.buses[0].input)
+    }
+
     pub fn enabled(&self, i: usize, track: &Track, solo: bool) -> bool {
         !self.invalid
             && self
@@ -155,7 +168,7 @@ impl Mix {
     }
 
     pub fn activate(&mut self, i: usize) {
-        if !self.buses[i].running {
+        if !self.buses[i].running && !self.buses[i].parked {
             self.buses[i].running = true;
             let rank = self.buses[i].rank;
             let pos = self
