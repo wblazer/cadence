@@ -26,6 +26,7 @@ fn lossless_flac_is_identical_to_the_24_bit_wav_down_to_a_one_frame_tail() {
                 name: format!("render-{rate}"),
                 plan: crate::storage::export::Export {
                     format,
+                    max_zip_bytes: None,
                     rate,
                     range: ExportRange::Song,
                     span: ExportSpan::song(&p),

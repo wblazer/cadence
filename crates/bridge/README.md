@@ -330,7 +330,9 @@ Import all WAVs in `Stems/` together at bar 1, stereo at unity gain, with
 stretching and normalization off. Track processing, pan and gain are printed.
 Include each shared effect return once. Listen to `Reference.wav` separately:
 it includes the master chain. For faster or smaller transfers use fewer soloed
-tracks or a lower sample rate. Archives must fit below 4 GiB.
+tracks or a lower sample rate. [Large transfers](../../docs/export.md#large-stem-transfers)
+use ZIP64 as needed. Preview first, report disk and time estimates, and
+pass the approved `max_zip_bytes` when `zip_budget_required` is true.
 
 ### Revisions, files and recovery
 

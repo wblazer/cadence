@@ -9,6 +9,7 @@ use tempfile::NamedTempFile;
 
 mod routing;
 mod windows;
+mod zip64;
 
 fn bounce(p: &Project, sr: u32) -> (Value, Vec<u8>) {
     let mut file = NamedTempFile::new().unwrap();

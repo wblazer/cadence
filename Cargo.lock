@@ -154,6 +154,7 @@ dependencies = [
  "getrandom",
  "hound",
  "rtrb",
+ "rustix",
  "serde_json",
  "tempfile",
  "triple_buffer",

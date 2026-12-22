@@ -20,5 +20,8 @@ tempfile = "3"
 getrandom = "0.4.4"
 bytemuck = "1.25.2"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["fs", "process"] }
+
 [dev-dependencies]
 allocation-counter = "0.8.1"

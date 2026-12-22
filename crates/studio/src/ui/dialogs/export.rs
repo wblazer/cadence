@@ -79,7 +79,7 @@ pub(super) fn command(s: &Studio, name: String, overwrite: bool) -> Result<Comma
     let d = &s.ui.dialog;
     let e = &d.export;
     let span = e.span(s)?;
-    preview(s, span)?;
+    let report = preview(s, span)?;
     let custom = e.range == ExportRange::Custom;
     Ok(Command::Export {
         name: Some(name),
@@ -90,6 +90,7 @@ pub(super) fn command(s: &Studio, name: String, overwrite: bool) -> Result<Comma
         start: custom.then_some(span.start),
         end: custom.then_some(span.end),
         tail: (d.format != Format::Midi).then_some(e.tail),
+        max_zip_bytes: report.zip_budget,
         preview: false,
         overwrite,
     })
@@ -206,8 +207,9 @@ fn release(s: &Studio) -> String {
 struct Preview {
     seconds: f64,
     detail: String,
-    hint: &'static str,
+    hint: String,
     warn: bool,
+    zip_budget: Option<u64>,
 }
 
 fn preview(s: &Studio, span: ExportSpan) -> Result<Preview> {
@@ -224,46 +226,63 @@ fn preview(s: &Studio, span: ExportSpan) -> Result<Preview> {
                 "Notes, controls & tempo map. Mute and solo apply. No audio."
             } else {
                 "No MIDI notes here. Check mute and solo, or use WAV."
-            },
+            }
+            .into(),
             warn: !notes,
+            zip_budget: None,
         });
     }
     p.require_audio()?;
     let bounce = Bounce::new(p, d.rate, span, d.export.tail)?;
     let frames = bounce.frames();
-    let (detail, hint) = match d.format {
-        Format::Stems => {
-            let bytes = bounce.stem_bytes_upper_bound()?;
-            ensure!(
-                bytes < u32::MAX as u64,
-                "Up to {:.2} GiB · ZIP limit 4 GiB. Shorten the range, lower the rate or solo fewer outputs.",
-                bytes as f64 / 1073741824.
-            );
-            (
-                format!("Up to {} MiB", bytes.div_ceil(1 << 20)),
-                "Float32 outputs + FX. Play the 24-bit master separately.",
+    let seconds = frames as f64 / d.rate as f64;
+    if d.format == Format::Stems {
+        let plan = bounce.stem_plan(&root(s).join("exports"))?;
+        plan.check()?;
+        let large = !plan.fits_zip32();
+        let mut detail = format!("Up to {}", plan.size_label());
+        if large && let Some(free) = plan.available_bytes {
+            detail.push_str(&format!(
+                " · {:.2} GiB free",
+                free as f64 / (1u64 << 30) as f64
+            ));
+        }
+        let hint = if large {
+            let t = plan.render_seconds.ceil() as u64;
+            format!(
+                "ZIP64 possible · {}:{:02} at 1× · {}s write at 100 MiB/s",
+                t / 60,
+                t % 60,
+                plan.write_seconds()
             )
-        }
-        _ => {
-            ensure!(
-                d.format != Format::Wav || frames * 6 + 128 <= u32::MAX as u64,
-                "Over 4 GiB WAV limit. Shorten the range or lower the rate."
-            );
-            let hint = if d.export.range == ExportRange::Selection {
-                "Clip bounds set the time only. Other audible parts stay in."
-            } else if d.export.tail == ExportTail::Exact {
-                "Exact mix excerpt. Includes earlier sound. No fade or padding."
-            } else {
-                "Notes stop at the end. Releases and FX ring out, then fade."
-            };
-            (format!("{frames} frames  ·  24-bit"), hint)
-        }
+        } else {
+            "Float32 outputs + FX. Play the 24-bit master separately.".into()
+        };
+        return Ok(Preview {
+            seconds,
+            detail,
+            hint,
+            warn: large,
+            zip_budget: Some(plan.upper_bytes),
+        });
+    }
+    ensure!(
+        d.format != Format::Wav || frames * 6 + 128 <= u32::MAX as u64,
+        "Over 4 GiB WAV limit. Shorten the range or lower the rate."
+    );
+    let hint = if d.export.range == ExportRange::Selection {
+        "Clip bounds set the time only. Other audible parts stay in."
+    } else if d.export.tail == ExportTail::Exact {
+        "Exact mix excerpt. Includes earlier sound. No fade or padding."
+    } else {
+        "Notes stop at the end. Releases and FX ring out, then fade."
     };
     Ok(Preview {
-        seconds: frames as f64 / d.rate as f64,
-        detail,
-        hint,
+        seconds,
+        detail: format!("{frames} frames  ·  24-bit"),
+        hint: hint.into(),
         warn: false,
+        zip_budget: None,
     })
 }
 

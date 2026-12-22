@@ -187,6 +187,7 @@ pub enum Command {
         start: Option<f64>,
         end: Option<f64>,
         tail: Option<ExportTail>,
+        max_zip_bytes: Option<u64>,
         #[serde(default)]
         preview: bool,
         #[serde(default)]
