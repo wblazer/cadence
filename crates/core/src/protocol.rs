@@ -182,6 +182,14 @@ pub enum Command {
         format: Format,
         sample_rate: Option<u32>,
         #[serde(default)]
+        range: ExportRange,
+        if_side: Option<Side>,
+        start: Option<f64>,
+        end: Option<f64>,
+        tail: Option<ExportTail>,
+        #[serde(default)]
+        preview: bool,
+        #[serde(default)]
         overwrite: bool,
     },
     Import {

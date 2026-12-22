@@ -2,6 +2,8 @@ use super::*;
 use crate::storage;
 use std::path::Path;
 
+mod export;
+
 #[test]
 fn agent_can_frame_the_view_and_restore_follow_without_changing_the_song() {
     let mut s = Studio::new();

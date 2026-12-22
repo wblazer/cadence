@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::NamedTempFile;
 
+pub(crate) mod export;
 mod media;
 pub(crate) use media::folder as media_folder;
 pub(crate) mod source;
@@ -73,8 +74,7 @@ pub enum Job {
     Backup,
     Export {
         name: String,
-        format: Format,
-        sample_rate: u32,
+        plan: export::Export,
         overwrite: bool,
     },
     Import {
@@ -110,7 +110,7 @@ pub enum Done {
     PatchSaved(PathBuf, Option<PathBuf>),
     PatchLoaded(Box<Sound>, u64, bool),
     BackedUp(Vec<RecoverySlot>),
-    Exported(PathBuf, Option<serde_json::Value>),
+    Exported(PathBuf, serde_json::Value),
     Imported(Project, String, u64),
     PreparedSource(Arc<source::Progress>, Result<source::Audio>),
     Relinked(Project, usize),
@@ -456,27 +456,9 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         }
         Job::Export {
             name,
-            format,
-            sample_rate,
+            plan,
             overwrite,
-        } => {
-            let path = named_file(&exports, &name, format.extension())?;
-            let mut manifest = None;
-            atomic(&path, overwrite, |f| match format {
-                Format::Wav => cadence_audio::export_wav(project, f.path(), sample_rate),
-                Format::Flac => cadence_audio::export_flac(project, f.as_file_mut(), sample_rate),
-                Format::Midi => midi::write(project, f.as_file_mut()),
-                Format::Stems => {
-                    manifest = Some(cadence_audio::export_stems(
-                        project,
-                        f.as_file_mut(),
-                        sample_rate,
-                    )?);
-                    Ok(())
-                }
-            })?;
-            Ok(Done::Exported(path, manifest))
-        }
+        } => plan.run(project, &exports, &name, overwrite),
         Job::Import {
             source,
             sampler,
