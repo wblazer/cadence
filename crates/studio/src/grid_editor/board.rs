@@ -1,5 +1,5 @@
 use super::*;
-use cadence_grid::{Channel, Effect, Program, VoiceState, Wave};
+use cadence_grid::{Channel, Effect, LaneMode, Performance, Program, VoiceState, Wave, pulse_hit};
 use rune::{Path, Phase};
 use std::rc::Rc;
 
@@ -39,7 +39,19 @@ impl Scope {
                 .map(|(id, _)| (id, Vec::with_capacity(96)))
                 .collect();
             for i in 0..704 {
-                v.tick(&p, true, 1., controls);
+                let beat = i as f64 / 24000.;
+                v.tick_at(
+                    &p,
+                    true,
+                    1.,
+                    controls,
+                    &Performance {
+                        song: beat,
+                        note: beat,
+                        bar: beat / 4.,
+                        ..Default::default()
+                    },
+                );
                 if i >= 320 && i % 4 == 0 {
                     for ((_, trace), (_, value)) in traces.iter_mut().zip(v.signals(&p)) {
                         trace.push(value);
@@ -301,14 +313,54 @@ fn wave(trace: Option<&[f32]>, unit: Unit, w: f32, h: f32) -> El {
                 [w, h - 2.],
             ]
         }
-        Steps { values, .. } => {
+        Phase { offset, .. } => (0..72)
+            .map(|i| {
+                let p = i as f32 / 71.;
+                [p * w, h - 2. - (h - 4.) * (p * 2. + offset).fract()]
+            })
+            .collect(),
+        Pulse {
+            steps,
+            hits,
+            rotate,
+            width,
+            ..
+        } => (0..steps)
+            .flat_map(|i| {
+                let x = i as f32 * w / steps as f32;
+                let y = if pulse_hit(i, steps, hits, rotate) {
+                    2.
+                } else {
+                    h - 2.
+                };
+                let end = x + width * w / steps as f32;
+                [
+                    [x, h - 2.],
+                    [x, y],
+                    [end, y],
+                    [end, h - 2.],
+                    [(i + 1) as f32 * w / steps as f32, h - 2.],
+                ]
+            })
+            .collect(),
+        Steps { values, .. } | Lane { values, .. } => {
+            let (length, slide) = match unit {
+                Lane { length, mode, .. } => (length as usize, mode == LaneMode::Slide),
+                _ => (8, false),
+            };
+            let values = &values[..length];
             let max = values.iter().copied().map(f32::abs).fold(1_f32, f32::max);
+            let y = |v: f32| baseline - v / max * (baseline - 2.);
             values
-                .into_iter()
+                .iter()
+                .copied()
                 .enumerate()
                 .flat_map(|(i, v)| {
-                    let y = baseline - v / max * (baseline - 2.);
-                    [[i as f32 * w / 8., y], [(i + 1) as f32 * w / 8., y]]
+                    let next = if slide { values[(i + 1) % length] } else { v };
+                    [
+                        [i as f32 * w / length as f32, y(v)],
+                        [(i + 1) as f32 * w / length as f32, y(next)],
+                    ]
                 })
                 .collect()
         }
@@ -375,6 +427,16 @@ fn detail(unit: Unit, mini: bool, value: f32) -> String {
         Input { .. } => "Track audio".into(),
         Beat { beats: 1., .. } => "1 beat".into(),
         Beat { beats, .. } => format!("{beats:.2} beats"),
+        Phase {
+            sync, cycles, span, ..
+        } => format!("{}  {cycles}:{span}", sync.name()),
+        Pulse {
+            hits,
+            steps,
+            rotate,
+            ..
+        } => format!("{hits}/{steps}  +{rotate}"),
+        Lane { mode, length, .. } => format!("{length} · {}", mode.name()),
         Follower { attack, .. } => format!("{:.1} ms", attack * 1000.),
         Osc { wave, ratio, .. } => {
             let name = if mini && wave == Wave::Triangle {
@@ -400,6 +462,51 @@ fn detail(unit: Unit, mini: bool, value: f32) -> String {
         Add { a, b } => format!("{a} + {b}"),
         Multiply { a, b } => format!("{a} × {b}"),
     }
+}
+
+fn rhythm_strip(graph: &Graph, selected: Id, w: f32, h: f32) -> Option<El> {
+    if !graph
+        .nodes
+        .iter()
+        .any(|n| matches!(n.unit, Unit::Phase { .. }))
+    {
+        return None;
+    }
+    let mut list = row().px(10.).h(h).gap(5.).items_center();
+    if w > 650. {
+        list = list.child(label("Rhythm", 12., 600., DIM).px(5.));
+    }
+    for &Node { id, unit } in &graph.nodes {
+        let caption = match unit {
+            Unit::Phase { sync, .. } => sync.name(),
+            Unit::Lane { .. } | Unit::Pulse { .. } => title(unit),
+            Unit::Control { source } => source.name(),
+            _ => continue,
+        };
+        let active = selected == id;
+        let color = tint(unit);
+        list = list.child(
+            click(
+                format!("grid.jump.{id}"),
+                format!("Inspect {caption} {id}"),
+                move |s| s.grid.select(id),
+            )
+            .h((h - 4.).min(26.))
+            .px(8.)
+            .radius(5.)
+            .items_center()
+            .gap(5.)
+            .help(patch::hint(unit, false))
+            .fill(if active {
+                c(color).alpha(0.16)
+            } else {
+                c(RAISED)
+            })
+            .child(label(format!("{id:02}"), 11., 600., color))
+            .child(label(caption, 12., 570., if active { color } else { TEXT })),
+        );
+    }
+    Some(row().size(w, h).fill(c(SURFACE)).scroll_xy().child(list))
 }
 
 fn module(
@@ -736,6 +843,12 @@ pub(super) fn view(
             550.,
             DIM,
         ));
+    }
+    if editable
+        && wire.is_none()
+        && let Some(shortcuts) = rhythm_strip(graph, selected, w, footer)
+    {
+        strip = shortcuts;
     }
     col()
         .size(w, h)

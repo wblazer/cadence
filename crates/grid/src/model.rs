@@ -55,6 +55,8 @@ choices!(Wave {
 });
 choices!(NoiseColor { White, Pink, Brown });
 choices!(Channel { Left, Right });
+choices!(PhaseSync { Song, Note, Bar });
+choices!(LaneMode { Hold, Slide });
 choices!(Source {
     Velocity,
     Gate,
@@ -64,7 +66,12 @@ choices!(Source {
     Motion,
     Tone,
     Resonance,
-    Width
+    Width,
+    Wheel,
+    Pressure,
+    Brightness,
+    Expression,
+    Bend
 });
 choices!(FilterMode {
     Lowpass,
@@ -96,6 +103,12 @@ fn filter_hz() -> f32 {
 }
 fn attack() -> f32 {
     0.003
+}
+fn single() -> u8 {
+    1
+}
+fn eight() -> u8 {
+    8
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -172,7 +185,7 @@ pub enum Unit {
         offset: f32,
     },
     #[schemars(
-        description = "Gate, velocity and macros 0..1. Key is octaves from MIDI 60. Random is held per note in -1..1."
+        description = "FX: morph, motion, tone, resonance and width only. Instruments also have gate, velocity, key (octaves from MIDI 60), random (held ±1) and raw performance: wheel CC1, pressure, brightness CC74, expression CC11 (0..1) and bend (-1..+1). Normal pitch, tone and gain response still applies. Try wheel → pulse.fill."
     )]
     Control {
         source: Source,
@@ -203,6 +216,61 @@ pub enum Unit {
         #[schemars(range(min = 0.01, max = 200.0))]
         hz: f32,
         values: [f32; 8],
+    },
+    #[schemars(
+        description = "Instrument only. Repeating 0..<1 ramp: cycles per span of song quarters (song), quarters since each key (note), or actual measures (bar). Offset in cycles. Follows ramps. Wire one phase to both lane.phase and pulse.phase. cycles:1 span:2 gives eight sixteenths with a length-8 lane."
+    )]
+    Phase {
+        #[serde(default)]
+        sync: PhaseSync,
+        #[serde(default = "single")]
+        #[schemars(range(min = 1, max = 32))]
+        cycles: u8,
+        #[serde(default = "single")]
+        #[schemars(range(min = 1, max = 32))]
+        span: u8,
+        #[serde(default)]
+        #[schemars(range(min = 0.0, max = 1.0))]
+        offset: f32,
+    },
+    #[schemars(
+        description = "Instrument only. Read the first length entries from eight values (-48..48) per cycle of wrapped phase. Hold or slide into the next step, including wrap. Optional shift cable adds rounded steps before lookup. Use semitones for osc.pitch, 0..1 for accents or timbre."
+    )]
+    Lane {
+        #[schemars(range(min = 1))]
+        phase: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 1))]
+        shift: Option<Id>,
+        #[serde(default)]
+        mode: LaneMode,
+        #[serde(default = "eight")]
+        #[schemars(range(min = 1, max = 8))]
+        length: u8,
+        #[schemars(inner(range(min = -48.0, max = 48.0)))]
+        values: [f32; 8],
+    },
+    #[schemars(
+        description = "Instrument only. Evenly space hits (0..steps) over steps per wrapped phase cycle. Rotate right by 0..steps-1. Output 1 for width of a hit, else 0; stops on key-up. At each step entry, sample fill (-1..1) to move from base hits toward silence or all steps. Feed envelope.gate or hold.clock."
+    )]
+    Pulse {
+        #[schemars(range(min = 1))]
+        phase: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(range(min = 1))]
+        fill: Option<Id>,
+        #[serde(default = "eight")]
+        #[schemars(range(min = 1, max = 32))]
+        steps: u8,
+        #[serde(default = "single")]
+        #[schemars(range(min = 0, max = 32))]
+        hits: u8,
+        #[serde(default)]
+        #[schemars(range(min = 0, max = 31))]
+        rotate: u8,
+        #[serde(default = "half")]
+        #[schemars(range(min = 0.05, max = 0.95))]
+        width: f32,
     },
     Constant {
         #[schemars(range(min = -64.0, max = 64.0))]
@@ -324,6 +392,8 @@ impl Unit {
         };
         match self {
             Self::Osc { pitch, phase, .. } => vec![cv("pitch", pitch), cv("phase", phase)],
+            Self::Pulse { phase, fill, .. } => vec![cable("phase", phase), cv("fill", fill)],
+            Self::Lane { phase, shift, .. } => vec![cable("phase", phase), cv("shift", shift)],
             Self::Envelope { gate, .. } => vec![cv("gate", gate)],
             Self::Scale { input, .. }
             | Self::Follower { input, .. }
@@ -337,6 +407,7 @@ impl Unit {
             Self::Filter { input, cutoff, .. } => vec![cable("input", input), cv("cutoff", cutoff)],
             Self::Hold { input, clock } => vec![cable("input", input), cable("clock", clock)],
             Self::Noise { .. }
+            | Self::Phase { .. }
             | Self::Input { .. }
             | Self::Beat { .. }
             | Self::Lfo { .. }
@@ -393,8 +464,35 @@ impl Unit {
                 check("sustain", sustain, 0., 1.)?;
                 check("release", release, 0., 20.)?;
             }
-            Self::Steps { hz, values } => {
-                check("hz", hz, 0.01, 200.)?;
+            Self::Phase {
+                cycles,
+                span,
+                offset,
+                ..
+            } => {
+                check("cycles", cycles.into(), 1., 32.)?;
+                check("span", span.into(), 1., 32.)?;
+                check("offset", offset, 0., 1.)?;
+            }
+            Self::Pulse {
+                steps,
+                hits,
+                rotate,
+                width,
+                ..
+            } => {
+                check("steps", steps.into(), 1., 32.)?;
+                check("hits", hits.into(), 0., steps.into())?;
+                check("rotate", rotate.into(), 0., (steps - 1).into())?;
+                check("width", width, 0.05, 0.95)?;
+            }
+            Self::Steps { values, .. } | Self::Lane { values, .. } => {
+                if let Self::Steps { hz, .. } = self {
+                    check("hz", hz, 0.01, 200.)?;
+                }
+                if let Self::Lane { length, .. } = self {
+                    check("length", length.into(), 1., 8.)?;
+                }
                 for (i, v) in values.into_iter().enumerate() {
                     ensure!(
                         (-48.0..=48.0).contains(&v),
@@ -486,13 +584,24 @@ impl Graph {
             if effect
                 && matches!(
                     n.unit,
-                    Unit::Control {
-                        source: Source::Key | Source::Gate | Source::Velocity | Source::Random
-                    }
+                    Unit::Phase { .. }
+                        | Unit::Lane { .. }
+                        | Unit::Pulse { .. }
+                        | Unit::Control {
+                            source: Source::Key
+                                | Source::Gate
+                                | Source::Velocity
+                                | Source::Random
+                                | Source::Wheel
+                                | Source::Pressure
+                                | Source::Brightness
+                                | Source::Expression
+                                | Source::Bend
+                        }
                 )
             {
                 bail!(
-                    "Grid FX node {}: note controls are per voice. Use a track macro or Follower instead",
+                    "Grid FX node {}: note controls and rhythm modules are per voice. Use Beat, a track macro or Follower instead",
                     n.id
                 );
             }

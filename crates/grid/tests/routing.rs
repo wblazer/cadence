@@ -21,7 +21,7 @@ fn agent_schema_serialization_and_error_paths() {
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(
         schema["$defs"]["Unit"]["oneOf"].as_array().unwrap().len(),
-        19
+        22
     );
     let g = graph(
         json!([

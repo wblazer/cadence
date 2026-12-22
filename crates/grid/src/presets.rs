@@ -1,5 +1,6 @@
 use crate::{Channel, FilterMode, Graph, Id, Node, NoiseColor, ShapeMode, Source, Unit, Wave};
 use Unit::*;
+mod rhythm;
 
 fn graph(name: &str, units: &[Unit], left: Id, right: Option<Id>) -> Graph {
     Graph {
@@ -354,6 +355,7 @@ pub fn presets() -> Vec<(String, Graph)> {
     );
     [Graph::default(), latchkey, furnace, rain, fireflies]
         .into_iter()
+        .chain(rhythm::devices())
         .map(|g| (g.name.clone(), g))
         .collect()
 }

@@ -1,4 +1,5 @@
 use crate::{Channel, FilterMode, Graph, Id, MAX_NODES, NoiseColor, ShapeMode, Source, Unit, Wave};
+use crate::{LaneMode, Performance, PhaseSync, pulse_hit, rhythm};
 use anyhow::{Result, ensure};
 use std::f32::consts::{PI, TAU};
 use std::hash::{DefaultHasher, Hasher};
@@ -20,6 +21,8 @@ pub struct Program {
     outputs: [usize; 2],
     sample_rate: f32,
     dc: f32,
+    meter: bool,
+    gestures: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +36,9 @@ enum Op {
     Control(Source),
     Envelope(f32, f32, f32, f32, usize),
     Steps(f64, [f32; 8]),
+    Phase(PhaseSync, f64, f32),
+    Lane(usize, usize, LaneMode, u8, [f32; 8]),
+    Pulse(usize, usize, u8, u8, u8, f32),
     Constant(f32),
     Scale(usize, f32, f32),
     Add(usize, usize),
@@ -123,6 +129,27 @@ impl Program {
                     cv(gate),
                 ),
                 Unit::Steps { hz, values } => Op::Steps(rate(hz), values),
+                Unit::Phase {
+                    sync,
+                    cycles,
+                    span,
+                    offset,
+                } => Op::Phase(sync, f64::from(cycles) / f64::from(span), offset),
+                Unit::Lane {
+                    phase,
+                    shift,
+                    mode,
+                    length,
+                    values,
+                } => Op::Lane(slot(phase), cv(shift), mode, length, values),
+                Unit::Pulse {
+                    phase,
+                    fill,
+                    steps,
+                    hits,
+                    rotate,
+                    width,
+                } => Op::Pulse(slot(phase), cv(fill), steps, hits, rotate, width),
                 Unit::Constant { value } => Op::Constant(value),
                 Unit::Scale { input, gain, bias } => Op::Scale(slot(input), gain, bias),
                 Unit::Add { a, b } => Op::Add(slot(a), slot(b)),
@@ -176,6 +203,21 @@ impl Program {
             ops.push(op);
         }
         Ok(Self {
+            meter: ops
+                .iter()
+                .any(|op| matches!(op, Op::Phase(PhaseSync::Bar, ..))),
+            gestures: ops.iter().any(|op| {
+                matches!(
+                    op,
+                    Op::Control(
+                        Source::Wheel
+                            | Source::Pressure
+                            | Source::Expression
+                            | Source::Brightness
+                            | Source::Bend
+                    )
+                )
+            }),
             ops: ops.into_boxed_slice(),
             ids: nodes.iter().map(|n| n.id).collect(),
             outputs: [slot(graph.left), slot(graph.right.unwrap_or(graph.left))],
@@ -192,6 +234,14 @@ impl Program {
     pub fn active_nodes(&self) -> usize {
         self.ops.len()
     }
+
+    pub fn uses_meter(&self) -> bool {
+        self.meter
+    }
+
+    pub fn uses_gestures(&self) -> bool {
+        self.gestures
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -201,6 +251,10 @@ struct Memory {
     y: f32,
     z: f32,
     rng: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Gate {
     high: bool,
     rising: bool,
 }
@@ -208,6 +262,7 @@ struct Memory {
 #[derive(Clone, Copy, Debug)]
 pub struct VoiceState {
     cells: [Memory; MAX_NODES],
+    gates: [Gate; MAX_NODES],
     bus: [f32; MAX_NODES + 1],
     dc: [f32; 2],
     step: f32,
@@ -236,6 +291,7 @@ impl VoiceState {
         }
         Self {
             cells,
+            gates: [Gate::default(); MAX_NODES],
             bus: [0.; MAX_NODES + 1],
             dc: [0.; 2],
             step: 440. * ((note - 69.) / 12.).exp2() / program.sample_rate,
@@ -252,8 +308,25 @@ impl VoiceState {
         pitch_ratio: f32,
         controls: Controls,
     ) -> [f32; 2] {
+        self.tick_at(
+            program,
+            gate,
+            pitch_ratio,
+            controls,
+            &Performance::default(),
+        )
+    }
+
+    pub fn tick_at(
+        &mut self,
+        program: &Program,
+        gate: bool,
+        pitch_ratio: f32,
+        controls: Controls,
+        at: &Performance,
+    ) -> [f32; 2] {
         let step = self.step * bounded(pitch_ratio, 0., 64.);
-        self.run(program, gate, step, controls, [0.; 2], 0.);
+        self.run(program, gate, step, controls, [0.; 2], at);
         std::array::from_fn(|i| {
             let x = self.bus[program.outputs[i]] - self.dc[i];
             self.dc[i] = clean(self.dc[i] + program.dc * x);
@@ -269,14 +342,14 @@ impl VoiceState {
         step: f32,
         controls: Controls,
         input: [f32; 2],
-        beat: f64,
+        at: &Performance,
     ) {
         let bus = &mut self.bus;
         for (i, (op, m)) in program.ops.iter().zip(&mut self.cells).enumerate() {
             let value = match *op {
                 Op::Input(side) => input[side],
                 Op::Beat(wave, rate, offset) => {
-                    let phase = wrap((beat * rate).fract() as f32 + offset);
+                    let phase = wrap((at.song * rate).fract() as f32 + offset);
                     oscillator(wave, phase, 0., 0.5)
                 }
                 Op::Follower(input, attack, release) => {
@@ -313,6 +386,11 @@ impl VoiceState {
                     Source::Tone => bounded(controls.tone, 0., 1.),
                     Source::Resonance => bounded(controls.resonance, 0., 1.),
                     Source::Width => bounded(controls.width, 0., 1.),
+                    Source::Wheel => at.wheel.min(127) as f32 / 127.,
+                    Source::Pressure => at.pressure.min(127) as f32 / 127.,
+                    Source::Brightness => at.brightness.min(127) as f32 / 127.,
+                    Source::Expression => at.expression.min(127) as f32 / 127.,
+                    Source::Bend => at.bend.clamp(-8192, 8191) as f32 / 8192.,
                 },
                 Op::Envelope(attack, decay, sustain, release, trigger) => {
                     let high = if trigger == 0 {
@@ -320,7 +398,7 @@ impl VoiceState {
                     } else {
                         bus[trigger] > 0.
                     };
-                    m.envelope(high, attack, decay, sustain, release)
+                    m.envelope(&mut self.gates[i], high, attack, decay, sustain, release)
                 }
                 Op::Steps(dt, ref values) => {
                     let value = values[m.phase as usize & 7];
@@ -329,6 +407,25 @@ impl VoiceState {
                         m.phase -= 8.;
                     }
                     value
+                }
+                Op::Phase(sync, rate, offset) => at.phase(sync, rate, offset),
+                Op::Lane(phase, shift, mode, length, ref values) => {
+                    rhythm::lane(bus[phase], bus[shift], &values[..length as usize], mode)
+                }
+                Op::Pulse(phase, fill, steps, hits, rotate, width) => {
+                    let pos = wrap(bus[phase]).min(1.0_f32.next_down()) * steps as f32;
+                    let cell = pos as u8;
+                    let entered =
+                        m.y != f32::from(cell + 1) || (steps == 1 && (pos - m.x).abs() > 0.5);
+                    if entered {
+                        let amount = bus[fill].clamp(-1., 1.);
+                        let reach = if amount < 0. { hits } else { steps - hits };
+                        let count = (hits as f32 + reach as f32 * amount).round() as u8;
+                        self.gates[i].high = pulse_hit(cell, steps, count, rotate);
+                        m.y = f32::from(cell + 1);
+                    }
+                    m.x = pos;
+                    (gate && self.gates[i].high && pos.fract() < width) as u8 as f32
                 }
                 Op::Constant(value) => value,
                 Op::Scale(a, gain, bias) => bus[a] * gain + bias,
@@ -369,10 +466,10 @@ impl VoiceState {
                 }
                 Op::Hold(input, clock) => {
                     let high = bus[clock] > 0.;
-                    if high && !m.high {
+                    if high && !self.gates[i].high {
                         m.x = bus[input];
                     }
-                    m.high = high;
+                    self.gates[i].high = high;
                     m.x
                 }
                 Op::Slew(input, amount) => {
@@ -425,8 +522,17 @@ impl Effect {
     }
 
     pub fn tick(&mut self, input: [f32; 2], beat: f64, controls: Controls) -> [f32; 2] {
-        self.state
-            .run(&self.program, true, self.state.step, controls, input, beat);
+        self.state.run(
+            &self.program,
+            true,
+            self.state.step,
+            controls,
+            input,
+            &Performance {
+                song: beat,
+                ..Default::default()
+            },
+        );
         self.program
             .outputs
             .map(|i| self.state.bus[i].clamp(-4., 4.))
@@ -486,16 +592,24 @@ impl Memory {
         }
     }
 
-    fn envelope(&mut self, high: bool, attack: f32, decay: f32, sustain: f32, release: f32) -> f32 {
+    fn envelope(
+        &mut self,
+        gate: &mut Gate,
+        high: bool,
+        attack: f32,
+        decay: f32,
+        sustain: f32,
+        release: f32,
+    ) -> f32 {
         if !high {
             self.x = clean(self.x * release);
-        } else if !self.high || self.rising {
+        } else if !gate.high || gate.rising {
             self.x = (self.x + attack).min(1.);
-            self.rising = self.x < 1.;
+            gate.rising = self.x < 1.;
         } else {
             self.x = clean(sustain + (self.x - sustain) * decay);
         }
-        self.high = high;
+        gate.high = high;
         self.x
     }
 }

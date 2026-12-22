@@ -86,6 +86,12 @@ impl Editor {
     fn selected(&self, graph: &Graph) -> Node {
         self.selected
             .and_then(|id| graph.node(id))
+            .or_else(|| {
+                graph
+                    .nodes
+                    .iter()
+                    .find(|n| matches!(n.unit, Unit::Phase { .. }))
+            })
             .or_else(|| graph.node(graph.left))
             .copied()
             .unwrap_or(graph.nodes[0])
@@ -170,7 +176,7 @@ fn install(s: &mut Studio, index: usize) {
     let (name, graph) = &factory(s.grid.effect)[index];
     s.grid.preset = index;
     s.grid.step_range = None;
-    s.grid.selected = Some(graph.left);
+    s.grid.selected = None;
     s.grid.open(Dock::Board);
     set_graph(s, Some(graph.clone()), &format!("Use {name}"));
 }
@@ -203,7 +209,7 @@ fn propose(s: &mut Studio, graph: Graph, label: String) {
         return;
     };
     s.grid.step_range = None;
-    s.grid.selected = Some(graph.left);
+    s.grid.selected = None;
     s.grid.open(Dock::Board);
     let mut patch = s.grid.update(Some(graph));
     if s.grid.effect && (current(s).is_none() || s.track().is_some_and(|t| t.patch.fx_wet == 0.)) {
@@ -255,6 +261,7 @@ fn tint(unit: Unit) -> u32 {
     match unit {
         Osc { .. } | Noise { .. } | Resonate { .. } | Input { .. } => JADE,
         Beat { .. } | Follower { .. } => LILAC,
+        Phase { .. } | Pulse { .. } | Lane { .. } => 0xf6c773,
         Control { .. }
         | Lfo { .. }
         | Envelope { .. }
@@ -533,7 +540,16 @@ fn header(s: &Studio, graph: &Graph, w: f32, active: bool) -> El {
         205.
     })
     .fill(c(RAISED))
-    .child(label(&graph.name, 14., 600., TEXT))
+    .child(label(
+        if tiny && !active {
+            "Sounds"
+        } else {
+            &graph.name
+        },
+        14.,
+        600.,
+        TEXT,
+    ))
     .child(chevron(false));
     if (!active && w >= 840.) || in_take(s) {
         presets = label(&graph.name, 14., 600., JADE);
@@ -584,18 +600,37 @@ fn header(s: &Studio, graph: &Graph, w: f32, active: bool) -> El {
             .size(12., 12.),
         )
         .child(label(if small { "Add" } else { "Module" }, 13., 600., TEXT));
-        let play = click("grid.play", "Play middle C", |s| s.audition(60))
-            .fill(c(PEACH))
-            .h(32.)
-            .px(12.)
-            .radius(6.)
-            .items_center()
-            .gap(7.)
-            .child(
-                canvas(Shape::new().fill(vec![[1., 0.], [10., 5.5], [1., 11.]], c(INK)))
-                    .size(11., 11.),
-            )
-            .child(label(if small { "C4" } else { "Play C4" }, 13., 650., INK));
+        let rhythmic = graph
+            .nodes
+            .iter()
+            .any(|n| matches!(n.unit, Unit::Phase { .. }));
+        let play = click("grid.play", "Play middle C", move |s| {
+            if rhythmic && let Some(track) = s.selection.track {
+                s.act(Command::Preview {
+                    track,
+                    pitch: 60,
+                    velocity: None,
+                    seconds: Some(2.5),
+                });
+            } else {
+                s.audition(60);
+            }
+        })
+        .help(if rhythmic {
+            "Hear the pattern · C4 for 2.5 seconds"
+        } else {
+            "Play middle C"
+        })
+        .fill(c(PEACH))
+        .h(32.)
+        .px(12.)
+        .radius(6.)
+        .items_center()
+        .gap(7.)
+        .child(
+            canvas(Shape::new().fill(vec![[1., 0.], [10., 5.5], [1., 11.]], c(INK))).size(11., 11.),
+        )
+        .child(label(if small { "C4" } else { "Play C4" }, 13., 650., INK));
         if effect {
             if w >= 910. && !in_take(s) {
                 bar = bar.child(bypass(s));

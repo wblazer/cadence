@@ -1,6 +1,13 @@
 use crate::{dsp::*, kit::Kit, stream::Reader};
 use cadence_core::{Expression, Instrument, Patch, Source, Target, Track, Wave};
-use cadence_grid::{Controls, Program, VoiceState};
+use cadence_grid::{Controls, Performance, Program, VoiceState};
+
+pub struct VoiceTime {
+    pub expression: f64,
+    pub half_step: f64,
+    pub song: f64,
+    pub bar: f64,
+}
 
 #[derive(Clone, Copy)]
 pub struct Color {
@@ -365,6 +372,7 @@ impl Part {
 #[derive(Clone, Copy)]
 pub struct Voice {
     pub hit: Trigger,
+    pub origin: f64,
     pub expression: Expression,
     a: Part,
     b: Option<Part>,
@@ -389,6 +397,17 @@ pub struct Voice {
 }
 
 impl Voice {
+    #[cfg(test)]
+    pub fn grid_signal(&self, program: &Program, id: cadence_grid::Id) -> f32 {
+        self.grid
+            .as_ref()
+            .unwrap()
+            .signals(program)
+            .find(|s| s.0 == id)
+            .unwrap()
+            .1
+    }
+
     pub fn prime(&self, patch: &Patch, reader: &mut Reader) -> bool {
         let Some(source) = patch.sample.as_ref().filter(|s| s.disk.is_some()) else {
             return true;
@@ -405,6 +424,7 @@ impl Voice {
 
     pub fn new(
         hit: Trigger,
+        origin: f64,
         patch: &Patch,
         color: Color,
         sr: f32,
@@ -434,6 +454,7 @@ impl Voice {
         let gain = hit.velocity * (0.57 + 0.43 * hit.velocity);
         Self {
             hit,
+            origin,
             expression: Expression::default(),
             a,
             b,
@@ -553,20 +574,24 @@ impl Voice {
     pub fn tick(
         &mut self,
         track: &Track,
-        beat: f64,
+        time: VoiceTime,
         color: Color,
         sr: f32,
         program: Option<&Program>,
         reader: &mut Reader,
     ) -> Frame {
         let patch = &track.patch;
-        if self.tick & 15 == 0 {
-            if !self.released()
-                && let Some(index) = self.hit.clip
-                && let Some(clip) = track.clips.get(index)
-            {
-                self.expression = clip.expression_at(beat - clip.start);
+        if let Some(index) = self.hit.clip
+            && !self.released()
+            && let Some(clip) = track.clips.get(index)
+        {
+            let exact = program.is_some_and(Program::uses_gestures);
+            if exact || self.tick & 15 == 0 {
+                let at = time.expression + if exact { time.half_step } else { 0. };
+                self.expression = clip.expression_at(at - clip.start);
             }
+        }
+        if self.tick & 15 == 0 {
             self.control(patch, color, sr);
         }
         let env = self.env.tick();
@@ -590,7 +615,23 @@ impl Voice {
                 morph: c.morph,
                 width: c.width,
             };
-            let signal = grid.tick(program, !self.env.released, m.pitch, controls);
+            let e = self.expression;
+            let signal = grid.tick_at(
+                program,
+                !self.env.released,
+                m.pitch,
+                controls,
+                &Performance {
+                    song: time.song,
+                    bar: time.bar,
+                    note: (time.song - self.origin).max(0.),
+                    bend: e.bend,
+                    wheel: e.modulation,
+                    pressure: e.pressure,
+                    expression: e.expression,
+                    brightness: e.brightness,
+                },
+            );
             self.a.filtered(signal, env * 0.32)
         } else {
             self.a

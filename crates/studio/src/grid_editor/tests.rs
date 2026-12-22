@@ -2,6 +2,166 @@ use super::*;
 use cadence_core::Command;
 use rune::{Env, Runtime};
 
+#[test]
+fn small_tile_reaches_the_rhythm_without_panning_the_board() {
+    let mut state = Studio::new();
+    state.act(Command::New { name: None });
+    let mut rt = Runtime::new(
+        state,
+        |s, _| view(s, [540., 360.]),
+        (540., 360.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    for target in ["grid.presets", "grid.preset.5", "grid.try"] {
+        rt.click(target);
+        rt.frame(0.02);
+    }
+    assert!(in_take(&rt.state));
+    assert_eq!(current(&rt.state).unwrap().name, "Starling");
+    assert!(rt.find("grid.count.1.Cycles").is_none());
+    rt.state.act(Command::Keep);
+    rt.frame(0.02);
+    rt.click("grid.jump.4");
+    rt.frame(0.02);
+    rt.click("grid.count.4.Hits.+");
+    rt.frame(0.02);
+    assert!(matches!(
+        current(&rt.state).unwrap().node(4).unwrap().unit,
+        Unit::Pulse { hits: 6, .. }
+    ));
+    rt.click("grid.dismiss");
+    rt.frame(0.02);
+    rt.click("grid.jump.3");
+    rt.frame(0.02);
+    rt.click("grid.choice.3.Pressure");
+    rt.frame(0.02);
+    assert!(matches!(
+        current(&rt.state).unwrap().node(3).unwrap().unit,
+        Unit::Control {
+            source: cadence_grid::Source::Pressure
+        }
+    ));
+}
+
+#[test]
+fn synced_instrument_handles_count_gestures_and_phase_swaps_in_one_undo() {
+    let mut rt = editor();
+    rt.click("grid.presets");
+    rt.frame(0.02);
+    rt.click("grid.preset.5");
+    rt.frame(0.02);
+    let g = current(&rt.state).unwrap().clone();
+    assert_eq!(g.name, "Starling");
+    rt.click("grid.node.4");
+    rt.frame(0.02);
+    let rev = rt.state.session.revision();
+    let (x, y) = rt.find("grid.count.4.Steps").unwrap();
+    rt.pointer_down(x, y);
+    for dx in [-66., -47., -60.] {
+        rt.pointer_move(x + dx, y);
+        rt.frame(0.02);
+        assert_eq!(rt.state.session.revision(), rev);
+        current(&rt.state).unwrap().validate().unwrap();
+    }
+    rt.pointer_up(x - 60., y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.revision(), rev + 1);
+    assert!(
+        matches!(current(&rt.state).unwrap().node(4).unwrap().unit,Unit::Pulse{steps,hits,..} if steps<8 && hits<=steps)
+    );
+    rt.state.act(Command::Undo);
+    rt.frame(0.02);
+    assert_eq!(current(&rt.state), Some(&g));
+    rt.click("grid.rotate.4.3");
+    rt.frame(0.02);
+    assert!(matches!(
+        current(&rt.state).unwrap().node(4).unwrap().unit,
+        Unit::Pulse { rotate: 3, .. }
+    ));
+    rt.click("grid.node.1");
+    rt.frame(0.02);
+    rt.click("grid.choice.1.Note");
+    rt.frame(0.02);
+    rt.click("grid.count.1.Beats.+");
+    rt.frame(0.02);
+    assert!(matches!(
+        current(&rt.state).unwrap().node(1).unwrap().unit,
+        Unit::Phase {
+            sync: cadence_grid::PhaseSync::Note,
+            span: 3,
+            ..
+        }
+    ));
+    rt.click("grid.node.2");
+    rt.frame(0.02);
+    rt.click("grid.choice.2.Slide");
+    rt.frame(0.02);
+    rt.click("grid.count.2.Length.−");
+    rt.frame(0.02);
+    assert!(matches!(
+        current(&rt.state).unwrap().node(2).unwrap().unit,
+        Unit::Lane {
+            mode: cadence_grid::LaneMode::Slide,
+            length: 7,
+            ..
+        }
+    ));
+    let (x, y) = rt.find("grid.param.2.step_3").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x, y - 27.);
+    rt.frame(0.02);
+    rt.pointer_up(x, y - 27.);
+    rt.frame(0.02);
+    assert!(
+        matches!(current(&rt.state).unwrap().node(2).unwrap().unit,Unit::Lane{values,..} if values[2]>7. && values[1]==12.)
+    );
+}
+
+#[test]
+fn adding_clocks_and_fanning_out_does_not_replace_a_sibling_cable() {
+    let g = Graph::default();
+    let (clock, phase) = patch::add(&g, 1, patch::rhythm(1)[0]).unwrap();
+    let [_, lane, pulse] = patch::rhythm(phase);
+    let (with_lane, lane) = patch::add(&clock, phase, lane).unwrap();
+    let (mut g, pulse) = patch::add(&with_lane, phase, pulse).unwrap();
+    assert_eq!(patch::consumers(&g, phase).len(), 2);
+    g = connect(&g, Jack::Input(7, "pitch"), Some(lane)).unwrap();
+    g = connect(&g, Jack::Input(2, "gate"), Some(pulse)).unwrap();
+    g = connect(&g, Jack::Input(pulse, "fill"), Some(4)).unwrap();
+    g = connect(&g, Jack::Input(lane, "shift"), Some(4)).unwrap();
+    assert!(connect(&g, Jack::Input(lane, "phase"), Some(7)).is_err());
+    assert!(connect(&g, Jack::Input(pulse, "phase"), None).is_err());
+    assert_eq!(
+        cadence_grid::Program::compile(&g, 48000.)
+            .unwrap()
+            .active_nodes(),
+        g.nodes.len()
+    );
+}
+
+#[test]
+fn opt_in_steps_conversion_preserves_notes_and_wiring() {
+    let mut rt = editor();
+    rt.update(|s, _| install(s, 4));
+    rt.frame(0.02);
+    let old = current(&rt.state).unwrap().clone();
+    let Unit::Steps { values, .. } = old.node(1).unwrap().unit else {
+        panic!()
+    };
+    rt.click("grid.node.1");
+    rt.frame(0.02);
+    rt.click("grid.sync");
+    rt.frame(0.02);
+    let synced = current(&rt.state).unwrap();
+    assert!(
+        matches!(synced.node(1).unwrap().unit,Unit::Lane{phase:8,values:now,..} if now==values)
+    );
+    assert_eq!(patch::consumers(synced, 1), patch::consumers(&old, 1));
+    rt.state.act(Command::Undo);
+    assert_eq!(current(&rt.state), Some(&old));
+}
+
 fn editor() -> Runtime<Studio> {
     let mut state = Studio::new();
     if current(&state).is_some() {
