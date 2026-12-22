@@ -1,4 +1,4 @@
-use crate::{FilterMode, Graph, Id, Node, NoiseColor, ShapeMode, Source, Unit, Wave};
+use crate::{Channel, FilterMode, Graph, Id, Node, NoiseColor, ShapeMode, Source, Unit, Wave};
 use Unit::*;
 
 fn graph(name: &str, units: &[Unit], left: Id, right: Option<Id>) -> Graph {
@@ -15,6 +15,107 @@ fn graph(name: &str, units: &[Unit], left: Id, right: Option<Id>) -> Graph {
         left,
         right,
     }
+}
+
+pub fn effect_presets() -> Vec<(String, Graph)> {
+    let left = Input {
+        channel: Channel::Left,
+    };
+    let right = Input {
+        channel: Channel::Right,
+    };
+    let beat = |beats| Beat {
+        wave: Wave::Sine,
+        beats,
+        offset: 0.,
+    };
+    let low = |input, hz, cutoff, octaves| Filter {
+        input,
+        mode: FilterMode::Lowpass,
+        hz,
+        resonance: 0.54,
+        cutoff: Some(cutoff),
+        octaves,
+    };
+    let color = |input| Shape {
+        input,
+        mode: ShapeMode::Soft,
+        drive: 1.9,
+    };
+    let tide = graph(
+        "Moon Tide",
+        &[
+            left,
+            right,
+            beat(4.),
+            low(1, 1200., 3, 2.2),
+            low(2, 1200., 3, -2.2),
+        ],
+        4,
+        Some(5),
+    );
+    let honey = graph(
+        "Hot Wax",
+        &[
+            left,
+            right,
+            Mix {
+                a: 1,
+                b: 2,
+                balance: 0.5,
+                modulation: None,
+                depth: 1.,
+            },
+            Follower {
+                input: 3,
+                attack: 0.006,
+                release: 0.125,
+            },
+            low(1, 460., 4, 9.),
+            low(2, 460., 4, 9.),
+            color(5),
+            color(6),
+            Scale {
+                input: 7,
+                gain: 0.68,
+                bias: 0.,
+            },
+            Scale {
+                input: 8,
+                gain: 0.68,
+                bias: 0.,
+            },
+        ],
+        9,
+        Some(10),
+    );
+    let side = graph(
+        "Sidewinder",
+        &[
+            left,
+            right,
+            beat(2.),
+            Scale {
+                input: 3,
+                gain: 0.58,
+                bias: 0.84,
+            },
+            Scale {
+                input: 3,
+                gain: -0.58,
+                bias: 0.84,
+            },
+            Multiply { a: 1, b: 4 },
+            Multiply { a: 2, b: 5 },
+        ],
+        6,
+        Some(7),
+    );
+    let through = graph("Straight Through", &[left, right], 1, Some(2));
+    [tide, honey, side, through]
+        .into_iter()
+        .map(|g| (g.name.clone(), g))
+        .collect()
 }
 
 fn osc(wave: Wave, ratio: f32, detune: f32) -> Unit {

@@ -1,6 +1,6 @@
 use super::*;
 use cadence_core::Param;
-use cadence_grid::{FilterMode, MAX_NODES, NoiseColor, ShapeMode, Source, Wave};
+use cadence_grid::{Channel, FilterMode, MAX_NODES, NoiseColor, ShapeMode, Source, Wave};
 use rune::Phase;
 
 struct Parameter<'a> {
@@ -49,6 +49,8 @@ impl Parameter<'_> {
             "Attack" | "Decay" | "Release" | "Glide" if v < 1. => format!("{:.1} ms", v * 1000.),
             "Attack" | "Decay" | "Release" | "Glide" => format!("{v:.2} s"),
             "Rate" | "Cutoff" => format!("{v:.2} Hz"),
+            "Cycle" if v == 1. => "1 beat".into(),
+            "Cycle" => format!("{v:.3} beats"),
             "Ratio" | "Drive" => format!("×{v:.3}"),
             "Detune" => format!("{v:+.1} ct"),
             "Width" | "Balance" | "Resonance" | "Sustain" => format!("{:.0}%", 100. * v),
@@ -80,6 +82,17 @@ fn parameters(unit: &mut Unit, levels: Option<bool>) -> Vec<Parameter<'_>> {
         })
     };
     match unit {
+        Beat { beats, offset, .. } => {
+            add("Cycle", beats, 0.0625, 64., 1.);
+            add("Start", offset, 0., 1., 0.);
+        }
+        Follower {
+            attack, release, ..
+        } => {
+            add("Attack", attack, 0.0001, 2., 0.003);
+            add("Release", release, 0.0001, 5., 0.25);
+        }
+        Input { .. } => {}
         Osc {
             wave,
             ratio,
@@ -214,9 +227,13 @@ fn set_parameter(s: &mut Studio, id: Id, index: usize, fraction: Option<f32>, pr
     let name = p.name;
     *p.value = fraction.map_or(p.home, |t| p.at(t));
     if preview {
-        s.preview_graph(Some(g));
+        if s.grid.effect {
+            patch_edit(s, s.grid.update(Some(g)), "", true);
+        } else {
+            s.preview_graph(Some(g));
+        }
     } else {
-        s.set_graph(Some(g), &format!("Set {name}"));
+        set_graph(s, Some(g), &format!("Set {name}"));
     }
 }
 
@@ -399,6 +416,8 @@ fn choices(unit: Unit) -> Vec<(&'static str, Unit)> {
         };
     }
     match unit {
+        Input { .. } => options!(Channel, Input, channel),
+        Beat { .. } => options!(Wave, Beat, wave),
         Osc { .. } => options!(Wave, Osc, wave),
         Noise { .. } => options!(NoiseColor, Noise, color),
         Control { .. } => options!(Source, Control, source),
@@ -409,9 +428,14 @@ fn choices(unit: Unit) -> Vec<(&'static str, Unit)> {
     }
 }
 
-fn options(node: Node, w: f32) -> El {
+fn options(node: Node, w: f32, effect: bool) -> El {
     let id = node.id;
-    let choices = choices(node.unit);
+    let mut choices = choices(node.unit);
+    if effect {
+        choices.retain(
+            |(_, u)| !matches!(u, Unit::Control { source } if patch_control(*source).is_none()),
+        );
+    }
     let mut list = col().gap(4.);
     for line in choices.chunks(2) {
         let mut r = row().gap(4.);
@@ -426,7 +450,7 @@ fn options(node: Node, w: f32) -> El {
                     return;
                 };
                 n.unit = unit;
-                s.set_graph(Some(g), &format!("Choose {name}"));
+                set_graph(s, Some(g), &format!("Choose {name}"));
             })
             .size((w - 4.) * 0.5, 29.)
             .center()
@@ -517,9 +541,14 @@ fn compare_row(name: &str, old: Option<String>, new: String, color: u32) -> El {
 
 fn take_summary(s: &Studio, graph: &Graph, mut node: Node) -> El {
     let before = original(s);
-    let status = before.map_or("New instrument", |g| {
-        delta(g, &node).unwrap_or("Same settings as A")
-    });
+    let status = before.map_or(
+        if s.grid.effect {
+            "New effect"
+        } else {
+            "New instrument"
+        },
+        |g| delta(g, &node).unwrap_or("Same settings as A"),
+    );
     let id = node.id;
     let unit = node.unit;
     let color = tint(unit);
@@ -527,7 +556,7 @@ fn take_summary(s: &Studio, graph: &Graph, mut node: Node) -> El {
         .key(format!("grid.take.summary.{id}"))
         .gap(10.)
         .child(label(format!("Take B  ·  {status}"), 13., 620., LILAC))
-        .child(paragraph(patch::hint(unit)))
+        .child(paragraph(patch::hint(unit, s.grid.effect)))
         .child(section("Settings"));
     let mut old = before
         .and_then(|g| g.node(id))
@@ -605,7 +634,7 @@ fn tempo(id: Id, bpm: f32) -> El {
                     };
                     if let Unit::Steps { hz, .. } | Unit::Lfo { hz, .. } = &mut n.unit {
                         *hz = value;
-                        s.set_graph(Some(g), "Match rate to tempo");
+                        set_graph(s, Some(g), "Match rate to tempo");
                     }
                 },
             )
@@ -626,13 +655,54 @@ fn tempo(id: Id, bpm: f32) -> El {
 
 fn inspect(s: &Studio, graph: &Graph, mut node: Node, w: f32) -> El {
     let id = node.id;
-    let mut pane = col().gap(8.).child(paragraph(patch::hint(node.unit)));
+    let mut pane = col()
+        .gap(8.)
+        .child(paragraph(patch::hint(node.unit, s.grid.effect)));
     if !choices(node.unit).is_empty() {
-        pane = pane.child(options(node, w));
+        pane = pane.child(options(node, w, s.grid.effect));
     }
     let copy = node;
     let mut fields = parameters(&mut node.unit, step_range(s, id));
-    if matches!(copy.unit, Unit::Lfo { .. } | Unit::Steps { .. }) {
+    if let Unit::Beat { beats, .. } = copy.unit {
+        let mut buttons = row().gap(4.);
+        for (name, value) in [("½", 0.5), ("1", 1.), ("2", 2.), ("4", 4.), ("8", 8.)] {
+            let selected = value == beats;
+            buttons = buttons.child(
+                click(
+                    format!("grid.beat.{id}.{value}"),
+                    format!("{value} beats per cycle"),
+                    move |s| {
+                        let Some(mut g) = current(s).cloned() else {
+                            return;
+                        };
+                        if let Some(Node {
+                            unit: Unit::Beat { beats, .. },
+                            ..
+                        }) = g.nodes.iter_mut().find(|n| n.id == id)
+                        {
+                            *beats = value;
+                            set_graph(s, Some(g), "Set synced cycle");
+                        }
+                    },
+                )
+                .h(29.)
+                .grow(1.)
+                .center()
+                .radius(5.)
+                .fill(if selected {
+                    c(LILAC).alpha(0.16)
+                } else {
+                    c(RAISED)
+                })
+                .child(label(name, 13., 590., if selected { LILAC } else { TEXT })),
+            );
+        }
+        pane = pane
+            .child(section(&format!("Locked to {:.0} BPM", s.project().bpm)))
+            .child(buttons)
+            .child(slider(copy, 0, &fields[0], w))
+            .child(slider(copy, 1, &fields[1], w));
+    } else if matches!(copy.unit, Unit::Lfo { .. } | Unit::Steps { .. }) {
         pane = pane
             .child(slider(copy, 0, &fields[0], w))
             .child(tempo(id, s.project().bpm as f32));
@@ -703,6 +773,20 @@ fn inspect(s: &Studio, graph: &Graph, mut node: Node, w: f32) -> El {
         }
     } else {
         for (i, p) in fields.iter_mut().enumerate() {
+            if p.name == "Bias" && s.grid.effect {
+                let mut check = graph.clone();
+                if let Some(Node {
+                    unit: Unit::Scale { bias, .. },
+                    ..
+                }) = check.nodes.iter_mut().find(|n| n.id == id)
+                {
+                    *bias = 1.;
+                }
+                if check.validate_effect().is_err() {
+                    pane = pane.child(paragraph("Bias stays at zero on the audio path. Use it on a modulation cable instead."));
+                    continue;
+                }
+            }
             pane = pane.child(slider(copy, i, p, w));
         }
     }
@@ -724,22 +808,28 @@ fn inspect(s: &Studio, graph: &Graph, mut node: Node, w: f32) -> El {
         s.grid.open(Dock::Board);
         s.grid.wire = Some(Jack::Send(id));
     }));
-    pane = pane.child(
-        row()
-            .gap(6.)
-            .child(
-                button("grid.left", "Set L", false, move |s| {
-                    route(s, Jack::Left, Some(id))
-                })
-                .grow(1.),
-            )
-            .child(
-                button("grid.right", "Set R", false, move |s| {
-                    route(s, Jack::Right, Some(id))
-                })
-                .grow(1.),
-            ),
-    );
+    if !s.grid.effect || connect(graph, Jack::Left, Some(id)).is_ok() {
+        pane = pane.child(
+            row()
+                .gap(6.)
+                .child(
+                    button("grid.left", "Set L", false, move |s| {
+                        route(s, Jack::Left, Some(id))
+                    })
+                    .grow(1.),
+                )
+                .child(
+                    button("grid.right", "Set R", false, move |s| {
+                        route(s, Jack::Right, Some(id))
+                    })
+                    .grow(1.),
+                ),
+        );
+    } else {
+        pane = pane.child(paragraph(
+            "Modulation only. Send this to a control input or a multiplier.",
+        ));
+    }
     if graph.nodes.len() > 1 {
         let name = if ports.iter().any(|p| !p.optional) {
             "Remove & bypass"
@@ -754,7 +844,7 @@ fn inspect(s: &Studio, graph: &Graph, mut node: Node, w: f32) -> El {
                 Ok(g) => {
                     s.grid.selected = Some(g.left);
                     s.grid.open(Dock::Board);
-                    s.set_graph(Some(g), "Remove module");
+                    set_graph(s, Some(g), "Remove module");
                 }
                 Err(error) => s.error(error.to_string()),
             }
@@ -809,17 +899,42 @@ fn sources(graph: &Graph, jack: Jack) -> El {
     pane
 }
 
-fn palette(after: Id, full: bool) -> El {
+fn palette(after: Id, full: bool, effect: bool) -> El {
     let mut pane = col().gap(6.);
     if full {
         return pane.child(paragraph("All 32 slots are in use. Remove a module first."));
     }
-    for (i, unit) in patch::palette(after).into_iter().enumerate() {
-        if i == 0 {
-            pane = pane.child(section(&format!("Insert after {after:02}")));
-        }
-        if i == 9 {
-            pane = pane.child(section("Add a source, then wire it"));
+    let mut units = patch::palette(after);
+    if effect {
+        units.extend([
+            Unit::Beat {
+                wave: Wave::Sine,
+                beats: 2.,
+                offset: 0.,
+            },
+            Unit::Input {
+                channel: Channel::Left,
+            },
+            Unit::Input {
+                channel: Channel::Right,
+            },
+        ]);
+        units.sort_by_key(|unit| match unit {
+            Unit::Beat { .. } | Unit::Follower { .. } | Unit::Input { .. } => 0,
+            _ if patch::splice(*unit, true) => 1,
+            _ => 2,
+        });
+    }
+    let mut group = None;
+    for unit in units {
+        let splice = patch::splice(unit, effect);
+        if group != Some(splice) {
+            pane = pane.child(if splice {
+                section(&format!("Insert after {after:02}"))
+            } else {
+                section("Add a source, then wire it")
+            });
+            group = Some(splice);
         }
         let name = title(unit);
         let item = click(
@@ -830,11 +945,11 @@ fn palette(after: Id, full: bool) -> El {
                 match patch::add(graph, after, unit) {
                     Ok((graph, id)) => {
                         s.grid.select(id);
-                        if !unit.ports().iter().any(|p| !p.optional) {
+                        if !splice {
                             s.grid.open(Dock::Board);
                             s.grid.wire = Some(Jack::Send(id));
                         }
-                        s.set_graph(Some(graph), &format!("Add {name}"));
+                        set_graph(s, Some(graph), &format!("Add {name}"));
                     }
                     Err(e) => s.error(e.to_string()),
                 }
@@ -846,7 +961,7 @@ fn palette(after: Id, full: bool) -> El {
         .radius(5.)
         .fill(c(RAISED))
         .px(10.)
-        .help(patch::hint(unit))
+        .help(patch::hint(unit, effect))
         .child(el().size(7., 7.).radius(4.).fill(c(tint(unit))))
         .child(label(name, 13., 560., TEXT))
         .child(el().grow(1.))
@@ -856,23 +971,47 @@ fn palette(after: Id, full: bool) -> El {
     pane
 }
 
-fn presets(graph: &Graph, active: bool) -> El {
-    let descriptions = [
-        "Glass keys · Morph adds shimmer",
-        "Reed pulse · A slow crossfade",
-        "Folded bass · Motion adds bite",
-        "Noise striking three tuned bells",
-        "Eight steps · Hold a note",
-    ];
+fn presets(graph: &Graph, active: bool, effect: bool) -> El {
+    let descriptions: &[&str] = if effect {
+        &[
+            "Twin filters · Four-beat sweep",
+            "Louder notes open the filter",
+            "Stereo sway · Two beats",
+            "Wire your own from L and R",
+        ]
+    } else {
+        &[
+            "Glass keys · Morph adds shimmer",
+            "Reed pulse · A slow crossfade",
+            "Folded bass · Motion adds bite",
+            "Noise striking three tuned bells",
+            "Eight steps · Hold a note",
+        ]
+    };
     let mut pane = col().gap(9.);
-    for (i, (name, g)) in factory().iter().enumerate() {
+    if effect {
+        pane = pane.child(paragraph(if active {
+            "Try a different effect as take B. Your instrument stays in place."
+        } else {
+            "Shape this track’s stereo audio before the inserts. Your instrument stays in place."
+        }));
+    }
+    for (i, (name, g)) in factory(effect).iter().enumerate() {
         let focus = graph == g;
         let color = [JADE, LILAC, PEACH, JADE, LILAC][i];
         let item = click(
             format!("grid.preset.{i}"),
             format!("Choose {name}"),
             move |s| {
-                if current(s).is_some() {
+                if effect && current(s).is_some() {
+                    if focus {
+                        s.grid.open(Dock::Board);
+                    } else if s.session.variation().is_some() {
+                        s.error("Keep or discard the current take before trying another effect");
+                    } else {
+                        propose(s, g.clone(), format!("Grid FX · {name}"));
+                    }
+                } else if current(s).is_some() {
                     install(s, i);
                 } else {
                     s.grid.preset = i;
@@ -904,14 +1043,18 @@ fn presets(graph: &Graph, active: bool) -> El {
     if active {
         pane = pane.child(button(
             "grid.clear",
-            "Return to original sound",
+            if effect {
+                "Remove Grid effect"
+            } else {
+                "Return to original sound"
+            },
             false,
             |s| {
                 s.grid.open(Dock::Board);
-                s.set_graph(None, "Remove Grid");
+                set_graph(s, None, "Remove Grid");
             },
         ));
-    } else {
+    } else if !effect {
         pane = pane.child(paragraph(
             "Keep your notes and effects. Undo restores the original sound.",
         ));
@@ -986,18 +1129,30 @@ pub(super) fn view(
 ) -> El {
     let selected = s.grid.selected(graph);
     let (heading, content) = match dock {
-        Dock::Presets => ("Starting points".into(), presets(graph, active)),
+        Dock::Presets => (
+            if s.grid.effect {
+                "Track effects"
+            } else {
+                "Starting points"
+            }
+            .into(),
+            presets(graph, active, s.grid.effect),
+        ),
         Dock::Twist => ("Twist the sound".into(), twists()),
         Dock::Add => (
             "Add a module".into(),
-            palette(selected.id, graph.nodes.len() >= MAX_NODES),
+            palette(selected.id, graph.nodes.len() >= MAX_NODES, s.grid.effect),
         ),
         Dock::Source(jack) => (format!("Wire {}", jack.label()), sources(graph, jack)),
         Dock::Output => (
             "Stereo output".into(),
             col()
                 .gap(8.)
-                .child(paragraph("Feed the track's envelope, tone and effects."))
+                .child(paragraph(if s.grid.effect {
+                    "Send the processed channels to the track’s inserts."
+                } else {
+                    "Feed the track's envelope, tone and effects."
+                }))
                 .child(pin(graph, Jack::Left, "Left"))
                 .child(pin(graph, Jack::Right, "Right")),
         ),

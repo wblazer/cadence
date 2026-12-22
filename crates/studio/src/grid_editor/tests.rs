@@ -238,3 +238,117 @@ fn a_pulse_twist_can_be_redrawn_in_fractions_after_keep() {
     assert_eq!(values[2], 0.66);
     assert_eq!(rev + 1, rt.state.session.revision());
 }
+
+#[test]
+fn effect_take_does_not_replace_instrument_and_one_wire_undo_is_precise() {
+    let mut rt = editor();
+    let rev = rt.state.session.revision();
+    rt.click("grid.effect");
+    rt.frame(0.02);
+    assert!(rt.state.grid.is_effect());
+    assert!(current(&rt.state).is_none());
+    assert_eq!(rt.state.session.revision(), rev);
+    rt.click("grid.try");
+    rt.frame(0.02);
+    assert!(in_take(&rt.state));
+    let first = factory(true)[0].1.clone();
+    assert_eq!(current(&rt.state), Some(&first));
+    assert!(rt.find("grid.fx.wet").is_none());
+    assert!(rt.find("grid.jack.out.2").is_none());
+    rt.update(|s, _| s.act(Command::Compare { side: Side::A }));
+    rt.frame(0.02);
+    assert!(current(&rt.state).is_none());
+    rt.update(|s, _| s.act(Command::Compare { side: Side::B }));
+    rt.update(|s, _| s.act(Command::Keep));
+    rt.frame(0.02);
+    assert!(rt.find("grid.fx.wet").is_some());
+    rt.click("grid.jack.out.2");
+    rt.frame(0.02);
+    rt.click("grid.jack.in.4.input");
+    rt.frame(0.02);
+    assert_eq!(
+        Jack::Input(4, "input").source(current(&rt.state).unwrap()),
+        Some(2)
+    );
+    rt.update(|s, _| s.act(Command::Undo));
+    rt.frame(0.02);
+    assert_eq!(current(&rt.state), Some(&first));
+    rt.click("grid.instrument");
+    rt.frame(0.02);
+    assert_eq!(current(&rt.state), Some(&Graph::default()));
+    rt.click("grid.effect");
+    rt.frame(0.02);
+    assert_eq!(current(&rt.state), Some(&first));
+}
+
+#[test]
+fn wet_level_makes_one_undo_and_bypass_recalls_the_blend() {
+    let mut rt = editor();
+    rt.click("grid.effect");
+    rt.frame(0.02);
+    rt.click("grid.install");
+    rt.frame(0.02);
+    let rev = rt.state.session.revision();
+    let (x, y) = rt.find("grid.fx.wet").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x - 15., y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.revision(), rev);
+    rt.pointer_up(x - 15., y);
+    rt.frame(0.02);
+    let wet = rt.state.track().unwrap().patch.fx_wet;
+    assert!((0.25..0.5).contains(&wet), "{wet}");
+    assert_eq!(rt.state.session.revision(), rev + 1);
+    rt.click("grid.fx.bypass");
+    rt.frame(0.02);
+    assert_eq!(rt.state.track().unwrap().patch.fx_wet, 0.);
+    rt.click("grid.fx.bypass");
+    rt.frame(0.02);
+    assert_eq!(rt.state.track().unwrap().patch.fx_wet, wet);
+    for _ in 0..3 {
+        rt.update(|s, _| s.act(Command::Undo));
+    }
+    rt.frame(0.02);
+    assert_eq!(rt.state.track().unwrap().patch.fx_wet, 1.);
+    rt.click("grid.node.3");
+    rt.frame(0.02);
+    rt.click("grid.beat.3.2");
+    rt.frame(0.02);
+    assert!(matches!(
+        current(&rt.state).unwrap().node(3).unwrap().unit,
+        Unit::Beat { beats: 2., .. }
+    ));
+    rt.click("grid.presets");
+    rt.frame(0.02);
+    rt.click("grid.clear");
+    rt.frame(0.02);
+    assert!(current(&rt.state).is_none());
+    assert_eq!(
+        rt.state.track().unwrap().patch.graph.as_deref(),
+        Some(&Graph::default())
+    );
+}
+
+#[test]
+fn effect_palette_taps_a_follower_without_interrupting_audio() {
+    let mut rt = editor();
+    for key in [
+        "grid.effect",
+        "grid.install",
+        "grid.node.1",
+        "grid.add",
+        "grid.add.Follower",
+    ] {
+        rt.click(key);
+        rt.frame(0.02);
+    }
+    assert_eq!(rt.state.grid.wire, Some(Jack::Send(6)));
+    let g = current(&rt.state).unwrap();
+    assert_eq!(Jack::Input(4, "input").source(g), Some(1));
+    assert!(connect(g, Jack::Left, Some(6)).is_err());
+    rt.click("grid.jack.in.4.cutoff");
+    rt.frame(0.02);
+    let g = current(&rt.state).unwrap();
+    g.validate_effect().unwrap();
+    assert_eq!(Jack::Input(4, "cutoff").source(g), Some(6));
+}

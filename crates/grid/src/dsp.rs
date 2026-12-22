@@ -1,4 +1,4 @@
-use crate::{FilterMode, Graph, Id, MAX_NODES, NoiseColor, ShapeMode, Source, Unit, Wave};
+use crate::{Channel, FilterMode, Graph, Id, MAX_NODES, NoiseColor, ShapeMode, Source, Unit, Wave};
 use anyhow::{Result, ensure};
 use std::f32::consts::{PI, TAU};
 use std::hash::{DefaultHasher, Hasher};
@@ -24,6 +24,9 @@ pub struct Program {
 
 #[derive(Clone, Debug, PartialEq)]
 enum Op {
+    Input(usize),
+    Beat(Wave, f64, f32),
+    Follower(usize, f32, f32),
     Osc(Wave, f32, usize, usize, f32, f32),
     Noise(NoiseColor, u32),
     Lfo(Wave, f64, f32),
@@ -44,11 +47,15 @@ enum Op {
 
 impl Program {
     pub fn compile(graph: &Graph, sample_rate: f32) -> Result<Self> {
+        Self::build(graph, sample_rate, false)
+    }
+
+    fn build(graph: &Graph, sample_rate: f32, effect: bool) -> Result<Self> {
         ensure!(
             (8000.0..=384000.0).contains(&sample_rate),
             "Grid sample rate must be 8000–384000 Hz"
         );
-        let nodes = graph.schedule()?;
+        let nodes = graph.schedule(effect)?;
         let mut hasher = DefaultHasher::new();
         hasher.write(&serde_json::to_vec(&(
             sample_rate,
@@ -66,9 +73,21 @@ impl Program {
         let cv = |id: Option<_>| id.map(slot).unwrap_or(0);
         let rate = |hz: f32| hz as f64 / sample_rate as f64;
         let fall = |seconds: f32| (-5. / (seconds * sample_rate).max(1.)).exp();
+        let glide = |seconds: f32| 1. - (-1. / (seconds * sample_rate)).exp();
         let mut ops = Vec::with_capacity(nodes.len());
         for node in &nodes {
             let op = match node.unit {
+                Unit::Input { channel } => Op::Input(usize::from(channel == Channel::Right)),
+                Unit::Beat {
+                    wave,
+                    beats,
+                    offset,
+                } => Op::Beat(wave, 1. / beats as f64, offset),
+                Unit::Follower {
+                    input,
+                    attack,
+                    release,
+                } => Op::Follower(slot(input), glide(attack), glide(release)),
                 Unit::Osc {
                     wave,
                     ratio,
@@ -152,9 +171,7 @@ impl Program {
                     Op::Resonate(slot(input), ratio, radius, (1. - radius * radius).sqrt())
                 }
                 Unit::Hold { input, clock } => Op::Hold(slot(input), slot(clock)),
-                Unit::Slew { input, seconds } => {
-                    Op::Slew(slot(input), 1. - (-1. / (seconds * sample_rate)).exp())
-                }
+                Unit::Slew { input, seconds } => Op::Slew(slot(input), glide(seconds)),
             };
             ops.push(op);
         }
@@ -236,9 +253,38 @@ impl VoiceState {
         controls: Controls,
     ) -> [f32; 2] {
         let step = self.step * bounded(pitch_ratio, 0., 64.);
+        self.run(program, gate, step, controls, [0.; 2], 0.);
+        std::array::from_fn(|i| {
+            let x = self.bus[program.outputs[i]] - self.dc[i];
+            self.dc[i] = clean(self.dc[i] + program.dc * x);
+            let over = (x.abs() - 0.85).max(0.);
+            (x.signum() * (x.abs().min(0.85) + 0.15 * over / (0.15 + over))).clamp(-1., 1.)
+        })
+    }
+
+    fn run(
+        &mut self,
+        program: &Program,
+        gate: bool,
+        step: f32,
+        controls: Controls,
+        input: [f32; 2],
+        beat: f64,
+    ) {
         let bus = &mut self.bus;
         for (i, (op, m)) in program.ops.iter().zip(&mut self.cells).enumerate() {
             let value = match *op {
+                Op::Input(side) => input[side],
+                Op::Beat(wave, rate, offset) => {
+                    let phase = wrap((beat * rate).fract() as f32 + offset);
+                    oscillator(wave, phase, 0., 0.5)
+                }
+                Op::Follower(input, attack, release) => {
+                    let level = bus[input].abs();
+                    let amount = if level > m.x { attack } else { release };
+                    m.x = clean(m.x + (level - m.x) * amount);
+                    m.x
+                }
                 Op::Osc(wave, ratio, pitch, phase, index, width) => {
                     let bend = if pitch == 0 {
                         1.
@@ -336,12 +382,54 @@ impl VoiceState {
             };
             bus[i + 1] = bounded(value, -128., 128.);
         }
-        std::array::from_fn(|i| {
-            let x = bus[program.outputs[i]] - self.dc[i];
-            self.dc[i] = clean(self.dc[i] + program.dc * x);
-            let over = (x.abs() - 0.85).max(0.);
-            (x.signum() * (x.abs().min(0.85) + 0.15 * over / (0.15 + over))).clamp(-1., 1.)
-        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Effect {
+    program: Program,
+    state: VoiceState,
+}
+
+impl Effect {
+    pub fn compile(graph: &Graph, sample_rate: f32) -> Result<Self> {
+        let program = Program::build(graph, sample_rate, true)?;
+        let state = VoiceState::new(&program, 60., 1., 0);
+        Ok(Self { program, state })
+    }
+
+    pub fn fingerprint(&self) -> u64 {
+        self.program.fingerprint()
+    }
+
+    pub fn inherit(&mut self, old: &Self) {
+        if self.program.sample_rate == old.program.sample_rate
+            && self.program.ids == old.program.ids
+            && self
+                .program
+                .ops
+                .iter()
+                .zip(&old.program.ops)
+                .all(|(new, old)| std::mem::discriminant(new) == std::mem::discriminant(old))
+        {
+            self.state = old.state;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.state = VoiceState::new(&self.program, 60., 1., 0);
+    }
+
+    pub fn signals(&self) -> impl Iterator<Item = (Id, f32)> + '_ {
+        self.state.signals(&self.program)
+    }
+
+    pub fn tick(&mut self, input: [f32; 2], beat: f64, controls: Controls) -> [f32; 2] {
+        self.state
+            .run(&self.program, true, self.state.step, controls, input, beat);
+        self.program
+            .outputs
+            .map(|i| self.state.bus[i].clamp(-4., 4.))
     }
 }
 

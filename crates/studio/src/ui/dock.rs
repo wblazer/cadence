@@ -3,12 +3,12 @@ use super::{
     controls::{Control, knob},
     icons::*,
     layout::Layout,
-    piano,
+    mixer, piano,
     style::*,
 };
 use crate::Studio;
 use cadence_core::*;
-use rune::{Color, Cursor, El, Icon, Phase, Shape, canvas, el, row};
+use rune::{Color, Cursor, El, Icon, Phase, Shape, canvas, el};
 
 pub fn view(s: &Studio, l: Layout) -> El {
     let h = l.dock_body();
@@ -21,11 +21,12 @@ pub fn view(s: &Studio, l: Layout) -> El {
         0.
     };
     let body = match s.selection.panel {
+        Panel::Notes if s.using_steps() => super::beats::view(s, l.w - w, h),
         Panel::Notes => piano::view(s, l.w - w, h),
-        Panel::Sound => rack(s, l.w.min(330.), h),
-        Panel::Mix => panel(l.w, h, surface()),
-        Panel::Automation => panel(l.w, h, surface()),
-        Panel::History => panel(l.w, h, surface()),
+        Panel::Sound => super::sound::view(s, l.w, h),
+        Panel::Mix => mixer::view(s, l.w, h),
+        Panel::Automation => super::automation::view(s, l),
+        Panel::History => super::history::view(s, l.w, h),
         Panel::Grid => unreachable!(),
     };
     if w > 0. {
@@ -82,7 +83,15 @@ fn toolbar(s: &Studio, l: Layout) -> El {
         Panel::Automation,
         Panel::History,
     ] {
-        let (g, name, width) = tab(p);
+        let (g, name, width) = if p == Panel::Notes
+            && s.ui.drum_steps
+            && s.track()
+                .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none())
+        {
+            (&ARP, "Steps", 81.)
+        } else {
+            tab(p)
+        };
         let icon_only = (l.w < 905. && matches!(p, Panel::Automation | Panel::History))
             || (l.tiny && s.selection.panel != p);
         let active = s.selection.panel == p;
@@ -93,6 +102,16 @@ fn toolbar(s: &Studio, l: Layout) -> El {
             .child(glyph(g, 16., if active { accent() } else { color }))
             .on_press(move |s: &mut Studio| {
                 s.selection.panel = p;
+                if p == Panel::History {
+                    s.ui.history_pick = None;
+                }
+                if p == Panel::Automation
+                    && let Some(t) = s.track()
+                    && !t.automation.iter().any(|a| a.param == s.ui.param)
+                    && let Some(line) = t.automation.first()
+                {
+                    s.ui.param = line.param;
+                }
                 s.ui.clip_focus = false;
             });
         if !icon_only {
@@ -121,6 +140,28 @@ fn toolbar(s: &Studio, l: Layout) -> El {
     end -= 9.;
     match s.selection.panel {
         Panel::Notes => {
+            if s.track()
+                .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none())
+            {
+                let show = s.ui.drum_steps;
+                let name = if show { "Piano roll" } else { "Steps" };
+                let width = if show { 92. } else { 75. };
+                end -= width + 5.;
+                t = t.child(
+                    titled(
+                        "beat-mode",
+                        name,
+                        if show { &KEYS } else { &ARP },
+                        width,
+                        main(),
+                        move |s| {
+                            s.ui.drum_steps = !show;
+                        },
+                    )
+                    .fill(raised())
+                    .absolute(end, y),
+                );
+            }
             if end - x > 36. {
                 end -= 32.;
                 t = t.child(
@@ -199,11 +240,11 @@ fn toolbar(s: &Studio, l: Layout) -> El {
                 );
             }
         }
-        Panel::Sound | Panel::Mix => {
+        Panel::Mix => {
             if end - x > 88. {
                 t = t.child(
                     titled("open-grid", "Grid", &GRID, 74., main(), |s| {
-                        s.selection.panel = Panel::Grid
+                        s.enter_grid(false)
                     })
                     .fill(raised())
                     .absolute(end - 78., y),
@@ -218,7 +259,77 @@ fn toolbar(s: &Studio, l: Layout) -> El {
                 );
             }
         }
-        _ => (),
+        Panel::Sound => {
+            if end - x > 200. {
+                let sending = s.track().map(|t| t.inserts.len()).unwrap_or(0);
+                let text = format!(
+                    "{}  ·  {sending} FX",
+                    s.track().map_or("Master", |t| t.name.as_str())
+                );
+                t = t.child(
+                    action("channel-settings", "Track menu", 185., 30.)
+                        .gap(7.)
+                        .child(panel(7., 7., accent_for(s)).radius(4.))
+                        .child(txt(text, 12., 600., main()).max_w(144.))
+                        .child(glyph(&CHEVRON, 13., sub()))
+                        .on_press(|s: &mut Studio| s.open(Modal::Track))
+                        .absolute(end - 190., y + 1.),
+                );
+            }
+        }
+        Panel::Automation => {
+            if end - x > 76. {
+                t = t.child(
+                    chip(
+                        "auto-snap",
+                        &grid_name(s.ui.grid),
+                        68.,
+                        raised(),
+                        main(),
+                        |s| s.open(Modal::Snap),
+                    )
+                    .absolute(end - 70., y + 2.),
+                );
+            }
+            if end - x > 181. {
+                t = t.child(
+                    titled("clear-line", "Clear line", &TRASH, 102., sub(), |s| {
+                        if let Some(track) = s.selection.track {
+                            s.edit(
+                                "Clear automation",
+                                vec![Edit::Automate {
+                                    track,
+                                    param: s.ui.param,
+                                    points: vec![],
+                                }],
+                            );
+                        }
+                    })
+                    .absolute(end - 178., y),
+                );
+            }
+        }
+        Panel::History => {
+            if end - x > 104. {
+                t = t.child(
+                    titled("history-undo", "Undo", &UNDO, 87., sub(), |s| {
+                        s.ui.history_pick = None;
+                        s.act(Command::Undo);
+                    })
+                    .absolute(end - 90., y),
+                );
+            }
+            if end - x > 190. {
+                t = t.child(
+                    titled("history-redo", "Redo", &REDO, 87., sub(), |s| {
+                        s.ui.history_pick = None;
+                        s.act(Command::Redo);
+                    })
+                    .absolute(end - 183., y),
+                );
+            }
+        }
+        Panel::Grid => (),
     }
     t
 }
@@ -288,10 +399,7 @@ pub fn rack(s: &Studio, w: f32, h: f32) -> El {
         })
         .fill(raised())
         .h(29.);
-        let grid = titled("grid", "Grid", &GRID, 59., sub(), |s| {
-            s.selection.panel = Panel::Grid
-        })
-        .h(29.);
+        let grid = titled("grid", "Grid", &GRID, 59., sub(), |s| s.enter_grid(false)).h(29.);
         rack = rack
             .child(more.absolute(12., h - 37.))
             .child(grid.absolute(w - 70., h - 37.));

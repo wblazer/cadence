@@ -1,4 +1,5 @@
 mod guide;
+mod input;
 mod song;
 mod sound;
 mod tools;
@@ -99,6 +100,9 @@ impl Studio {
             };
         }
         self.ui.modal = Some(m);
+        if m == Modal::Midi && !self.silent && self.services.is_some() {
+            self.refresh_midi();
+        }
         if matches!(
             m,
             Modal::Songbook
@@ -189,6 +193,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Replace => ("Replace this file?", &SAVE, 468.),
         Modal::Import => ("Import audio or MIDI", &OPEN, 556.),
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
+        Modal::Input => ("Play & record", &KEYS, 510.),
+        Modal::Midi => ("MIDI input", &KEYS, 500.),
+        Modal::Pick(p) => (p.title(), &TUNE, p.width()),
     };
     let width = (l.w - 28.).min(ideal_w);
     let w = width - 40.;
@@ -206,6 +213,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Snap => tools::snap(s, w),
         Modal::Ideas => guide::ideas(s, w),
         Modal::SongSettings => tools::settings(s, w),
+        Modal::Input => input::options(s, w),
+        Modal::Midi => input::midi(s, w),
+        Modal::Pick(p) => super::sound::picker(s, p, w),
     };
     let color = if matches!(m, Modal::Agent | Modal::Ideas) {
         lilac()

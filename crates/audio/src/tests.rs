@@ -65,6 +65,56 @@ fn rms(audio: &[Frame]) -> f32 {
     (audio.iter().map(|x| x[0] * x[0]).sum::<f32>() / audio.len() as f32).sqrt()
 }
 
+#[test]
+fn grid_effect_preserves_dry_and_processes_the_summed_track_without_replacing_voices() {
+    let effects = cadence_grid::effect_presets();
+    for source in [None, Some(Arc::new(cadence_grid::Graph::default()))] {
+        let mut p = project();
+        p.tracks[0].patch.graph = source.clone();
+        let mut extra = p.tracks[0].clips[0].notes[0];
+        extra.pitch = 60;
+        p.tracks[0].clips[0].notes.push(extra);
+        p.number_objects();
+        let dry = signal(&mut renderer(p.clone(), true), 24000);
+        p.tracks[0].patch.fx_graph = Some(Arc::new(effects[3].1.clone()));
+        assert_eq!(signal(&mut renderer(p.clone(), true), 24000), dry);
+        for (_, g) in effects.iter().take(3) {
+            p.tracks[0].patch.fx_graph = Some(Arc::new(g.clone()));
+            p.tracks[0].patch.fx_wet = 0.;
+            assert_eq!(signal(&mut renderer(p.clone(), true), 24000), dry);
+            p.tracks[0].patch.fx_wet = 1.;
+            let wet = signal(&mut renderer(p.clone(), true), 24000);
+            assert!(
+                wet.iter()
+                    .flatten()
+                    .all(|v| v.is_finite() && v.abs() <= 0.971)
+            );
+            let diff: f32 = wet.iter().zip(&dry).map(|(a, b)| (a[0] - b[0]).abs()).sum();
+            assert!(diff > 12., "{}: {diff}", g.name);
+            assert_eq!(p.tracks[0].patch.graph, source);
+        }
+    }
+}
+
+#[test]
+fn grid_effect_plan_swap_preserves_filter_state_and_panic_clears_it() {
+    let mut p = project();
+    p.tracks[0].patch.fx_graph = Some(Arc::new(cadence_grid::effect_presets().remove(1).1));
+    let mut a = renderer(p.clone(), false);
+    let mut b = renderer(p.clone(), false);
+    signal(&mut a, 4429);
+    signal(&mut b, 4429);
+    p.name = "Same circuit".into();
+    a.replace(&mut Plan::new(Arc::new(p.clone()), SR));
+    assert_eq!(signal(&mut a, 5000), signal(&mut b, 5000));
+    p.tracks[0].patch.fx_wet = 0.;
+    a.replace(&mut Plan::new(Arc::new(p), SR));
+    let fade = signal(&mut a, 4096);
+    assert!(fade.windows(2).all(|v| (v[0][0] - v[1][0]).abs() < 0.05));
+    a.panic();
+    assert_eq!(max(&signal(&mut a, 1800)[500..]), 0.);
+}
+
 fn hz(audio: &[Frame]) -> f32 {
     let up = audio
         .windows(2)

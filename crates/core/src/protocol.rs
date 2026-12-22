@@ -152,6 +152,7 @@ pub enum Command {
         clip: Option<u64>,
         notes: Option<Vec<u64>>,
         panel: Option<Panel>,
+        grid_fx: Option<bool>,
     },
     View {
         start: Option<f64>,
@@ -228,6 +229,9 @@ pub struct PatchUpdate {
     pub instrument: Option<Instrument>,
     pub graph: Option<cadence_grid::Graph>,
     pub clear_graph: Option<bool>,
+    pub fx_graph: Option<cadence_grid::Graph>,
+    pub clear_fx_graph: Option<bool>,
+    pub fx_wet: Option<f32>,
     pub layer: Option<Instrument>,
     pub clear_layer: Option<bool>,
     pub layer_mix: Option<f32>,

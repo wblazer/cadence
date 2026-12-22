@@ -76,7 +76,16 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn start(max_seconds: u32) -> Result<Self> {
-        ensure!(max_seconds > 0, "Set a positive recording duration");
+        let recorder = Self::prepare(max_seconds as f64, MAX_SAMPLE_FRAMES)?;
+        recorder.begin()?;
+        Ok(recorder)
+    }
+
+    pub fn prepare(max_seconds: f64, max_frames: usize) -> Result<Self> {
+        ensure!(
+            max_seconds > 0. && max_seconds.is_finite() && max_frames > 0,
+            "Set a positive recording duration"
+        );
         let device = cpal::default_host()
             .default_input_device()
             .context("No default audio input")?;
@@ -102,10 +111,22 @@ impl Recorder {
             SampleFormat::F64 => Self::build::<f64>,
             format => bail!("Unsupported input format: {format:?}"),
         };
-        let limit = (max_seconds as usize)
-            .saturating_mul(config.sample_rate as usize)
+        let limit = ((max_seconds * config.sample_rate as f64) as usize)
+            .min(max_frames)
             .min(MAX_SAMPLE_FRAMES);
+        ensure!(limit > 0, "No space left for an audio take");
         build(&device, config, limit)
+    }
+
+    pub fn begin(&self) -> Result<()> {
+        if let Some(stream) = &self.stream {
+            stream.play().context("Unable to start recording")?;
+        }
+        Ok(())
+    }
+
+    pub fn limit_seconds(&self) -> f64 {
+        self.limit as f64 / self.rate as f64
     }
 
     fn pair(limit: usize, rate: u32) -> (Self, Capture) {
@@ -146,7 +167,6 @@ impl Recorder {
                 Some(Duration::from_millis(500)),
             )
             .context("Unable to open the audio input")?;
-        stream.play().context("Unable to start recording")?;
         recorder.stream = Some(stream);
         Ok(recorder)
     }

@@ -97,6 +97,7 @@ fn seeds_change_notes_not_just_take_names() {
     for style in IdeaStyle::ALL {
         for kind in IdeaKind::ALL {
             let mut heard = HashSet::new();
+            let mut prior = Vec::new();
             let project = if *kind == Start { &p } else { &song };
             for seed in (0..16).chain([u64::MAX]) {
                 let take = plan(
@@ -115,6 +116,12 @@ fn seeds_change_notes_not_just_take_names() {
                     }
                 }
                 assert!(!notes.is_empty());
+                let shape: Vec<_> = notes.iter().map(|n| (n.pitch, n.start)).collect();
+                assert_ne!(
+                    shape, prior,
+                    "{kind:?} {style:?} {seed}: same pitches and attacks"
+                );
+                prior = shape;
                 assert!(
                     heard.insert(serde_json::to_vec(&notes).unwrap()),
                     "{kind:?} {style:?} {seed}"
@@ -124,6 +131,41 @@ fn seeds_change_notes_not_just_take_names() {
             }
         }
     }
+}
+
+#[test]
+fn the_same_loop_can_lift_or_drop_to_half_time() {
+    let blank = Project::blank("Swing");
+    let a = apply(&blank, &plan(&blank, 1, Start, Pocket, 0, None).unwrap());
+    let rhythm = |p: &Project| {
+        p.tracks
+            .iter()
+            .find(|t| t.patch.instrument == Instrument::Kit)
+            .unwrap()
+            .clips
+            .last()
+            .unwrap()
+            .notes
+            .clone()
+    };
+    let original = rhythm(&a);
+    assert!(a.swing > 0.);
+    assert!(
+        original
+            .iter()
+            .any(|n| n.pitch == 38 && n.start > 1. && n.start < 1.06)
+    );
+    let lift = rhythm(&apply(&a, &plan(&a, 1, Next, Drive, 0, None).unwrap()));
+    let drift = rhythm(&apply(&a, &plan(&a, 1, Next, Drift, 0, None).unwrap()));
+    assert_eq!(lift.iter().filter(|n| n.pitch == 36).count(), 16);
+    assert!(drift.iter().filter(|n| n.pitch == 36).count() < 8);
+    assert!(
+        drift
+            .iter()
+            .any(|n| n.pitch == 37 && (n.start - 2.03).abs() < 0.01)
+    );
+    assert!(lift.iter().all(|n| n.start + n.length <= 15.75));
+    assert!(drift.len() < original.len());
 }
 
 #[test]
@@ -176,6 +218,7 @@ fn answer_interlocks_with_sustains_and_does_not_transpose_kit_hits() {
         let b = apply(&p, &plan(&p, 1, Answer, *style, 7, Some(2)).unwrap());
         let new = &b.tracks[1];
         assert!(new.solo && new.patch.instrument == Instrument::Kit);
+        assert_eq!(new.clips[0].notes.len(), 2);
         for n in &new.clips[0].notes {
             assert!([37, 39, 45, 70, 75].contains(&n.pitch));
             assert!((n.start * 2.).fract() > 0.12);
@@ -227,6 +270,24 @@ fn odd_phrases_and_pitch_extremes_fit_all_takes() {
                 assert!(b.note_count() > p.note_count());
             }
         }
+    }
+}
+
+#[test]
+fn a_fractional_loop_fits_the_exact_song_end_after_swing() {
+    for (length, at, end) in [(0.91, 0., 2.05), (1.6, 0.96, 3.43), (0.25, 0., 0.73)] {
+        let mut p = phrase(length, vec![note(at, length - at, 60)]);
+        p.swing = 1.;
+        p.tracks[0].clips[0].start = 0.23;
+        p.loop_start = 0.23;
+        p.loop_end = 0.23 + length;
+        p.length = end;
+        p.validate().unwrap();
+        let b = apply(&p, &plan(&p, 1, Next, Pocket, 156, None).unwrap());
+        assert_eq!(b.loop_end, end);
+        assert_eq!(b.length, end);
+        let clip = &b.tracks[0].clips[1];
+        assert!(clip.notes.iter().all(|n| n.start + 0.15 < clip.length));
     }
 }
 

@@ -8,7 +8,7 @@ pub type Id = u16;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(
-    description = "Acyclic instrument. All cables carry one scalar per audio sample. Reference any node by its positive local id, not by array index. Output right follows left when omitted."
+    description = "Acyclic instrument (graph) or stereo track effect (fx_graph). Scalar audio-rate cables reference positive local node IDs, not array indices. Right follows left when omitted. Each effect output must carry track input. Use multiply for modulation, not add."
 )]
 pub struct Graph {
     #[serde(default = "default_name")]
@@ -54,6 +54,7 @@ choices!(Wave {
     Pulse
 });
 choices!(NoiseColor { White, Pink, Brown });
+choices!(Channel { Left, Right });
 choices!(Source {
     Velocity,
     Gate,
@@ -100,6 +101,37 @@ fn attack() -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Unit {
+    #[schemars(
+        description = "FX only. A channel of the summed track audio, before inserts and fader."
+    )]
+    Input {
+        channel: Channel,
+    },
+    #[schemars(
+        description = "FX only. Bipolar oscillator locked to the transport. beats is the cycle length in quarter notes, offset is in cycles."
+    )]
+    Beat {
+        #[serde(default)]
+        wave: Wave,
+        #[serde(default = "one")]
+        #[schemars(range(min = 0.0625, max = 64.0))]
+        beats: f32,
+        #[serde(default)]
+        #[schemars(range(min = 0.0, max = 1.0))]
+        offset: f32,
+    },
+    #[schemars(
+        description = "Positive level follower. Times in seconds. Wire its output to a filter cutoff, mix modulation or gain multiplier."
+    )]
+    Follower {
+        input: Id,
+        #[serde(default = "attack")]
+        #[schemars(range(min = 0.0001, max = 2.0))]
+        attack: f32,
+        #[serde(default = "quarter")]
+        #[schemars(range(min = 0.0001, max = 5.0))]
+        release: f32,
+    },
     #[schemars(
         description = "Key-tracked oscillator. pitch cable adds semitones; phase cable adds cycles scaled by index; detune in cents; width sets pulse duty."
     )]
@@ -294,6 +326,7 @@ impl Unit {
             Self::Osc { pitch, phase, .. } => vec![cv("pitch", pitch), cv("phase", phase)],
             Self::Envelope { gate, .. } => vec![cv("gate", gate)],
             Self::Scale { input, .. }
+            | Self::Follower { input, .. }
             | Self::Shape { input, .. }
             | Self::Resonate { input, .. }
             | Self::Slew { input, .. } => vec![cable("input", input)],
@@ -304,6 +337,8 @@ impl Unit {
             Self::Filter { input, cutoff, .. } => vec![cable("input", input), cv("cutoff", cutoff)],
             Self::Hold { input, clock } => vec![cable("input", input), cable("clock", clock)],
             Self::Noise { .. }
+            | Self::Input { .. }
+            | Self::Beat { .. }
             | Self::Lfo { .. }
             | Self::Control { .. }
             | Self::Steps { .. }
@@ -320,6 +355,16 @@ impl Unit {
             Ok(())
         };
         match self {
+            Self::Beat { beats, offset, .. } => {
+                check("beats", beats, 0.0625, 64.)?;
+                check("offset", offset, 0., 1.)?;
+            }
+            Self::Follower {
+                attack, release, ..
+            } => {
+                check("attack", attack, 0.0001, 2.)?;
+                check("release", release, 0.0001, 5.)?;
+            }
             Self::Osc {
                 ratio,
                 detune,
@@ -383,6 +428,7 @@ impl Unit {
             }
             Self::Slew { seconds, .. } => check("seconds", seconds, 0.00001, 10.)?,
             Self::Hold { .. }
+            | Self::Input { .. }
             | Self::Add { .. }
             | Self::Multiply { .. }
             | Self::Control { .. }
@@ -394,14 +440,24 @@ impl Unit {
 
 impl Graph {
     pub fn validate(&self) -> Result<()> {
-        self.schedule().map(|_| ())
+        self.schedule(false).map(|_| ())
+    }
+
+    pub fn validate_effect(&self) -> Result<()> {
+        self.schedule(true).map(|_| ())
+    }
+
+    pub fn has_inputs(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|n| matches!(n.unit, Unit::Input { .. }))
     }
 
     pub fn node(&self, id: Id) -> Option<&Node> {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    pub(crate) fn schedule(&self) -> Result<Vec<Node>> {
+    pub(crate) fn schedule(&self, effect: bool) -> Result<Vec<Node>> {
         ensure!(
             !self.name.trim().is_empty()
                 && self.name.chars().count() <= 64
@@ -421,6 +477,25 @@ impl Graph {
                 n.id
             );
             n.unit.validate(n.id)?;
+            if !effect && matches!(n.unit, Unit::Input { .. } | Unit::Beat { .. }) {
+                bail!(
+                    "Grid node {}: track inputs and Beat require fx_graph, not the instrument graph",
+                    n.id
+                );
+            }
+            if effect
+                && matches!(
+                    n.unit,
+                    Unit::Control {
+                        source: Source::Key | Source::Gate | Source::Velocity | Source::Random
+                    }
+                )
+            {
+                bail!(
+                    "Grid FX node {}: note controls are per voice. Use a track macro or Follower instead",
+                    n.id
+                );
+            }
         }
         let mut order = Vec::with_capacity(self.nodes.len());
         let mut path = Vec::with_capacity(self.nodes.len());
@@ -437,7 +512,42 @@ impl Graph {
             self.visit(*node, &mut order, &mut path)?;
         }
         order.truncate(live);
+        if effect {
+            self.check_audio_paths(&order)?;
+        }
         Ok(order)
+    }
+
+    fn check_audio_paths(&self, order: &[Node]) -> Result<()> {
+        use Unit::*;
+        let mut audio = Vec::with_capacity(order.len());
+        for node in order {
+            let carries = match node.unit {
+                Input { .. } => true,
+                Filter { input, .. }
+                | Shape { input, .. }
+                | Resonate { input, .. }
+                | Slew { input, .. }
+                | Scale {
+                    input, bias: 0., ..
+                } => audio.contains(&input),
+                Multiply { a, b } => audio.contains(&a) || audio.contains(&b),
+                Mix { a, b, .. } | Add { a, b } => audio.contains(&a) && audio.contains(&b),
+                _ => false,
+            };
+            if carries {
+                audio.push(node.id);
+            }
+        }
+        for (side, id) in [("left", Some(self.left)), ("right", self.right)] {
+            if let Some(id) = id {
+                ensure!(
+                    audio.contains(&id),
+                    "Grid FX {side} output {id}: route track Input through the audio path. Both Add/Mix signals need input; keep Scale bias at zero or use Multiply for modulation"
+                );
+            }
+        }
+        Ok(())
     }
 
     fn visit(&self, node: Node, order: &mut Vec<Node>, path: &mut Vec<Id>) -> Result<()> {

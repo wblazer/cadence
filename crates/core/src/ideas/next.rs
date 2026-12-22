@@ -8,15 +8,28 @@ fn landing(project: &Project, from: Span) -> Result<Span> {
         .filter(|c| c.end > from.end)
         .collect();
     occupied.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let mut start = from.end;
+    let mut clear = from.end;
+    let aligned = |at: f64| from.end + ((at - from.end) / 4.).ceil() * 4.;
     for clip in occupied {
-        if start + from.beats() <= clip.start {
+        if clear + from.beats() <= clip.start {
+            if aligned(clear) + from.beats() <= clip.start {
+                clear = aligned(clear);
+            }
+            return Ok(Span {
+                start: clear,
+                end: clear + from.beats(),
+            });
+        }
+        clear = clear.max(clip.end);
+        if clear >= MAX_BEATS {
             break;
         }
-        if clip.end > start {
-            start = from.end + ((clip.end - from.end) / 4.).ceil() * 4.;
-        }
     }
+    let start = if aligned(clear) + from.beats() <= MAX_BEATS {
+        aligned(clear)
+    } else {
+        clear
+    };
     let end = start + from.beats();
     ensure!(
         end <= MAX_BEATS,
@@ -127,12 +140,11 @@ impl Take<'_> {
         let mut out = Vec::new();
         for bar in 0..(beats / 4.).ceil() as usize {
             let start = bar as f64 * 4.;
-            let hits: Vec<_> = source
-                .iter()
-                .copied()
-                .filter(|n| n.start >= start && n.start < start + 4.)
-                .collect();
+            let first = source.partition_point(|n| n.start < start);
+            let hits = &source[first..source.partition_point(|n| n.start < start + 4.)];
             let flip = (bar + (self.seed % 2) as usize) % 2 == 1;
+            let turnaround =
+                start + 4. == beats && hits.iter().any(|n| (37..=40).contains(&n.pitch));
             let end = if beats >= 4. && start + 4. >= beats {
                 beats - 0.25
             } else {
@@ -181,6 +193,28 @@ impl Take<'_> {
                         strength * self.accent(),
                     );
                 }
+                if backbeat && turnaround {
+                    let fill: &[(f64, u8, f32)] = match (self.style, (self.seed / 3) % 4) {
+                        (Drift, 0 | 2) | (_, 3) => &[],
+                        (Drift, _) => &[(3., 70, 0.43)],
+                        (Pocket, 0) => &[(3.26, 37, 0.44), (3.50, 41, 0.80)],
+                        (Drive, 0) => &[(2.76, 38, 0.44), (3.26, 45, 0.65), (3.50, 41, 0.81)],
+                        (_, 1) => &[(2.77, 37, 0.46), (3.52, 38, 0.72)],
+                        _ => &[(3.25, 38, 0.53), (3.5, 38, 0.76)],
+                    };
+                    for &(offset, pitch, accent) in fill {
+                        play(
+                            &mut out,
+                            end,
+                            NoteInput {
+                                start: start + offset,
+                                pitch,
+                                ..n
+                            },
+                            accent,
+                        );
+                    }
+                }
             }
             let mut last = -1.;
             for (i, &n) in hits
@@ -193,7 +227,7 @@ impl Take<'_> {
                     Drive => 0.18,
                     Drift => 0.69,
                 };
-                if n.start - last < spacing {
+                if n.start - last < spacing || (turnaround && n.start >= start + 3.25) {
                     continue;
                 }
                 last = n.start;
@@ -234,6 +268,7 @@ impl Take<'_> {
         let mut last = -2.;
         let mut i = 0;
         let shift: f64 = [0.25, 0.5, 0.75, 0., 0.25][(self.seed % 5) as usize];
+        let echo = [0.5, 0.75, 0.25][((self.seed / 5) % 3) as usize];
         let end = if beats >= 4. {
             beats - if self.style == Drift { 0.75 } else { 0.25 }
         } else {
@@ -248,7 +283,7 @@ impl Take<'_> {
             }
             let chord = &notes[first..i];
             let lead = !bass && !sustained && chord.len() == 1;
-            let opening = start < beats * 0.5;
+            let opening = (start < beats * 0.5) ^ ((self.seed / 15) % 2 == 1);
             let spacing = match self.style {
                 Drift if bass => 1.75,
                 Drift => 0.88,
@@ -278,9 +313,9 @@ impl Take<'_> {
             .min(((gap - 0.14).max(0.) * 4.).floor() * 0.25);
             let room = (gap - delay).max(0.);
             let repeat = match self.style {
-                Pocket if bass => Some(0.75),
-                Pocket if lead && !opening => Some(0.5 + shift),
-                Drive if bass || start.rem_euclid(2.) < 1. => Some(0.5),
+                Pocket if bass => Some(0.25 + echo),
+                Pocket if lead && (!opening || notes.len() <= 2) => Some(echo + shift),
+                Drive if bass || start.rem_euclid(2.) < 1. => Some(echo),
                 _ => None,
             }
             .filter(|&at| !sustained && room >= at + 0.22);

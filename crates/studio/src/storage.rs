@@ -260,7 +260,8 @@ pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
         })),
         Job::Open(name) => {
             let path = named_file(&projects, &name, "cadence")?;
-            Ok(Done::Opened(load(&path)?, Some(name)))
+            let stem = path.file_stem().and_then(|s| s.to_str()).map(String::from);
+            Ok(Done::Opened(load(&path)?, stem))
         }
         Job::Recover => Ok(Done::Opened(load(&recovery)?, None)),
         Job::Backup => {
@@ -402,6 +403,12 @@ fn import(
         _ => bail!("Drop a WAV, MIDI or Cadence file"),
     };
     Ok(Done::Imported(song, format!("Import {name}"), focus))
+}
+
+pub fn input_fixture(name: &str) -> Result<Arc<Sample>> {
+    let path = named_file(&home().join("imports"), name, "wav")?;
+    check_input(&path)?;
+    read_wav(&path, name)
 }
 
 fn read_wav(path: &Path, name: &str) -> Result<Arc<Sample>> {

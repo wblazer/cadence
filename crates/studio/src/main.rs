@@ -3,6 +3,7 @@
 mod actions;
 mod grid_editor;
 mod midi;
+mod midi_input;
 mod storage;
 mod studio;
 mod transport;

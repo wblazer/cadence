@@ -248,8 +248,43 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
     let clip = c.id;
     let muted = c.muted;
     let half = (w - 7.) * 0.5;
-    let mut content = body(w)
-        .child(rename(s, w))
+    let mut content = body(w).child(rename(s, w));
+    if let Some(t) = s.track() {
+        let layers: Vec<_> = t
+            .clips
+            .iter()
+            .filter(|other| {
+                c.start < other.start + other.length && other.start < c.start + c.length
+            })
+            .collect();
+        if layers.len() > 1 {
+            content = content.child(heading("Overlapping clips · choose a layer"));
+            for (i, layer) in layers.into_iter().enumerate() {
+                let id = layer.id;
+                let title = format!(
+                    "{}   {}  ·  {} notes  ·  Bar {}",
+                    i + 1,
+                    layer.name,
+                    layer.notes.len(),
+                    (layer.start / 4.).floor() as u32 + 1
+                );
+                let on = id == clip;
+                let color = lane(t.color);
+                content = content.child(
+                    action(format!("choose-layer-{id}"), &title, w, 30.)
+                        .fill(if on { color.alpha(0.13) } else { raised() })
+                        .child(txt(title, 12.5, 620., if on { color } else { main() }).w(w - 22.))
+                        .on_press(move |s: &mut Studio| {
+                            if !on && s.select(None, Some(id), None, Some(Panel::Notes)).is_ok() {
+                                s.open(Modal::Clip);
+                                s.ui.clip_focus = true;
+                            }
+                        }),
+                );
+            }
+        }
+    }
+    content = content
         .child(
             line_of(w)
                 .child(

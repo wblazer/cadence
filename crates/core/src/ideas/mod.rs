@@ -92,7 +92,7 @@ pub fn plan(
         project,
         next_id: next_id.max(project.next_id()),
         style,
-        seed,
+        seed: seed ^ (seed >> 32),
         edits: Vec::new(),
     };
     let (span, description) = match kind {
@@ -100,7 +100,7 @@ pub fn plan(
         IdeaKind::Answer => take.answer(clip.context("Select a clip to answer")?)?,
         IdeaKind::Next => take.next(clip)?,
     };
-    take.finish(kind, span, description)
+    take.finish(kind, seed, span, description)
 }
 
 struct Take<'a> {
@@ -126,7 +126,13 @@ impl Span {
     }
 
     fn beats(self) -> f64 {
-        self.end - self.start
+        let beats = self.end - self.start;
+        let grid = (beats * 4.).round() / 4.;
+        if (grid - beats).abs() < 1e-8 {
+            grid
+        } else {
+            beats
+        }
     }
 
     fn label(self) -> String {
@@ -251,7 +257,7 @@ impl Take<'_> {
         })
     }
 
-    fn finish(self, kind: IdeaKind, span: Span, description: String) -> Result<Idea> {
+    fn finish(self, kind: IdeaKind, seed: u64, span: Span, description: String) -> Result<Idea> {
         let (mut clips, mut notes) = (0, 0);
         for edit in &self.edits {
             match edit {
@@ -273,10 +279,19 @@ impl Take<'_> {
             self.next_id.saturating_add((clips + notes) as u64 - 1) <= MAX_ID,
             "The song has run out of object IDs"
         );
+        let loop_change = self
+            .edits
+            .iter()
+            .any(|edit| matches!(edit, Edit::Loop { .. }));
+        let loop_note = if kind != IdeaKind::Start && loop_change {
+            " · loop updated"
+        } else {
+            ""
+        };
         Ok(Idea {
-            label: format!("{} · {} · {}", kind.name(), self.style.name(), self.seed),
+            label: format!("{} · {} · {}", kind.name(), self.style.name(), seed),
             summary: format!(
-                "{description} · {notes} note{}",
+                "{description} · {notes} note{}{loop_note}",
                 if notes == 1 { "" } else { "s" }
             ),
             start: span.start,
@@ -286,7 +301,7 @@ impl Take<'_> {
     }
 
     fn accent(&self) -> f32 {
-        0.88 + ((self.seed % 127) * 53 % 127) as f32 / 1300.
+        0.89 + ((self.seed % 10_000) * 3_819 % 10_000) as f32 * 0.00001
     }
 
     fn add_voice(&mut self, existing: Option<u64>, name: &str, sound: Sound) -> Result<u64> {
@@ -330,7 +345,11 @@ impl Take<'_> {
         Ok(track)
     }
 
-    fn add_clip(&mut self, track: u64, span: Span, name: &str, notes: Vec<NoteInput>) {
+    fn add_clip(&mut self, track: u64, span: Span, name: &str, mut notes: Vec<NoteInput>) {
+        let swing_room = f64::from(self.project.swing) * 0.15;
+        for note in &mut notes {
+            note.start = note.start.min(span.beats() - swing_room - 0.04);
+        }
         self.edits.push(Edit::AddClip {
             track,
             id: None,
@@ -341,7 +360,16 @@ impl Take<'_> {
         });
     }
 
-    fn set_loop(&mut self, span: Span) {
+    fn set_loop(&mut self, mut span: Span) {
+        if (span.end - self.project.length).abs() <= 1e-8 {
+            span.end = self.project.length;
+        }
+        if self.project.looping
+            && self.project.loop_start == span.start
+            && self.project.loop_end == span.end
+        {
+            return;
+        }
         self.edits.push(Edit::Loop {
             start: Some(span.start),
             end: Some(span.end),

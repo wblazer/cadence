@@ -84,7 +84,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"track":1,"gain":0.72,"pan":-0.15,"delay":0.22}),
         ),
         "patch" => (
-            "Change supplied fields only. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes, amount -1–1. For modular instruments see describe graph. Sample trim 0 ≤ sample_start < sample_end ≤ 1.",
+            "Change supplied fields only. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes, amount -1–1. For graph (instrument) and fx_graph (stereo effect, fx_wet 0–1) see describe graph. Sample trim 0 ≤ sample_start < sample_end ≤ 1.",
             json!({"track":1,"patch":{"instrument":"synth","wave_a":"triangle","wave_b":"saw","fm":0.16,"tone":0.43,"lfo_rate":0.28,"mods":[{"source":"lfo","target":"morph","amount":0.31}]}}),
         ),
         "preset" => (

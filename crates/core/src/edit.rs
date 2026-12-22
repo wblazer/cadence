@@ -152,6 +152,9 @@ impl Project {
             new.check_size()?;
         }
         for t in &mut new.tracks {
+            if self.track(t.id).is_some_and(|old| old.clips == t.clips) {
+                continue;
+            }
             t.clips
                 .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.id.cmp(&b.id)));
             for c in &mut t.clips {
@@ -544,11 +547,21 @@ impl PatchUpdate {
         } else if let Some(graph) = &self.graph {
             p.graph = Some(Arc::new(graph.clone()));
         }
+        if self.clear_fx_graph == Some(true) {
+            ensure!(
+                self.fx_graph.is_none(),
+                "Choose an effect graph or clear one, not both"
+            );
+            p.fx_graph = None;
+        } else if let Some(graph) = &self.fx_graph {
+            p.fx_graph = Some(Arc::new(graph.clone()));
+        }
         macro_rules! merge {
             ($($field:ident),+) => { $(set(&mut p.$field, &self.$field);)+ };
         }
         merge!(
             instrument,
+            fx_wet,
             layer_mix,
             sample_start,
             sample_end,

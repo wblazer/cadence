@@ -10,6 +10,7 @@ pub(crate) struct Layout {
     pub rail: f32,
     pub ruler: f32,
     pub tracks_h: f32,
+    pub navigator: f32,
     pub track_h: f32,
     pub visible: usize,
     pub dock_y: f32,
@@ -49,10 +50,16 @@ impl Layout {
         let ruler = if short { 34. } else { 40. };
         let tabs = if short { 38. } else { 44. };
         let workspace = h - header - take - footer;
+        let min_dock = match s.selection.panel {
+            cadence_core::Panel::Mix => tabs + 158.,
+            cadence_core::Panel::Sound => tabs + 188.,
+            _ => 138.,
+        };
         let top_h = (workspace * s.ui.split)
             .round()
-            .clamp(108., (workspace - 138.).max(108.));
-        let tracks_h = (top_h - ruler - 10.).max(40.);
+            .clamp(108., (workspace - min_dock).max(108.));
+        let navigator = if short { 22. } else { 27. };
+        let tracks_h = (top_h - ruler - navigator).max(40.);
         let ideal = if short {
             37.
         } else if h < 760. {
@@ -75,6 +82,7 @@ impl Layout {
             rail,
             ruler,
             tracks_h,
+            navigator,
             track_h,
             visible,
             dock_y,

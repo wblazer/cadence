@@ -261,14 +261,15 @@ impl Take<'_> {
             start: 0.,
             end: 16.,
         };
-        let blank = self.project.tracks == Project::blank("").tracks;
+        let blank = self.project.tracks == Project::blank("Untitled").tracks;
         let fresh = blank || self.project.tracks.is_empty();
         let (tempo, swing, changes) = match self.style {
             Pocket => (98., 0.32, [[DM, G, F, C], [DM, EM, AM, F], [AM, G, F, DM]]),
             Drive => (126., 0., [[AM, F, C, G], [C, F, AM, G], [AM, DM, EM, G]]),
             Drift => (84., 0.14, [[CM, EM, F, DM], [AM, EM, C, F], [F, G, CM, AM]]),
         };
-        let chords = changes[(self.seed % 3) as usize];
+        let cycle = self.seed / 12;
+        let chords = changes[((self.seed % 3 + cycle) % 3) as usize];
         let bpm = if fresh && self.project.bpm == Project::default().bpm {
             self.edits.push(Edit::Tempo { bpm: tempo });
             tempo
@@ -283,16 +284,21 @@ impl Take<'_> {
                 beats: span.beats(),
             });
         }
-        let transpose = [0, 3, -2, 5, -4, 1, -5, 2, -3, 4, -1][(self.seed % 11) as usize];
+        let transpose = [0, 3, -2, 5, -4, 1, -5, 2, -3, 4, -1, 6][(self.seed % 12) as usize];
         let tonic = 60 + transpose;
         let mut lead = Vec::new();
-        for &(step, held, pitch, accent) in hook(self.style, self.seed % 2 == 1) {
+        let alternate = (self.seed % 2 == 1) ^ (cycle % 2 == 1);
+        let first = hook(self.style, alternate).iter().take_while(|n| n.0 < 32);
+        let second = hook(self.style, alternate ^ (self.seed & 32 != 0))
+            .iter()
+            .skip_while(|n| n.0 < 32);
+        for &(step, held, pitch, accent) in first.chain(second) {
             let late = if step % 4 == 0 { 0. } else { 0.011 };
             put(
                 &mut lead,
                 step,
                 late,
-                f64::from(held) * 0.225,
+                f64::from(held) * 0.25 * f64::from(self.accent()),
                 tonic + pitch,
                 accent,
             );
@@ -309,8 +315,13 @@ impl Take<'_> {
             let flip = ((self.seed / 2) as u8 ^ 0b1010) & (1 << bar) != 0;
             for &(step, held, accent) in comp(self.style, bar, flip) {
                 for (finger, interval) in chord.keys.iter().enumerate() {
+                    let order = if self.seed & 64 == 0 {
+                        finger
+                    } else {
+                        3 - finger
+                    };
                     let late =
-                        0.013 + finger as f64 * if self.style == Drift { 0.036 } else { 0.009 };
+                        0.013 + order as f64 * if self.style == Drift { 0.036 } else { 0.009 };
                     put(
                         &mut keys,
                         bar * 16 + step,
@@ -348,6 +359,14 @@ impl Take<'_> {
             let name = format!("{part} · {}", voice.preset);
             let track = self.add_voice(reuse.map(|t| t.id), &name, voice)?;
             if let Some(t) = reuse {
+                self.edits.push(Edit::Clip {
+                    clip: t.clips[0].id,
+                    name: Some(part.into()),
+                    track: None,
+                    start: None,
+                    length: None,
+                    muted: None,
+                });
                 self.edits.push(Edit::AddNotes {
                     clip: t.clips[0].id,
                     notes,

@@ -128,6 +128,21 @@ impl Session {
         self.past.iter().rev().map(|c| &c.entry)
     }
 
+    pub fn comparison(&self, revision: u64) -> Option<(&Project, &Project)> {
+        if let Some(v) = &self.pending
+            && v.entry.revision == revision
+        {
+            return Some((&self.document, &v.change.project));
+        }
+        let i = self
+            .past
+            .iter()
+            .position(|c| c.entry.revision == revision)?;
+        let before = &self.past[i].document;
+        let after = self.past.get(i + 1).map_or(&self.document, |c| &c.document);
+        Some((before, after))
+    }
+
     pub fn check_revision(&self, request: &Request) -> Result<()> {
         if let Some(revision) = request.if_revision {
             ensure!(

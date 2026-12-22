@@ -69,6 +69,7 @@ impl Jack {
                     (Hold { clock, .. }, "clock") => *clock = required()?,
                     (
                         Scale { input, .. }
+                        | Follower { input, .. }
                         | Filter { input, .. }
                         | Shape { input, .. }
                         | Resonate { input, .. }
@@ -87,8 +88,22 @@ impl Jack {
 pub(super) fn connect(graph: &Graph, target: Jack, source: Option<Id>) -> Result<Graph> {
     let mut copy = graph.clone();
     target.assign(&mut copy, source)?;
-    copy.validate()?;
+    validate_as(graph, &copy)?;
     Ok(copy)
+}
+
+fn validate_as(original: &Graph, candidate: &Graph) -> Result<()> {
+    if original.has_inputs() {
+        candidate.validate_effect()
+    } else {
+        candidate.validate()
+    }
+}
+
+pub(super) fn splice(unit: Unit, effect: bool) -> bool {
+    !matches!(unit, Unit::Follower { .. })
+        && !(effect && matches!(unit, Unit::Hold { .. }))
+        && unit.ports().iter().any(|p| !p.optional)
 }
 
 pub(super) fn consumers(g: &Graph, id: Id) -> Vec<Jack> {
@@ -112,12 +127,12 @@ pub(super) fn consumers(g: &Graph, id: Id) -> Vec<Jack> {
 pub(super) fn add(g: &Graph, after: Id, unit: Unit) -> Result<(Graph, Id)> {
     let mut copy = g.clone();
     let id = append(&mut copy, unit)?;
-    if unit.ports().iter().any(|p| !p.optional) {
+    if splice(unit, g.has_inputs()) {
         for jack in consumers(g, after) {
             jack.assign(&mut copy, Some(id))?;
         }
     }
-    copy.validate()?;
+    validate_as(g, &copy)?;
     Ok((copy, id))
 }
 
@@ -226,7 +241,7 @@ impl Twist {
             .right
             .or_else(|| matches!(self, Self::Tide).then_some(graph.left));
         g.right = right.map(|input| process(&mut g, input, -1.)).transpose()?;
-        g.validate()?;
+        validate_as(graph, &g)?;
         Ok(g)
     }
 }
@@ -245,13 +260,13 @@ pub(super) fn remove(g: &Graph, id: Id) -> Result<Graph> {
             .context("Rewire the module's outputs before removing it")?;
     }
     copy.nodes.retain(|n| n.id != id);
-    copy.validate()?;
+    validate_as(g, &copy)?;
     Ok(copy)
 }
 
-pub(super) fn palette(input: Id) -> [Unit; 16] {
+pub(super) fn palette(input: Id) -> Vec<Unit> {
     use Unit::*;
-    [
+    vec![
         Filter {
             input,
             mode: Default::default(),
@@ -292,6 +307,11 @@ pub(super) fn palette(input: Id) -> [Unit; 16] {
             input,
             clock: input,
         },
+        Follower {
+            input,
+            attack: 0.003,
+            release: 0.25,
+        },
         Osc {
             wave: Wave::Sine,
             ratio: 1.,
@@ -330,6 +350,14 @@ pub(super) fn palette(input: Id) -> [Unit; 16] {
 pub(super) fn title(unit: Unit) -> &'static str {
     use Unit::*;
     match unit {
+        Input {
+            channel: cadence_grid::Channel::Left,
+        } => "Input L",
+        Input {
+            channel: cadence_grid::Channel::Right,
+        } => "Input R",
+        Beat { .. } => "Beat",
+        Follower { .. } => "Follower",
         Osc { .. } => "Oscillator",
         Lfo { .. } => "LFO",
         Noise { .. } => "Noise",
@@ -349,9 +377,28 @@ pub(super) fn title(unit: Unit) -> &'static str {
     }
 }
 
-pub(super) fn hint(unit: Unit) -> &'static str {
+pub(super) fn hint(unit: Unit, effect: bool) -> &'static str {
     use Unit::*;
     match unit {
+        Osc { .. } if effect => {
+            "A free-running C4 modulator. Multiply by track audio for a metallic ringing sound."
+        }
+        Lfo { .. } if effect => "A wave in Hz. Use Beat for a wave that follows the tempo.",
+        Noise { .. } if effect => "Continuous seeded texture. Try sending it to a filter’s cutoff.",
+        Envelope { .. } if effect => {
+            "Trigger with a gate cable, for example a Beat pulse. Otherwise the gate stays open."
+        }
+        Control { .. } if effect => {
+            "Use a track macro, including its automation, to move this effect."
+        }
+        Steps { .. } if effect => {
+            "Loop eight values in Hz. Send to a multiplier for a rhythmic gate."
+        }
+        Resonate { .. } if effect => "Let the input ring at a multiple of middle C.",
+        Slew { .. } if effect => "Smooth jumps in a modulator, or roll off the highs in audio.",
+        Input { .. } => "One channel of track audio, after the instrument and before inserts.",
+        Beat { .. } => "A wave locked to the song. Set how many beats make one cycle.",
+        Follower { .. } => "Turn loudness into movement. Try the output on a filter’s cutoff.",
         Osc { .. } => "Follow the note. Pitch adds semitones; phase bends the wave.",
         Lfo { .. } => "A repeating wave that starts with each note.",
         Noise { .. } => "Seeded texture, from white hiss to brown rumble.",

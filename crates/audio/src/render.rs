@@ -4,7 +4,7 @@ use crate::{
     voice::{Color, Trigger, Voice},
 };
 use cadence_core::{Instrument, MAX_TRACKS, Param, Project, Track};
-use cadence_grid::Program;
+use cadence_grid::{Effect as GridEffect, Program};
 use std::sync::Arc;
 
 const POLYPHONY: usize = 96;
@@ -115,8 +115,48 @@ impl Controls {
     }
 }
 
+struct GridFx {
+    effect: GridEffect,
+    wet: f32,
+    target: f32,
+}
+
+impl GridFx {
+    fn process(&mut self, input: Frame, beat: f64, smooth: f32, color: Color) -> Frame {
+        if self.wet == 0. && self.target == 0. {
+            return input;
+        }
+        self.wet = if (self.wet - self.target).abs() < 0.00001 {
+            self.target
+        } else {
+            mix(self.wet, self.target, smooth)
+        };
+        if self.wet == 0. {
+            self.effect.reset();
+            return input;
+        }
+        let signal = self.effect.tick(
+            input,
+            beat,
+            cadence_grid::Controls {
+                tone: color.tone,
+                resonance: color.resonance,
+                morph: color.morph,
+                motion: color.motion,
+                width: color.width,
+            },
+        );
+        if self.wet == 1. {
+            signal
+        } else {
+            blend(input, signal, self.wet)
+        }
+    }
+}
+
 struct Strip {
     program: Option<Program>,
+    fx: Option<Box<GridFx>>,
     rack: Rack,
     params: Controls,
     target: Controls,
@@ -135,6 +175,15 @@ impl Strip {
                 .graph
                 .as_ref()
                 .and_then(|graph| Program::compile(graph, sr).ok()),
+            fx: track.patch.fx_graph.as_deref().and_then(|graph| {
+                let effect = GridEffect::compile(graph, sr).ok()?;
+                let wet = track.patch.fx_wet;
+                Some(Box::new(GridFx {
+                    effect,
+                    wet,
+                    target: wet,
+                }))
+            }),
             rack: Rack::new(&track.inserts, sr, bpm),
             params,
             target: params,
@@ -149,7 +198,11 @@ impl Strip {
         p.level = blend(p.level, self.target.level, smooth);
         p.delay = mix(p.delay, self.target.delay, smooth);
         p.reverb = mix(p.reverb, self.target.reverb, smooth);
-        let mut out = self.rack.process(input, beat);
+        let signal = match &mut self.fx {
+            Some(fx) => fx.process(input, beat, smooth, p.color),
+            None => input,
+        };
+        let mut out = self.rack.process(signal, beat);
         for (i, v) in out.iter_mut().enumerate() {
             *v = clean(*v * p.level[i]);
             self.meter[i] = clean(v.abs().max(self.meter[i] * decay));
@@ -337,6 +390,15 @@ impl Renderer {
             let new_track = &incoming.project.tracks[j];
             let a = &mut old.strips[i];
             let b = &mut incoming.strips[j];
+            match (&a.fx, &mut b.fx) {
+                (Some(prev), Some(next)) => {
+                    next.wet = prev.wet;
+                    next.effect.inherit(&prev.effect);
+                    edge |= prev.effect.fingerprint() != next.effect.fingerprint();
+                }
+                (None, None) => {}
+                _ => edge = true,
+            }
             edge |= b.rack.inherit(&mut a.rack);
             b.params = a.params;
             b.meter = a.meter;
@@ -410,6 +472,10 @@ impl Renderer {
         self.returns.reset();
         self.plan.master.reset();
         for strip in &mut self.plan.strips {
+            if let Some(fx) = &mut strip.fx {
+                fx.effect.reset();
+                fx.wet = fx.target;
+            }
             strip.rack.reset();
         }
         self.guard = Guard::new(self.sr);

@@ -205,6 +205,10 @@ pub struct Patch {
     pub instrument: Instrument,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub graph: Option<Arc<cadence_grid::Graph>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fx_graph: Option<Arc<cadence_grid::Graph>>,
+    #[serde(skip_serializing_if = "is_unity")]
+    pub fx_wet: f32,
     pub layer: Option<Instrument>,
     pub layer_mix: f32,
     pub layer_semitones: i8,
@@ -231,11 +235,17 @@ pub struct Patch {
     pub sample: Option<Arc<Sample>>,
 }
 
+fn is_unity(value: &f32) -> bool {
+    *value == 1.
+}
+
 impl Default for Patch {
     fn default() -> Self {
         Self {
             instrument: Instrument::Keys,
             graph: None,
+            fx_graph: None,
+            fx_wet: 1.,
             layer: None,
             layer_mix: 0.35,
             layer_semitones: 0,

@@ -86,6 +86,7 @@ pub(crate) struct Studio {
     pub compare_selection: Option<Selection>,
     pub ui: ui::Ui,
     pub grid: crate::grid_editor::Editor,
+    pub midi_input: crate::midi_input::MidiInput,
     pub preview: Option<Arc<Project>>,
     pub status: Status,
     pub engine: Option<Engine>,
@@ -115,6 +116,7 @@ impl Studio {
             selection,
             ui,
             grid: Default::default(),
+            midi_input: Default::default(),
             compare_selection: None,
             preview: None,
             status: Status {
@@ -372,6 +374,7 @@ impl Studio {
             changed |= status.playing != self.status.playing || status.device != self.status.device;
             self.status = status;
         }
+        changed |= self.pump_midi();
         let now = Instant::now();
         if self
             .notice

@@ -1,5 +1,6 @@
 use super::*;
-use rune::{Shape, canvas};
+use rune::{Pixels, SvgRasterOptions, svg_rgba_with_options};
+use std::sync::OnceLock;
 
 impl Studio {
     pub(in crate::ui) fn new_blank(&mut self) {
@@ -203,27 +204,25 @@ impl Studio {
     }
 }
 
-fn album(i: usize, color: Color) -> El {
-    let mut shape = Shape::new();
-    for j in 0..14 {
-        let mut path = Vec::with_capacity(26);
-        for x in 0..26 {
-            let phase = x as f32 * 0.24 + j as f32 * 0.075;
-            let wave = match i % 4 {
-                0 => phase.sin() * 0.6 + (phase * 2.).sin() * 0.4,
-                1 => (phase * 2.).sin().signum() * 0.6,
-                2 => (phase * 0.7).cos().abs() * 2. - 1.,
-                _ => ((phase * 0.55).sin() * (phase * 3.8).cos()) * 0.7,
-            };
-            let y = 12. + j as f32 * 1.65 + wave * 8.;
-            path.push([x as f32 * 1.85, y]);
-        }
-        shape = shape.stroke(path, 0.9, color.alpha(0.96 - j as f32 * 0.028));
-    }
-    panel(46., 46., base().mix(color, 0.09))
+fn album(i: usize) -> El {
+    static COVERS: OnceLock<[Pixels; 4]> = OnceLock::new();
+    let covers = COVERS.get_or_init(|| {
+        let svg: [&[u8]; 4] = [
+            include_bytes!("../../../assets/covers/apricot-radio.svg"),
+            include_bytes!("../../../assets/covers/porch-swing.svg"),
+            include_bytes!("../../../assets/covers/switchyard.svg"),
+            include_bytes!("../../../assets/covers/moth-atlas.svg"),
+        ];
+        svg.map(|bytes| {
+            let (w, h, pixels) = svg_rgba_with_options(bytes, &SvgRasterOptions::new(138))
+                .expect("Embedded song cover");
+            Pixels::from_rgba(w, h, pixels)
+        })
+    });
+    el().size(46., 46.)
         .clip_rounded(6.)
         .radius(6.)
-        .child(canvas(shape).size(46., 46.))
+        .pixels(&covers[i % covers.len()])
 }
 
 pub(super) fn songbook(s: &Studio, w: f32) -> El {
@@ -248,6 +247,9 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
                     .fill(raised()),
                 )
                 .child(el().grow(1.))
+                .child(tool("song-input", "Play & record", &KEYS, main(), |s| {
+                    s.open(Modal::Input)
+                }))
                 .child(tool("song-options", "Song settings", &TUNE, main(), |s| {
                     s.open(Modal::SongSettings)
                 }))
@@ -263,7 +265,6 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
     let mut list = col().gap(4.);
     for (i, p) in songs().iter().enumerate() {
         let name = p.name.clone();
-        let color = lane([0, 4, 1, 2][i % 4]);
         let label = format!(
             "{:.0} BPM   ·   {} tracks   ·   {} bars",
             p.bpm,
@@ -273,7 +274,7 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         let song = action(format!("song-{i}"), &name, w, 59.)
             .px(8.)
             .gap(14.)
-            .child(album(i, color))
+            .child(album(i))
             .child(
                 col()
                     .gap(4.)

@@ -87,7 +87,7 @@ fn graph(kind: Option<&str>) -> Result<Value> {
     );
     Ok(json!({
         "kind":"graph",
-        "description":"patch.graph replaces the primary oscillator. Connect 1–32 nodes by positive local IDs (no feedback). Omit right for mono. To restore the instrument set clear_graph:true instead of graph.",
+        "description":"patch.graph replaces the primary oscillator. patch.fx_graph processes track audio before inserts, with fx_wet from 0 (bypass) to 1 (default). Inspect library.graphs or library.fx_graphs for examples. Connect 1–32 nodes by positive local IDs (no feedback). Omit right for mono. Use clear_graph:true or clear_fx_graph:true to remove one.",
         "example":crate::reference::spark(),
         "schema":defined(source["Graph"].clone(),source,defs)
     }))
@@ -192,7 +192,9 @@ fn description(op: &str) -> &'static str {
         "compare" => "Audition the original (a) or proposed variation (b) without seeking.",
         "keep" => "Commit the pending proposal as one undo. Confirm the human wants B first.",
         "discard" => "Drop the pending proposal and return to A.",
-        "select" => "Change the human's visible track, clip, note selection or editor panel.",
+        "select" => {
+            "Change the human's visible track, clip, notes or editor panel. With panel=grid set grid_fx=true for stereo effects or false for instruments."
+        }
         "view" => "Set the shared viewport, grid, octave or automation lane.",
         "play" => "Start playback from the current position on the user's studio.",
         "pause" => "Pause the studio without resetting the playhead.",

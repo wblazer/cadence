@@ -8,6 +8,7 @@ pub struct Readouts {
     pub layout: Cell<Layout>,
     pub position: LiveText,
     pub timeline: Live<[f32; 2]>,
+    pub overview: Live<[f32; 2]>,
     pub piano: Live<[f32; 2]>,
     pub motion: Live<[f32; 2]>,
     pub roll_width: Cell<f32>,
@@ -22,6 +23,7 @@ impl Default for Readouts {
             layout: Cell::new(Layout::default()),
             position: LiveText::new("01.1.1"),
             timeline: Live::new([0.; 2]),
+            overview: Live::new([0.; 2]),
             piano: Live::new([0.; 2]),
             motion: Live::new([0.; 2]),
             roll_width: Cell::new(0.),
@@ -64,12 +66,14 @@ pub fn cursors(s: &Studio) {
     let live = &s.ui.live;
     let beat = s.status.beat;
     let ratio = ((beat - s.ui.start) / s.ui.beats) as f32;
-    live.timeline
-        .set([(ratio * live.layout.get().timeline()).round(), 0.]);
-    live.motion.set([
-        ((beat / s.project().length) as f32 * live.motion_width.get()).round(),
+    live.overview.set([
+        ((beat / s.project().length) as f32 * live.layout.get().timeline()).round(),
         0.,
     ]);
+    live.timeline
+        .set([(ratio * live.layout.get().timeline()).round(), 0.]);
+    live.motion
+        .set([(ratio * live.motion_width.get()).round(), 0.]);
     let piano = if let Some(clip) = s.clip() {
         let origin = clip.start + s.ui.note_start;
         let frac = (beat - origin) / s.ui.note_beats;
@@ -115,15 +119,19 @@ pub fn horizontal(s: &Studio, index: usize, w: f32, color: Color) -> El {
 }
 
 pub fn vertical(s: &Studio, index: usize, h: f32, color: Color) -> El {
-    let mut bars = el().size(7., h).inert();
+    stereo(s, index, h, 2.5, color)
+}
+
+pub fn stereo(s: &Studio, index: usize, h: f32, w: f32, color: Color) -> El {
+    let mut bars = el().size(2. * w + 1.5, h).inert();
     for (n, level) in s.ui.live.meters[index].iter().enumerate() {
-        let bar = panel(2.5, h, c(0x393940)).radius(1.).child(
-            panel(2.5, h, color)
+        let bar = panel(w, h, c(0x393940)).radius(1.).child(
+            panel(w, h, color)
                 .pin(Some(0.), None, None, Some(0.))
                 .origin(0., 1.)
                 .live_h_frac(level),
         );
-        bars = bars.child(bar.absolute(n as f32 * 4., 0.));
+        bars = bars.child(bar.absolute(n as f32 * (w + 1.5), 0.));
     }
     bars
 }

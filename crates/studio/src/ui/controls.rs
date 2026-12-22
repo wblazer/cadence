@@ -131,7 +131,7 @@ pub enum Control {
     Track(u64, Param),
     Patch(u64, Field),
     Mod(u64, usize),
-    Fx(Option<u64>, usize, EffectField),
+    Fx(Option<u64>, usize, EffectKind, EffectField),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -186,12 +186,7 @@ impl Control {
                 SampleEnd => "End",
             },
             Self::Mod(_, _) => "Amount",
-            Self::Fx(_, _, f) => match f {
-                EffectField::Mix => "Mix",
-                EffectField::Amount => "Amount",
-                EffectField::Tone => "Tone",
-                EffectField::Time => "Time",
-            },
+            Self::Fx(_, _, kind, f) => super::effects::name(kind, f),
         }
     }
 
@@ -224,7 +219,7 @@ impl Control {
                 .track(id)
                 .and_then(|t| t.patch.mods.get(i))
                 .map_or(0., |m| m.amount),
-            Self::Fx(id, i, k) => {
+            Self::Fx(id, i, _, k) => {
                 let inserts = id
                     .and_then(|id| p.track(id))
                     .map_or(&p.inserts, |t| &t.inserts);
@@ -291,6 +286,7 @@ impl Control {
 
     pub fn format(self, v: f32) -> String {
         match self {
+            Self::Fx(_, _, kind, f) => super::effects::value(kind, f, v),
             Self::Bpm => format!("{} BPM", v.round() as i32),
             Self::Master | Self::Track(_, Param::Gain) => {
                 if v < 0.0001 {
@@ -322,6 +318,15 @@ impl Control {
 
     fn reset(self) -> f32 {
         match self {
+            Self::Fx(_, _, kind, f) => {
+                let fx = Effect::new(kind);
+                match f {
+                    EffectField::Mix => fx.mix,
+                    EffectField::Amount => fx.amount,
+                    EffectField::Tone => fx.tone,
+                    EffectField::Time => fx.time,
+                }
+            }
             Self::Bpm => 120.,
             Self::Master => 0.85,
             Self::Track(_, Param::Gain) => 0.7,
@@ -397,7 +402,7 @@ impl Control {
                     },
                 }
             }
-            Self::Fx(id, i, k) => {
+            Self::Fx(id, i, _, k) => {
                 let mut effects = id
                     .and_then(|id| p.track(id))
                     .map_or(&p.inserts, |t| &t.inserts)
@@ -416,18 +421,45 @@ impl Control {
     }
 }
 
-pub fn scrub(widget: El, control: Control, value: f32) -> El {
+pub fn slider(widget: El, control: Control, value: f32) -> El {
     let (lo, hi) = control.bounds();
     let name = control.name();
     widget
         .role("slider")
         .label(name)
+        .focusable(true)
+        .focus_ring(1.5, -1., accent())
+        .range_value(value as f64, lo as f64, hi as f64)
+        .on_set_value(move |s: &mut Studio, v, _| {
+            if let Some(edit) = control.edit(s.project(), (v as f32).clamp(lo, hi)) {
+                s.edit(name, vec![edit]);
+            }
+        })
+        .on_step(move |s: &mut Studio, n, _| {
+            let step = if matches!(
+                control,
+                Control::Bpm | Control::Patch(_, Field::Interval | Field::LayerPitch)
+            ) {
+                1.
+            } else {
+                (hi - lo) * 0.01
+            };
+            let v = (control.read(s.project()) + n as f32 * step).clamp(lo, hi);
+            if let Some(edit) = control.edit(s.project(), v) {
+                s.edit(name, vec![edit]);
+            }
+        })
+}
+
+pub fn scrub(widget: El, control: Control, value: f32) -> El {
+    let (lo, hi) = control.bounds();
+    let name = control.name();
+    slider(widget, control, value)
         .help(format!(
             "{} · {}   Drag up / down · Double-click to reset",
             name,
             control.format(value)
         ))
-        .range_value(value as f64, lo as f64, hi as f64)
         .cursor(Cursor::ResizeNs)
         .on_drag(move |s: &mut Studio, d, tx| {
             tx.instant();

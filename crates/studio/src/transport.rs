@@ -181,6 +181,10 @@ impl Studio {
     }
 
     pub fn release(&mut self, track: u64, pitch: u8) {
+        self.release_at(track, pitch, Instant::now());
+    }
+
+    pub(crate) fn release_at(&mut self, track: u64, pitch: u8, released_at: Instant) {
         let Some(key) = self.held.remove(&(track, pitch)) else {
             return;
         };
@@ -195,7 +199,11 @@ impl Studio {
             let grid = self.ui.grid.min(clip.length);
             let at = (key.start_beat - clip.start).rem_euclid(clip.length);
             let start = ((at / grid).round() * grid).rem_euclid(clip.length);
-            let played = key.down.elapsed().as_secs_f64() * self.session.project().bpm / 60.;
+            let played = released_at
+                .saturating_duration_since(key.down)
+                .as_secs_f64()
+                * self.session.project().bpm
+                / 60.;
             let length = ((played / grid).round().max(1.) * grid * 0.95).min(clip.length - start);
             if length >= MIN_BEAT && take.notes.len() < MAX_NOTES {
                 take.notes.push(NoteInput {
@@ -210,6 +218,7 @@ impl Studio {
     }
 
     pub fn release_all(&mut self) {
+        self.midi_input.reset();
         for (track, pitch) in self.held.keys().copied().collect::<Vec<_>>() {
             self.release(track, pitch);
         }

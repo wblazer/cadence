@@ -123,7 +123,7 @@ fn spaces(notes: &[NoteInput], beats: f64, kit: bool, attacks_only: bool) -> Vec
             continue;
         }
         if let Some(last) = gaps.last_mut()
-            && gap.start - last.start < interval * 0.72
+            && (gap.start / interval).floor() == (last.start / interval).floor()
         {
             if gap.beats() >= last.beats() {
                 *last = gap;
@@ -136,14 +136,15 @@ fn spaces(notes: &[NoteInput], beats: f64, kit: bool, attacks_only: bool) -> Vec
 }
 
 fn voice(style: IdeaStyle, kit: bool, seed: u64) -> Sound {
-    let (colors, gain, reverb, delay) = match (style, kit) {
-        (_, true) => (["Tack Box", "Velvet Kit"], 0.64, 0.16, 0.),
-        (Pocket, _) => (["Nylon Study", "Cork Marimba"], 0.94, 0.23, 0.09),
-        (Drive, _) => (["Silk Wire", "Glass Mallets"], 0.90, 0.21, 0.19),
-        (Drift, _) => (["Music Box", "Bamboo Flute"], 0.91, 0.39, 0.18),
+    let (colors, reverb, delay) = match (style, kit) {
+        (_, true) => ([("Tack Box", 0.64), ("Velvet Kit", 0.68)], 0.16, 0.),
+        (Pocket, _) => ([("Nylon Study", 1.01), ("Cork Marimba", 1.51)], 0.23, 0.09),
+        (Drive, _) => ([("Silk Wire", 1.02), ("Glass Mallets", 1.0)], 0.21, 0.19),
+        (Drift, _) => ([("Music Box", 1.18), ("Bamboo Flute", 0.96)], 0.39, 0.18),
     };
+    let (preset, gain) = colors[(seed % 2) as usize];
     Sound {
-        preset: colors[(seed % 2) as usize],
+        preset,
         color: 8,
         gain,
         pan: 0.27,
@@ -167,7 +168,11 @@ impl Take<'_> {
         let pulses = accents(&call, kit);
         let harmony = (!kit).then(|| Harmony::hear(self.project, span, &call));
         let mut spaces_to_fill = spaces(&call, span.beats(), kit, false);
-        let interlock = spaces_to_fill.is_empty();
+        let interlock = spaces_to_fill.is_empty()
+            || (!kit
+                && span.beats() >= 8.
+                && spaces_to_fill.len() == 1
+                && spaces_to_fill[0].beats() < 1.35);
         if interlock {
             spaces_to_fill = spaces(&pulses, span.beats(), kit, true);
             if spaces_to_fill.is_empty() {
@@ -228,14 +233,19 @@ impl Take<'_> {
         let shape = (self.seed % 5) as usize;
         let mut target = harmony.map_or(0, |h| h.center + [3, -4, 0, 5, -2][shape]);
         let count = if interlock { 2 } else { max_notes };
+        let reverse = (self.seed / 5) % 2 == 1;
+        let rotation = ((self.seed / 10) % motif.len() as u64) as usize;
+        let index = |k: usize| {
+            let pos = (rotation + k) % motif.len();
+            if reverse { motif.len() - 1 - pos } else { pos }
+        };
         for j in 0..count {
             let left = gap.end - at;
             if left < 0.06 {
                 break;
             }
-            let ix = j % motif.len();
-            let next = (ix + 1) % motif.len();
-            let delta = motif[next].start - motif[ix].start;
+            let (ix, next) = (index(j), index(j + 1));
+            let delta = (motif[next].start - motif[ix].start) * if reverse { -1. } else { 1. };
             let beat = if delta > 0. {
                 delta.clamp(0.25, 1.)
             } else {

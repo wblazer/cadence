@@ -1,0 +1,435 @@
+mod pads;
+mod touch;
+
+#[cfg(test)]
+mod tests;
+
+use super::{controls, icons, live, style::*};
+use crate::Studio;
+use cadence_core::{Clip, Command, Edit, MIN_BEAT, Note, NoteInput, Side};
+use rune::{Cursor, El, Live, Phase, Shape, canvas, el};
+use std::cell::{Cell, RefCell};
+
+#[derive(Default)]
+pub struct Editor {
+    nav: RefCell<Navigation>,
+    lights: Lights,
+    stroke: Option<touch::Stroke>,
+    strength: bool,
+    keyboard: bool,
+}
+
+#[derive(Default)]
+struct Navigation {
+    clip: u64,
+    pads: Vec<u8>,
+    bar: usize,
+    top: usize,
+    lane: usize,
+    column: usize,
+    part: usize,
+    selection: Option<(u64, u8, usize)>,
+}
+
+impl Navigation {
+    fn show_lane(&mut self, lane: usize, visible: usize) {
+        self.lane = lane;
+        self.top = self.top.min(lane).max((lane + 1).saturating_sub(visible));
+    }
+
+    fn scroll(&mut self, amount: isize, visible: usize) {
+        self.top = self.top.saturating_add_signed(amount).min(self.pads.len() - visible);
+        self.lane = self.lane.clamp(self.top, self.top + visible - 1);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Grid {
+    id: u64,
+    start: f64,
+    length: f64,
+    swing: f32,
+    bar: usize,
+    bars: usize,
+    columns: usize,
+    stride: usize,
+    keys: f32,
+    width: f32,
+    head: f32,
+    ruler: f32,
+    row: f32,
+    rows: usize,
+}
+
+impl Grid {
+    fn new(s: &Studio, clip: &Clip, w: f32, h: f32) -> Self {
+        let keys = if w < 640. { 100. } else if w < 825. { 116. } else { 134. };
+        let head = if h < 147. { 0. } else if h < 200. { 32. } else { 37. };
+        let ruler = if head == 0. { 23. } else if h < 200. { 19. } else { 23. };
+        let space = (h - head - ruler - 4.).max(1.);
+        let steps = (4. / s.ui.grid).round().clamp(1., 64.) as usize;
+        let columns = steps.max(if steps.is_multiple_of(3) { 12 } else { 16 });
+        let mut nav = s.ui.beat_editor.nav.borrow_mut();
+        let recording = s.recording.as_ref().filter(|take| take.clip == clip.id);
+        let baseline = s.session.variation().and_then(|_| s.session.original().clip(clip.id));
+        let mut used = [false; 128];
+        for n in clip.notes.iter().chain(baseline.into_iter().flat_map(|(_, c)| &c.notes)) {
+            used[n.pitch as usize] = true;
+        }
+        for n in recording.into_iter().flat_map(|take| &take.notes) {
+            used[n.pitch as usize] = true;
+        }
+        if nav.clip != clip.id || nav.pads.is_empty() {
+            let mut pads = vec![36, 38, 42, 39, 37, 46, 41, 70, 51, 49, 56, 75];
+            for p in 0..=127u8 {
+                if used[p as usize] && !pads.contains(&p) {
+                    pads.push(p);
+                }
+            }
+            pads.sort_by_key(|&p| !used[p as usize]);
+            *nav = Navigation { clip: clip.id, pads, ..Default::default() };
+        } else {
+            for p in 0..=127u8 {
+                if used[p as usize] && !nav.pads.contains(&p) {
+                    nav.pads.push(p);
+                }
+            }
+        }
+        let target = if h < 200. { 21. } else { 25. };
+        let rows = ((space / target).floor() as usize).clamp(3, nav.pads.len());
+        let mut g = Self {
+            id: clip.id,
+            start: clip.start,
+            length: clip.length,
+            swing: s.project().swing,
+            bars: (clip.length / 4.).ceil() as usize,
+            bar: 0,
+            columns,
+            stride: (columns / steps).max(1),
+            keys,
+            width: w - keys - 25.,
+            head,
+            ruler,
+            row: space / rows as f32,
+            rows,
+        };
+        let selection = s.selection.notes.first().and_then(|id| clip.notes.iter().find(|n| n.id == *id))
+            .map(|n| (n.id, n.pitch, g.step(n.start)));
+        if s.ui.beat_editor.stroke.is_none() {
+            if let Some((_, pitch, step)) = selection.filter(|sel| Some(*sel) != nav.selection)
+                && let Some(i) = nav.pads.iter().position(|p| *p == pitch)
+            {
+                nav.show_lane(i, rows);
+                nav.bar = step / columns;
+                nav.column = step % columns;
+                nav.part = 0;
+            }
+            nav.selection = selection;
+        }
+        nav.scroll(0, rows);
+        nav.bar = nav.bar.min(g.bars - 1);
+        g.bar = nav.bar;
+        nav.column = nav.column.min(g.last());
+        g
+    }
+
+    fn subdivision(self) -> f64 {
+        4. / self.columns as f64
+    }
+
+    fn beat(self, column: usize) -> f64 {
+        self.bar as f64 * 4. + column as f64 * self.subdivision()
+    }
+
+    fn step(self, start: f64) -> usize {
+        let last = ((self.length - MIN_BEAT) / self.subdivision() + 1e-9).floor() as usize;
+        ((start / self.subdivision()).round() as usize).min(last)
+    }
+
+    fn last(self) -> usize {
+        self.step(self.length).saturating_sub(self.bar * self.columns).min(self.columns - 1)
+    }
+
+    fn column(self, start: f64) -> Option<usize> {
+        let step = self.step(start);
+        (step / self.columns == self.bar).then_some(step % self.columns)
+    }
+
+    fn at(self, x: f32) -> usize {
+        ((x / self.cell()).floor() as usize).min(self.last())
+    }
+
+    fn cell(self) -> f32 {
+        self.width / self.columns as f32
+    }
+
+    fn height(self) -> f32 {
+        self.row * self.rows as f32
+    }
+
+    fn heard(self, column: usize) -> f64 {
+        let t = self.start + self.beat(column);
+        let grid = (4. * t).round();
+        if grid as i64 & 1 != 0 && (grid - 4. * t).abs() < 0.25 {
+            t + f64::from(self.swing) * 0.15
+        } else {
+            t
+        }
+    }
+
+    fn new_hit(self, pitch: u8, column: usize, velocity: f32) -> Option<NoteInput> {
+        let start = self.beat(column);
+        let length = (self.length - start).min(self.subdivision() * 0.9);
+        (length >= MIN_BEAT && self.heard(column) < self.start + self.length).then_some(NoteInput {
+            id: 0, pitch, start, length, velocity,
+        })
+    }
+
+    fn seek(self, s: &mut Studio, column: usize) {
+        s.act(Command::Seek { beat: self.start + self.beat(column) });
+    }
+}
+
+struct Lights {
+    view: Cell<Grid>,
+    playing_bar: Cell<Option<usize>>,
+    overview: Cell<(usize, usize, f32)>,
+    needle: Live<[f32; 2]>,
+    step: Live<[f32; 2]>,
+    phrase: Live<[f32; 2]>,
+    hover: Live<[f32; 2]>,
+}
+
+const HIDDEN: [f32; 2] = [-4096., 0.];
+
+impl Default for Lights {
+    fn default() -> Self {
+        Self {
+            view: Cell::default(),
+            playing_bar: Cell::default(),
+            overview: Cell::default(),
+            needle: Live::new(HIDDEN),
+            step: Live::new(HIDDEN),
+            phrase: Live::new(HIDDEN),
+            hover: Live::new(HIDDEN),
+        }
+    }
+}
+
+pub fn update(s: &Studio) -> bool {
+    let lights = &s.ui.beat_editor.lights;
+    let g = lights.view.get();
+    if Some(g.id) != s.selection.clip {
+        return false;
+    }
+    light(s, g);
+    let t = s.status.beat - g.start;
+    let playing = (s.status.playing && (0. ..g.length).contains(&t)).then_some((t / 4.) as usize);
+    let previous = lights.playing_bar.replace(playing);
+    if let Some(next) = playing && next != g.bar && Some(next) != previous
+        && s.ui.beat_editor.stroke.is_none()
+        && (s.recording.is_some() || s.ui.follow && previous.is_none_or(|bar| bar == g.bar)) {
+        s.ui.beat_editor.nav.borrow_mut().bar = next;
+        return true;
+    }
+    false
+}
+
+fn light(s: &Studio, g: Grid) {
+    let lights = &s.ui.beat_editor.lights;
+    let local = s.status.beat - g.start;
+    let t = local - g.beat(0);
+    let (first, count, w) = lights.overview.get();
+    let progress = local / 4. - first as f64;
+    lights.phrase.set(if (0. ..count as f64).contains(&progress) && local < g.length {
+        [progress as f32 * w, 0.]
+    } else {
+        HIDDEN
+    });
+    if (0. ..4.).contains(&t) && local < g.length {
+        lights.needle.set([(t as f32 * g.width / 4.).round(), 0.]);
+        let column = (t / g.subdivision()).floor() as usize;
+        let active = (0..=column).rev().find(|&i| s.status.beat >= g.heard(i));
+        lights.step.set(active.map_or(HIDDEN, |i| [i as f32 * g.cell(), 0.]));
+    } else {
+        lights.needle.set(HIDDEN);
+        lights.step.set(HIDDEN);
+    }
+}
+
+pub fn view(s: &Studio, w: f32, h: f32) -> El {
+    let Some(clip) = s.clip() else {
+        return super::piano::view(s, w, h);
+    };
+    let g = Grid::new(s, clip, w, h);
+    let editor = &s.ui.beat_editor;
+    let lights = &editor.lights;
+    if lights.view.get().id != g.id {
+        lights.hover.set(HIDDEN);
+        lights.playing_bar.set(None);
+    }
+    lights.view.set(g);
+    let nav = editor.nav.borrow();
+    let top = g.head + g.ruler;
+    let mut body = panel(w, h, c(0x1c1c21)).key("steps").clip_rounded(0.)
+        .on_wheel(move |s: &mut Studio, wheel, tx| {
+            tx.instant();
+            if s.ui.beat_editor.stroke.is_none() {
+                let nav = s.ui.beat_editor.nav.get_mut();
+                if wheel.mods.shift || wheel.dx.abs() > wheel.dy.abs() {
+                    let by = if wheel.dx.abs() > wheel.dy.abs() { wheel.dx } else { wheel.dy };
+                    nav.bar = nav.bar.saturating_add_signed(-by.signum() as isize).min(g.bars - 1);
+                } else {
+                    nav.scroll(-wheel.dy.signum() as isize, g.rows);
+                }
+            }
+            true
+        });
+    if g.head > 0. {
+        body = body.child(header(s, clip, g, w, nav.pads[nav.lane]).absolute(0., 0.));
+    }
+    body = body.child(pager(g).absolute(0., 0.))
+        .child(ruler(g).absolute(g.keys, g.head))
+        .child(pads::rows(s, g, &nav).absolute(0., top))
+        .child(pads::matrix(s, clip, g, &nav).absolute(g.keys, top))
+        .child(pads::scrollbar(g, &nav).absolute(w - 24., top));
+    if g.head > 0. {
+        let swing = s.project().swing;
+        let knob = el().key("beat-swing").size(g.keys, g.ruler).center()
+            .child(txt(format!("Swing  {:.0}%", swing * 100.), 11., 560., sub()));
+        let widget = if s.session.variation().is_none() && s.recording.is_none() {
+            controls::scrub(knob, controls::Control::Swing, swing)
+                .help("Song swing · Drag up or down · Double-click to reset")
+        } else {
+            knob
+        };
+        body = body.child(widget.absolute(0., g.head));
+    }
+    light(s, g);
+    let tall = g.height() + g.ruler;
+    body.child(el().size(g.width, tall).absolute(g.keys, g.head)
+        .clip_rounded(0.).inert()
+        .child(panel(g.cell(), tall, main().alpha(0.08)).absolute(0., 0.).live_offset(&lights.step))
+        .child(live::cursor(tall, &lights.needle, false)))
+}
+
+fn pager(g: Grid) -> El {
+    let h = if g.head == 0. { g.ruler } else { g.head };
+    let name = if g.keys > 110. && g.bars < 100 {
+        format!("Bar {} / {}", g.bar + 1, g.bars)
+    } else {
+        format!("{} / {}", g.bar + 1, g.bars)
+    };
+    let mut bar = el().size(g.keys, h).child(
+        action("beat-cue", "Cue this bar", g.keys - 46., h - 2.)
+            .child(txt(name, 11.5, 640., main()).max_w(g.keys - 47.))
+            .on_press(move |s: &mut Studio| g.seek(s, 0)).absolute(23., 1.));
+    for (key, name, icon, x, index) in [
+        ("beat-prev", "Previous bar · Page Up", &icons::BACK, 0., g.bar.saturating_sub(1)),
+        ("beat-next", "Next bar · Page Down", &icons::NEXT, g.keys - 23., (g.bar + 1).min(g.bars - 1)),
+    ] {
+        let color = if index == g.bar { line() } else { main() };
+        bar = bar.child(action(key, name, 23., h - 2.).child(glyph(icon, 16., color))
+            .on_press(move |s: &mut Studio| s.ui.beat_editor.nav.get_mut().bar = index)
+            .absolute(x, 1.));
+    }
+    bar
+}
+
+fn header(s: &Studio, clip: &Clip, g: Grid, w: f32, pitch: u8) -> El {
+    let h = g.head;
+    let y = (h - 25.) / 2.;
+    let color = pads::color(pitch);
+    let strength = s.ui.beat_editor.strength;
+    let mut line = panel(w, h, surface()).child(rule(0., h - 1., w, 1.));
+    let mut x = w - 105.;
+    line = line.child(action("beat-strength", "Paint strength across a row · Alt-drag", 96., 25.)
+        .gap(6.).fill(if strength { color } else { raised() })
+        .child(glyph(&icons::SOUND, 15., if strength { ink() } else { sub() }))
+        .child(txt("Strength", 11.5, 610., if strength { ink() } else { main() }))
+        .on_press(|s: &mut Studio| s.ui.beat_editor.strength = !s.ui.beat_editor.strength)
+        .absolute(x, y));
+    x -= 12.;
+    let mut n = (g.columns / g.stride).min(if g.columns.is_multiple_of(3) { 12 } else { 16 });
+    for _ in 0..3 {
+        x -= 33.;
+        let name = format!("Add up to {n} evenly spaced hits to this bar · Keep existing hits");
+        line = line.child(action(format!("beat-fill-{n}"), &name, 30., 25.)
+            .fill(surface().mix(color, 0.12)).child(txt(n.to_string(), 12., 650., color))
+            .on_press(move |s: &mut Studio| touch::fill(s, g, pitch, n)).absolute(x, y));
+        if !n.is_multiple_of(2) { break; }
+        n /= 2;
+    }
+    let fill_width = if w < 640. { 75. } else { 110. };
+    x -= fill_width;
+    line = line.child(el().size(fill_width - 4., 25.).center()
+        .child(txt(format!("Fill {}", pads::name(pitch)), 11.5, 580., sub()).max_w(fill_width - 5.))
+        .absolute(x, y));
+    let available = x - g.keys - 9.;
+    let count = g.bars.min((available / 31.).floor().max(1.) as usize);
+    let first = g.bar.saturating_sub(count / 2).min(g.bars - count);
+    let width = (available / count as f32).min(110.);
+    let mut strip = el().size(width * count as f32, 25.).clip_rounded(0.);
+    let mut levels = vec![[0f32; 16]; count];
+    for note in &clip.notes {
+        let at = (note.start * 4.).floor() as usize;
+        if let Some(bar) = levels.get_mut((at / 16).wrapping_sub(first)) {
+            bar[at % 16] = bar[at % 16].max(note.velocity);
+        }
+    }
+    let tint = accent_for(s);
+    for (i, bar) in levels.iter().enumerate() {
+        let index = first + i;
+        let selected = g.bar == index;
+        let mut dots = Shape::new();
+        let step = (width - 12.) / 16.;
+        for (j, &level) in bar.iter().enumerate() {
+            let height = 1. + 13. * level;
+            dots = dots.rect([4. + step * j as f32, 20. - height, (step * 0.66).max(0.8), height],
+                if selected { tint } else { dim() });
+        }
+        strip = strip.child(action(format!("beat-bar-{index}"), &format!("Show bar {}", index + 1), width - 4., 25.)
+            .fill(if selected { surface().mix(tint, 0.18) } else { raised() })
+            .radius(4.).child(canvas(dots).size(width - 4., 25.).inert())
+            .on_press(move |s: &mut Studio| s.ui.beat_editor.nav.get_mut().bar = index)
+            .absolute(width * i as f32 + 2., 0.));
+    }
+    let lights = &s.ui.beat_editor.lights;
+    lights.overview.set((first, count, width));
+    line.child(strip.child(live::cursor(25., &lights.phrase, false)).absolute(g.keys, y))
+}
+
+fn ruler(g: Grid) -> El {
+    let mut ticks = el().key("beat-ruler").size(g.width, g.ruler)
+        .cursor(Cursor::Pointer).help("Click to cue a step")
+        .on_drag(move |s: &mut Studio, d, tx| {
+            tx.instant();
+            if d.phase != Phase::Up {
+                let i = g.at(d.x);
+                if d.phase == Phase::Down || d.data != i as f32 {
+                    g.seek(s, i);
+                    d.data = i as f32;
+                }
+            }
+        });
+    let group = g.columns / 4;
+    for i in 0..=g.last() {
+        let beat = i.is_multiple_of(group);
+        let text = if beat {
+            (i / group + 1).to_string()
+        } else if group == 4 {
+            ["", "e", "&", "a"][i % 4].to_string()
+        } else if group == 3 && g.cell() >= 27. {
+            ["", "trip", "let"][i % 3].to_string()
+        } else if g.cell() >= 13. && (i * 2).is_multiple_of(group) {
+            "&".into()
+        } else {
+            "·".into()
+        };
+        let color = if beat { main() } else if i.is_multiple_of(g.stride) { dim() } else { c(0x63626b) };
+        ticks = ticks.child(el().size(g.cell(), g.ruler).center().inert()
+            .child(txt(text, if beat { 12. } else { 10.5 }, if beat { 690. } else { 510. }, color))
+            .absolute(i as f32 * g.cell(), 0.));
+    }
+    ticks
+}

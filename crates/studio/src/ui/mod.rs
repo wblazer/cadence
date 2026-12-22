@@ -1,12 +1,18 @@
 mod arrange;
+mod automation;
+mod beats;
 mod controls;
 mod dialogs;
 mod dock;
+mod effects;
+mod history;
 mod icons;
 mod layout;
 mod live;
+mod mixer;
 mod piano;
 mod shell;
+mod sound;
 mod style;
 
 use crate::studio::{Selection, Studio};
@@ -33,6 +39,9 @@ pub enum Modal {
     Replace,
     Import,
     SongSettings,
+    Input,
+    Midi,
+    Pick(sound::Pick),
 }
 
 pub struct Ui {
@@ -40,20 +49,30 @@ pub struct Ui {
     pub modal: Option<Modal>,
     pub dialog: dialogs::State,
     pub value_tip: Option<String>,
+    pub focus_tip: Option<String>,
     pub split: f32,
     pub note_start: f64,
     pub note_beats: f64,
+    pub beat_editor: beats::Editor,
+    pub drum_steps: bool,
     pub wake: Option<Waker>,
     pub start: f64,
     pub beats: f64,
     pub grid: f64,
     pub octave: i8,
     pub param: Param,
+    pub auto_drag: Option<automation::Gesture>,
+    pub history_pick: Option<u64>,
+    pub sound_page: SoundPage,
+    pub fx_master: bool,
+    pub fx_index: usize,
     pub meter_active: bool,
     pub keys: HashMap<char, u8>,
     pub center_pitch: i32,
     pub track_offset: usize,
     pub arrange_drag: Option<arrange::Gesture>,
+    pub overview_drag: Option<arrange::Overview>,
+    pub follow: bool,
     pub row_scroll: f32,
     pub clip_focus: bool,
     pub piano_drag: Option<piano::Gesture>,
@@ -67,20 +86,30 @@ impl Ui {
             modal: None,
             dialog: Default::default(),
             value_tip: None,
+            focus_tip: None,
             split: 0.57,
             note_start: 0.,
             note_beats: 16.,
+            beat_editor: Default::default(),
+            drum_steps: true,
             wake: None,
             start: 0.,
             beats: p.length.min(64.),
             grid: 0.25,
             octave: 4,
             param: Param::Gain,
+            auto_drag: None,
+            history_pick: None,
+            sound_page: SoundPage::Voice,
+            fx_master: false,
+            fx_index: 0,
             meter_active: false,
             keys: HashMap::new(),
             center_pitch: 64,
             track_offset: 0,
             arrange_drag: None,
+            overview_drag: None,
+            follow: true,
             row_scroll: 0.,
             clip_focus: false,
             piano_drag: None,
@@ -128,7 +157,17 @@ impl Ui {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SoundPage {
+    Voice,
+    Motion,
+    Effects,
+}
+
 pub fn run(args: &[String]) {
+    if let Err(error) = rune::set_app_icon(include_bytes!("../../assets/cadence.png").as_slice()) {
+        eprintln!("Cadence icon: {error}");
+    }
     let silent = args.iter().any(|s| s == "--silent");
     let blank = args.iter().any(|s| s == "--blank");
     let spec = AppSpec {
@@ -136,9 +175,34 @@ pub fn run(args: &[String]) {
         scenes: &[
             ("grid", |s: &mut Studio| s.selection.panel = Panel::Grid),
             ("sound", |s: &mut Studio| s.selection.panel = Panel::Sound),
+            ("modulate", |s: &mut Studio| {
+                s.selection.panel = Panel::Sound;
+                s.ui.sound_page = SoundPage::Motion;
+            }),
+            ("effects", |s: &mut Studio| {
+                s.show_effects(s.selection.track)
+            }),
+            ("devices", |s: &mut Studio| {
+                s.show_effects(s.selection.track);
+                s.open(Modal::Pick(sound::Pick::Insert));
+            }),
             ("mix", |s: &mut Studio| s.selection.panel = Panel::Mix),
+            ("steps", |s: &mut Studio| {
+                let clip = s
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.clips)
+                    .find(|c| c.name.eq_ignore_ascii_case("Two step"))
+                    .map(|c| c.id);
+                let _ = s.select(None, clip, None, Some(Panel::Notes));
+                s.ui.drum_steps = true;
+            }),
             ("automation", |s: &mut Studio| {
-                s.selection.panel = Panel::Automation
+                s.selection.panel = Panel::Automation;
+                if let Some(curve) = s.track().and_then(|t| t.automation.first()) {
+                    s.ui.param = curve.param;
+                }
             }),
             ("blank", |s: &mut Studio| {
                 s.act(Command::New { name: None });
@@ -155,7 +219,15 @@ pub fn run(args: &[String]) {
             ("export", |s: &mut Studio| s.open(Modal::Export)),
             ("help", |s: &mut Studio| s.open(Modal::Help)),
             ("settings", |s: &mut Studio| s.open(Modal::SongSettings)),
+            ("inputs", |s: &mut Studio| s.open(Modal::Input)),
+            ("midi", |s: &mut Studio| s.open(Modal::Midi)),
             ("history", |s: &mut Studio| {
+                s.act(Command::Idea {
+                    kind: ideas::IdeaKind::Answer,
+                    style: ideas::IdeaStyle::Pocket,
+                    seed: 0,
+                    clip: s.selection.clip,
+                });
                 s.selection.panel = Panel::History
             }),
         ],
@@ -163,7 +235,7 @@ pub fn run(args: &[String]) {
         poll: Some(poll),
         ..AppSpec::new("Cadence", (1280., 800.), Studio::new, view)
     };
-    let app = App::new(spec).init(move || {
+    let app = App::new(spec).app_id("dev.cadence.Studio").init(move || {
         let mut s = Studio::new();
         if blank {
             s.act(Command::New { name: None });
@@ -205,9 +277,19 @@ pub fn run(args: &[String]) {
 }
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
-    let changed = s.pump();
+    let mut changed = s.pump();
+    if s.ui.follow
+        && s.status.playing
+        && s.ui.arrange_drag.is_none()
+        && s.ui.overview_drag.is_none()
+    {
+        changed |= s.follow_playhead();
+    }
     s.continue_after_save(tx);
     live::update(s);
+    if s.using_steps() {
+        changed |= beats::update(s);
+    }
     if let Some(delay) = s.next_poll() {
         tx.wake_after(delay);
     }
@@ -228,7 +310,14 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('s') => s.save(),
         Key::Command('o') => s.open(Modal::Songbook),
         Key::Command('e') => s.open(Modal::Export),
-        Key::Command('g') => s.selection.panel = Panel::Grid,
+        Key::Command('g') => s.enter_grid(k.mods.shift),
+        Key::Command('i') => s.open(Modal::Input),
+        Key::Text(t) if t.eq_ignore_ascii_case("z") && !k.mods.ctrl && !k.mods.cmd => {
+            s.set_octave(s.ui.octave - 1)
+        }
+        Key::Text(t) if t.eq_ignore_ascii_case("x") && !k.mods.ctrl && !k.mods.cmd => {
+            s.set_octave(s.ui.octave + 1)
+        }
         Key::Command('d') => s.duplicate(),
         Key::Text(t) if t.eq_ignore_ascii_case("q") => s.quantize(),
         Key::Text(t) if t == "?" => s.open(Modal::Help),
@@ -275,6 +364,20 @@ fn key_up(s: &mut Studio, k: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 impl Studio {
+    pub fn using_steps(&self) -> bool {
+        self.selection.panel == Panel::Notes
+            && self.ui.drum_steps
+            && self.clip().is_some()
+            && self
+                .track()
+                .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none())
+    }
+
+    pub fn set_octave(&mut self, octave: i8) {
+        self.ui.octave = octave.clamp(-1, 8);
+        self.message(format!("Keyboard starts at C{}", self.ui.octave));
+    }
+
     pub fn close_grid(&mut self) {
         self.selection.panel = Panel::Sound;
     }

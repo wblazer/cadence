@@ -1,5 +1,5 @@
 use super::*;
-use cadence_grid::{Program, VoiceState, Wave};
+use cadence_grid::{Channel, Effect, Program, VoiceState, Wave};
 use rune::{Path, Phase};
 use std::rc::Rc;
 
@@ -12,7 +12,27 @@ pub(super) struct Scope {
 impl Scope {
     fn capture(graph: &Graph, controls: Controls) -> Self {
         let mut traces = vec![];
-        if let Ok(p) = Program::compile(graph, 48000.) {
+        if graph.has_inputs()
+            && let Ok(mut fx) = Effect::compile(graph, 48000.)
+        {
+            traces = fx
+                .signals()
+                .map(|(id, _)| (id, Vec::with_capacity(96)))
+                .collect();
+            for i in 0..704 {
+                let t = i as f32 / 48000.;
+                let note = |freq| {
+                    let phase: f32 = std::f32::consts::TAU * freq * t;
+                    0.25 * phase.sin() + 0.1 * (phase * 5.).sin()
+                };
+                fx.tick([note(261.63), note(392.)], 0.25 + 2. * t as f64, controls);
+                if i >= 320 && i % 4 == 0 {
+                    for ((_, trace), (_, value)) in traces.iter_mut().zip(fx.signals()) {
+                        trace.push(value);
+                    }
+                }
+            }
+        } else if let Ok(p) = Program::compile(graph, 48000.) {
             let mut v = VoiceState::new(&p, 60., 0.85, 109);
             traces = v
                 .signals(&p)
@@ -94,6 +114,9 @@ impl Layout {
         let mut ranks = vec![0.; depth.len()];
         for lane in &mut lanes {
             let center = |i: usize| {
+                if let Unit::Input { channel } = g.nodes[i].unit {
+                    return if channel == Channel::Left { -1. } else { 2. };
+                }
                 let (sum, count) = edges
                     .iter()
                     .filter(|e| e.1 == i)
@@ -289,7 +312,7 @@ fn wave(trace: Option<&[f32]>, unit: Unit, w: f32, h: f32) -> El {
                 })
                 .collect()
         }
-        Lfo { wave, offset, .. } => (0..72)
+        Lfo { wave, offset, .. } | Beat { wave, offset, .. } => (0..72)
             .map(|i| {
                 let p = i as f32 / 71.;
                 let phase = (p * 1.5 + offset).fract();
@@ -349,6 +372,10 @@ fn wave(trace: Option<&[f32]>, unit: Unit, w: f32, h: f32) -> El {
 fn detail(unit: Unit, mini: bool, value: f32) -> String {
     use Unit::*;
     match unit {
+        Input { .. } => "Track audio".into(),
+        Beat { beats: 1., .. } => "1 beat".into(),
+        Beat { beats, .. } => format!("{beats:.2} beats"),
+        Follower { attack, .. } => format!("{:.1} ms", attack * 1000.),
         Osc { wave, ratio, .. } => {
             let name = if mini && wave == Wave::Triangle {
                 "Tri"
@@ -421,7 +448,7 @@ fn module(
                 }
             },
         )
-        .help(patch::hint(node.unit))
+        .help(patch::hint(node.unit, scope.graph.has_inputs()))
     } else {
         row()
     };
@@ -661,10 +688,14 @@ pub(super) fn view(
     }
     let tip = if in_take(s) {
         "Take B  ·  Compare with A, then keep or discard".into()
+    } else if !active && s.grid.effect {
+        "Preview  ·  Try on this track without replacing the instrument".into()
     } else if !active {
         format!("Preview  ·  Load {} to play and edit", graph.name)
     } else if let Some(jack) = wire {
         format!("{}  ·  Choose a bright jack to connect", jack.label())
+    } else if s.grid.effect && w >= 680. {
+        "Track audio → Grid FX → Inserts  ·  Drag jacks to wire".into()
     } else if w < 680. {
         "Tap a module to edit  ·  Drag a jack to wire".into()
     } else {
@@ -693,7 +724,11 @@ pub(super) fn view(
         );
     } else if w > 600. {
         strip = strip.child(label(
-            format!("C4 probe   ·   {} modules", graph.nodes.len()),
+            format!(
+                "{} probe   ·   {} modules",
+                if s.grid.effect { "Stereo" } else { "C4" },
+                graph.nodes.len()
+            ),
             12.,
             550.,
             DIM,

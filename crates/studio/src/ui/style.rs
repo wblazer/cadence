@@ -76,12 +76,20 @@ pub fn glyph(g: &'static Icon, size: f32, fg: Color) -> El {
 }
 
 pub fn action(key: impl Into<String>, name: &str, w: f32, h: f32) -> El {
+    let tip = name.to_owned();
     row()
         .key(key.into())
         .role("button")
         .label(name)
         .help(name)
         .focusable(true)
+        .on_focus_change(move |s: &mut Studio, focused, _| {
+            if focused {
+                s.ui.focus_tip = Some(tip.clone());
+            } else if s.ui.focus_tip.as_deref() == Some(&tip) {
+                s.ui.focus_tip = None;
+            }
+        })
         .focus_ring(1.6, 1., accent())
         .size(w, h)
         .center()

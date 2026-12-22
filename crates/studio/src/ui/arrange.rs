@@ -3,6 +3,58 @@ use crate::Studio;
 use cadence_core::*;
 use rune::{Color, Cursor, Drag, El, Phase, Shape, canvas, el, row};
 
+fn clip_at(track: &Track, beat: f64, selected: Option<u64>) -> Option<&Clip> {
+    track
+        .clips
+        .iter()
+        .rev()
+        .filter(|c| c.start <= beat && beat < c.start + c.length)
+        .min_by_key(|c| Some(c.id) != selected)
+}
+
+fn stacks(track: &Track, start: f64, end: f64) -> Vec<(f64, f64, usize)> {
+    let mut events = Vec::new();
+    for clip in &track.clips {
+        let a = clip.start.max(start);
+        let b = (clip.start + clip.length).min(end);
+        if a < b {
+            events.push((a, true));
+            events.push((b, false));
+        }
+    }
+    events.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let mut active = 0;
+    let mut from = start;
+    let mut ranges = Vec::new();
+    for (beat, enters) in events {
+        if from < beat && active > 1 {
+            ranges.push((from, beat, active));
+        }
+        if enters {
+            active += 1;
+        } else {
+            active -= 1;
+        }
+        from = beat;
+    }
+    ranges
+}
+
+fn next_layer(t: &Track, beat: f64, selected: Option<u64>) -> Option<u64> {
+    let layers: Vec<_> = t
+        .clips
+        .iter()
+        .rev()
+        .filter(|c| c.start <= beat && beat < c.start + c.length)
+        .map(|c| c.id)
+        .collect();
+    let current = layers
+        .iter()
+        .position(|id| Some(*id) == selected)
+        .unwrap_or(0);
+    (layers.len() > 1).then(|| layers[(current + 1) % layers.len()])
+}
+
 #[derive(Clone, Copy)]
 pub enum Gesture {
     Move {
@@ -19,8 +71,17 @@ pub enum Gesture {
     },
 }
 
+#[derive(Clone, Copy)]
+pub enum Overview {
+    Move(f32),
+    Start(f64),
+    End(f64),
+    Seek,
+}
+
 impl Studio {
     pub fn zoom(&mut self, factor: f64, anchor: f64) {
+        self.ui.follow = false;
         let beats =
             (self.ui.beats * factor).clamp(4f64.min(self.project().length), self.project().length);
         self.ui.start = (self.ui.start + (self.ui.beats - beats) * anchor)
@@ -31,6 +92,84 @@ impl Studio {
     pub fn fit(&mut self) {
         self.ui.start = 0.;
         self.ui.beats = self.project().length;
+        self.ui.follow = true;
+    }
+
+    pub fn follow_playhead(&mut self) -> bool {
+        let beat = self.status.beat;
+        let span = self.ui.beats;
+        if beat >= self.ui.start && beat < self.ui.start + span {
+            return false;
+        }
+        let page = (beat / span).floor() * span;
+        let start = page.min((self.project().length - span).max(0.));
+        let changed = self.ui.start != start;
+        self.ui.start = start;
+        changed
+    }
+
+    fn toggle_fit(&mut self) {
+        if self.ui.beats >= self.project().length - 1e-6 {
+            self.ui.beats = self.project().length.min(64.);
+            self.ui.start = 0.;
+            self.follow_playhead();
+        } else {
+            self.fit();
+        }
+    }
+
+    fn overview(&mut self, d: &Drag) {
+        let length = self.project().length;
+        let x = d.w * (self.ui.start / length) as f32;
+        let width = d.w * (self.ui.beats / length) as f32;
+        if d.phase == Phase::Up || d.cancelled() {
+            self.ui.overview_drag = None;
+            self.ui.value_tip = None;
+            return;
+        }
+        if d.phase == Phase::Down {
+            if d.clicks > 1 {
+                self.toggle_fit();
+                return;
+            }
+            self.ui.follow = false;
+            self.ui.overview_drag = Some(if d.press_mods.shift {
+                Overview::Seek
+            } else if width > 19. && (d.x - x).abs() <= 5. {
+                Overview::Start(self.ui.start + self.ui.beats)
+            } else if width > 19. && (d.x - x - width).abs() <= 5. {
+                Overview::End(self.ui.start)
+            } else {
+                Overview::Move(if d.x >= x && d.x <= x + width {
+                    d.x - x
+                } else {
+                    0.5 * width
+                })
+            });
+        }
+        let beat = (((d.x / d.w).clamp(0., 1.) as f64 * length) * 4.).round() * 0.25;
+        match self.ui.overview_drag {
+            Some(Overview::Move(delta)) => {
+                self.ui.start = (((d.x - delta) / d.w) as f64 * length)
+                    .clamp(0., (length - self.ui.beats).max(0.));
+            }
+            Some(Overview::Start(end)) => {
+                self.ui.start = beat.clamp(0., (end - 1.).max(0.));
+                self.ui.beats = end - self.ui.start;
+            }
+            Some(Overview::End(start)) => {
+                self.ui.beats = (beat - start).clamp((length - start).min(1.), length - start);
+            }
+            Some(Overview::Seek) => self.act(Command::Seek {
+                beat: beat.min(length),
+            }),
+            None => (),
+        }
+        self.ui.value_tip = Some(format!(
+            "View   {} – {}   ·   Double-click to fit the whole song",
+            stamp(self.ui.start),
+            stamp(self.ui.start + self.ui.beats)
+        ));
     }
 
     pub fn duplicate_clip(&mut self) {
@@ -104,12 +243,7 @@ impl Studio {
                     return;
                 };
                 let track = t.id;
-                if let Some(c) = t
-                    .clips
-                    .iter()
-                    .rev()
-                    .find(|c| beat >= c.start && beat < c.start + c.length)
-                {
+                if let Some(c) = clip_at(t, beat, self.selection.clip) {
                     let (clip, start, length) = (c.id, c.start, c.length);
                     let trim = (start + length - beat) < scale * 8. && length > scale * 12.;
                     self.ui.arrange_drag = Some(Gesture::Move {
@@ -283,6 +417,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
                     ((e.x - l.rail) / timeline).clamp(0., 1.) as f64,
                 );
             } else if e.mods.shift || e.dx.abs() > e.dy.abs() {
+                s.ui.follow = false;
                 let delta = if e.mods.shift { e.dy } else { e.dx };
                 s.ui.start = (s.ui.start - delta as f64 * s.ui.beats / timeline as f64)
                     .clamp(0., (s.project().length - s.ui.beats).max(0.));
@@ -292,7 +427,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
             true
         });
     arrange = arrange
-        .child(rail_header(l).absolute(0., 0.))
+        .child(rail_header(s, l).absolute(0., 0.))
         .child(ruler(s, l).absolute(l.rail, 0.));
     let offset = l.offset(s);
     let solo = p.tracks.iter().any(|t| t.solo);
@@ -313,12 +448,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .project()
                 .tracks
                 .get(row)
-                .and_then(|t| {
-                    t.clips
-                        .iter()
-                        .rev()
-                        .find(|c| beat >= c.start && beat < c.start + c.length)
-                })
+                .and_then(|t| clip_at(t, beat, s.selection.clip))
                 .map(|c| c.id);
             if let Some(id) = id {
                 let _ = s.select(None, Some(id), None, None);
@@ -365,6 +495,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
             .absolute(0., 0.)
             .inert(),
     );
+    let mut badges = Vec::new();
     for (index, t) in p.tracks.iter().enumerate().skip(offset).take(l.visible) {
         let y = (index - offset) as f32 * l.track_h;
         let muted = t.muted || (solo && !t.solo);
@@ -383,7 +514,13 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .absolute(0., y + l.track_h - 1.)
                 .inert(),
         );
-        for clip in &t.clips {
+        let chosen = t.clips.iter().find(|c| Some(c.id) == s.selection.clip);
+        for clip in t
+            .clips
+            .iter()
+            .filter(|c| Some(c.id) != s.selection.clip)
+            .chain(chosen)
+        {
             if clip.start + clip.length <= start || clip.start >= start + span {
                 continue;
             }
@@ -397,6 +534,36 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .is_some_and(|v| v.side == Side::B && v.entry.tracks.contains(&t.id));
             let card = clip_card(t, clip, w, l.track_h - 5., chosen, muted, proposed);
             area = area.child(card.absolute(x + 2., y + 2.));
+        }
+        for (from, to, count) in stacks(t, start, start + span) {
+            let width = ((to - from) as f32 * ppb).round();
+            let bw = if count < 10 { 31. } else { 42. };
+            if width < bw + 9. {
+                continue;
+            }
+            let x = ((to - start) as f32 * ppb).round() - bw - 7.;
+            let track = t.id;
+            let help = format!("{count} overlapping clips · Select the next layer");
+            badges.push(
+                action(format!("layers-{track}-{from}"), &help, bw, 18.)
+                    .fill(base())
+                    .border(1., color.alpha(0.8))
+                    .radius(4.)
+                    .gap(2.)
+                    .child(glyph(&DUP, 11., color))
+                    .child(txt(count.to_string(), 11., 650., color))
+                    .on_press(move |s: &mut Studio| {
+                        if let Some(id) = s
+                            .project()
+                            .track(track)
+                            .and_then(|t| next_layer(t, from, s.selection.clip))
+                        {
+                            let _ = s.select(None, Some(id), None, Some(Panel::Notes));
+                            s.ui.clip_focus = true;
+                        }
+                    })
+                    .absolute(l.rail + x, l.ruler + y + 4.),
+            );
         }
     }
     if p.tracks.is_empty() {
@@ -438,29 +605,13 @@ pub fn view(s: &Studio, l: Layout) -> El {
             });
         arrange = arrange.child(scroll.absolute(l.w - 10., l.ruler));
     }
-    let x = timeline * (start / p.length) as f32;
-    let thumb = timeline * (span / p.length) as f32;
-    let scroll = el()
-        .key("time-scroll")
-        .size(timeline, 10.)
-        .cursor(Cursor::Grab)
-        .child(panel(thumb, 4., c(0x56555d)).radius(2.).absolute(x, 3.))
-        .on_drag(move |s: &mut Studio, d, tx| {
-            tx.instant();
-            if d.phase == Phase::Down {
-                d.data = if d.x >= x && d.x <= x + thumb {
-                    d.x - x
-                } else {
-                    thumb / 2.
-                };
-            }
-            s.ui.start = (((d.x - d.data) / timeline) as f64 * s.project().length)
-                .clamp(0., (s.project().length - s.ui.beats).max(0.));
-        });
+    arrange = arrange.child(area.absolute(l.rail, l.ruler));
+    for badge in badges {
+        arrange = arrange.child(badge);
+    }
     arrange
-        .child(area.absolute(l.rail, l.ruler))
         .child(rule(l.rail - 1., 0., 1., h))
-        .child(scroll.absolute(l.rail, h - 10.))
+        .child(navigator(s, l).absolute(0., h - l.navigator))
         .child(
             el().key("playhead")
                 .size(timeline, l.ruler + l.tracks_h)
@@ -475,7 +626,121 @@ pub fn view(s: &Studio, l: Layout) -> El {
         )
 }
 
-fn rail_header(l: Layout) -> El {
+fn navigator(s: &Studio, l: Layout) -> El {
+    let p = s.project();
+    let h = l.navigator;
+    let w = l.timeline();
+    let first = (s.ui.start / 4.).floor() as u32 + 1;
+    let last = ((s.ui.start + s.ui.beats) / 4.).ceil() as u32;
+    let bars = (p.length / 4.).ceil() as u32;
+    let title = if l.compact {
+        format!("{first}–{last} / {bars}")
+    } else {
+        format!("Bars {first}–{last} / {bars}")
+    };
+    let size = if l.tiny {
+        20.
+    } else if l.compact {
+        22.
+    } else {
+        25.
+    };
+    let mut rail = row().size(l.rail, h).center_y().px(4.);
+    rail = rail.child(
+        action(
+            "range-fit",
+            "Show the whole song · Double-click the overview to return",
+            l.rail - 3. * size - 9.,
+            h - 2.,
+        )
+        .child(txt(title, if l.tiny { 10. } else { 11. }, 550., sub()))
+        .on_press(Studio::toggle_fit),
+    );
+    rail = rail.child(
+        action("follow", "Follow the playhead as it moves", size, h - 2.)
+            .child(glyph(&FIT, 14., if s.ui.follow { accent() } else { sub() }))
+            .on_press(|s: &mut Studio| {
+                s.ui.follow = !s.ui.follow;
+                if s.ui.follow {
+                    s.follow_playhead();
+                }
+            }),
+    );
+    for (key, name, glyph_, factor) in [
+        ("zoom-out", "Zoom out", &MINUS, 2.),
+        ("zoom-in", "Zoom in", &PLUS, 0.5),
+    ] {
+        rail = rail.child(
+            action(key, name, size, h - 2.)
+                .child(glyph(glyph_, 14., sub()))
+                .on_press(move |s: &mut Studio| s.zoom(factor, 0.5)),
+        );
+    }
+    let px = |beat: f64| (beat / p.length) as f32 * w;
+    let mut shape = Shape::new();
+    let tracks = p.tracks.len().max(1);
+    let step = ((h - 7.) / tracks as f32).min(4.5);
+    let y0 = (h - step * tracks as f32) * 0.5;
+    for (i, t) in p.tracks.iter().enumerate() {
+        let color = lane(t.color).alpha(if t.muted { 0.23 } else { 0.82 });
+        let y = y0 + step * i as f32;
+        for clip in &t.clips {
+            let start = px(clip.start);
+            let width = (px(clip.length) - 1.2).max(1.);
+            shape = shape.rect(
+                [start, y, width, (step * 0.8).max(0.7)],
+                if clip.muted { color.alpha(0.2) } else { color },
+            );
+        }
+    }
+    let x = px(s.ui.start);
+    let width = px(s.ui.beats).max(2.);
+    let mut over = panel(w, h, c(0x121216))
+        .key("overview")
+        .clip_rounded(0.)
+        .role("slider")
+        .label(format!(
+            "Song overview · Bars {first} through {last} of {bars}"
+        ))
+        .help("Drag to navigate · Drag an edge to zoom · Double-click to fit · Shift-click to seek")
+        .cursor(Cursor::Grab)
+        .child(canvas(shape).size(w, h).absolute(0., 0.).inert());
+    if p.looping {
+        over = over.child(
+            panel(px(p.loop_end - p.loop_start), 2., accent()).absolute(px(p.loop_start), 0.),
+        );
+    }
+    over = over
+        .child(panel(x, h, base().alpha(0.45)).absolute(0., 0.))
+        .child(panel((w - x - width).max(0.), h, base().alpha(0.45)).absolute(x + width, 0.))
+        .child(
+            panel(width, h - 4., main().alpha(0.08))
+                .radius(3.)
+                .border(1., main().alpha(0.58))
+                .absolute(x, 2.),
+        );
+    if width > 19. {
+        for edge in [x + 1., x + width - 4.] {
+            over = over.child(
+                panel(3., h - 11., main().alpha(0.7))
+                    .radius(1.5)
+                    .absolute(edge, 5.5),
+            );
+        }
+    }
+    over = over
+        .child(live::cursor(h, &s.ui.live.overview, false))
+        .on_drag(|s: &mut Studio, d, tx| {
+            tx.instant();
+            s.overview(d);
+        });
+    panel(l.w, h, c(0x1c1c21))
+        .key("navigator")
+        .child(rail.absolute(0., 0.))
+        .child(over.absolute(l.rail, 0.))
+}
+
+fn rail_header(s: &Studio, l: Layout) -> El {
     let mut buttons = row()
         .size(l.rail, l.ruler)
         .px(7.)
@@ -497,14 +762,61 @@ fn rail_header(l: Layout) -> El {
         )
     };
     buttons = buttons.child(add);
-    let mut zoom = row().center_y();
-    if !l.compact || l.tiny {
-        zoom = zoom.child(tool("fit", "Fit song", &FIT, sub(), Studio::fit).size(26., 28.));
+    let total = s.project().tracks.len();
+    let first = l.offset(s);
+    let last = (first + l.visible).min(total);
+    if total <= l.visible {
+        let count = if total == 1 {
+            "1 track".into()
+        } else {
+            format!("{total} tracks")
+        };
+        return buttons.child(label(count, 11., dim()));
     }
-    buttons.child(
-        zoom.child(tool("zoom-out", "Zoom out", &MINUS, sub(), |s| s.zoom(2., 0.5)).size(26., 28.))
-            .child(tool("zoom-in", "Zoom in", &PLUS, sub(), |s| s.zoom(0.5, 0.5)).size(26., 28.)),
-    )
+    let up = first > 0;
+    let down = last < total;
+    let size = if l.compact { 18. } else { 22. };
+    let mut pages = row().center_y().gap(1.);
+    let title = if l.compact {
+        format!("{}–{last}/{total}", first + 1)
+    } else {
+        format!("{}–{last} / {total}", first + 1)
+    };
+    pages = pages
+        .child(
+            action("track-page", "Previous tracks", size, 26.)
+                .child(glyph(&UP, 13., if up { main() } else { dim() }))
+                .on_press(move |s: &mut Studio| {
+                    s.ui.track_offset = first.saturating_sub(l.visible)
+                }),
+        )
+        .child(
+            action(
+                "show-selected-track",
+                "Show selected track",
+                if l.compact { 44. } else { 57. },
+                26.,
+            )
+            .child(txt(title, if l.compact { 10. } else { 11. }, 560., sub()))
+            .on_press(move |s: &mut Studio| {
+                if let Some(i) = s
+                    .project()
+                    .tracks
+                    .iter()
+                    .position(|t| Some(t.id) == s.selection.track)
+                {
+                    s.ui.track_offset = i.saturating_sub(l.visible / 2);
+                }
+            }),
+        )
+        .child(
+            action("next-tracks", "More tracks", size, 26.)
+                .child(glyph(&CHEVRON, 13., if down { main() } else { dim() }))
+                .on_press(move |s: &mut Studio| {
+                    s.ui.track_offset = (first + l.visible).min(total.saturating_sub(l.visible))
+                }),
+        );
+    buttons.child(pages)
 }
 
 fn ruler(s: &Studio, l: Layout) -> El {

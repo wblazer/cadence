@@ -8,7 +8,7 @@ use super::{
 };
 use crate::Studio;
 use cadence_core::*;
-use rune::{El, el, row};
+use rune::{El, col, el, row};
 
 pub fn header(s: &Studio, l: Layout) -> El {
     let h = l.header;
@@ -42,15 +42,49 @@ pub fn header(s: &Studio, l: Layout) -> El {
     } else {
         s.project().name.clone()
     };
+    let mut title = col().gap(1.);
+    if !l.tiny {
+        title = title.child(txt("Songbook", 10.5, 560., dim()));
+    }
+    title =
+        title.child(txt(name, if l.tiny { 12. } else { 14. }, 620., main()).max_w(title_w - 26.));
     body = body.child(
-        action("songbook", "Songbook · New, open or import", title_w, 34.)
+        action("songbook", "Songbook · New, open or import", title_w, 39.)
             .gap(5.)
-            .child(txt(name, if l.tiny { 12. } else { 14. }, 620., main()).max_w(title_w - 26.))
+            .child(title)
             .child(glyph(&CHEVRON, 13., sub()))
             .on_press(|s: &mut Studio| s.open(Modal::Songbook))
-            .absolute(title_x, (h - 34.) * 0.5),
+            .absolute(title_x, (h - 39.) * 0.5),
     );
-    let undo_x = title_x + title_w + 3.;
+    let mut undo_x = title_x + title_w + 3.;
+    if l.w >= 720. {
+        let (button, width) = if l.w >= 930. {
+            (
+                titled(
+                    "new-blank",
+                    "New blank",
+                    &PLUS,
+                    98.,
+                    sub(),
+                    Studio::new_blank,
+                ),
+                98.,
+            )
+        } else {
+            (
+                tool(
+                    "new-blank",
+                    "New blank · Ctrl N",
+                    &PLUS,
+                    sub(),
+                    Studio::new_blank,
+                ),
+                32.,
+            )
+        };
+        body = body.child(button.absolute(undo_x, (h - 32.) * 0.5));
+        undo_x += width + 5.;
+    }
     let show_redo = l.w >= 750.;
     for (i, (g, cmd, entry)) in [
         (&UNDO, Command::Undo, s.session.undoable()),
@@ -133,8 +167,8 @@ pub fn header(s: &Studio, l: Layout) -> El {
 
 fn transport(s: &Studio, space: f32) -> (El, f32) {
     let p = s.project();
-    let large = space >= 360.;
-    let full = space >= 425.;
+    let large = space >= 391.;
+    let full = space >= 430.;
     let size = if large { 40. } else { 34. };
     let mut cluster = row().h_full().center_y().gap(3.);
     let mut width = 0.;
@@ -173,21 +207,40 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
     );
     let recording = s.recording.is_some();
     add(
-        action("record", "Record keyboard notes · R", 32., 32.)
-            .radius(16.)
-            .fill(if recording { red().alpha(0.2) } else { clear() })
-            .child(glyph(
-                if recording { &STOP } else { &DOT },
-                if recording { 13. } else { 17. },
-                red(),
-            ))
-            .on_press(move |s: &mut Studio| {
-                s.act(Command::Record {
-                    enabled: !recording,
-                })
-            }),
+        action(
+            "record",
+            "Record keys · R  |  Right-click for inputs",
+            32.,
+            32.,
+        )
+        .radius(16.)
+        .fill(if recording { red().alpha(0.2) } else { clear() })
+        .child(glyph(
+            if recording { &STOP } else { &DOT },
+            if recording { 13. } else { 17. },
+            red(),
+        ))
+        .on_secondary_press(|s: &mut Studio, _, _| s.open(Modal::Input))
+        .on_press(move |s: &mut Studio| {
+            s.act(Command::Record {
+                enabled: !recording,
+            })
+        }),
         32.,
     );
+    if space >= 310. {
+        add(
+            action(
+                "record-options",
+                "Play & record · MIDI and audio inputs · Ctrl I",
+                19.,
+                30.,
+            )
+            .child(glyph(&CHEVRON, 13., sub()))
+            .on_press(|s: &mut Studio| s.open(Modal::Input)),
+            19.,
+        );
+    }
     let looping = p.looping;
     add(
         tool(
@@ -227,7 +280,7 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
             32.,
         );
     }
-    if space >= 294. {
+    if space >= 315. {
         add(
             el().size(if large { 15. } else { 7. }, 24.)
                 .center()
@@ -236,7 +289,7 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         );
     }
     let pos_w = if large { 80. } else { 61. };
-    if space >= 258. {
+    if space >= 273. {
         let readout = txt("01.1.1", if large { 18. } else { 15. }, 620., main())
             .key("clock")
             .w(pos_w - 7.)
@@ -358,25 +411,35 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             "No output device · Click to retry. Offline export is available.".into(),
             accent(),
         )
+    } else if let Some(tip) = &s.ui.focus_tip {
+        (tip.clone(), sub())
     } else {
         (match s.selection.panel {
+            Panel::Notes if s.using_steps()=>"Click to toggle · Drag across to paint or erase · Drag up for strength · Shift to select",
             Panel::Notes if l.compact=>"Click to draw · Drag to move · Right-click to erase",
             Panel::Notes=>"Click to draw a note    ·    Drag to move or resize    ·    Right-click to erase    ·    Space to play",
             Panel::Sound=>"Drag a knob to shape the sound · Shift for fine control · Double-click to reset",
-            Panel::Mix=>"Drag a fader · M to mute a channel · S to solo",
+            Panel::Mix=>"Drag faders to mix · Click M to mute, S to solo · FX opens the signal chain",
             Panel::Automation=>"Click to add a point · Drag to reshape the curve · Right-click to delete",
             Panel::History=>"Hand edits and agent changes share one undo history",
             Panel::Grid=>"Connect modules to build a new sound · A–K to play",
         }.into(),sub())
     };
-    let status_w = if l.compact { 96. } else { 233. };
+    let status_w = if l.compact { 143. } else { 249. };
     foot = foot.child(
         label(message, 11.5, color)
+            .key("status-message")
             .w(l.w - status_w - 22.)
             .absolute(14., y)
             .on_press(|s: &mut Studio| {
-                if !s.silent && s.status.device.is_none() {
-                    s.start_engine();
+                if !s.silent
+                    && s.status.device.is_none()
+                    && let Some(engine) = &mut s.engine
+                {
+                    match engine.reconnect() {
+                        Ok(()) => s.message("Audio output reconnected"),
+                        Err(e) => s.error(format!("Audio unavailable · {e}")),
+                    }
                 }
             }),
     );
@@ -387,12 +450,35 @@ pub fn footer(s: &Studio, l: Layout) -> El {
         } else {
             short
         };
-        foot = foot
-            .child(label(status, 11.5, sub()).absolute(l.w - 187., y))
-            .child(glyph(&KEYS, 15., sub()).absolute(l.w - 119., (h - 15.) / 2.))
-            .child(txt("A–K", 11.5, 620., sub()).absolute(l.w - 96., y));
+        foot = foot.child(
+            label(status, 11.5, sub())
+                .key("output-rate")
+                .absolute(l.w - 215., y),
+        );
     }
+    let midi = s.midi_input.connected().is_some();
+    let key_text = if midi {
+        "MIDI".to_owned()
+    } else if l.compact {
+        "A–K".to_owned()
+    } else {
+        format!("A–K  C{}", s.ui.octave)
+    };
+    let kw = if l.compact { 62. } else { 81. };
     foot.child(
+        action(
+            "open-inputs",
+            "Keyboard and input settings · Ctrl I",
+            kw,
+            h - 2.,
+        )
+        .gap(6.)
+        .child(glyph(&KEYS, 15., if midi { mint() } else { sub() }))
+        .child(txt(key_text, 11.5, 620., sub()))
+        .on_press(|s: &mut Studio| s.open(Modal::Input))
+        .absolute(l.w - 71. - kw, 1.),
+    )
+    .child(
         action("help", "Shortcuts & tips", 55., h - 2.)
             .gap(5.)
             .child(glyph(&HELP, 14., sub()))

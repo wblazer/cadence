@@ -11,6 +11,8 @@ cadence-bridge.workspace = true
 cadence-grid.workspace = true
 tempfile = "3"
 midly = { version = "0.5.3", default-features = false, features = ["std"] }
+midir = "0.11.2"
+rtrb = "0.4.1"
 hound = "3.5"
 base64 = "0.22"
 serde.workspace = true

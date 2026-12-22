@@ -116,6 +116,7 @@ impl Studio {
                 "songs":songs().iter().map(|p|json!({"name":p.name,"bpm":p.bpm,"tracks":p.tracks.len(),"beats":p.length})).collect::<Vec<_>>(),
                 "presets":presets().iter().map(|(name,p)|json!({"name":name,"instrument":p.instrument})).collect::<Vec<_>>(),
                 "graphs":cadence_grid::presets().into_iter().map(|(name,g)|json!({"name":name,"graph":g})).collect::<Vec<_>>(),
+                "fx_graphs":cadence_grid::effect_presets().into_iter().map(|(name,g)|json!({"name":name,"graph":g})).collect::<Vec<_>>(),
             }),
             Command::Files => return Ok(Outcome::Later(Job::Files)),
             Command::Listen {
@@ -349,9 +350,15 @@ impl Studio {
                 clip,
                 notes,
                 panel,
+                grid_fx,
             } => {
                 self.select(track, clip, notes, panel)?;
-                serde_json::to_value(&self.selection)?
+                if let Some(effect) = grid_fx {
+                    self.grid.show_effect(effect);
+                }
+                let mut result = serde_json::to_value(&self.selection)?;
+                result["grid_fx"] = self.grid.is_effect().into();
+                result
             }
             Command::View {
                 start,
@@ -375,9 +382,11 @@ impl Studio {
                 }
                 if let Some(v) = start {
                     self.ui.start = v;
+                    self.ui.follow = false;
                 }
                 if let Some(v) = beats {
                     self.ui.beats = v;
+                    self.ui.follow = false;
                 }
                 if let Some(v) = grid {
                     self.ui.grid = v;
@@ -625,6 +634,8 @@ impl Studio {
         let mut selection = self.selection.clone();
         let selected = selection.notes.len();
         selection.notes.truncate(256);
+        let mut selection = json!(selection);
+        selection["grid_fx"] = self.grid.is_effect().into();
         json!({
             "name":p.name, "bpm":p.bpm, "length":p.length, "swing":p.swing,"looping":p.looping,
             "loop_start":p.loop_start,"loop_end":p.loop_end,"master":p.master,"metronome":p.metronome,

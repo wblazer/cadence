@@ -49,11 +49,15 @@ impl Patch {
         if let Some(graph) = &self.graph {
             graph.validate()?;
         }
+        if let Some(graph) = &self.fx_graph {
+            graph.validate_effect()?;
+        }
         ensure!(
             self.sample_start >= 0. && self.sample_start < self.sample_end && self.sample_end <= 1.,
             "Sample trim must satisfy 0 ≤ start < end ≤ 1"
         );
         for (v, name) in [
+            (self.fx_wet, "Effect graph wet level"),
             (self.layer_mix, "Layer blend"),
             (self.morph, "Morph"),
             (self.fm, "FM"),

@@ -445,6 +445,67 @@ mod tests {
     use cadence_core::{Effect, EffectKind, Instrument};
 
     #[test]
+    fn stereo_grid_effects_process_and_swap_without_callback_allocations() {
+        let mut p = project();
+        p.tracks = vec![p.tracks[0].clone(); 32];
+        for (i, track) in p.tracks.iter_mut().enumerate() {
+            track.gain = 0.15;
+            track.clips[0].notes[0].pitch = 38 + i as u8;
+            track.clips[0].notes[0].length = 4.;
+            track.patch.graph = Some(Arc::new(cadence_grid::Graph::default()));
+        }
+        p.number_objects();
+        let (mut ui, mut callback) = Callback::pair(Arc::new(p.clone()), SILENT_RATE);
+        let mut out = [0f32; 512];
+        let effects = cadence_grid::effect_presets();
+        let mut elapsed = [0.; 128];
+        for (i, (label, graph)) in std::iter::once(("Dry", None))
+            .chain(
+                effects
+                    .iter()
+                    .take(3)
+                    .map(|(name, g)| (name.as_str(), Some(Arc::new(g.clone())))),
+            )
+            .chain(std::iter::once(("Removed", None)))
+            .enumerate()
+        {
+            for track in &mut p.tracks {
+                track.patch.fx_graph = graph.clone();
+            }
+            ui.requests.write(Request {
+                playing: true,
+                play_id: 1,
+                seek_id: i as u64 + 1,
+                ..Default::default()
+            });
+            let mut peak = 0f32;
+            for (n, duration) in elapsed.iter_mut().enumerate() {
+                if n % 32 == 0 {
+                    p.tracks[0].patch.fx_wet = (n as f32 / 32.) / 3.;
+                    ui.plans
+                        .write(Some(Plan::new(Arc::new(p.clone()), SILENT_RATE as f32)));
+                }
+                let stats = allocation_counter::measure(|| {
+                    let start = Instant::now();
+                    callback.render(&mut out, 2);
+                    *duration = start.elapsed().as_secs_f64() * 1e3;
+                });
+                assert_eq!((stats.count_total, stats.count_current), (0, 0));
+                for v in out {
+                    assert!(v.is_finite() && v.abs() <= 0.971);
+                    peak = peak.max(v.abs());
+                }
+            }
+            assert!(peak > 0.01);
+            elapsed.sort_by(f64::total_cmp);
+            println!(
+                "{label}: 32 voices at {SILENT_RATE} Hz, 128 × 256 frames, render ms p50 {:.3} p95 {:.3} max {:.3}",
+                elapsed[64], elapsed[121], elapsed[127]
+            );
+        }
+    }
+
+    #[test]
     fn callback_swaps_plans_without_allocating_or_deallocating() {
         let mut project = project();
         project.inserts = EffectKind::ALL

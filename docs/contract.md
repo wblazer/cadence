@@ -176,6 +176,12 @@ exports `library::songs()` (flagship first) and `library::presets()`.
 Patch `graph` replaces the primary source with a validated, acyclic modular
 instrument, leaving envelopes, layer, modulation and inserts intact. Use
 `clear_graph:true` to return. Inspect `library.graphs` for editable examples.
+The parallel `fx_graph` processes the track's stereo signal before inserts;
+use `library.fx_graphs` for examples with audio inputs and beat modulation.
+`fx_wet` is 0–1 (0 bypasses the graph; 1 by default). `clear_fx_graph:true`
+removes the effect graph without touching the instrument. To show the editor
+use `select` with `panel:"grid"` and `grid_fx:true` for the effect, `false`
+for the instrument. `selection.grid_fx` reflects the current switch.
 `sample_start` and `sample_end` are normalized waveform trim points with
 `0 <= start < end <= 1`; import WAV to supply a sampler source.
 
