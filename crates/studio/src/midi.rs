@@ -5,6 +5,8 @@ use cadence_core::{
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+mod conductor;
+
 const TPQ: u32 = 960;
 
 fn program(i: Instrument) -> u8 {
@@ -68,25 +70,8 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
         Format::Parallel,
         Timing::Metrical((TPQ as u16).into()),
     ));
-    let tempo = (60_000_000. / project.bpm).round() as u32;
-    smf.tracks.push(vec![
-        TrackEvent {
-            delta: 0.into(),
-            kind: TrackEventKind::Meta(MetaMessage::TrackName(project.name.as_bytes())),
-        },
-        TrackEvent {
-            delta: 0.into(),
-            kind: TrackEventKind::Meta(MetaMessage::Tempo(tempo.into())),
-        },
-        TrackEvent {
-            delta: 0.into(),
-            kind: TrackEventKind::Meta(MetaMessage::TimeSignature(4, 2, 24, 8)),
-        },
-        TrackEvent {
-            delta: tick(project.length).into(),
-            kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
-        },
-    ]);
+    let native = conductor::native(project)?;
+    smf.tracks.push(conductor::track(project, &native));
     let mut melodic = 0u8;
     for t in export_tracks(project) {
         ensure!(
@@ -191,11 +176,19 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
     ensure!(tpq > 0., "MIDI file has no tick resolution");
     let mut song = project.clone();
     let mut first = None;
-    let mut tempo = None;
     let mut note_count = project.note_count();
     let mut clip_count = project.clip_count();
     let fresh = note_count == 0 && project.media.is_empty();
     let mut last = beat;
+    if fresh
+        && beat == 0.
+        && project.conductor.is_empty()
+        && let Some(end) = conductor::import(&mut song, &smf, tpq)?
+    {
+        last = last.max(end);
+        song.extend_to(last);
+        first = song.tracks.first().map(|t| t.id);
+    }
     for track in smf.tracks {
         let mut tick = 0u64;
         let mut title = String::new();
@@ -214,11 +207,6 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                         .filter(|c| !c.is_control())
                         .take(52)
                         .collect();
-                }
-                TrackEventKind::Meta(MetaMessage::Tempo(value))
-                    if tempo.is_none() && value.as_int() > 0 =>
-                {
-                    tempo = Some(60_000_000. / value.as_int() as f64);
                 }
                 TrackEventKind::Midi { channel, message } => {
                     let part = parts.entry(channel.as_int()).or_default();
@@ -264,7 +252,9 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                 title.clone()
             };
             let track_id = id;
-            first.get_or_insert(track_id);
+            if first.is_none_or(|id| project.track(id).is_some()) {
+                first = Some(track_id);
+            }
             id += 2;
             let mut end = 0f64;
             for n in &mut part.notes {
@@ -273,7 +263,7 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                 n.length = n.length.max(cadence_core::MIN_BEAT);
                 end = end.max(n.start + n.length);
             }
-            let length = (end / 4.).ceil() * 4.;
+            let length = song.bar_start(song.bars_until(beat + end)).min(MAX_BEATS) - beat;
             song.tracks.push(Track {
                 id: track_id,
                 name: name.clone(),
@@ -296,12 +286,6 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
             last = last.max(beat + length);
             song.extend_to(last);
         }
-    }
-    if fresh
-        && beat == 0.
-        && let Some(bpm) = tempo.filter(|bpm| (30. ..=300.).contains(bpm))
-    {
-        song.bpm = bpm;
     }
     if fresh && project.loop_start == 0. && project.loop_end == 16. && last > 16. {
         song.loop_end = last;
