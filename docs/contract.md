@@ -109,10 +109,11 @@ locations; use simple names only, never paths. WAV + MIDI import, WAV, stems ZIP
 export, default 48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
 `$XDG_DATA_HOME/cadence-studio` (`~/.local/share/cadence-studio` on Linux).
 
-When `inspect` or `status` reports `dragging: true`, the musician owns the
-controls. This includes a held fader, a cable drag and a temporary audition.
+When `inspect` or `status` reports `dragging: true` or `editing_dialog: true`,
+the musician owns the controls. This includes a held fader, a cable drag,
+a temporary audition, a rename, a sound choice or a save confirmation.
 Reads and offline `listen` still work, as do safety releases (`note_off`
-and `panic`). Wait for release and recheck the selection and revision before
+and `panic`). Wait for the edit to finish and recheck selection and revision before
 changing the transport, saving, exporting or editing.
 
 `files.recovery_slots` is newest first; each entry has a 1-based `slot`,

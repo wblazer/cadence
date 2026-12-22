@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import wave
+import zipfile
 
 Desktop = runpy.run_path(str(Path(__file__).with_name("native-test.py")))["Desktop"]
 
@@ -254,6 +255,33 @@ def hand_guard(d, op, **args):
     assert payload["revision"] == d.revision
 
 
+def dialog_guard(d):
+    d.launch()
+    original = d.query("project")
+    first, second = original["tracks"][:2]
+    for x, y, button, name in [(88, 131, 3, "Night Bus"), (314, 130, 3, "Ink"), (103, 548, 1, "Key Relay")]:
+        d.click(x, y, button)
+        d.key("ctrl+a")
+        d.x("type", "--delay", 24, name)
+        d.wait(lambda s: s.get("editing_dialog"))
+        rev = d.revision
+        hand_guard(d, "select", track=second["id"])
+        hand_guard(d, "edit", edits=[{"op": "tempo", "bpm": 135}])
+        assert d.query("project") == original
+        d.key("Return")
+        d.wait(lambda s: not s.get("editing_dialog") and d.revision == rev + 1)
+        left, right = d.query("project")["tracks"][:2]
+        assert right == second and left["id"] == first["id"]
+        assert name in (left["name"], left["clips"][0]["name"], (left["patch"].get("graph") or {}).get("name"))
+        d.key("ctrl+z")
+        d.wait(lambda s: s["redo"])
+        assert d.query("project") == original
+    d.key("ctrl+shift+a")
+    d.query("select", track=second["id"])
+    assert d.status()["selection"]["track"] == second["id"]
+    print("Remote changes wait for track, clip and sound edits; Agent stays connected: OK")
+
+
 def form(d):
     d.launch("--blank")
     d.query("idea", d.revision, kind="start", style="pocket", seed=22)
@@ -310,6 +338,24 @@ def form(d):
     d.query("cue", d.revision, enabled=True)
     d.wait(lambda s: s["transport"]["playing"] and s["transport"]["comparison"]["active"])
     d.query("compare", side="a")
+    d.resize(480, 360)
+    d.key("ctrl+e")
+    d.wait(lambda s: s.get("editing_dialog"))
+    d.click(238, 145)
+    d.shot("form-export-original")
+    hand_guard(d, "compare", side="b")
+    d.click(382, 307)
+    d.wait(lambda s: not s.get("editing_dialog"))
+    target = Path(d.env["CADENCE_HOME"]) / "exports" / f'{source["name"]}.zip'
+    until = time.monotonic() + 45
+    while not target.is_file():
+        assert time.monotonic() < until, "Compact stems export did not finish"
+        time.sleep(.1)
+    with zipfile.ZipFile(target) as stems:
+        manifest = json.loads(stems.read("manifest.json"))
+        assert manifest["beats"] == source["length"] == 16
+        assert manifest["sample_rate"] == 48000 and "Reference.wav" in stems.namelist()
+    assert d.status()["transport"]["comparison"]["active"]
     d.query("cue", d.revision, enabled=False)
     d.wait(lambda s: not s["transport"]["playing"] and s["transport"]["beat"] == 96.125)
     d.query("discard", d.revision)
@@ -404,7 +450,25 @@ def held_controls(d):
     d.key("space")
     d.wait(lambda s: not s["transport"]["recording"])
     assert len(d.query("clip", clip=2)["notes"]) == 1
+    for key, mod in [("a", "Control_L"), ("semicolon", "Shift_L")]:
+        d.x("keydown", key)
+        d.wait(lambda s: s["transport"]["held"] == 1)
+        d.x("keydown", mod, "keyup", key, "keyup", mod)
+        d.wait(lambda s: not s["transport"]["held"])
+    d.key("ctrl+k")
+    d.x("keydown", "1")
+    d.wait(lambda s: s["transport"]["held"] >= 3)
+    d.x("keydown", "Control_L+Shift_L", "keyup", "1", "keyup", "Control_L+Shift_L")
+    d.wait(lambda s: not s["transport"]["held"])
+    d.key("Escape", "ctrl+f")
+    d.x("keydown", "space")
+    d.wait(lambda s: s["transport"]["playing"])
+    d.x("keydown", "Control_L", "keyup", "space", "keyup", "Control_L")
+    d.key("space")
+    d.wait(lambda s: not s["transport"]["playing"])
+    d.key("Escape")
     print("Holding Space, Ctrl+D or R fires once; one note recorded: OK")
+    print("Notes, chord pad and Form release even after modifier keys change: OK")
 
 
 def keys(d):
@@ -1046,7 +1110,7 @@ def main():
     parser.add_argument("binary", type=Path, nargs="?", default=Path("target/debug/cadence"))
     parser.add_argument("--output", type=Path, default=Path("target/journeys"))
     cases = [capture, region, chords, form, first_keys, held_controls, keys, edit, clipboard,
-             bank, console, melody, agent, recovery]
+             bank, console, melody, agent, dialog_guard, recovery]
     parser.add_argument("--case", choices=[f.__name__ for f in cases])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

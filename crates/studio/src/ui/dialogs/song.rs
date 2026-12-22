@@ -421,7 +421,7 @@ pub(super) fn imports(s: &Studio, w: f32) -> El {
     ))
 }
 
-pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
+pub(super) fn save_form(s: &Studio, m: Modal, w: f32, short: bool) -> El {
     let (title, folder) = match m {
         Modal::Export => ("Export", "exports"),
         Modal::SavePatch => ("Save sound", "patches"),
@@ -429,6 +429,10 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
     };
     let mut form = body(w).child(entry(s, w, "Name"));
     if m == Modal::Export {
+        if short {
+            form = form.gap(5.);
+        }
+        let project = s.session.project();
         let format = s.ui.dialog.format;
         let mut formats = line_of(w);
         for (kind, title) in [
@@ -447,6 +451,9 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
         }
         form = form.child(formats);
         if format != Format::Midi {
+            let rate = s.ui.dialog.rate;
+            let frames = cadence_audio::export_frames(project, rate);
+            let time = clock((frames * 10 + rate as u64 / 2) / rate as u64);
             let mut rates = line_of(w);
             for (rate, name) in [(44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz")] {
                 rates = rates.child(option(
@@ -460,7 +467,7 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
             }
             form = form.child(rates);
             if format == Format::Stems {
-                let bytes = cadence_audio::stem_bytes_upper_bound(s.project(), s.ui.dialog.rate);
+                let bytes = cadence_audio::stem_bytes_upper_bound(project, rate);
                 let size = if bytes >= u32::MAX as u64 {
                     txt(
                         "Over the 4 GiB ZIP limit. Lower the rate or shorten the song.",
@@ -472,25 +479,35 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
                     .wrap()
                 } else {
                     heading(format!(
-                        "Up to {} MiB · Includes a separate 24-bit master",
+                        "{time} with tails · Up to {} MiB · Separate 24-bit master",
                         bytes.div_ceil(1 << 20)
                     ))
                 };
-                form = form.child(info("Stereo tracks and shared effects before mastering. Import all 32-bit float WAVs together at bar 1.",w)).child(size);
+                let hint = if short {
+                    "32-bit float tracks and FX · Import together at bar 1."
+                } else {
+                    "Stereo tracks and shared effects before mastering. Import all 32-bit float WAVs together at bar 1."
+                };
+                form = form.child(info(hint, w)).child(size);
             } else {
                 form = form.child(info(
-                    "Stereo · 24-bit PCM · Complete song with effect tails",
+                    format!("Full song · {time} with tails · Stereo 24-bit PCM"),
                     w,
                 ));
             }
+        } else if !crate::midi::has_export_notes(project) {
+            form = form.child(
+                txt("This MIDI file will have no notes. Check mute and solo, or choose WAV for audio.", 12.5, 580., accent()).w(w).wrap(),
+            );
         } else {
-            form=form.child(info("One MIDI track per instrument. Sound design, samples and effects stay in your Cadence song.",w));
+            form = form.child(info("MIDI notes follow mute and solo. Audio regions, sounds and effects stay in your Cadence song.", w));
         }
         if let Some(v) = s.session.variation() {
-            form = form.child(heading(format!(
-                "Exporting side {:?} · {}",
-                v.side, v.entry.label
-            )));
+            let label = match v.side {
+                Side::A => "Exporting A · Original song".into(),
+                Side::B => format!("Exporting B · {}", v.entry.label),
+            };
+            form = form.child(heading(label).max_w(w));
         }
     } else if m == Modal::SavePatch {
         form=form.child(info("Saves the instrument, sample, modulation, inserts and sends. Notes, automation and channel balance stay in the song.",w));
@@ -546,12 +563,44 @@ pub(super) fn unsaved(s: &Studio, w: f32) -> El {
     if s.ui.dialog.waiting.is_some() {
         return body(w).child(info("Saving your changes…", w));
     }
+    let closing = matches!(s.ui.dialog.next, Some(Destination::Close));
     if let Some(v) = s.session.variation() {
-        return body(w).child(info(format!("“{}” is still being compared. Keep or discard the take before switching songs.",v.entry.label),w))
-            .child(line_of(w).child(el().grow(1.))
-                .child(chip("cancel-unsaved","Cancel",82.,clear(),sub(),Studio::dismiss))
-                .child(chip("discard-take","Discard take",111.,raised(),main(),|s|s.act(Command::Discard)))
-                .child(primary("keep-take","Keep take",109.,|s|s.act(Command::Keep))));
+        let action = if closing {
+            "closing"
+        } else {
+            "switching songs"
+        };
+        return body(w)
+            .child(info(
+                format!(
+                    "“{}” is take B. Keep it or discard it before {action}.",
+                    v.entry.label
+                ),
+                w,
+            ))
+            .child(
+                line_of(w)
+                    .child(el().grow(1.))
+                    .child(chip(
+                        "cancel-unsaved",
+                        "Cancel",
+                        82.,
+                        clear(),
+                        sub(),
+                        Studio::dismiss,
+                    ))
+                    .child(chip(
+                        "discard-take",
+                        "Discard B",
+                        111.,
+                        raised(),
+                        main(),
+                        |s| s.act(Command::Discard),
+                    ))
+                    .child(primary("keep-take", "Keep B", 109., |s| {
+                        s.act(Command::Keep)
+                    })),
+            );
     }
     let dirty = s.session.dirty();
     let mut row = line_of(w).child(el().grow(1.)).child(chip(
@@ -562,16 +611,24 @@ pub(super) fn unsaved(s: &Studio, w: f32) -> El {
         sub(),
         Studio::dismiss,
     ));
-    let saving = s.busy > 0 && matches!(s.ui.dialog.next, Some(Destination::Close));
+    let saving = s.busy > 0 && closing;
     let prompt = if saving {
         "Please wait for file operations to finish.".into()
     } else if dirty {
         format!("Save your changes to “{}”?", s.project().name)
+    } else if closing {
+        "Close this Cadence window?".into()
     } else {
         "Ready to continue.".into()
     };
     if !saving {
-        let label = if dirty { "Don’t save" } else { "Continue" };
+        let label = if dirty {
+            "Don’t save"
+        } else if closing {
+            "Close"
+        } else {
+            "Continue"
+        };
         row = row.child(
             action("skip-save", label, 113., 33.)
                 .fill(raised())

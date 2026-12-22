@@ -41,6 +41,27 @@ fn tick(beat: f64) -> u32 {
     (beat * TPQ as f64).round() as u32
 }
 
+fn export_tracks(project: &Project) -> impl Iterator<Item = &Track> {
+    let soloing = project.tracks.iter().any(|t| t.solo);
+    project
+        .tracks
+        .iter()
+        .filter(move |t| !t.muted && (!soloing || t.solo))
+}
+
+fn export_notes(track: &Track) -> impl Iterator<Item = (f64, &Note)> {
+    track.clips.iter().filter(|c| !c.muted).flat_map(|c| {
+        c.notes
+            .iter()
+            .filter(|n| n.velocity > 0.)
+            .map(move |n| (c.start + n.start, n))
+    })
+}
+
+pub fn has_export_notes(project: &Project) -> bool {
+    export_tracks(project).any(|t| export_notes(t).next().is_some())
+}
+
 pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
     project.validate()?;
     let mut smf = Smf::new(Header::new(
@@ -66,12 +87,8 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
             kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
         },
     ]);
-    let soloing = project.tracks.iter().any(|t| t.solo);
     let mut melodic = 0u8;
-    for t in &project.tracks {
-        if t.muted || (soloing && !t.solo) {
-            continue;
-        }
+    for t in export_tracks(project) {
         let channel = if t.patch.instrument == Instrument::Kit {
             9
         } else {
@@ -95,14 +112,12 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
             },
         ];
         let mut events = Vec::new();
-        for c in t.clips.iter().filter(|c| !c.muted) {
-            for n in c.notes.iter().filter(|n| n.velocity > 0.) {
-                let start = tick(c.start + n.start);
-                let end = tick(c.start + n.start + n.length).max(start + 1);
-                let velocity = (n.velocity * 127.).round().clamp(1., 127.) as u8;
-                events.push((start, true, n.pitch, velocity));
-                events.push((end, false, n.pitch, 0));
-            }
+        for (beat, n) in export_notes(t) {
+            let start = tick(beat);
+            let end = tick(beat + n.length).max(start + 1);
+            let velocity = (n.velocity * 127.).round().clamp(1., 127.) as u8;
+            events.push((start, true, n.pitch, velocity));
+            events.push((end, false, n.pitch, 0));
         }
         events.sort_unstable();
         let mut last = 0;
@@ -287,4 +302,46 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
     }
     song.validate()?;
     Ok((song, first.context("MIDI file has no playable notes")?))
+}
+
+#[test]
+fn export_hint_matches_the_note_events_written_to_midi() {
+    fn check(project: &Project, expect_notes: bool) {
+        let mut bytes = Vec::new();
+        write(project, &mut bytes).unwrap();
+        let file = Smf::parse(&bytes).unwrap();
+        let has_note_on = file.tracks.iter().flatten().any(|e| {
+            matches!(
+                e.kind,
+                TrackEventKind::Midi { message: MidiMessage::NoteOn { vel, .. }, .. } if vel > 0
+            )
+        });
+        assert_eq!(has_note_on, expect_notes);
+        assert_eq!(has_export_notes(project), has_note_on);
+    }
+    let mut p = Project::blank("MIDI check");
+    check(&p, false);
+    p.tracks[0].clips[0].notes.push(Note {
+        id: 3,
+        start: 0.25,
+        length: 1.,
+        pitch: 60,
+        velocity: 0.,
+    });
+    check(&p, false);
+    p.tracks[0].clips[0].notes[0].velocity = 1.;
+    check(&p, true);
+    p.tracks[0].clips[0].muted = true;
+    check(&p, false);
+    p.tracks[0].clips[0].muted = false;
+    p.tracks.push(Track {
+        id: 4,
+        solo: true,
+        ..Default::default()
+    });
+    check(&p, false);
+    p.tracks[0].solo = true;
+    check(&p, true);
+    p.tracks[0].muted = true;
+    check(&p, false);
 }

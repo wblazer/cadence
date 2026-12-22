@@ -28,6 +28,26 @@ use style::*;
 
 const TYPING_KEYS: &str = "awsedftgyhujkolp;";
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum PlayingKey {
+    Physical(rune::PhysicalKeyCode),
+    Letter(char),
+}
+
+impl PlayingKey {
+    fn from_event(tx: &Tx, key: &Key) -> Option<Self> {
+        if let Some(code) = tx.physical_key() {
+            return Some(Self::Physical(code));
+        }
+        let ch = match key {
+            Key::Text(t) if t.len() == 1 => t.chars().next()?,
+            Key::Command(c) => *c,
+            _ => return None,
+        };
+        Some(Self::Letter(ch.to_ascii_lowercase()))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Modal {
     Songbook,
@@ -81,7 +101,7 @@ pub struct Ui {
     pub fx_master: bool,
     pub fx_index: usize,
     pub meter_active: bool,
-    pub keys: HashMap<char, u8>,
+    keys: HashMap<PlayingKey, u8>,
     pub center_pitch: i32,
     pub track_offset: usize,
     pub arrange_drag: Option<arrange::Gesture>,
@@ -95,6 +115,27 @@ pub struct Ui {
 }
 
 impl Ui {
+    pub(crate) fn editing_dialog(&self) -> bool {
+        matches!(
+            self.modal,
+            Some(
+                Modal::Track
+                    | Modal::Clip
+                    | Modal::SongSettings
+                    | Modal::Pick(_)
+                    | Modal::Presets
+                    | Modal::AddTrack
+                    | Modal::Ideas
+                    | Modal::Import
+                    | Modal::SavePatch
+                    | Modal::Save
+                    | Modal::Export
+                    | Modal::Replace
+                    | Modal::Unsaved
+            )
+        )
+    }
+
     pub fn new(p: &Project) -> Self {
         let mut ui = Self {
             live: Default::default(),
@@ -414,9 +455,10 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Text(t) if !k.mods.cmd && !k.mods.ctrl && !k.mods.alt && t.len() == 1 => {
             let ch = t.to_ascii_lowercase().chars().next().unwrap();
             if let Some(i) = TYPING_KEYS.find(ch) {
-                if !s.ui.keys.contains_key(&ch) {
+                let key = PlayingKey::from_event(tx, &k.key).unwrap();
+                if !s.ui.keys.contains_key(&key) {
                     let pitch = (((s.ui.octave as i16 + 1) * 12) as usize + i).min(127) as u8;
-                    s.ui.keys.insert(ch, pitch);
+                    s.ui.keys.insert(key, pitch);
                     s.key_down(pitch, 0.84);
                 } else {
                     tx.live_only();
@@ -430,16 +472,15 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn key_up(s: &mut Studio, k: &KeyEvent, _: &mut Tx) -> bool {
+fn key_up(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ui.modal == Some(Modal::Form) {
         return form::key(s, k, false);
     }
     if s.ui.modal == Some(Modal::Chords) {
         return chords::key(s, k, false);
     }
-    if let Key::Text(t) = &k.key
-        && let Some(ch) = t.to_ascii_lowercase().chars().next()
-        && let Some(pitch) = s.ui.keys.remove(&ch)
+    if let Some(key) = PlayingKey::from_event(tx, &k.key)
+        && let Some(pitch) = s.ui.keys.remove(&key)
     {
         s.key_up(pitch);
         return true;

@@ -400,7 +400,7 @@ fn propose(s: &mut Studio) {
 pub(super) fn key(s: &mut Studio, event: &KeyEvent, down: bool) -> bool {
     if !down {
         let digit = match &event.key {
-            Key::Command(c) => " 1234567".find(*c),
+            Key::Command(c) => " 1234567".find(*c).or_else(|| " !@#$%^&".find(*c)),
             Key::Text(t) if t.len() == 1 => " 1234567".find(t).or_else(|| " !@#$%^&".find(t)),
             _ => None,
         };

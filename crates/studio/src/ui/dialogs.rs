@@ -236,7 +236,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     let content = match m {
         Modal::Songbook => song::songbook(s, w),
         Modal::Import => song::imports(s, w),
-        Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w),
+        Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w, l.h < 420.),
         Modal::Replace => song::replace(s, w),
         Modal::Unsaved => song::unsaved(s, w),
         Modal::Agent => agent::view(s, w),
@@ -327,6 +327,14 @@ fn heading(name: impl Into<String>) -> El {
 }
 fn info(label: impl Into<String>, w: f32) -> El {
     txt(label, 12.5, 490., sub()).w(w).wrap()
+}
+fn clock(tenths: u64) -> String {
+    format!(
+        "{:02}:{:02}.{}",
+        tenths / 600,
+        tenths / 10 % 60,
+        tenths % 10
+    )
 }
 fn divider(w: f32) -> El {
     panel(w, 1., line())

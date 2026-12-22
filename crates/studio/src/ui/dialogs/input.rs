@@ -140,13 +140,7 @@ pub(in crate::ui) fn keybed(s: &Studio, w: f32, inline: bool) -> El {
 }
 
 fn timecode(seconds: f64) -> String {
-    let tenths = (seconds * 10.).floor() as u32;
-    format!(
-        "{:02}:{:02}.{}",
-        tenths / 600,
-        tenths / 10 % 60,
-        tenths % 10
-    )
+    clock((seconds * 10.).floor() as u64)
 }
 
 fn levels(w: f32, peak: [f32; 2]) -> El {

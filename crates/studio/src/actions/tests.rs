@@ -93,6 +93,42 @@ fn rendered(s: &mut Studio, clip: Option<u64>) -> Completion {
 }
 
 #[test]
+fn editing_dialog_protects_its_target_from_remote_and_in_flight_changes() {
+    use crate::ui::Modal;
+
+    let mut s = with_phrase();
+    let original = s.selection.clip;
+    let work = rendered(&mut s, None);
+    let select = Command::Select {
+        clip: Some(2),
+        track: None,
+        notes: None,
+        panel: None,
+        grid_fx: None,
+    };
+    for modal in [
+        Modal::Clip,
+        Modal::Track,
+        Modal::Presets,
+        Modal::SavePatch,
+        Modal::Replace,
+        Modal::Unsaved,
+    ] {
+        s.ui.modal = Some(modal);
+        assert_eq!(s.summary()["editing_dialog"], true);
+        assert!(s.run_command(select.clone(), Author::Agent).is_err());
+        assert!(s.run_command(Command::Status, Author::Agent).is_ok());
+    }
+    s.finish(work);
+    assert!(s.session.variation().is_none() && !s.melody_busy);
+    assert_eq!(s.selection.clip, original);
+    s.ui.modal = Some(Modal::Agent);
+    assert!(s.summary().get("editing_dialog").is_none());
+    assert!(s.run_command(select, Author::Agent).is_ok());
+    assert_eq!(s.selection.clip, Some(2));
+}
+
+#[test]
 fn melody_completion_refuses_a_changed_song_or_a_live_gesture() {
     let mut s = with_phrase();
     let work = rendered(&mut s, None);

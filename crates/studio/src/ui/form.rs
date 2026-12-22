@@ -509,7 +509,9 @@ fn drag(s: &mut Studio, i: usize, dx: f32, event: &Drag) {
 }
 
 pub(super) fn key(s: &mut Studio, k: &KeyEvent, down: bool) -> bool {
-    if matches!(&k.key, Key::Text(t) if t == " ") && !k.mods.ctrl && !k.mods.alt && !k.mods.cmd {
+    if matches!(&k.key, Key::Text(t) if t == " ")
+        && (!down || (!k.mods.ctrl && !k.mods.alt && !k.mods.cmd))
+    {
         if down && !s.ui.form.space {
             toggle(s);
         }

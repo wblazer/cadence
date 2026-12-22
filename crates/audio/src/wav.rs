@@ -4,7 +4,7 @@ use cadence_core::Project;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::{path::Path, sync::Arc};
 
-pub(crate) fn frames(project: &Project, sample_rate: u32) -> u64 {
+pub fn frames(project: &Project, sample_rate: u32) -> u64 {
     let tail = project
         .tracks
         .iter()
