@@ -209,6 +209,55 @@ fn realtime_chased_sampler_and_loop_entry_match_resident_audio() {
 }
 
 #[test]
+fn mapped_disk_seek_and_loop_chase_match_resident_pcm() {
+    for keys in [false, true] {
+        let (mut disk, mut embedded) = pair(true, 1., keys);
+        for p in [&mut disk, &mut embedded] {
+            if keys {
+                p.tracks[0].patch.sample = Some(p.media.pop().unwrap().sample);
+                p.tracks[0].clips.remove(0);
+            }
+            p.conductor = Conductor::new(
+                vec![TempoPoint {
+                    beat: 1.25,
+                    bpm: 200.,
+                    ramp: true,
+                }],
+                vec![],
+            )
+            .unwrap();
+            p.looping = true;
+            p.loop_start = 0.95;
+            p.loop_end = 1.875;
+            p.validate().unwrap();
+        }
+        let mut a = render(disk, false);
+        let mut b = render(embedded, false);
+        a.seek(1.5);
+        b.seek(1.5);
+        let mut wraps = 0;
+        let mut active = 0;
+        let start = Instant::now();
+        while wraps < 2 {
+            let before = a.beat;
+            let frame = a.frame();
+            if a.beat == before {
+                assert_eq!(frame, [0., 0.]);
+                assert!(start.elapsed() < Duration::from_secs(2));
+                std::thread::sleep(Duration::from_micros(50));
+                continue;
+            }
+            assert_eq!(frame, b.frame(), "beat {before}, sampler={keys}");
+            assert_eq!(a.beat, b.beat);
+            active += usize::from(frame[0].abs() > 0.005);
+            wraps += usize::from(a.beat < before);
+        }
+        assert!(active > 1000);
+        assert_eq!(a.media_status(), (0, 0));
+    }
+}
+
+#[test]
 fn listen_master_and_stems_are_byte_identical_to_embedded() {
     let (disk, embedded) = pair(true, 1.208, true);
     let mix = |project: &Project| {
