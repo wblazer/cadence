@@ -99,8 +99,10 @@ The example is a synthetic solo phrase. Detection runs locally on a
 a time, not a mixed song. Light snap nudges nearby starts toward sixteenths.
 This is a starting point for editing, not a promise of transcription accuracy.
 
-**Ctrl+I** opens input options. Choose a MIDI input explicitly for notes,
-velocity and sustain. **Record audio → Start recording** opens the default
+**Ctrl+I → MIDI & Learn** lets you connect a keyboard, pin it to a clip,
+learn mixer and sound controls, or send a track to an external instrument.
+See [MIDI performance](docs/midi-performance.md) for routing and expression.
+**Record audio → Start recording** opens the default
 mic or line input. No live mic monitoring; use headphones with Play along.
 Stop, listen and choose **Add to song** or **Discard**. No agent command
 can start microphone capture or connect a hardware MIDI device.

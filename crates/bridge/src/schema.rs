@@ -242,9 +242,9 @@ fn description(op: &str) -> &'static str {
         "note_on" => "Hold a MIDI pitch. Pair with note_off; use preview for single notes.",
         "note_off" => "Release a held pitch on a track.",
         "record" => {
-            "Loop the selected MIDI clip and record keys as one undo, or finish the take. Set view.record_snap beforehand. No microphone. Only at the user's request."
+            "Loop transport.midi.record_clip (pinned or selected) and record keys and expression as one undo, or finish the take. Set view.record_snap first. Never opens a device. Only at the user's request."
         }
-        "panic" => "Silence held notes immediately.",
+        "panic" => "Silence held notes and reset the connected MIDI output channel immediately.",
         "undo" => {
             "Undo the latest shared history entry, which may be a human's work. Check revision and ask first."
         }

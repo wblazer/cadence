@@ -1,6 +1,7 @@
 mod agent;
 mod guide;
 mod input;
+mod midi;
 mod song;
 mod sound;
 mod tools;
@@ -43,6 +44,7 @@ pub struct State {
     snap_melody: bool,
     task: agent::Task,
     copied: Option<&'static str>,
+    midi: midi::State,
 }
 
 impl Default for State {
@@ -62,6 +64,7 @@ impl Default for State {
             snap_melody: false,
             task: agent::Task::Answer,
             copied: None,
+            midi: Default::default(),
         }
     }
 }
@@ -117,9 +120,6 @@ impl Studio {
         if m == Modal::Form {
             super::form::init(self);
         }
-        if m == Modal::Midi && !self.silent && self.services.is_some() {
-            self.refresh_midi();
-        }
         if matches!(
             m,
             Modal::Songbook
@@ -144,6 +144,9 @@ impl Studio {
         }
         if self.ui.modal == Some(Modal::Chords) {
             super::chords::stop(self);
+        }
+        if self.ui.modal == Some(Modal::Midi) {
+            self.midi_input.learn = None;
         }
         if self.ui.modal == Some(Modal::Form) {
             super::form::stop(self);
@@ -227,7 +230,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Import => ("Import audio or MIDI", &OPEN, 556.),
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
         Modal::Input => ("Play & record", &KEYS, 510.),
-        Modal::Midi => ("MIDI input", &KEYS, 500.),
+        Modal::Midi => ("MIDI performance", &KEYS, 560.),
         Modal::Capture => ("Record audio", &MIC, 516.),
         Modal::Pick(p) => (p.title(), &TUNE, p.width()),
     };
@@ -251,7 +254,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Melody => guide::melody(s, w),
         Modal::SongSettings => tools::settings(s, w),
         Modal::Input => input::options(s, w),
-        Modal::Midi => input::midi(s, w),
+        Modal::Midi => midi::view(s, w),
         Modal::Capture => input::capture(s, w),
         Modal::Pick(p) => super::sound::picker(s, p, w),
     };

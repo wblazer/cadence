@@ -4,7 +4,9 @@ use rune::{Shape, canvas};
 
 pub(super) fn options(s: &Studio, w: f32) -> El {
     let recording = s.recording.is_some();
-    let clip = s.clip().map_or("Select a clip", |c| c.name.as_str());
+    let clip = s
+        .midi_record_target()
+        .map_or("Choose MIDI clip", |(_, c)| c.name.as_str());
     let octave = s.ui.octave;
     let keys = line_of(w)
         .child(heading("Computer keyboard"))
@@ -32,10 +34,32 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             })))
         .child(divider(w))
         .child(line_of(w)
-            .child(command_row("midi-picker","MIDI keyboard…",&KEYS,main(),(w-7.)*0.5,|s|s.open(Modal::Midi)).fill(raised()))
+            .child(command_row("midi-picker","MIDI & Learn…",&KEYS,main(),(w-7.)*0.5,|s|s.open(Modal::Midi)).fill(raised()))
             .child(command_row("audio-picker","Record audio…",&MIC,main(),(w-7.)*0.5,|s|s.open(Modal::Capture)).fill(raised())));
     if let Some(name) = s.midi_input.connected() {
         content = content.child(txt(format!("Connected · {name}"), 12., 570., mint()).w(w));
+    }
+    if let Some(track) = s.project().midi.track.and_then(|id| s.project().track(id)) {
+        content = content.child(
+            txt(
+                format!("MIDI pinned · {}", track.name),
+                12.,
+                570.,
+                lane(track.color),
+            )
+            .w(w),
+        );
+    }
+    if let Some(port) = s.midi_input.output.connected() {
+        content = content.child(
+            txt(
+                format!("Sending · {port} · Ch {}", s.midi_input.output.channel()),
+                12.,
+                570.,
+                mint(),
+            )
+            .w(w),
+        );
     }
     let metronome = s.project().metronome;
     content.child(divider(w)).child(
@@ -377,72 +401,4 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
         }
     }
     content.child(actions)
-}
-
-pub(super) fn midi(s: &Studio, w: f32) -> El {
-    let enabled = !s.silent && s.engine.is_some();
-    let active = s.midi_input.connected();
-    let mut list=body(w).child(info("Choose one input for the selected track. Notes, velocity and sustain feed the same live keyboard and recording controls.",w));
-    if !enabled {
-        list = list.child(info("MIDI devices stay disconnected in silent mode.", w));
-    } else if s.midi_input.busy() {
-        list = list.child(heading("Looking for a MIDI device…"));
-    } else if let Some(message) = s.midi_input.error() {
-        list = list.child(txt(message, 12., 560., red()).w(w).wrap());
-    } else if s.midi_input.scanned() && s.midi_input.ports().is_empty() {
-        list = list.child(info(
-            "No inputs found. Plug in your keyboard, then refresh.",
-            w,
-        ));
-    }
-    if let Some(name) = active {
-        list = list
-            .child(
-                txt(format!("Connected · {name}"), 13., 630., mint())
-                    .w(w)
-                    .wrap(),
-            )
-            .child(chip(
-                "disconnect-midi",
-                "Disconnect",
-                112.,
-                raised(),
-                main(),
-                Studio::disconnect_midi,
-            ));
-    }
-    if enabled {
-        for (i, name) in s.midi_input.ports().iter().enumerate() {
-            let selected = active == Some(name.as_str());
-            list = list.child(
-                command_row(
-                    format!("port-{i}"),
-                    name,
-                    if selected { &CHECK } else { &KEYS },
-                    if selected { mint() } else { main() },
-                    w,
-                    move |s| s.connect_midi(i),
-                )
-                .fill(raised()),
-            );
-        }
-    }
-    let mut line = line_of(w).child(chip("back-inputs", "Inputs", 76., raised(), main(), |s| {
-        s.open(Modal::Input)
-    }));
-    if enabled {
-        line = line.child(chip(
-            "refresh-midi",
-            "Refresh",
-            86.,
-            raised(),
-            main(),
-            Studio::refresh_midi,
-        ));
-    }
-    list.child(divider(w))
-        .child(
-            line.child(el().grow(1.))
-                .child(primary("midi-done", "Done", 88., Studio::dismiss)),
-        )
 }

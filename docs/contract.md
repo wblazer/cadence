@@ -278,9 +278,9 @@ can reference another existing media ID in a matching or empty clip. Audio
 regions cannot hold notes; create a second MIDI clip for playing over them.
 The project limit is 9,600,000 frames across sources and embedded sampler patches,
 with up to 96 audio regions overlapping. Recording into the microphone requires
-the musician's explicit Start in the app. `record` records MIDI notes only.
+the musician's explicit Start in the app. `record` records keys and expression only.
 
-`record {enabled:true}` temporarily loops the selected MIDI clip, even if it
+`record {enabled:true}` temporarily loops the pinned or selected MIDI clip, even if it
 is outside the song loop. Newly played notes are monitored on subsequent
 passes. `status.transport.note_take` reports the clip, track, range, note
 count and snapped grid (`null` for natural timing). The document is unchanged
@@ -288,6 +288,10 @@ until `record {enabled:false}`, Pause or Stop commits the notes as one undo.
 Use `view {record_snap:false}` before recording to preserve timing, or
 `view {record_snap:true,grid:0.25}` for sixteenths. A seek beyond the loop
 plays the later music rather than jumping back; seek inside it to rearm.
+
+Inspect `transport.midi.record_clip` and `monitor_track` before recording.
+See [MIDI performance](midi-performance.md) for `midi_route`, `midi_learn`,
+and `performance` edits. Device connections and live thru are musician-only.
 
 `idea` stages an ordinary named B, without any external service. It requires
 `if_revision`, `kind` (`start` for an empty song, `answer` to respond to a
