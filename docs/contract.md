@@ -230,6 +230,14 @@ returns, not their routed children) and nonzero shared FX returns, a separate
 24-bit `Reference.wav` with the master chain and `Import.txt`. Add the stems
 and returns once each at unity to recover the pre-master signal. Reference is
 for comparison, not another stem. A conservative 4 GiB limit applies; no ZIP64.
+If the manifest alone would exceed 7 MiB, `data.manifest_in_zip` points to
+`manifest.json` instead of duplicating it in the bounded reply.
+
+All four export formats accept optional `range` (`song`, `loop`, `selection`
+or `custom` with zero-based `start`, `end` in quarter beats), `tail` (`exact`
+or audio-only `release`), `if_side` (`a` or `b`) and `preview` (no file).
+See [export ranges](export.md) for examples, default tails, sample and
+MIDI timing, size estimates and the `data.bounce` receipt.
 
 ```json
 {"if_revision":0,"command":{"op":"propose","label":"Glass answer","edits":[

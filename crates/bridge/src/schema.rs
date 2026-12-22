@@ -241,7 +241,7 @@ fn description(op: &str) -> &'static str {
             "Recall a saved sound on a track. Use propose=true to stage take B; default commits directly as one undo. Clips, gain and pan stay intact."
         }
         "export" => {
-            "Export a stereo 24-bit mix (wav or lossless flac up to 96 kHz), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
+            "Bounce active side to managed wav, flac, stems ZIP or midi. Range: song (release tail), loop, selection (clip bounds, not solo) or custom (start, end in quarter beats). Excerpts default to exact length. preview=true checks timing without writing. Overwrite only with approval and if_revision."
         }
         "import" => {
             "Use a name from cadence_files.imports, never a path. Add mono/stereo WAV, FLAC, MP3, AIFF or Ogg Vorbis at beat (default 0); track keeps its patch and clips. Or set sampler=true for a new playable sampler. Or pass alongside=[other audio names] to stack stems on new tracks as one Undo. MIDI creates new tracks. With missing_media, audio only relinks exact matches."
@@ -437,6 +437,17 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
                 {"op":"idea","kind":"next","style":"drive","seed":109}
             ])
         }
+        "export" => {
+            result["examples"] = json!([
+                {"op":"export","name":"Master","format":"wav"},
+                {"op":"export","range":"loop","format":"stems","preview":true},
+                {"op":"export","range":"selection","format":"flac","tail":"release","name":"Bridge"},
+                {"op":"export","range":"custom","start":8,"end":16.5,"format":"midi","name":"Phrase"}
+            ]);
+            result["scope"] = json!(
+                "Current side only. Stored loop even when disabled, selected clip(s), or custom zero-based [start, end). All honor mute, solo and routing. Exact audio preserves preceding sound, no fade. Release stops sources and prints decays (at least 4 seconds, last 80 ms faded). MIDI chases notes and performance, not audio or tails. 48 kHz default; FLAC up to 96 kHz, WAV/stems up to 192 kHz. Preview checks timing and size, not plug-in or file availability. Selection and side can change without editing. Inspect data.bounce and pin if_side=a or b; a also means the current song without a comparison."
+            );
+        }
         "save_patch" => {
             result["examples"] = json!([{"op":"save_patch","track":1,"name":"Starlight"}])
         }
@@ -534,6 +545,16 @@ fn tool_input(op: &str) -> Value {
     v["properties"]["if_revision"] = json!({"type":"integer","minimum":0});
     if matches!(op, "inspect" | "tracks" | "clip" | "launcher" | "takes") {
         v["properties"]["limit"] = json!({"type":"integer","minimum":1,"maximum":256});
+    }
+    if op == "export" {
+        let p = &mut v["properties"];
+        p["start"] = json!({"type":"number","minimum":0,"description":"First project beat for custom; zero-based quarters."});
+        p["end"] = json!({"type":"number","exclusiveMinimum":0,"description":"Exclusive project beat for custom."});
+        p["if_side"]["description"] =
+            json!("Optional guard. a also means the current song without a comparison.");
+        p["tail"]["description"] = json!(
+            "Exact = no fade or padding. Release = audio decays only after the cut. MIDI always exact."
+        );
     }
     if op == "idea" {
         v["properties"]["clip"]["description"] =

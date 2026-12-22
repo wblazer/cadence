@@ -255,8 +255,10 @@ values for isolation.
 - **Ctrl+E** exports a 24-bit stereo WAV or FLAC, MIDI notes, or a stems ZIP with
   aligned float32 tracks, separate shared returns, a manifest and a 24-bit
   master reference. Start tracks and returns together at zero; don't mix
-  in the reference. Audio export ignores the loop and includes the tail.
-  MIDI does not carry the audio, instrument graphs or mix.
+  in the reference. Default: whole active side with release tails. For a
+  loop file, choose **Loop → Exact**. Use a clip selection to set the time,
+  not to solo, or enter start and end as beats or `#bar`. MIDI does not
+  carry the audio, instrument graphs or mix. [Export ranges](docs/export.md)
 - Drop mono/stereo WAV, FLAC, MP3, AIFF or Ogg Vorbis (8–192 kHz),
   metrical type 0/1 MIDI or `.cadence` files on the window. Use **Ctrl+P**
   → **Browse samples** to audition at a cue point, load a sampler or stack

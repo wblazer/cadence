@@ -24,8 +24,15 @@ fn lossless_flac_is_identical_to_the_24_bit_wav_down_to_a_one_frame_tail() {
         let mut export = |format| {
             let job = Job::Export {
                 name: format!("render-{rate}"),
-                format,
-                sample_rate: rate,
+                plan: crate::storage::export::Export {
+                    format,
+                    rate,
+                    range: ExportRange::Song,
+                    span: ExportSpan::song(&p),
+                    tail: ExportTail::Release,
+                    clips: 0,
+                    variation: None,
+                },
                 overwrite: false,
             };
             let Done::Exported(path, _) = run(root, &mut recovery, job, &p).unwrap() else {

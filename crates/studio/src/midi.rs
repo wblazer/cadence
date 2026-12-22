@@ -1,12 +1,14 @@
 use anyhow::{Context, Result, bail, ensure};
 use cadence_core::{
-    Clip, Instrument, MAX_BEATS, MAX_CLIPS, MAX_NOTES, Note, Patch, Project, Track,
+    Clip, ExportSpan, Instrument, MAX_BEATS, MAX_CLIPS, MAX_NOTES, Note, Patch, Project, Track,
 };
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 mod conductor;
 mod expression;
+#[cfg(test)]
+mod range_tests;
 pub(crate) use expression::{changes, performance};
 
 const TPQ: u32 = 960;
@@ -41,7 +43,7 @@ fn sound(p: u8, channel: u8) -> Instrument {
     }
 }
 
-fn tick(beat: f64) -> u32 {
+pub(crate) fn tick(beat: f64) -> u32 {
     (beat * TPQ as f64).round() as u32
 }
 
@@ -54,20 +56,35 @@ fn export_notes(track: &Track) -> impl Iterator<Item = (f64, &Note)> {
     })
 }
 
+#[cfg(test)]
 pub fn has_export_notes(project: &Project) -> bool {
-    project
-        .audible_parts()
-        .any(|t| export_notes(t).next().is_some())
+    has_notes_in(project, ExportSpan::song(project))
 }
 
+pub fn has_notes_in(project: &Project, span: ExportSpan) -> bool {
+    project
+        .audible_parts()
+        .any(|t| export_notes(t).any(|(beat, n)| beat < span.end && beat + n.length > span.start))
+}
+
+#[cfg(test)]
 pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
+    write_span(project, ExportSpan::song(project), out)
+}
+
+pub fn write_span(project: &Project, span: ExportSpan, out: impl std::io::Write) -> Result<()> {
     project.validate()?;
+    let cropped = span != ExportSpan::song(project);
+    let window = cropped.then(|| span.clock(project)).transpose()?;
+    let clock = window.as_ref().unwrap_or(project);
+    let length = tick(clock.length);
+    ensure!(length > 0, "Select at least one MIDI tick (1/960 beat).");
     let mut smf = Smf::new(Header::new(
         Format::Parallel,
         Timing::Metrical((TPQ as u16).into()),
     ));
-    let native = conductor::native(project)?;
-    smf.tracks.push(conductor::track(project, &native));
+    let native = conductor::native(clock)?;
+    smf.tracks.push(conductor::track(clock, &native));
     let mut melodic = 0u8;
     for t in project.audible_parts() {
         ensure!(
@@ -98,8 +115,17 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
         ];
         let mut events = Vec::new();
         for (beat, n) in export_notes(t) {
-            let start = tick(beat);
-            let end = tick(beat + n.length).max(start + 1);
+            let off = beat + n.length;
+            if cropped && (beat >= span.end || off <= span.start) {
+                continue;
+            }
+            let mut start = tick((beat - span.start).max(0.));
+            let mut end = tick(off - span.start);
+            if cropped {
+                start = start.min(length - 1);
+                end = end.min(length);
+            }
+            let end = end.max(start + 1);
             let velocity = (n.velocity * 127.).round().clamp(1., 127.) as u8;
             events.push((
                 start,
@@ -123,11 +149,26 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
             ));
         }
         let mut previous = Default::default();
-        for (beat, state) in performance(t) {
+        let mut change = |at, state| {
             changes(previous, state, |message| {
-                events.push((tick(beat), 1, 0, 0, message))
+                events.push((at, 1, 0, 0, message))
             });
             previous = state;
+        };
+        let points = performance(t);
+        if cropped {
+            let i = points.partition_point(|(beat, _)| *beat <= span.start);
+            if i > 0 {
+                change(0, points[i - 1].1);
+            }
+            for &(beat, state) in points[i..].iter().take_while(|(beat, _)| *beat < span.end) {
+                change(tick(beat - span.start).min(length - 1), state);
+            }
+            change(length, Default::default());
+        } else {
+            for (beat, state) in points {
+                change(tick(beat), state);
+            }
         }
         events.sort_by_key(|(at, order, pitch, velocity, _)| (*at, *order, *pitch, *velocity));
         let mut last = 0;
@@ -142,7 +183,7 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
             last = at;
         }
         out_track.push(TrackEvent {
-            delta: tick(project.length).saturating_sub(last).into(),
+            delta: length.saturating_sub(last).into(),
             kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
         });
         smf.tracks.push(out_track);

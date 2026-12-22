@@ -2,6 +2,8 @@ use super::*;
 use crate::storage;
 use std::path::Path;
 
+mod export;
+
 #[test]
 fn songbook_appends_kite_string_after_the_originals_and_opens_an_editable_copy() {
     let mut s = Studio::new();

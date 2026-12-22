@@ -129,6 +129,10 @@ impl<'a> Archive<'a> {
             self.file.metadata()?.len() == self.next,
             "Incomplete or non-seekable stem archive"
         );
+        ensure!(
+            self.entries.len() < u16::MAX as usize,
+            "Too many files for a standard stem ZIP. Solo fewer outputs."
+        );
         let count = self.entries.len() as u16;
         let mut directory = Vec::new();
         for m in self.entries {

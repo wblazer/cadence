@@ -244,6 +244,7 @@ async function vocabulary(call, index) {
   assert.equal(jam.data.phase, "ready");
   await assert.rejects(call("launch", open), /generation/i);
   await assert.rejects(call("export", { name: "During jam", format: "wav", if_revision }), /launcher owns/i);
+  await assert.rejects(call("export", { range: "loop", preview: true, if_revision }), /launcher owns/i);
   const curve = { op: "performance_range", clip, controller: "bend", start: 0, end: 1, points: [] };
   for (const op of ["edit", "propose"]) {
     await assert.rejects(call(op, { if_revision, label: "Jam guard", edits: [curve] }), /launcher owns/i);
@@ -258,6 +259,16 @@ async function vocabulary(call, index) {
   assert.equal((await call("status")).data.transport.midi.record_clip, part.clips[0].id);
   assert.equal(part.clips[1].performance[0].state.bend, 4096);
   assert.deepEqual(part.routing, sound.routing);
+  const crop = { if_revision: staged.revision, if_side: "b", range: "custom", start: 8, end: 10, format: "wav" };
+  const plan = await call("export", { ...crop, preview: true });
+  assert.equal(plan.data.bounce.side, "b");
+  assert.equal(plan.data.bounce.tail_frames, 0);
+  const excerpt = await call("export", { ...crop, name: "From the launcher" });
+  assert.equal(excerpt.data.rendered_revision, staged.revision);
+  assert.deepEqual(excerpt.data.bounce, plan.data.bounce);
+  assert.equal(excerpt.data.bytes, 44 + plan.data.bounce.frames * 6);
+  await call("compare", { side: "a" });
+  await assert.rejects(call("export", { ...crop, preview: true }), /side changed/i);
   await call("discard", { if_revision: staged.revision });
   assert.deepEqual((await call("project")).data, original);
   console.log("Launcher: generation and export guards, isolated take, expression, MIDI pin, routing and discard: OK");

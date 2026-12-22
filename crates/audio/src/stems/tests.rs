@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, fs, io::Write};
 use tempfile::NamedTempFile;
 
 mod routing;
+mod windows;
 
 fn bounce(p: &Project, sr: u32) -> (Value, Vec<u8>) {
     let mut file = NamedTempFile::new().unwrap();

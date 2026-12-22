@@ -1,6 +1,7 @@
 mod agent;
 mod audio_setup;
 mod conductor;
+mod export;
 mod extensions;
 mod find;
 mod guide;
@@ -38,6 +39,7 @@ enum Destination {
 
 pub struct State {
     conductor: conductor::Editor,
+    export: export::Editor,
     pub(super) routing: super::mixer::routing::State,
     input: TextEdit,
     search: find::Selection,
@@ -64,6 +66,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             conductor: conductor::Editor::default(),
+            export: export::Editor::default(),
             routing: Default::default(),
             input: TextEdit::new(""),
             search: Default::default(),
@@ -122,7 +125,11 @@ impl Studio {
             Modal::Track => self.track().map(|t| t.name.clone()),
             Modal::Clip => self.clip().map(|t| t.name.clone()),
             Modal::SavePatch => self.track().map(|t| voice_name(t).to_owned()),
-            Modal::Save | Modal::Export => Some(self.suggested_name().to_owned()),
+            Modal::Save => Some(self.suggested_name().to_owned()),
+            Modal::Export => {
+                self.ui.dialog.export = export::Editor::default();
+                Some(self.suggested_name().to_owned())
+            }
             Modal::SongSettings => Some(self.project().name.clone()),
             _ => None,
         }
@@ -270,7 +277,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Find => ("Find in Cadence", &SEARCH, 576.),
         Modal::Songbook => ("Songbook", &BRAND, 610.),
         Modal::Save => ("Save song", &SAVE, 458.),
-        Modal::Export => ("Export", &EXPORT, 500.),
+        Modal::Export => ("Export", &EXPORT, 568.),
         Modal::Agent => ("Agent", &AGENT, 586.),
         Modal::Help => ("Playing Cadence", &HELP, 548.),
         Modal::Presets => ("Choose a sound", &SOUND, 632.),
@@ -312,7 +319,8 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Songbook => song::songbook(s, w),
         Modal::Import if s.project().sources().any(|s| s.missing()) => song::imports(s, w),
         Modal::Import => sources::view(s, w, l.h),
-        Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w, l.h < 420.),
+        Modal::Export => export::view(s, w, l.h),
+        Modal::Save | Modal::SavePatch => song::save_form(s, m, w),
         Modal::Replace => song::replace(s, w),
         Modal::Unsaved => song::unsaved(s, w),
         Modal::Agent => agent::view(s, w),
@@ -403,6 +411,8 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
                 .help(tip),
             );
         }
+    } else if m == Modal::Export {
+        head = head.child(export::source(s, w));
     }
     let browser = matches!(m, Modal::Presets | Modal::AddTrack);
     if browser {

@@ -42,6 +42,8 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl variation                  Inspect before accepting
   cadence ctl listen start=0 beats=4     Analyze the active take without playback
   cadence ctl listen --wav > take.wav    Short offline WAV on stdout
+  cadence ctl export range=loop format=stems preview=true
+  cadence ctl export range=custom start=4 end=12 tail=exact format=flac name=Lift
   cadence ctl compare side=a             Original; side=b auditions the proposal
   cadence ctl keep --if-revision 8        Commit as one undo (or use discard)
 

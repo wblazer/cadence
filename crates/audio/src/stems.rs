@@ -1,19 +1,25 @@
 use crate::{
+    Bounce,
     dsp::{Frame, SILENCE},
-    render::{Plan, Renderer},
     wav,
 };
 use anyhow::{Result, ensure};
-use cadence_core::{MixGraph, Project, Track};
+use cadence_core::{ExportSpan, MixGraph, Project, Track};
 use hound::{SampleFormat, WavSpec};
 use serde_json::{Value, json};
-use std::{fs::File, sync::Arc};
+use std::fs::File;
 
 mod zip;
 use zip::Archive;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+use {
+    crate::render::{Plan, Renderer},
+    std::sync::Arc,
+};
 
 const BLOCK: u64 = 8192;
 const BLOCK_BYTES: usize = 16 * 1024 * 1024;
@@ -45,10 +51,10 @@ pub fn stem_bytes_upper_bound(project: &Project, sample_rate: u32) -> u64 {
     let Ok(graph) = project.mix_graph() else {
         return u64::MAX;
     };
-    estimate_bytes(project, &graph, sample_rate)
+    estimate_bytes(project, &graph, wav::frames(project, sample_rate))
 }
 
-fn estimate_bytes(project: &Project, graph: &MixGraph, sample_rate: u32) -> u64 {
+fn estimate_bytes(project: &Project, graph: &MixGraph, frames: u64) -> u64 {
     let tracks = project
         .tracks
         .iter()
@@ -56,9 +62,12 @@ fn estimate_bytes(project: &Project, graph: &MixGraph, sample_rate: u32) -> u64 
         .filter(|(t, node)| excluded(t, node).is_none())
         .count();
     let bytes_per_frame = 8 * (tracks as u64 + 2) + 6;
-    wav::frames(project, sample_rate)
+    let map = &project.conductor;
+    let changes = map.tempos().len() + map.meters().len();
+    frames
         .saturating_mul(bytes_per_frame)
         .saturating_add(METADATA_BUDGET)
+        .saturating_add(changes as u64 * 160)
         .saturating_add(project.tracks.len() as u64 * 2048)
 }
 
@@ -170,20 +179,33 @@ impl Wave {
 }
 
 pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Result<Value> {
+    Bounce::song(project, sample_rate)?.stems(file)
+}
+
+impl Bounce<'_> {
+    pub fn stem_bytes_upper_bound(self) -> Result<u64> {
+        let graph = self.project.mix_graph()?;
+        Ok(estimate_bytes(self.project, &graph, self.frames()))
+    }
+
+    pub fn stems(self, file: &mut File) -> Result<Value> {
+        render(self, file)
+    }
+}
+
+fn render(bounce: Bounce<'_>, file: &mut File) -> Result<Value> {
+    let project = bounce.project;
+    let sample_rate = bounce.rate;
     project.validate()?;
     project.require_audio()?;
-    ensure!(
-        (8_000..=192_000).contains(&sample_rate),
-        "Stem sample rate must be 8000–192000 Hz"
-    );
     let graph = project.mix_graph()?;
-    let estimate = estimate_bytes(project, &graph, sample_rate);
+    let frames = bounce.frames();
+    let estimate = estimate_bytes(project, &graph, frames);
     ensure!(
         estimate < u32::MAX as u64,
-        "Stems may need {:.2} GiB, above the 4 GiB ZIP limit. Lower the sample rate, shorten the song or solo fewer tracks.",
+        "Stems may need {:.2} GiB, above the 4 GiB ZIP limit. Choose a shorter range, lower the rate or solo fewer outputs.",
         estimate as f64 / 1073741824.
     );
-    let frames = wav::frames(project, sample_rate);
     let digits = project.tracks.len().to_string().len().max(2);
     let mut channels: Vec<_> = project
         .tracks
@@ -226,14 +248,10 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         sample_format: SampleFormat::Int,
         ..stem_spec
     };
-    let plan = Plan::new(Arc::new(project.clone()), sample_rate as f32);
-    plan.check_bounce()?;
-    let mut renderer = Renderer::new(plan, sample_rate as f32, true);
-    renderer.play();
-    renderer.prime_plugins()?;
+    let mut renderer = bounce.renderer()?;
     for start in (0..frames).step_by(block) {
         for i in start..(start + block as u64).min(frames) {
-            let fade = wav::fade(frames - i - 1, sample_rate);
+            let fade = bounce.gain(i);
             let mut wet = None;
             let master = renderer.frame_with_mix(|fx, _| wet = Some(fx));
             for (index, wave) in &mut writers {
@@ -291,21 +309,30 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
             info
         })
         .collect();
-    let song_frames = project.sample_at(project.length, sample_rate);
-    let meter = project.measure(0.);
+    let span = bounce.span;
+    let crop = (span != ExportSpan::song(project))
+        .then(|| span.clock(project))
+        .transpose()?;
+    let clock = crop.as_ref().unwrap_or(project);
+    let meter = clock.measure(0.);
     let signature = format!("{}/{}", meter.numerator, meter.denominator);
     let mut manifest = json!({
-        "version":1, "song":project.name, "bpm":project.bpm, "time_signature":signature,
-        "sample_rate":sample_rate, "channels":2, "start_frame":0, "frames":frames,
-        "beats":project.length, "tail_frames":frames-song_frames,
+        "version":1, "song":project.name, "bpm":clock.bpm, "time_signature":signature,
+        "sample_rate":sample_rate, "channels":2, "start_frame":bounce.start_frame(), "frames":frames,
+        "beats":clock.length, "tail_frames":bounce.tail_frames(),
         "duration_seconds":frames as f64 / sample_rate as f64,
         "stem_encoding":"float32", "reference_encoding":"pcm24", "routing":ROUTING,
         "tracks":tracks, "returns":returns, "omitted":omitted,
         "reference":reference.levels(frames),
         "master":{"gain":project.master, "inserts":project.inserts},
     });
+    let ending = if bounce.tail_frames() == 0 {
+        "exact · no extra tail or fade"
+    } else {
+        "including tails"
+    };
     let mut note = format!(
-        "{}\n{} BPM · {signature} · {} Hz · stereo · {} frames including tails\n\n\
+        "{}\n{} BPM · {signature} · {} Hz · stereo · {} frames {ending}\n\n\
          To hear the finished mix, play Reference.wav on its own.\n\
          It includes the master effects, gain and limiter (24-bit stereo).\n\n\
          To mix the song yourself:\n\
@@ -321,15 +348,21 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
          Tracks: {} · Shared FX: {} · Omitted tracks: {}\n\
          See manifest.json for names, levels, omissions and master settings.\n",
         project.name,
-        project.bpm,
+        clock.bpm,
         sample_rate,
         frames,
         tracks.len(),
         returns.len(),
         omitted.len()
     );
-    if !project.conductor.is_empty() {
-        manifest["conductor"] = json!(project.conductor);
+    if crop.is_some() {
+        manifest["start_beat"] = span.start.into();
+        manifest["end_beat"] = span.end.into();
+        manifest["end_frame"] = bounce.end_frame().into();
+        note.push_str(&format!("\nSource beats {} to {} (end excluded). All files start together at zero. The conductor starts at the cut. For a matching ruler export MIDI for this same range.\n", span.start, span.end));
+    }
+    if !clock.conductor.is_empty() {
+        manifest["conductor"] = json!(clock.conductor);
         note.push_str("\nTempo or meter changes are printed into these WAVs. Use the map in manifest.json or import the song's MIDI first for a matching ruler. Beats are quarter notes; ramp=true means linear BPM from the preceding point.\n");
     }
     archive.add("Import.txt", note.as_bytes())?;

@@ -184,11 +184,13 @@ impl Studio {
                     overwrite,
                 }
             }
-            Modal::Export => Command::Export {
-                name: Some(name),
-                format,
-                sample_rate: Some(self.ui.dialog.rate),
-                overwrite,
+            Modal::Export => match export::command(self, name, overwrite) {
+                Ok(command) => command,
+                Err(error) => {
+                    self.error(error.to_string());
+                    self.ui.modal = Some(Modal::Export);
+                    return;
+                }
             },
             _ => return,
         };
@@ -484,101 +486,13 @@ pub(super) fn imports(s: &Studio, w: f32) -> El {
     ))
 }
 
-pub(super) fn save_form(s: &Studio, m: Modal, w: f32, short: bool) -> El {
+pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
     let (title, folder) = match m {
-        Modal::Export => ("Export", "exports"),
         Modal::SavePatch => ("Save sound", "patches"),
         _ => ("Save song", "projects"),
     };
     let mut form = body(w).child(entry(s, w, "Name"));
-    if m == Modal::Export {
-        if short {
-            form = form.gap(5.);
-        }
-        let project = s.session.project();
-        let format = s.ui.dialog.format;
-        let mut formats = line_of(w);
-        for (kind, title) in [
-            (Format::Wav, "WAV"),
-            (Format::Flac, "FLAC"),
-            (Format::Stems, "Stems ZIP"),
-            (Format::Midi, "MIDI"),
-        ] {
-            formats = formats.child(option(
-                kind.extension(),
-                title,
-                (w - 21.) / 4.,
-                kind == format,
-                accent(),
-                move |s| s.ui.dialog.format = kind,
-            ));
-        }
-        form = form.child(formats);
-        if format != Format::Midi {
-            let rate = s.ui.dialog.rate;
-            let frames = cadence_audio::export_frames(project, rate);
-            let time = clock((frames * 10 + rate as u64 / 2) / rate as u64);
-            let mut rates = line_of(w);
-            for (rate, name) in [(44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz")] {
-                rates = rates.child(option(
-                    format!("rate-{rate}"),
-                    name,
-                    (w - 14.) / 3.,
-                    s.ui.dialog.rate == rate,
-                    accent(),
-                    move |s| s.ui.dialog.rate = rate,
-                ));
-            }
-            form = form.child(rates);
-            if format == Format::Stems {
-                let bytes = cadence_audio::stem_bytes_upper_bound(project, rate);
-                let size = if bytes >= u32::MAX as u64 {
-                    txt(
-                        "Over the 4 GiB ZIP limit. Lower the rate or shorten the song.",
-                        12.5,
-                        620.,
-                        red(),
-                    )
-                    .w(w)
-                    .wrap()
-                } else {
-                    heading(format!(
-                        "{time} with tails · Up to {} MiB · Separate 24-bit master",
-                        bytes.div_ceil(1 << 20)
-                    ))
-                };
-                let hint = if short {
-                    "32-bit float tracks and FX · Import together at bar 1."
-                } else {
-                    "Stereo tracks and shared effects before mastering. Import all 32-bit float WAVs together at bar 1."
-                };
-                form = form.child(info(hint, w)).child(size);
-            } else if format == Format::Flac {
-                form = form.child(info(
-                    format!("Full song · {time} with tails · Stereo 24-bit lossless"),
-                    w,
-                ));
-            } else {
-                form = form.child(info(
-                    format!("Full song · {time} with tails · Stereo 24-bit PCM"),
-                    w,
-                ));
-            }
-        } else if !crate::midi::has_export_notes(project) {
-            form = form.child(
-                txt("This MIDI file will have no notes. Check mute and solo, or choose WAV for audio.", 12.5, 580., accent()).w(w).wrap(),
-            );
-        } else {
-            form = form.child(info("MIDI notes follow mute and solo. Audio regions, sounds and effects stay in your Cadence song.", w));
-        }
-        if let Some(v) = s.session.variation() {
-            let label = match v.side {
-                Side::A => "Exporting A · Original song".into(),
-                Side::B => format!("Exporting B · {}", v.entry.label),
-            };
-            form = form.child(heading(label).max_w(w));
-        }
-    } else if m == Modal::SavePatch {
+    if m == Modal::SavePatch {
         let disk = s
             .track()
             .and_then(|t| s.project().sampler(t))

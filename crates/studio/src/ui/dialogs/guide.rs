@@ -214,7 +214,10 @@ pub(super) fn help(s: &Studio, w: f32) -> El {
             &[
                 ("Ctrl N / Ctrl O", "New blank / open Songbook"),
                 ("Ctrl S / Ctrl Shift S", "Save / save as"),
-                ("Ctrl E", "Export WAV, FLAC, stems or MIDI"),
+                (
+                    "Ctrl E",
+                    "Export a song, loop, clip selection or custom range as WAV, FLAC, stems or MIDI.",
+                ),
                 (
                     "Ctrl P → Browse",
                     "Preview samples or stack stems at the playhead",

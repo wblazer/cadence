@@ -373,24 +373,51 @@ impl Studio {
                 name,
                 format,
                 sample_rate,
+                range,
+                if_side,
+                start,
+                end,
+                tail,
+                preview,
                 overwrite,
             } => {
+                let p = self.session.project();
+                let side = self.session.variation().map_or(Side::A, |v| v.side);
                 ensure!(
-                    !overwrite
-                        || name.is_some()
-                        || self.suggested_name() == self.session.project().name,
+                    if_side.is_none_or(|wanted| wanted == side),
+                    "The active side changed. Inspect the comparison and export again."
+                );
+                let (span, clips) = self.export_span(range, start, end)?;
+                let plan = crate::storage::export::Export {
+                    format,
+                    rate: sample_rate.unwrap_or(48000),
+                    range,
+                    span,
+                    tail: tail.unwrap_or(if range == ExportRange::Song && format != Format::Midi {
+                        ExportTail::Release
+                    } else {
+                        ExportTail::Exact
+                    }),
+                    clips,
+                    variation: self
+                        .session
+                        .variation()
+                        .map(|v| (v.side, v.entry.label.clone())),
+                };
+                plan.validate(p)?;
+                if preview {
+                    ensure!(!overwrite, "Do not set overwrite for an export preview.");
+                    return Ok(Outcome::Ready(
+                        json!({"preview":true,"bounce":plan.describe(p)?}),
+                    ));
+                }
+                ensure!(
+                    !overwrite || name.is_some() || self.suggested_name() == p.name,
                     "The file and song have different names. Specify the export name to overwrite."
                 );
-                let name = name.unwrap_or_else(|| self.suggested_name().to_owned());
-                let sample_rate = sample_rate.unwrap_or(48000);
-                ensure!(
-                    (8000..=192000).contains(&sample_rate),
-                    "Unsupported sample rate"
-                );
                 return Ok(Outcome::Later(Job::Export {
-                    name,
-                    format,
-                    sample_rate,
+                    name: name.unwrap_or_else(|| self.suggested_name().to_owned()),
+                    plan,
                     overwrite,
                 }));
             }
@@ -1023,13 +1050,11 @@ impl Studio {
                     self.message(label);
                     self.summary()
                 }
-                Done::Exported(path, manifest) => {
+                Done::Exported(path, mut result) => {
                     self.message(format!("Exported · {}", file_label(&path)));
                     refresh = true;
-                    let mut result = json!({"path":path,"rendered_revision":revision});
-                    if let Some(manifest) = manifest {
-                        result["manifest"] = manifest;
-                    }
+                    result["path"] = json!(path);
+                    result["rendered_revision"] = revision.into();
                     result
                 }
                 Done::Relinked(project, count) => {

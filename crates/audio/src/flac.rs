@@ -1,4 +1,4 @@
-use crate::wav;
+use crate::Bounce;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use cadence_core::Project;
 use flacenc::{
@@ -12,17 +12,24 @@ use flacenc::{
 use std::io::{Seek, SeekFrom, Write};
 
 pub fn export_flac(project: &Project, file: &mut (impl Write + Seek), rate: u32) -> Result<()> {
-    project.validate()?;
-    project.require_audio()?;
-    ensure!(
-        (8000..=96000).contains(&rate),
-        "Use 8–96 kHz for FLAC, or WAV for higher sample rates"
-    );
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encode(project, file, rate)))
-        .map_err(|_| anyhow!("FLAC encoder stopped · Choose WAV for this mix"))?
+    Bounce::song(project, rate)?.flac(file)
 }
 
-fn encode(project: &Project, file: &mut (impl Write + Seek), rate: u32) -> Result<()> {
+impl Bounce<'_> {
+    pub fn flac(self, file: &mut (impl Write + Seek)) -> Result<()> {
+        self.project.validate()?;
+        self.project.require_audio()?;
+        ensure!(
+            self.rate <= 96000,
+            "Use 8–96 kHz for FLAC, or WAV for higher sample rates"
+        );
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encode(self, file)))
+            .map_err(|_| anyhow!("FLAC encoder stopped · Choose WAV for this mix"))?
+    }
+}
+
+fn encode(bounce: Bounce<'_>, file: &mut (impl Write + Seek)) -> Result<()> {
+    let rate = bounce.rate;
     let mut config = Encoder::default();
     config.block_size = 4096;
     let size = config.block_size;
@@ -50,7 +57,7 @@ fn encode(project: &Project, file: &mut (impl Write + Seek), rate: u32) -> Resul
         pcm.clear();
         Ok(())
     };
-    wav::render_mix(project, rate, |pair| {
+    bounce.render_mix(|pair| {
         pcm.extend(pair);
         if pcm.len() == size * 2 {
             flush(&mut pcm)?;

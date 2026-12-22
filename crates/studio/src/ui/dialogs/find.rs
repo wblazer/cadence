@@ -440,7 +440,7 @@ const ACTIONS: &[Action] = &[
     item(
         "Export",
         "Ctrl E",
-        "render bounce wav flac stems midi",
+        "render bounce range loop selection custom clip exact tails wav flac stems midi",
         &EXPORT,
         Target::Open(Modal::Export),
     ),
