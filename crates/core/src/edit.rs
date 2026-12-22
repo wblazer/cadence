@@ -265,6 +265,7 @@ impl Project {
             Edit::RemoveTrack { track } => {
                 let index = self.track_index(*track)?;
                 self.tracks.remove(index);
+                self.midi.remove_track(*track);
             }
             Edit::DuplicateTrack { track, id } => {
                 let index = self.track_index(*track)?;
@@ -351,6 +352,26 @@ impl Project {
                     });
                 }
             }
+            Edit::MidiRoute {
+                channel,
+                track,
+                clip,
+            } => {
+                self.midi.channel = *channel;
+                self.midi.track = *track;
+                self.midi.clip = *clip;
+            }
+            Edit::MidiLearn {
+                channel,
+                cc,
+                track,
+                param,
+            } => {
+                self.midi.assign(*channel, *cc, *track, *param)?;
+            }
+            Edit::Performance { clip, points } => {
+                self.clip_mut(*clip)?.performance.clone_from(points);
+            }
             Edit::AddClip {
                 track,
                 id,
@@ -371,12 +392,14 @@ impl Project {
                         length: *length,
                         muted: false,
                         audio: None,
+                        performance: vec![],
                         notes: ids.notes(notes)?,
                     },
                 )?;
             }
             Edit::RemoveClip { clip } => {
                 self.take_clip(*clip)?;
+                self.midi.forget_clip(*clip);
             }
             Edit::DuplicateClip {
                 clip,
@@ -406,6 +429,9 @@ impl Project {
             } => {
                 let (prev, mut c) = self.take_clip(*clip)?;
                 let original_seconds = self.duration(c.start, c.length);
+                if track.is_some_and(|id| id != prev) || audio.is_some() {
+                    self.midi.forget_clip(*clip);
+                }
                 set(&mut c.name, name);
                 set(&mut c.start, start);
                 set(&mut c.muted, muted);
@@ -451,6 +477,7 @@ impl Project {
                     set(&mut info.fade_out_range, &update.fade_out_range);
                 } else if let Some(length) = length {
                     c.length = *length;
+                    c.performance.retain(|point| point.beat < c.length);
                     c.notes.retain(|n| n.start + MIN_BEAT <= c.length);
                     for n in &mut c.notes {
                         n.length = n.length.min(c.length - n.start);
@@ -472,6 +499,7 @@ impl Project {
                     muted: left.muted,
                     name: left.name.clone(),
                     audio: left.audio,
+                    performance: left.split_performance(split),
                     notes: vec![],
                 };
                 left.length = split;

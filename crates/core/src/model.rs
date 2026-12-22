@@ -423,6 +423,8 @@ pub struct Clip {
     pub muted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioRegion>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub performance: Vec<crate::PerformancePoint>,
     pub notes: Vec<Note>,
 }
 
@@ -435,6 +437,7 @@ impl Default for Clip {
             length: 16.,
             muted: false,
             audio: None,
+            performance: vec![],
             notes: vec![],
         }
     }
@@ -546,6 +549,8 @@ pub struct Project {
     pub metronome: bool,
     pub swing: f32,
     pub master: f32,
+    #[serde(skip_serializing_if = "crate::MidiSetup::is_default")]
+    pub midi: crate::MidiSetup,
     pub inserts: Vec<Effect>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(skip)]
@@ -567,6 +572,7 @@ impl Default for Project {
             metronome: false,
             swing: 0.,
             master: 0.85,
+            midi: Default::default(),
             inserts: vec![],
             media: vec![],
             tracks: vec![],

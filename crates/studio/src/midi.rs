@@ -283,6 +283,7 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                     length,
                     muted: false,
                     audio: None,
+                    performance: vec![],
                     notes: part.notes,
                 }],
                 ..Default::default()
