@@ -2,16 +2,12 @@ use super::{Studio, controls::clip_move, style::note_count};
 use anyhow::{Context, Result, ensure};
 use cadence_core::*;
 use rune::{Key, KeyEvent};
-use std::{collections::HashSet, sync::Arc};
+use std::collections::HashSet;
 
 pub(crate) enum Copied {
     Notes(Vec<NoteInput>),
     Phrase(super::phrases::Clipboard),
-    Clip {
-        clip: Clip,
-        sample: Option<Arc<Sample>>,
-        seconds: f64,
-    },
+    Clip(ClipBundle),
 }
 
 pub fn key(s: &mut Studio, k: &KeyEvent) -> bool {
@@ -87,16 +83,8 @@ fn copy(s: &mut Studio, cut: bool) -> Result<()> {
             !cut || s.ui.clip_focus,
             "Select a clip or some notes to cut"
         );
-        let sample = clip
-            .audio
-            .and_then(|a| s.project().sample(a.source))
-            .cloned();
         (
-            Copied::Clip {
-                clip: clip.clone(),
-                sample,
-                seconds: s.project().duration(clip.start, clip.length),
-            },
+            Copied::Clip(ClipBundle::capture(s.project(), &[clip.id])?),
             "clip".to_string(),
         )
     } else {
@@ -185,49 +173,12 @@ fn paste(s: &mut Studio) -> Result<()> {
             reveal_notes(s);
         }
         Copied::Phrase(_) => s.paste_phrase()?,
-        Copied::Clip {
-            clip,
-            sample,
-            seconds,
-        } => {
+        Copied::Clip(bundle) => {
             let track = s.selection.track.context("Select a destination track")?;
-            let mut project = (**s.session.project()).clone();
-            let mut next = s.session.next_id().max(project.next_id());
-            let mut clip = clip.clone();
-            clip.id = next;
-            clip.start = at;
-            for note in &mut clip.notes {
-                next += 1;
-                note.id = next;
-            }
-            if let Some(a) = &mut clip.audio {
-                let sample = sample.as_ref().context("The source audio is unavailable")?;
-                clip.length = project.beat_span(at, *seconds);
-                a.source = if let Some(media) = project
-                    .media
-                    .iter()
-                    .find(|m| Arc::ptr_eq(&m.sample, sample))
-                {
-                    media.id
-                } else {
-                    let id = next + 1;
-                    project.media.push(Media {
-                        id,
-                        sample: sample.clone(),
-                    });
-                    id
-                };
-            }
-            let id = clip.id;
-            project.extend_to(clip.start + clip.length);
-            let target = project.track_mut(track)?;
-            target.clips.push(clip);
-            target
-                .clips
-                .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.id.cmp(&b.id)));
-            project.reconcile_sources(s.session.project());
+            let change = bundle.paste(&s.session, at, track)?;
+            let id = change.created.clips[0];
             s.session
-                .commit("Paste clip", Author::You, Arc::new(project))?;
+                .commit("Paste clip", Author::You, change.project)?;
             s.select(Some(track), Some(id), Some(vec![]), None)?;
             s.ui.clip_focus = true;
             s.changed();
