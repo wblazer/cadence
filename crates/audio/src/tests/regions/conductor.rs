@@ -2,6 +2,67 @@ use super::*;
 use crate::{export_frames, export_stems, listen};
 use serde_json::json;
 
+#[test]
+fn no_heap_activity_for_map_seek_wrap_or_replacement() {
+    let mut p = mapped(&project());
+    p.loop_start = 0.4;
+    p.loop_end = 0.9;
+    p.looping = true;
+    p.metronome = true;
+    let mut r = at_rate(&p, 48000, false);
+    let mut next = Plan::new(Arc::new(project()), 48000.);
+    let stats = allocation_counter::measure(|| {
+        r.seek(0.55);
+        for i in 0..50000 {
+            if i == 20000 || i == 25000 {
+                r.replace(&mut next);
+            }
+            std::hint::black_box(r.frame());
+        }
+    });
+    assert_eq!(stats.count_total, 0);
+    assert_eq!(stats.count_current, 0);
+}
+
+#[test]
+#[ignore = "in-memory conductor timing study"]
+fn conductor_cost() {
+    let mut p = project();
+    p.length = 512.;
+    for name in ["constant", "steps", "ramps"] {
+        if name != "constant" {
+            p.conductor = Conductor::new(
+                (1..=32768)
+                    .map(|i| TempoPoint {
+                        beat: i as f64 / 64.,
+                        bpm: if i % 2 == 0 { 61.23 } else { 217.89 },
+                        ramp: name == "ramps",
+                    })
+                    .collect(),
+                vec![],
+            )
+            .unwrap();
+        }
+        let mut r = at_rate(&p, 48000, true);
+        let mut costs = Vec::with_capacity(2048);
+        let mut error = 0f64;
+        for i in 1..=2048 {
+            let start = Instant::now();
+            for _ in 0..256 {
+                std::hint::black_box(r.frame());
+            }
+            costs.push(start.elapsed().as_secs_f64() * 1e6);
+            error = error.max((p.seconds_at(r.beat) * 48000. - (i * 256) as f64).abs());
+        }
+        costs.sort_by(f64::total_cmp);
+        println!(
+            "{name}: 256 frames @ 48000 Hz p50 {:.3} us, p99 {:.3} us, max error {error:.10} frames",
+            costs[1024], costs[2027]
+        );
+        assert!(error < 0.000001);
+    }
+}
+
 fn mapped(p: &Project) -> Project {
     let edits: Vec<Edit> = serde_json::from_value(json!([
         {"op":"tempo_point","beat":0.625,"bpm":60,"ramp":true},
