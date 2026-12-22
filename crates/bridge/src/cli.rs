@@ -8,6 +8,7 @@ const HELP: &str = r#"Cadence • play the running studio
 
   cadence ctl inspect                    Current selection, transport, revision
   cadence ctl status                     Arrangement and IDs
+  cadence ctl tracks offset=0 limit=48   Page through channels and meters
   cadence ctl inspect track=1            Sound, mix and clip index (no notes)
   cadence ctl clip clip=42               Read one phrase; use a real clip ID
   cadence ctl describe                   Commands and batch edit vocabulary

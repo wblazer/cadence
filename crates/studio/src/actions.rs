@@ -39,6 +39,7 @@ impl Studio {
         let changed = !matches!(
             command,
             Command::Status
+                | Command::Tracks { .. }
                 | Command::Project
                 | Command::Library
                 | Command::Extension { .. }
@@ -78,6 +79,7 @@ impl Studio {
         let observing = matches!(
             command,
             Command::Status
+                | Command::Tracks { .. }
                 | Command::Project
                 | Command::Track { .. }
                 | Command::Clip { .. }
@@ -139,6 +141,23 @@ impl Studio {
             | Command::RunExtension { .. }
             | Command::CheckExtension { .. } => {
                 return self.extension_command(command, author);
+            }
+            Command::Tracks { offset, limit } => {
+                let offset = offset.unwrap_or(0);
+                let limit = limit.unwrap_or(48);
+                ensure!((1..=256).contains(&limit), "limit must be 1–256");
+                let project = self.session.project();
+                let total = project.tracks.len();
+                let rows: Vec<_> = project.tracks.iter().enumerate().skip(offset).take(limit)
+                    .map(|(index,t)| json!({
+                        "index":index, "id":t.id, "name":t.name, "instrument":t.patch.instrument,
+                        "muted":t.muted, "solo":t.solo, "gain":t.gain, "pan":t.pan,
+                        "clip_count":t.clips.len(), "peak":self.status.tracks.get(index),
+                    })).collect();
+                let end = offset + rows.len();
+                json!({"total":total, "offset":offset, "tracks":rows,
+                    "voice_warning":self.engine.as_ref().and_then(|engine| engine.voice_warning()),
+                    "next_offset":(end < total).then_some(end),"next_id":self.session.next_id().max(project.next_id())})
             }
             Command::Project => readable_project(self.session.project()),
             Command::FormChart { bars } => {

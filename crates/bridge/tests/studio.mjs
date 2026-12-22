@@ -212,6 +212,12 @@ try {
     const live = await call("status");
     const focus = await call("inspect");
     assert.equal(initial.revision, live.revision);
+    const page = await call("tracks", { offset: 0, limit: 1, if_revision: live.revision });
+    assert.equal(page.revision, live.revision);
+    assert.equal(page.data.total, live.data.tracks.length);
+    assert.equal(page.data.tracks.length, 1);
+    assert.equal(page.data.tracks[0].id, live.data.tracks[0].id);
+    assert.equal(page.data.next_offset, page.data.total > 1 ? 1 : null);
     modernRoundTrip(live.revision);
     assert.equal(focus.data.selected_clip.id, live.data.selection.clip);
     assert(!focus.data.tracks);

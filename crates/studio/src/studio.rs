@@ -297,6 +297,7 @@ impl Studio {
         let document = self.playback_document().clone();
         if let Some(engine) = &mut self.engine {
             engine.update(document.clone());
+            self.status.tracks = engine.status().tracks;
         }
         if self.status.beat > document.length {
             self.seek(0.);
@@ -327,6 +328,7 @@ impl Studio {
             .map_or(p, |c| c.aligned(p));
         let s = &mut self.selection;
         let before = s.clip;
+        let before_track = s.track;
         if s.track.and_then(|id| p.track(id)).is_none() {
             s.track = p.tracks.first().map(|t| t.id);
         }
@@ -337,7 +339,7 @@ impl Studio {
         } else {
             s.clip = None;
         }
-        if s.clip != before {
+        if s.clip != before || s.track != before_track {
             self.ui.clip_focus = false;
             self.ui.focus_clip(p, s);
         }
@@ -447,6 +449,14 @@ impl Studio {
             let status = engine.status();
             changed |= status.playing != self.status.playing || status.device != self.status.device;
             self.status = status;
+            let warning = engine.voice_warning();
+            if let Some(warning) = warning
+                && !self.ui.live.voice_warning
+            {
+                self.error(warning);
+                changed = true;
+            }
+            self.ui.live.voice_warning = warning.is_some();
         }
         changed |= self.pump_capture();
         changed |= self.pump_midi();

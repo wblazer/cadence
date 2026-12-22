@@ -192,10 +192,16 @@ values for isolation.
 - Drop mono/stereo WAV (8–192 kHz), metrical type 0/1 MIDI or `.cadence`
   files on the window. MIDI imports notes and velocity into new tracks;
   the initial tempo can set a blank song's BPM, not a full tempo map.
-  Projects use 4/4, 30–300 BPM, up to 32 tracks, 4,096 clips, 65,536 notes
+  Projects use 4/4, 30–300 BPM, up to 4,096 clips, 65,536 notes
   and 9.6 million source frames total (200 seconds at 48 kHz).
   Each recording is also capped at three minutes. Managed input/project
   files are limited to 160 MiB. WAV and stems exports must fit below 4 GiB.
+- **Large sessions** have no fixed track count. Scroll the mixer or drag its
+  lower rail; click the range to return to the selected channel. The master
+  stays pinned. Empty dry tracks don't run a signal chain. Dense chords,
+  automation and live effects still cost CPU; remove unused effects or
+  use the shared Space and Delay sends if the project gets heavy.
+  `./cadence ctl tracks offset=0 limit=48` pages through the mix by ID.
 
 ## Platform and checks
 

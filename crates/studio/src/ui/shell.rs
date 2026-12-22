@@ -242,7 +242,7 @@ fn master(s: &Studio) -> El {
         .gap(5.)
         .help("Stereo output peaks · Adjust Master to the left")
         .child(label("Peak", 10.5, dim()))
-        .child(live::horizontal(s, MAX_TRACKS, 36., mint()));
+        .child(live::horizontal(s, 36., mint()));
     row().size(148., 40.).gap(6.).child(fader).child(peak)
 }
 

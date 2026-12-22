@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail, ensure};
 use cadence_core::{
-    Clip, Instrument, MAX_BEATS, MAX_NOTES, MAX_TRACKS, Note, Patch, Project, Track,
+    Clip, Instrument, MAX_BEATS, MAX_CLIPS, MAX_NOTES, Note, Patch, Project, Track,
 };
 use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -89,11 +89,15 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
     ]);
     let mut melodic = 0u8;
     for t in export_tracks(project) {
+        ensure!(
+            smf.tracks.len() < u16::MAX as usize,
+            "MIDI files can contain at most 65535 tracks including tempo. Solo fewer tracks."
+        );
         let channel = if t.patch.instrument == Instrument::Kit {
             9
         } else {
-            let ch = melodic % 15;
-            melodic += 1;
+            let ch = melodic;
+            melodic = (melodic + 1) % 15;
             ch + u8::from(ch >= 9)
         };
         let mut out_track = vec![
@@ -189,6 +193,7 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
     let mut first = None;
     let mut tempo = None;
     let mut note_count = project.note_count();
+    let mut clip_count = project.clip_count();
     let fresh = note_count == 0 && project.media.is_empty();
     let mut last = beat;
     for track in smf.tracks {
@@ -245,9 +250,10 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
             if part.notes.is_empty() {
                 continue;
             }
+            clip_count += 1;
             ensure!(
-                song.tracks.len() < MAX_TRACKS,
-                "MIDI file would exceed {MAX_TRACKS} tracks"
+                clip_count <= MAX_CLIPS,
+                "MIDI parts would exceed {MAX_CLIPS} clips. Import fewer parts."
             );
             part.notes
                 .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
@@ -271,7 +277,7 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
             song.tracks.push(Track {
                 id: track_id,
                 name: name.clone(),
-                color: song.tracks.len() as u8 % cadence_core::COLOR_COUNT,
+                color: (song.tracks.len() % cadence_core::COLOR_COUNT as usize) as u8,
                 patch: Patch {
                     instrument,
                     ..Default::default()
@@ -302,6 +308,35 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
     }
     song.validate()?;
     Ok((song, first.context("MIDI file has no playable notes")?))
+}
+
+#[test]
+fn hundreds_of_melodic_parts_round_trip_in_order_without_channel_overflow() {
+    let mut p = Project::blank("Sections");
+    p.tracks[0].clips[0].notes.push(Note {
+        id: 0,
+        start: 0.25,
+        length: 1.,
+        pitch: 60,
+        velocity: 1.,
+    });
+    p.tracks = vec![p.tracks[0].clone(); 513];
+    for (i, t) in p.tracks.iter_mut().enumerate() {
+        t.name = format!("Soloist {}", i + 1);
+        t.clips[0].notes[0].pitch = 48 + (i % 36) as u8;
+    }
+    p.number_objects();
+    let mut midi = Vec::new();
+    write(&p, &mut midi).unwrap();
+    let (q, first) = read(&Project::default(), &midi, 0., 1).unwrap();
+    assert_eq!(first, 1);
+    assert_eq!(q.tracks.len(), 513);
+    for (i, (a, b)) in p.tracks.iter().zip(&q.tracks).enumerate() {
+        assert_eq!(b.name, a.name);
+        assert_eq!(b.color, (i % 10) as u8);
+        assert_ne!(b.patch.instrument, Instrument::Kit);
+        assert_eq!(b.clips[0].notes, a.clips[0].notes);
+    }
 }
 
 #[test]

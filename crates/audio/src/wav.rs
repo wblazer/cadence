@@ -34,6 +34,7 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         "Render exceeds WAV's 4 GiB limit; shorten the song or lower the sample rate"
     );
     let plan = Plan::new(Arc::new(project.clone()), sr as f32);
+    plan.check_bounce()?;
     let mut renderer = Renderer::new(plan, sr as f32, true);
     let spec = WavSpec {
         channels: 2,

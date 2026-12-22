@@ -116,6 +116,7 @@ fn read_only(op: &str) -> bool {
             | "inspect"
             | "listen"
             | "status"
+            | "tracks"
             | "project"
             | "track"
             | "clip"
@@ -168,7 +169,10 @@ fn description(op: &str) -> &'static str {
             "Render offline without playback. During A/B pass side=a or b to measure either without switching the musician's side. Start is a project beat (default selection, or changed bars when specifying side). beats defaults to 8. Levels and balance max 12s; audio=true adds a WAV block max 6s."
         }
         "status" => {
-            "Arrangement overview: up to 16 clips per track plus selection, revision and pending variation."
+            "Arrangement overview: up to 16 clips per track plus selection, revision and pending variation. Use tracks to page large arrangements."
+        }
+        "tracks" => {
+            "Page channels in arrangement order with stable IDs, zero-based index, clip counts, levels and mix. Pass offset and limit (1–256, default 48); pass next_offset with the same if_revision until null."
         }
         "project" => "Read the complete project. Large; prefer status or a single clip.",
         "track" => "Inspect the sound recipe, mix, automation and clips for one track ID.",
@@ -461,7 +465,7 @@ fn tool_input(op: &str) -> Value {
         keys.push(json!("if_revision"));
     }
     v["properties"]["if_revision"] = json!({"type":"integer","minimum":0});
-    if op == "inspect" {
+    if matches!(op, "inspect" | "tracks") {
         v["properties"]["limit"] = json!({"type":"integer","minimum":1,"maximum":256});
     }
     if op == "idea" {

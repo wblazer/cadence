@@ -273,8 +273,9 @@ fn automation_pan_solo_and_meters_route_to_the_right_bus() {
     assert!(audio[..12000].iter().all(|x| x[1] == 0.));
     assert!(audio[30000..].iter().all(|x| x[0].abs() < 0.001));
     let meters = r.meters();
-    assert_eq!(meters.tracks[0], SILENCE);
-    assert!(meters.tracks[1][1] > 0.1);
+    let tracks = r.peaks().read();
+    assert_eq!(tracks[0], SILENCE);
+    assert!(tracks[1][1] > 0.1);
     assert!(meters.master[1] > 0.1);
 }
 

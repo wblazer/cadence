@@ -23,6 +23,90 @@ fn with_phrase() -> Studio {
 }
 
 #[test]
+fn dropping_a_large_project_then_midi_and_wav_keeps_the_last_lane() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let mut project = Project::default();
+    project.tracks.resize(1001, Track::default());
+    project.number_objects();
+    let mut keys = Project::blank("Echo");
+    keys.tracks[0].clips[0].notes.push(Note {
+        id: 3,
+        pitch: 67,
+        start: 0.,
+        length: 1.,
+        velocity: 0.8,
+    });
+    std::fs::write(
+        root.join("Band.cadence"),
+        serde_json::to_vec(&project).unwrap(),
+    )
+    .unwrap();
+    crate::midi::write(&keys, std::fs::File::create(root.join("Echo.mid")).unwrap()).unwrap();
+    cadence_audio::export_wav(&keys, &root.join("Echo.wav"), 8000).unwrap();
+    let drop_file = |p: Project, file: &str| {
+        let job = Job::Drop {
+            path: root.join(file),
+            beat: 0.,
+            next_id: p.next_id(),
+        };
+        storage::run(root, &mut storage::Recovery::default(), job, &Arc::new(p)).unwrap()
+    };
+    let Done::Opened(p, _) = drop_file(Project::default(), "Band.cadence") else {
+        panic!()
+    };
+    assert_eq!(p, project);
+    let Done::Imported(p, _, id) = drop_file(p, "Echo.mid") else {
+        panic!()
+    };
+    assert_eq!(p.tracks[1001].id, id);
+    assert_eq!(p.tracks[1001].clips[0].notes[0].pitch, 67);
+    let Done::Imported(p, _, id) = drop_file(p, "Echo.wav") else {
+        panic!()
+    };
+    assert_eq!(p.tracks[1002].id, id);
+    assert!(p.tracks[1002].clips[0].audio.is_some());
+    assert_eq!(p.tracks[1002].color, 2);
+}
+
+#[test]
+fn large_track_pages_and_empty_selection_are_stable_during_hand_edits() {
+    let mut s = Studio::startup(true);
+    let mut p = Project::default();
+    p.tracks.resize(1025, Track::default());
+    p.number_objects();
+    s.session = Session::new(p).unwrap();
+    s.select(Some(513), None, None, Some(Panel::Mix)).unwrap();
+    s.select(Some(1025), None, None, None).unwrap();
+    assert_eq!(s.ui.track_offset.get(), 1024);
+    s.install_preview(s.session.project().clone());
+    let page = |s: &mut Studio, offset, limit| {
+        let Outcome::Ready(data) = s.run_command(
+            Command::Tracks {
+                offset: Some(offset),
+                limit: Some(limit),
+            },
+            Author::Agent,
+        )?
+        else {
+            panic!()
+        };
+        Ok::<_, anyhow::Error>(data)
+    };
+    let data = page(&mut s, 768, 256).unwrap();
+    assert_eq!(data["tracks"][255]["id"], 1024);
+    assert_eq!(data["next_offset"], 1024);
+    let end = page(&mut s, 1024, 1).unwrap();
+    assert_eq!(end["tracks"][0]["index"], 1024);
+    assert_eq!(end["tracks"][0]["id"], 1025);
+    assert!(end["next_offset"].is_null());
+    assert_eq!(end["total"], 1025);
+    assert!(page(&mut s, 0, 257).is_err());
+    assert!(page(&mut s, 0, 0).is_err());
+    assert_eq!(s.selection.track, Some(1025));
+}
+
+#[test]
 fn hand_controls_own_the_transport_but_leave_inspection_and_release_available() {
     let mut s = Studio::startup(true);
     s.seek(5.875);

@@ -238,10 +238,24 @@ overrides that parameter's base value, including before the first and after
 the last point. To change an automated sound, edit the curve rather than
 the underlying `track` or `patch` field. Swing 0..1
 delays odd sixteenths by at most 0.15 beats. Tempo 30..300 BPM. Track colors
-0..9. Max 32 tracks, 16,384 beats. Notes fit their clip; an empty target set
+0..9. Max 16,384 beats. Notes fit their clip; an empty target set
 is not a wildcard. Omitting `notes` on transpose, quantize, reverse, velocity
 or humanize affects the full clip. Split takes a project beat. Music owner
 exports `library::songs()` (flagship first) and `library::presets()`.
+
+There is no fixed track count. `tracks` (`cadence_tracks`, `ctl tracks`)
+pages channels in arrangement order: optional zero-based `offset` and
+`limit` (1–256, default 48). Use `next_offset` until null, keeping the first
+`revision` as `if_revision`. Each row has a stable `id`, current zero-based
+`index`, name, instrument, mix, clip count and stereo peak. This avoids
+fetching the whole `project` or `status` over the 8 MiB reply boundary.
+The score budget is 32 MiB of track data (not PCM); the rack estimate is
+160 MiB per plan normalized to 48 kHz. Both are checked before playback.
+Higher rates use longer delay buffers. Synth voice storage grows with note
+overlap up to 2 MiB; release tails and played notes share the pool. When a
+chord would exceed it, `tracks.voice_warning` advises thinning or soloing,
+and offline renders refuse rather than silently omitting parts. These are
+memory safeguards, not a guarantee of glitch-free real-time DSP.
 
 Patch `graph` replaces the primary source with a validated, acyclic modular
 instrument, leaving envelopes, layer, modulation and inserts intact. Use

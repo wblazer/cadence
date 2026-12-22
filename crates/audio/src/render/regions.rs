@@ -1,8 +1,6 @@
-use crate::{
-    dsp::{Frame, add},
-    voice::interpolate,
-};
-use cadence_core::{AudioRegion, MAX_TRACKS, Project};
+use super::Mix;
+use crate::voice::interpolate;
+use cadence_core::{AudioRegion, Project};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -86,7 +84,7 @@ impl Regions {
                 .map(|(i, m)| (m.id, i))
                 .collect();
             let seconds_per_beat = 60. / project.bpm;
-            for (track, t) in project.tracks.iter().take(MAX_TRACKS).enumerate() {
+            for (track, t) in project.tracks.iter().enumerate() {
                 for c in t.clips.iter().filter(|c| !c.muted) {
                     let Some(source) = c.audio else { continue };
                     let Some(&media) = by_id.get(&source.source) else {
@@ -140,13 +138,7 @@ impl Regions {
         }
     }
 
-    pub fn mix(
-        &mut self,
-        project: &Project,
-        beat: f64,
-        until: f64,
-        buses: &mut [Frame; MAX_TRACKS],
-    ) {
+    pub fn mix(&mut self, project: &Project, beat: f64, until: f64, buses: &mut Mix) {
         while self.next < self.spans.len() && self.spans[self.next].start <= until {
             self.active.push(self.next);
             self.next += 1;
@@ -168,7 +160,7 @@ impl Regions {
             let position = if a.reverse { last - position } else { position };
             let gain = a.gain_at(elapsed, (span.end - beat) * span.seconds_per_beat);
             if let Some(frame) = interpolate(frames, position, span.stride, gain) {
-                add(&mut buses[span.track], frame, 1.);
+                buses.add(span.track, frame);
             }
             true
         });

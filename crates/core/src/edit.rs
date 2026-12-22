@@ -1,7 +1,10 @@
 use crate::*;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 pub const MAX_EDITS: usize = 1024;
 
@@ -156,10 +159,13 @@ impl Project {
         for (i, edit) in batch.iter().enumerate() {
             new.apply_one(edit, &mut ids, presets)
                 .with_context(|| format!("Edit {}", i + 1))?;
-            new.check_size()?;
+            if !matches!(edit, Edit::AddTrack { .. }) {
+                new.check_size()?;
+            }
         }
+        let before: HashMap<_, _> = self.tracks.iter().map(|t| (t.id, t)).collect();
         for t in &mut new.tracks {
-            if self.track(t.id).is_some_and(|old| old.clips == t.clips) {
+            if t.clips.is_empty() || before.get(&t.id).is_some_and(|old| old.clips == t.clips) {
                 continue;
             }
             t.clips
@@ -254,7 +260,7 @@ impl Project {
                 self.tracks.push(Track {
                     id: ids.track(*id)?,
                     name: name.clone().unwrap_or_else(|| instrument.name().into()),
-                    color: color.unwrap_or(self.tracks.len() as u8 % COLOR_COUNT),
+                    color: color.unwrap_or((self.tracks.len() % COLOR_COUNT as usize) as u8),
                     patch: Patch {
                         instrument,
                         ..Patch::default()
@@ -271,7 +277,7 @@ impl Project {
                 let mut t = self.tracks[index].clone();
                 t.name = format!("{} copy", t.name.chars().take(59).collect::<String>());
                 t.id = ids.track(*id)?;
-                t.color = (t.color + 1) % COLOR_COUNT;
+                t.color = t.color.wrapping_add(1) % COLOR_COUNT;
                 for c in &mut t.clips {
                     ids.copy_clip(c, None)?;
                 }

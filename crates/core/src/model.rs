@@ -2,7 +2,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub const MAX_TRACKS: usize = 32;
 pub const MAX_INSERTS: usize = 6;
 pub const MAX_MODS: usize = 8;
 pub const MAX_BEATS: f64 = 16384.;
@@ -550,6 +549,8 @@ pub struct Project {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(skip)]
     pub media: Vec<Media>,
+    #[serde(deserialize_with = "crate::resources::tracks")]
+    #[schemars(with = "Vec<Track>")]
     pub tracks: Vec<Track>,
 }
 

@@ -1,8 +1,34 @@
 use super::{icons, layout::Layout, style::*};
 use crate::studio::Studio;
-use cadence_core::MAX_TRACKS;
 use rune::{Color, El, Live, LiveText, el};
-use std::cell::Cell;
+use std::{
+    cell::{Cell, Ref, RefCell},
+    collections::HashMap,
+};
+
+type Meter = [Live<f32>; 2];
+
+pub(super) struct Channel {
+    id: u64,
+    meter: Meter,
+    pub motion: super::mixer::Motion,
+}
+
+pub(super) fn channel(s: &Studio, index: usize) -> Ref<'_, Channel> {
+    let id = s.timeline().tracks.get(index).map_or(0, |t| t.id);
+    let shown = &s.ui.live.channels;
+    if !shown.borrow().get(&index).is_some_and(|c| c.id == id) {
+        shown.borrow_mut().insert(
+            index,
+            Channel {
+                id,
+                meter: std::array::from_fn(|_| Live::new(0.)),
+                motion: super::mixer::Motion::default(),
+            },
+        );
+    }
+    Ref::map(shown.borrow(), |channels| &channels[&index])
+}
 
 pub struct Readouts {
     pub layout: Cell<Layout>,
@@ -17,8 +43,10 @@ pub struct Readouts {
     pub audition_width: Cell<f32>,
     pub roll_width: Cell<f32>,
     pub motion_width: Cell<f32>,
-    pub meters: [[Live<f32>; 2]; MAX_TRACKS + 1],
-    pub strips: [super::mixer::Motion; MAX_TRACKS],
+    master: Meter,
+    channels: RefCell<HashMap<usize, Channel>>,
+    pub bank: super::mixer::Bank,
+    pub voice_warning: bool,
     pub last_step: i64,
 }
 
@@ -37,8 +65,10 @@ impl Default for Readouts {
             audition_width: Cell::new(0.),
             roll_width: Cell::new(0.),
             motion_width: Cell::new(0.),
-            meters: std::array::from_fn(|_| std::array::from_fn(|_| Live::new(0.))),
-            strips: std::array::from_fn(|_| super::mixer::Motion::default()),
+            master: std::array::from_fn(|_| Live::new(0.)),
+            channels: RefCell::default(),
+            bank: super::mixer::Bank::default(),
+            voice_warning: false,
             last_step: -1,
         }
     }
@@ -52,18 +82,12 @@ pub fn update(s: &mut Studio) {
         s.ui.live.last_step = step;
     }
     cursors(s);
-    if s.selection.panel == cadence_core::Panel::Mix {
-        for (track, motion) in s.project().tracks.iter().zip(&s.ui.live.strips) {
-            motion.set(track, song_beat);
-        }
-    }
+    let live = &s.ui.live;
+    let layout = live.layout.get();
+    let start = layout.offset(s);
+    let arrange = start..start + layout.visible;
     let mut hot = false;
-    for (i, m) in s.ui.live.meters.iter().enumerate() {
-        let peak = if i == MAX_TRACKS {
-            s.status.master
-        } else {
-            s.status.tracks.get(i).copied().unwrap_or([0.; 2])
-        };
+    let mut meter = |m: &Meter, peak: [f32; 2]| {
         for (value, channel) in peak.into_iter().zip(m) {
             let value = if value <= 0.0001 {
                 0.
@@ -74,7 +98,22 @@ pub fn update(s: &mut Studio) {
             hot |= next > 0.;
             channel.set(next);
         }
-    }
+    };
+    meter(&live.master, s.status.master);
+    live.channels.borrow_mut().retain(|&i, ch| {
+        let in_mix = s.selection.panel == cadence_core::Panel::Mix && live.bank.contains(i);
+        if !in_mix && !arrange.contains(&i) {
+            return false;
+        }
+        if in_mix && let Some(track) = s.project().tracks.get(i) {
+            ch.motion.set(track, song_beat);
+        }
+        meter(
+            &ch.meter,
+            s.status.tracks.get(i).copied().unwrap_or([0.; 2]),
+        );
+        true
+    });
     s.ui.meter_active = hot;
 }
 
@@ -137,9 +176,9 @@ pub fn cursor(h: f32, offset: &Live<[f32; 2]>, head: bool) -> El {
     needle
 }
 
-pub fn horizontal(s: &Studio, index: usize, w: f32, color: Color) -> El {
+pub fn horizontal(s: &Studio, w: f32, color: Color) -> El {
     let mut bars = el().size(w, 11.).inert();
-    for (n, level) in s.ui.live.meters[index].iter().enumerate() {
+    for (n, level) in s.ui.live.master.iter().enumerate() {
         let bar = panel(w, 4., c(0x38383e))
             .radius(1.5)
             .clip_rounded(1.5)
@@ -155,12 +194,14 @@ pub fn horizontal(s: &Studio, index: usize, w: f32, color: Color) -> El {
 }
 
 pub fn vertical(s: &Studio, index: usize, h: f32, color: Color) -> El {
-    stereo(s, index, h, 2.5, color)
+    stereo(s, Some(index), h, 2.5, color)
 }
 
-pub fn stereo(s: &Studio, index: usize, h: f32, w: f32, color: Color) -> El {
+pub fn stereo(s: &Studio, index: Option<usize>, h: f32, w: f32, color: Color) -> El {
     let mut bars = el().size(2. * w + 1.5, h).inert();
-    for (n, level) in s.ui.live.meters[index].iter().enumerate() {
+    let channel = index.map(|i| channel(s, i));
+    let meter = channel.as_ref().map_or(&s.ui.live.master, |c| &c.meter);
+    for (n, level) in meter.iter().enumerate() {
         let bar = panel(w, h, c(0x393940)).radius(1.).child(
             panel(w, h, color)
                 .pin(Some(0.), None, None, Some(0.))
