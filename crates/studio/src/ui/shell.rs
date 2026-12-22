@@ -377,12 +377,12 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         add(
             action(
                 "time",
-                "Bars · beats · sixteenths. Click to rewind",
+                "Bars · pulses · subdivisions. Click to go to a position",
                 pos_w,
                 34.,
             )
             .child(readout)
-            .on_press(Studio::go_home),
+            .on_press(Studio::open_position),
             pos_w,
         );
     }

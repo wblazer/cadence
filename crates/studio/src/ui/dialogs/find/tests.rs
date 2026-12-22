@@ -22,6 +22,37 @@ fn bar_lookup_honors_meter_changes_and_rejects_positions_outside_the_bar() {
 }
 
 #[test]
+fn clock_selects_the_position_and_never_runs_a_matching_command() {
+    let mut rt = Runtime::new(
+        Studio::new(),
+        crate::ui::view,
+        (1280., 800.),
+        Env::new(true, 1.),
+    );
+    rt.frame(0.);
+    rt.click("time");
+    rt.frame(0.02);
+    assert!(rt.state.ui.dialog.position_only);
+    rt.key(Key::Text("mixer".into()).into());
+    rt.frame(0.02);
+    rt.key(Key::Enter.into());
+    rt.frame(0.02);
+    assert_eq!(rt.state.ui.modal, Some(Modal::Find));
+    assert!(matches(&rt.state).is_empty());
+    rt.click("dialog-close");
+    rt.click("time");
+    rt.frame(0.02);
+    rt.key(Key::Text("17.3.4".into()).into());
+    rt.frame(0.02);
+    rt.key(Key::Enter.into());
+    rt.frame(0.02);
+    assert!(rt.state.ui.modal.is_none());
+    assert_eq!(rt.state.status.beat, 66.75);
+    assert_eq!(rt.state.ui.start, 64.);
+    assert!(!rt.state.session.dirty());
+}
+
+#[test]
 fn arrow_and_enter_use_the_highlighted_result_even_for_identical_clip_names() {
     let s = Studio::new();
     let mut rt = Runtime::new(s, crate::ui::view, (720., 560.), Env::new(true, 1.));

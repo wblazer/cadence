@@ -33,6 +33,7 @@ enum Destination {
 pub struct State {
     input: TextEdit,
     search: find::Selection,
+    position_only: bool,
     next: Option<Destination>,
     waiting: Option<u64>,
     replace: Option<(Modal, String)>,
@@ -53,6 +54,7 @@ impl Default for State {
         Self {
             input: TextEdit::new(""),
             search: Default::default(),
+            position_only: false,
             next: None,
             waiting: None,
             replace: None,
@@ -97,6 +99,7 @@ impl Studio {
         let len = text.len();
         self.ui.dialog.input = TextEdit::new(text);
         self.ui.dialog.search = Default::default();
+        self.ui.dialog.position_only = false;
         self.ui.dialog.input.set_selection(0, len);
         self.ui.dialog.replace = None;
         self.ui.dialog.family = sound::Family::All;
@@ -211,6 +214,7 @@ impl Studio {
 
 pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     let (title, icon, ideal_w) = match m {
+        Modal::Find if s.ui.dialog.position_only => ("Go to position", &HEAD, 468.),
         Modal::Find => ("Find in Cadence", &SEARCH, 576.),
         Modal::Songbook => ("Songbook", &BRAND, 610.),
         Modal::Save => ("Save song", &SAVE, 458.),
@@ -285,7 +289,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         .child(glyph(icon, 21., color))
         .child(txt(title, 18., 680., main()))
         .child(el().grow(1.));
-    if m == Modal::Find {
+    if m == Modal::Find && !s.ui.dialog.position_only {
         head = head.child(label("Ctrl P", 12., dim()));
     }
     let browser = matches!(m, Modal::Presets | Modal::AddTrack);

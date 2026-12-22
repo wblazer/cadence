@@ -9,6 +9,7 @@ enum Target {
     Open(Modal),
     Panel(Panel),
     Run(fn(&mut Studio)),
+    FrameClip,
 }
 
 #[derive(Clone, Copy)]
@@ -101,6 +102,13 @@ const ACTIONS: &[Action] = &[
         Target::Open(Modal::SongSettings),
     ),
     item(
+        "Go to bar",
+        "",
+        "position jump pulse subdivision playhead seek",
+        &HEAD,
+        Target::Run(Studio::open_position),
+    ),
+    item(
         "Fit song / restore zoom",
         "0",
         "arrangement timeline",
@@ -119,11 +127,7 @@ const ACTIONS: &[Action] = &[
         "",
         "focus zoom selection",
         &FIT,
-        Target::Run(|s| {
-            if let Some(id) = s.selection.clip {
-                activate(s, Hit::Clip(id));
-            }
-        }),
+        Target::FrameClip,
     ),
     item(
         "Track settings",
@@ -288,6 +292,20 @@ const ACTIONS: &[Action] = &[
     ),
 ];
 
+impl Studio {
+    pub(in crate::ui) fn open_position(&mut self) {
+        self.open(Modal::Find);
+        if self.ui.modal != Some(Modal::Find) {
+            return;
+        }
+        let text = self.timeline().stamp(self.song_beat());
+        let len = text.len();
+        self.ui.dialog.input = TextEdit::new(text);
+        self.ui.dialog.input.set_selection(0, len);
+        self.ui.dialog.position_only = true;
+    }
+}
+
 fn position(p: &Project, query: &str) -> Option<f64> {
     let mut parts = query.strip_prefix("bar ").unwrap_or(query).split('.');
     let bar = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
@@ -319,14 +337,22 @@ fn matches(s: &Studio) -> Vec<Hit> {
     let mut hits = Vec::new();
     let p = s.project();
     if !query.is_empty()
-        && let Some(beat) = position(p, &query)
+        && let Some(beat) = position(s.timeline(), &query)
     {
         hits.push(Hit::Beat(beat));
+    }
+    if s.ui.dialog.position_only {
+        return hits;
     }
     let terms: Vec<_> = query.split_whitespace().collect();
     let mut related = Vec::new();
     for item in ACTIONS {
         if matches!(item.target, Target::Open(Modal::Melody)) && !s.audio_clip() {
+            continue;
+        }
+        if matches!(item.target, Target::FrameClip | Target::Open(Modal::Clip))
+            && s.selection.clip.is_none()
+        {
             continue;
         }
         let label = item.name.to_lowercase();
@@ -367,6 +393,11 @@ fn activate(s: &mut Studio, target: Hit) {
             Target::Open(m) => s.open(m),
             Target::Panel(p) => s.show_panel(p),
             Target::Run(f) => f(s),
+            Target::FrameClip => {
+                if let Some(id) = s.selection.clip {
+                    activate(s, Hit::Clip(id));
+                }
+            }
         },
         Hit::Track(id) => {
             if s.select(Some(id), None, None, Some(Panel::Notes)).is_ok() {
@@ -441,10 +472,16 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         (selected + 1).saturating_sub(rows),
         len.saturating_sub(rows),
     );
+    let position_only = s.ui.dialog.position_only;
+    let prompt = if position_only {
+        "Bar.pulse.subdivision"
+    } else {
+        "Command, track, clip or bar.pulse…"
+    };
     let input = text_input(&s.ui.dialog.input, TextStyle::new(15., 520.))
         .key("find-input")
-        .label("Find a command, track, clip or bar position")
-        .placeholder("Command, track, clip or bar.pulse…", dim())
+        .label(prompt)
+        .placeholder(prompt, dim())
         .single_line()
         .autofocus()
         .color(main())
@@ -504,7 +541,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                 )
             }
             Hit::Beat(beat) => (
-                format!("Go to {}", p.stamp(beat)),
+                format!("Go to {}", s.timeline().stamp(beat)),
                 "Playhead".to_owned(),
                 &HEAD,
                 accent(),
@@ -533,6 +570,11 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                 .child(label(detail, 11.5, sub()).max_w(w * 0.28))
                 .on_press(move |s: &mut Studio| activate(s, result)),
         );
+    }
+    if position_only {
+        let bars = s.timeline().bars_until(s.timeline().length);
+        let tip = format!("Bars 1–{bars} · Type a bar or bar.pulse.subdivision, e.g. 1.2.3");
+        return body(w).child(input).child(list).child(info(&tip, w));
     }
     if len == 0 {
         return body(w).child(input).child(info(

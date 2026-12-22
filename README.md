@@ -44,8 +44,9 @@ written through the agent bridge. The built-ins are never overwritten.
 **Ctrl+P** or the magnifying glass finds commands, tracks, clips and
 positions. Type `mixer`, a track name, or a clip name and use Up/Down and
 Enter. A clip result frames that clip in the timeline. Type `31.3.2` to
-move the playhead to bar 31, pulse 3, subdivision 2. Numbering starts at
-1; each pulse has four subdivisions. Esc closes without choosing.
+move the playhead to bar 31, pulse 3, subdivision 2. Or click the position
+readout in the transport and type a bar. Numbering starts at 1; each
+pulse has four subdivisions. Esc closes without choosing.
 
 Select a clip and click **Extensions** in the footer, right-click the clip,
 or use **Ctrl+P → Extensions**. Audition a Cadenza script as take B.
