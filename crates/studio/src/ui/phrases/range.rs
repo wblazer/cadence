@@ -49,10 +49,6 @@ impl Studio {
 
     pub(super) fn ripple_loop(&mut self, repeat: bool) {
         let p = self.project();
-        if !p.conductor.is_empty() {
-            self.error("Use Isolate loop to keep the tempo and meter map in place");
-            return;
-        }
         let mut order = Vec::new();
         let mut push = |start, end| {
             if end > start {

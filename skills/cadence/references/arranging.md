@@ -26,8 +26,8 @@ the revision. Don't take over the musician's selection without permission.
 * Drag the ruler to mark a loop. Right-click a gap or open the clip count
   menu. **Select touching** includes whole clips. **Isolate loop** first
   cuts at both boundaries across all tracks, then selects only the inside.
-  Track automation remains where it was. On a constant clock **Repeat time**
-  and **Remove time** ripple the entire score including automation in take B.
+  Track automation remains where it was. **Repeat time** and **Remove time**
+  ripple the whole score including tempo, meter and automation in take B.
   Compare before keeping it; these actions reset the loop to the whole song.
 * Drag a track header up or down to reorder the whole strip. Its clips,
   automation, instruments and effects stay attached.

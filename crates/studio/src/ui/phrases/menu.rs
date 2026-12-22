@@ -248,13 +248,10 @@ pub(in crate::ui) fn menu(s: &Studio, w: f32) -> El {
         .child(pair(
             button(half,"range","Select touching","",&FORM,Studio::select_loop_clips),
             button(half,"isolate","Isolate loop","",&CUT,Studio::isolate_loop)))
-        .child(hint("Drag the ruler to set the range. Isolate cuts both edges and selects what’s inside. Clips move independently of track automation."));
-    if p.conductor.is_empty() {
-        body = body
-            .child(pair(
-                button(half,"repeat","Repeat time","B",&REPEAT,|s|s.ripple_loop(true)),
-                button(half,"ripple","Remove time","B",&CUT,|s|s.ripple_loop(false))))
-            .child(hint("Try a ripple edit in B, including automation. Keep to commit the new arrangement with a whole-song loop."));
-    }
+        .child(hint("Drag the ruler to set the range. Isolate cuts both edges and selects what’s inside. Clips move independently of track automation."))
+        .child(pair(
+            button(half,"repeat","Repeat time","B",&REPEAT,|s|s.ripple_loop(true)),
+            button(half,"ripple","Remove time","B",&CUT,|s|s.ripple_loop(false))))
+        .child(hint("Try in B with tempo, meter and automation. Keep to commit the new arrangement with a whole-song loop."));
     body
 }

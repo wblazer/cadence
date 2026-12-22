@@ -134,6 +134,53 @@ fn isolate_selects_only_fragments_and_ripple_previews_in_b() {
 }
 
 #[test]
+fn mapped_ripple_carries_clock_automation_and_expression_in_one_take() {
+    let mut s = score();
+    s.edit(
+        "Mapped phrase",
+        serde_json::from_value(json!([
+            {"op":"tempo_point","beat":6,"bpm":174,"ramp":true},
+            {"op":"tempo_point","beat":8,"bpm":81,"ramp":true},
+            {"op":"meter","beat":5,"numerator":7,"denominator":8},
+            {"op":"performance","clip":20,"points":[
+                {"beat":0.5,"state":{"bend":2200}},{"beat":2.5,"state":{"bend":-1800}}]}
+        ]))
+        .unwrap(),
+    );
+    let original = s.session.project().clone();
+    for repeat in [false, true] {
+        s.ripple_loop(repeat);
+        let b = s.project();
+        let jump = if repeat { 7. } else { 4. };
+        let delta = if repeat { 3. } else { -3. };
+        assert_eq!(b.length, original.length + delta);
+        for i in 0..80 {
+            let beat = f64::from(i) / 8.;
+            let from = if beat < jump { beat } else { beat - delta };
+            assert!((b.bpm_at(beat) - original.bpm_at(from)).abs() < 1e-7);
+            assert_eq!(b.measure(beat).numerator, original.measure(from).numerator);
+            let x = b.tracks[2].value_at(Param::Gain, beat);
+            let y = original.tracks[2].value_at(Param::Gain, from);
+            assert!((x - y).abs() < 1e-5);
+            if (3. ..9.).contains(&from) {
+                let part = b.tracks[2]
+                    .clips
+                    .iter()
+                    .find(|c| c.start <= beat && beat < c.start + c.length)
+                    .unwrap();
+                assert_eq!(
+                    part.expression_at(beat - part.start),
+                    original.clip(20).unwrap().1.expression_at(from - 3.)
+                );
+            }
+        }
+        s.act(Command::Keep);
+        s.act(Command::Undo);
+        assert_eq!(s.session.project(), &original);
+    }
+}
+
+#[test]
 fn phrase_menu_on_small_screen_and_selection_guard() {
     let mut rt = runtime(score(), (648., 488.));
     let first = rt.state.session.revision();
