@@ -2,18 +2,26 @@ use super::*;
 use cadence_audio::Status;
 
 impl Studio {
+    pub(crate) fn auditioning_source(&self) -> bool {
+        self.sources().listening
+    }
+
     pub(crate) fn source_active(&self) -> bool {
-        self.sources().listening || self.sources().pending.is_some()
+        self.auditioning_source() || self.sources().pending.is_some()
     }
 
     pub(crate) fn pump_sources(&mut self, status: &mut Status) -> bool {
+        let playing = status.playing;
+        let offset = status.beat;
+        if self.auditioning_source() {
+            status.beat = self.status.beat;
+            status.playing = false;
+            status.tracks = std::mem::take(&mut self.status.tracks);
+            status.tracks.fill([0.; 2]);
+        }
         if self.ui.modal == Some(Modal::Import)
             && self.sources().query != self.ui.dialog.input.text.as_str()
         {
-            if self.sources().listening {
-                status.beat = self.status.beat;
-                status.playing = false;
-            }
             self.close_sources();
             self.ui.dialog.sources.query = self.ui.dialog.input.text.to_string();
             self.ui.dialog.sources.first = 0;
@@ -27,11 +35,8 @@ impl Studio {
         if !b.listening {
             return false;
         }
-        let playing = status.playing;
         let tick = (b.offset * 10.) as u64;
-        b.offset = status.beat;
-        status.beat = self.status.beat;
-        status.playing = false;
+        b.offset = offset;
         if !playing {
             self.stop_source();
             self.ui.dialog.sources.offset = 0.;

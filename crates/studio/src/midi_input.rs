@@ -284,6 +284,9 @@ impl Studio {
     }
 
     fn midi_event(&mut self, message: Message, at: Instant) {
+        if self.auditioning_source() {
+            return;
+        }
         let target = self.midi_target();
         let Some(message) = self.performance_message(message, at) else {
             return;

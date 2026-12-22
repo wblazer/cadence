@@ -132,6 +132,22 @@ fn explicit_audition_and_wave_seek_leave_song_transport_and_history_alone() {
 }
 
 #[test]
+fn audition_updates_master_but_not_the_first_song_track() {
+    let mut s = fixture();
+    let tracks = s.project().tracks.len();
+    assert!(tracks > 1);
+    s.toggle_source();
+    let mut status = s.engine.as_ref().unwrap().status();
+    status.tracks = vec![[0.6, 0.7]];
+    status.master = [0.6, 0.7];
+    s.pump_sources(&mut status);
+    assert_eq!(status.tracks, vec![[0.; 2]; tracks]);
+    assert_eq!(status.master, [0.6, 0.7]);
+    assert!(!status.playing);
+    assert_eq!(status.beat, 6.);
+}
+
+#[test]
 fn filtering_large_sets_and_ignoring_stale_decodes() {
     let mut s = fixture();
     let ticket = Arc::new(Progress::default());
