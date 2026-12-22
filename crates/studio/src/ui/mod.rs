@@ -345,11 +345,15 @@ pub fn run(args: &[String]) {
         poll: Some(poll),
         ..AppSpec::new("Cadence", (1280., 800.), Studio::new, view)
     };
-    let app = App::new(spec).app_id("dev.cadence.Studio").init(move || {
-        let mut s = Studio::startup(blank);
-        s.input.fixture = fixture.clone();
-        s
-    });
+    let app = App::new(spec)
+        .app_id("dev.cadence.Studio")
+        .keyboard_dispatch(rune::KeyboardDispatch::Immediate)
+        .pointer_dispatch(rune::PointerDispatch::Immediate)
+        .init(move || {
+            let mut s = Studio::startup(blank);
+            s.input.fixture = fixture.clone();
+            s
+        });
     let handle = app.handle();
     app.on_ready(move |_| {
         handle.update(move |s, tx| {
