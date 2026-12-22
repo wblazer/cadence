@@ -138,6 +138,24 @@ fn preview_pitch(i: Instrument) -> u8 {
     }
 }
 
+fn quiet_reason(s: &Studio, add: bool) -> Option<&'static str> {
+    let song = s.session.project();
+    let track = s.track().filter(|_| !add);
+    if s.missing_output() {
+        Some("No output device. Close this panel and click the status bar to retry.")
+    } else if song.master == 0. {
+        Some("Master volume is at zero. Raise it in the mixer to hear sounds.")
+    } else if track.is_some_and(|t| t.muted) {
+        Some("This track is muted. Switch off M to hear it.")
+    } else if !track.is_some_and(|t| t.solo) && song.tracks.iter().any(|t| t.solo) {
+        Some("Other tracks are soloed. Switch off S to hear this track.")
+    } else if track.is_some_and(|t| t.value_at(Param::Gain, s.song_beat()) <= 0.) {
+        Some("Track volume is at zero here. Check the mixer or automation.")
+    } else {
+        None
+    }
+}
+
 impl Studio {
     fn choose_preset(&mut self, index: usize, add: bool) {
         let (_, edits) = preset_edits(self, index, add);
@@ -159,7 +177,9 @@ impl Studio {
             };
             self.ui.octave = (self.ui.center_pitch / 12 - 1) as i8;
         }
-        if !self.status.playing {
+        if let Some(reason) = quiet_reason(self, false) {
+            self.message(reason);
+        } else if !self.status.playing {
             self.audition(preview_pitch(patch.instrument));
         }
     }
@@ -354,18 +374,23 @@ pub(super) fn browser(s: &Studio, m: Modal, w: f32) -> El {
             .child(filters)
             .child(info("No matching sounds. Try All or a shorter name.", w));
     }
-    content = content.child(filters).child(info(
-        if filtered.len() == 1 && add {
-            "Hold the icon to listen. Press Enter to add this track."
-        } else if filtered.len() == 1 {
-            "Hold the icon to listen. Press Enter to use this sound."
-        } else if add {
-            "Hold an icon to listen. Pick a sound to add a track with an empty four-bar clip."
-        } else {
-            "Hold an icon to listen. Pick a sound to use it on this track."
-        },
-        w,
-    ));
+    let hint = if let Some(reason) = quiet_reason(s, add) {
+        txt(reason, 12.5, 550., accent()).w(w).wrap()
+    } else {
+        info(
+            if filtered.len() == 1 && add {
+                "Hold the icon to listen. Press Enter to add this track."
+            } else if filtered.len() == 1 {
+                "Hold the icon to listen. Press Enter to use this sound."
+            } else if add {
+                "Hold an icon to listen. Pick a sound to add a track with an empty four-bar clip."
+            } else {
+                "Hold an icon to listen. Pick a sound to use it on this track."
+            },
+            w,
+        )
+    };
+    content = content.child(filters).child(hint);
     let mut list = col().gap(3.);
     let columns = if w < 520. { 2 } else { 3 };
     let width = (w - 10. * (columns - 1) as f32) / columns as f32;

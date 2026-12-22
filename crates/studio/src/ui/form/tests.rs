@@ -89,6 +89,33 @@ fn a_late_section_compares_on_the_same_beat_and_returns_on_discard() {
 }
 
 #[test]
+fn the_score_opens_on_a_sounding_phrase_in_the_section_we_just_heard() {
+    let mut s = song();
+    let original = s.selection.clip;
+    propose(&mut s);
+    let intro = s.clip().unwrap();
+    assert_eq!(intro.start, 0.);
+    assert!(!intro.muted && !intro.notes.is_empty());
+    s.act(Command::Discard);
+    assert_eq!(s.selection.clip, original);
+    s.open(Modal::Form);
+    press(&mut s, Key::End, false);
+    toggle(&mut s);
+    s.seek(100.25);
+    propose(&mut s);
+    let coda = s.clip().unwrap();
+    assert_eq!(coda.start, 96.);
+    assert!(!coda.muted && !coda.notes.is_empty());
+    let focus = coda.id;
+    s.act(Command::Compare { side: Side::A });
+    assert_eq!(s.selection.clip, original);
+    s.act(Command::Compare { side: Side::B });
+    assert_eq!(s.selection.clip, Some(focus));
+    s.act(Command::Keep);
+    assert_eq!(s.selection.clip, Some(focus));
+}
+
+#[test]
 fn stale_requests_and_conflicting_auditions_cannot_write() {
     let mut s = song();
     let cmd = Command::Form {

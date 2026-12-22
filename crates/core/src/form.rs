@@ -32,6 +32,14 @@ pub struct Block {
     pub mute: Vec<u64>,
 }
 
+pub struct Phrase<'a> {
+    pub track: &'a Track,
+    pub clip: &'a Clip,
+    pub entrance: f64,
+    notes: usize,
+    regions: usize,
+}
+
 impl Block {
     pub fn end(&self) -> f64 {
         self.start + self.beats
@@ -89,35 +97,49 @@ impl Block {
         (notes, 0)
     }
 
-    fn section(&self, project: &Project) -> Section {
+    pub fn phrases<'a>(&'a self, project: &'a Project) -> impl Iterator<Item = Phrase<'a>> {
         let solo = project.tracks.iter().any(|t| t.solo);
+        project
+            .tracks
+            .iter()
+            .filter(move |t| !t.muted && (!solo || t.solo) && project.master > 0.)
+            .flat_map(move |track| {
+                let rises: Vec<_> = track
+                    .curve(Param::Gain)
+                    .into_iter()
+                    .flat_map(|line| line.points.windows(2))
+                    .filter(|p| p[0].value == 0. && p[1].value > 0.)
+                    .map(|p| (p[0].beat, p[1].beat))
+                    .collect();
+                track.clips.iter().filter_map(move |clip| {
+                    let mut entrance = f64::INFINITY;
+                    let (notes, regions) =
+                        self.events(track, clip, project.swing, &rises, &mut entrance);
+                    entrance.is_finite().then_some(Phrase {
+                        track,
+                        clip,
+                        entrance,
+                        notes,
+                        regions,
+                    })
+                })
+            })
+    }
+
+    fn section(&self, project: &Project) -> Section {
         let mut section = Section::default();
-        for t in &project.tracks {
-            if t.muted || (solo && !t.solo) || project.master == 0. {
-                continue;
+        for phrase in self.phrases(project) {
+            if section.name.is_empty() {
+                section.name.clone_from(&phrase.clip.name);
             }
-            let rises: Vec<_> = t
-                .automation
-                .iter()
-                .filter(|line| line.param == Param::Gain)
-                .flat_map(|line| line.points.windows(2))
-                .filter(|p| p[0].value == 0. && p[1].value > 0.)
-                .map(|p| (p[0].beat, p[1].beat))
-                .collect();
-            let mut entrance = f64::INFINITY;
-            for c in &t.clips {
-                let (notes, regions) = self.events(t, c, project.swing, &rises, &mut entrance);
-                if notes + regions > 0 {
-                    if section.name.is_empty() {
-                        section.name.clone_from(&c.name);
-                    }
-                    section.notes += notes;
-                    section.regions += regions;
-                }
-            }
-            if entrance.is_finite() {
-                section.layers.push(t.id);
-                section.entrances.push(entrance);
+            section.notes += phrase.notes;
+            section.regions += phrase.regions;
+            if section.layers.last() == Some(&phrase.track.id) {
+                let first = section.entrances.last_mut().unwrap();
+                *first = first.min(phrase.entrance);
+            } else {
+                section.layers.push(phrase.track.id);
+                section.entrances.push(phrase.entrance);
             }
         }
         if section.layers.is_empty() {

@@ -28,7 +28,7 @@ impl Layout {
         let tiny = w < 720.;
         let short = h < 650.;
         let header = if compact || short { 52. } else { 62. };
-        let footer = if h < 480. {
+        let footer = if h < 480. && !s.missing_output() {
             0.
         } else if short {
             24.

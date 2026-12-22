@@ -317,6 +317,7 @@ fn propose(s: &mut Studio) {
                 cue.start = ((beat / 4.).floor() * 4. - 4.).max(0.);
                 cue.end = (cue.start + 32.).min(length);
             }
+            s.focus_form_at(beat);
             s.seek(resume);
             s.act(Command::Cue { enabled: true });
             s.seek(beat);

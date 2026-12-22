@@ -475,6 +475,20 @@ pub fn take(s: &Studio, l: Layout) -> El {
     )
 }
 
+pub fn compact_error(text: &str, l: Layout) -> El {
+    let w = (l.w - 24.).min(520.);
+    col()
+        .key("compact-error")
+        .w(w)
+        .padding(8.)
+        .fill(c(0x292126))
+        .border(1., red().alpha(0.45))
+        .radius(7.)
+        .child(txt(text, 12., 600., red()).w(w - 16.).wrap_anywhere())
+        .pin(Some((l.w - w) * 0.5), None, None, Some(6.))
+        .inert()
+}
+
 pub fn footer(s: &Studio, l: Layout) -> El {
     let h = l.footer;
     let mut foot = panel(l.w, h, c(0x1a1a1e))
@@ -489,7 +503,7 @@ pub fn footer(s: &Studio, l: Layout) -> El {
         ("Recording keyboard · Press R to finish".into(), red())
     } else if s.busy > 0 {
         ("Working on audio & files…".into(), sub())
-    } else if s.engine.is_some() && !s.silent && s.status.device.is_none() {
+    } else if s.missing_output() {
         (
             "No output device · Click to retry. Offline export is available.".into(),
             accent(),
@@ -522,8 +536,7 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             .w(l.w - status_w - 22.)
             .absolute(14., y)
             .on_press(|s: &mut Studio| {
-                if !s.silent
-                    && s.status.device.is_none()
+                if s.missing_output()
                     && let Some(engine) = &mut s.engine
                 {
                     match engine.reconnect() {
@@ -535,7 +548,9 @@ pub fn footer(s: &Studio, l: Layout) -> El {
     );
     if !l.compact {
         let short = format!("{:.1} kHz", s.status.sample_rate as f32 / 1000.);
-        let status = if s.silent && s.engine.is_some() {
+        let status = if s.missing_output() {
+            "No output".into()
+        } else if s.silent && s.engine.is_some() {
             "Silent".into()
         } else {
             short

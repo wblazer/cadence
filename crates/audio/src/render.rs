@@ -379,6 +379,9 @@ impl Renderer {
     }
 
     fn controls(&mut self, snap: bool) {
+        if snap {
+            self.gain = self.plan.project.master;
+        }
         for (strip, track) in self.plan.strips.iter_mut().zip(&self.plan.project.tracks) {
             let c = Controls::from_track(track, self.beat, strip.audible);
             strip.target = c;
@@ -390,7 +393,18 @@ impl Renderer {
         }
     }
 
+    fn asleep(&self) -> bool {
+        !self.playing && self.voices.is_empty() && self.quiet > self.sr as u64 * 3
+    }
+
     pub fn replace(&mut self, incoming: &mut Plan) {
+        self.step = incoming.project.bpm / (60. * self.sr as f64);
+        self.returns.tempo(incoming.project.bpm as f32);
+        if self.asleep() {
+            std::mem::swap(&mut self.plan, incoming);
+            self.seek(self.beat);
+            return;
+        }
         let old = &mut self.plan;
         if old.project.loop_end != incoming.project.loop_end {
             self.after_loop = self.beat >= incoming.project.loop_end;
@@ -482,8 +496,6 @@ impl Renderer {
         if edge {
             self.declick();
         }
-        self.step = self.plan.project.bpm / (60. * self.sr as f64);
-        self.returns.tempo(self.plan.project.bpm as f32);
         self.beat = self.beat.min(self.plan.project.length);
         self.reposition(self.beat - 0.5 * self.step, self.playing);
     }
@@ -687,7 +699,7 @@ impl Renderer {
     }
 
     pub fn frame_with_mix(&mut self, tap: impl FnOnce([Frame; 2], Frame)) -> Frame {
-        if !self.playing && self.voices.is_empty() && self.quiet > self.sr as u64 * 3 {
+        if self.asleep() {
             return SILENCE;
         }
         if self.playing {

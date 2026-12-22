@@ -246,6 +246,14 @@ def chords(d):
     print("Chord pads, Ripple, preview restoration, Keep and hand Undo: OK")
 
 
+def hand_guard(d, op, **args):
+    packet = json.dumps({"if_revision": d.revision, "command": {"op": op, **args}})
+    response = sp.run([d.exe, "ctl", packet], env=d.env, capture_output=True, text=True, timeout=5)
+    payload = json.loads(response.stdout)
+    assert not payload["ok"] and "hand edit" in payload["error"].lower(), payload
+    assert payload["revision"] == d.revision
+
+
 def form(d):
     d.launch("--blank")
     d.query("idea", d.revision, kind="start", style="pocket", seed=22)
@@ -265,12 +273,16 @@ def form(d):
                      and max(s["transport"]["master_peak"]) > 0.005)
     assert hearing["dragging"] and d.revision == rev
     assert d.query("project") == source
+    hand_guard(d, "pause")
+    hand_guard(d, "seek", beat=0)
     d.shot("form-coda")
     d.key("ctrl+Return")
     live = d.wait(lambda s: s["variation"] is not None and s["transport"]["comparison"]["active"])
     assert live["length"] == 112 and live["transport"]["playing"]
     assert 96 <= live["transport"]["beat"] < 112
     assert live["transport"]["comparison"]["start"] >= 92
+    phrase = d.query("clip", clip=live["selection"]["clip"])
+    assert phrase["start"] == 96 and not phrase["muted"] and phrase["notes"]
     d.shot("form-take")
     d.query("discard", d.revision)
     d.wait(lambda s: not s["transport"]["playing"] and s["transport"]["beat"] == 5.875)
@@ -363,6 +375,36 @@ def first_keys(d):
     d.x("mouseup", 1)
     d.wait(lambda s: not s["transport"]["held"])
     print("Blank → sounding A D G; on-screen sharp plus S F H captured in one take; Undo and narrow keys: OK")
+
+
+def held_controls(d):
+    d.launch("--blank")
+    rev = d.revision
+
+    def hold(key, check):
+        d.x("keydown", key)
+        try:
+            d.wait(check)
+            until = time.monotonic() + 1.2
+            while time.monotonic() < until:
+                time.sleep(.07)
+                assert check(d.status()), f"Unexpected repeat of {key}"
+        finally:
+            d.x("keyup", key)
+
+    hold("space", lambda s: s["transport"]["playing"])
+    d.key("space")
+    d.wait(lambda s: not s["transport"]["playing"])
+    hold("ctrl+d", lambda s: d.revision == rev + 1 and len(s["tracks"][0]["clips"]) == 2)
+    d.key("ctrl+z")
+    d.wait(lambda s: len(s["tracks"][0]["clips"]) == 1)
+    hold("r", lambda s: s["transport"]["recording"] and s["transport"]["playing"])
+    d.key("a")
+    d.wait(lambda s: s["transport"]["note_take"]["notes"] == 1)
+    d.key("space")
+    d.wait(lambda s: not s["transport"]["recording"])
+    assert len(d.query("clip", clip=2)["notes"]) == 1
+    print("Holding Space, Ctrl+D or R fires once; one note recorded: OK")
 
 
 def keys(d):
@@ -654,6 +696,12 @@ def console(d):
     d.key("ctrl+g")
     panel("grid")
     assert change(d.click, 1211, 89)["patch"]["graph"]["right"] == 8
+    d.x("mousemove", "--window", d.window, 839, 343, "mousedown", 1)
+    cable = d.wait(lambda s: s["dragging"])
+    hand_guard(d, "select", track=cable["tracks"][1]["id"])
+    d.x("mousemove", "--window", d.window, 855, 364, "mouseup", 1)
+    d.wait(lambda s: not s["dragging"])
+    assert d.query("track", track=1)["patch"]["graph"]["right"] == 8
     assert change(d.drag, 839, 343, 907, 436)["patch"]["graph"]["right"] == 7
     d.key("ctrl+shift+g")
     d.wait(lambda s: s["selection"]["grid_fx"])
@@ -997,7 +1045,8 @@ def main():
     parser = argparse.ArgumentParser(description="Private, silent X11 musician journeys")
     parser.add_argument("binary", type=Path, nargs="?", default=Path("target/debug/cadence"))
     parser.add_argument("--output", type=Path, default=Path("target/journeys"))
-    cases = [capture, region, chords, form, first_keys, keys, edit, clipboard, bank, console, melody, agent, recovery]
+    cases = [capture, region, chords, form, first_keys, held_controls, keys, edit, clipboard,
+             bank, console, melody, agent, recovery]
     parser.add_argument("--case", choices=[f.__name__ for f in cases])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

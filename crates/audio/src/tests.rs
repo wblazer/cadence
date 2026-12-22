@@ -346,6 +346,40 @@ fn sampler_rejects_above_nyquist_content_when_transposed_up() {
 }
 
 #[test]
+fn idle_edits_set_the_mix_before_the_next_attack() {
+    let original = project();
+    for setting in ["mute", "solo", "gain", "master"] {
+        let mut quiet = original.clone();
+        match setting {
+            "mute" => quiet.tracks[0].muted = true,
+            "solo" => quiet.tracks.push(Track {
+                id: 4,
+                solo: true,
+                ..Default::default()
+            }),
+            "gain" => quiet.tracks[0].gain = 0.,
+            _ => quiet.master = 0.,
+        }
+        let mut live = Renderer::new(Plan::new(Arc::new(original.clone()), SR), SR, false);
+        live.replace(&mut Plan::new(Arc::new(quiet.clone()), SR));
+        assert_eq!(max(&signal(&mut live, 512)), 0.);
+        live.note_on(1, 69, 1.);
+        assert_eq!(max(&signal(&mut live, 4096)), 0., "{setting}");
+
+        let mut restored = Renderer::new(Plan::new(Arc::new(quiet), SR), SR, false);
+        restored.replace(&mut Plan::new(Arc::new(original.clone()), SR));
+        let mut fresh = Renderer::new(Plan::new(Arc::new(original.clone()), SR), SR, false);
+        restored.note_on(1, 69, 1.);
+        fresh.note_on(1, 69, 1.);
+        assert_eq!(
+            signal(&mut restored, 512),
+            signal(&mut fresh, 512),
+            "{setting}"
+        );
+    }
+}
+
+#[test]
 fn changed_graph_keeps_audition_gate_and_delete_releases_it() {
     let mut p = project();
     let mut r = Renderer::new(Plan::new(Arc::new(p.clone()), SR), SR, false);

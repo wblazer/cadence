@@ -366,7 +366,9 @@ impl Studio {
             Command::Form { order } => {
                 self.no_pending()?;
                 let idea = form::plan(self.session.original(), self.session.next_id(), &order)?;
+                let start = idea.start;
                 let mut data = self.stage_idea(idea, author)?;
+                self.focus_form_at(start);
                 data["length"] = self.session.project().length.into();
                 data["cue"] = self.cue.as_ref().map(|cue| cue.state()).into();
                 data
@@ -605,6 +607,28 @@ impl Studio {
             if !notes.is_empty() {
                 self.selection.notes = notes;
                 self.ui.clip_focus = false;
+            }
+        }
+    }
+
+    pub(crate) fn focus_form_at(&mut self, beat: f64) {
+        let preferred = self.compare_selection.as_ref().and_then(|s| s.track);
+        let bar = form::Block {
+            start: (beat / 4.).floor() * 4.,
+            beats: 4.,
+            mute: vec![],
+        };
+        let target = bar
+            .phrases(self.session.project())
+            .filter(|p| p.clip.start + p.clip.length > beat)
+            .min_by_key(|p| (p.clip.start > beat, Some(p.track.id) != preferred))
+            .map(|p| (p.clip.id, p.clip.start, p.clip.length));
+        if let Some((id, start, length)) = target {
+            let _ = self.select(None, Some(id), None, None);
+            let visible = self.ui.note_beats;
+            if beat >= start + visible {
+                self.ui.note_start = ((beat - start) / visible).floor() * visible;
+                self.ui.note_start = self.ui.note_start.min((length - visible).max(0.));
             }
         }
     }

@@ -335,6 +335,19 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
 }
 
 fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if tx.key_repeat()
+        && matches!(
+            s.ui.modal,
+            None | Some(Modal::Input | Modal::Capture | Modal::Chords | Modal::Form)
+        )
+        && matches!(
+            k.key,
+            Key::Text(_) | Key::Command(_) | Key::Backspace | Key::Delete | Key::Enter | Key::Home
+        )
+    {
+        tx.live_only();
+        return true;
+    }
     if s.ui.modal == Some(Modal::Form) {
         return form::key(s, k, true);
     }
@@ -514,10 +527,36 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     if l.footer > 0. {
         body = body.child(shell::footer(s, l).absolute(0., l.h - l.footer));
+    } else if s.ui.modal.is_none()
+        && let Some((error, _, true)) = &s.notice
+    {
+        body = body.child(shell::compact_error(error, l));
     }
     if let Some(modal) = s.ui.modal {
         body = body.child(dialogs::view(s, l, modal).absolute(0., 0.));
     }
     live::cursors(s);
     body
+}
+
+#[test]
+fn compact_windows_surface_errors_and_keep_output_recovery_available() {
+    let mut s = Studio::startup(true);
+    assert!(s.silent);
+    s.start_engine();
+    let mut rt = rune::Runtime::new(s, view, (540., 420.), rune::Env::new(true, 1.));
+    rt.frame(0.);
+    assert!(rt.find("status-message").is_none());
+    rt.update(|s, _| s.error("Copy notes or a clip in Cadence first"));
+    rt.frame(0.02);
+    assert!(rt.find("compact-error").is_some());
+    rt.update(|s, _| {
+        s.notice = None;
+        s.silent = false;
+    });
+    rt.frame(0.02);
+    assert!(rt.state.missing_output());
+    assert!(rt.find("compact-error").is_none());
+    let (_, y) = rt.find("status-message").unwrap();
+    assert!((396. ..420.).contains(&y));
 }

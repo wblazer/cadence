@@ -1,6 +1,6 @@
 use crate::Studio;
 use anyhow::{Context, Result, ensure};
-use cadence_core::{Clip, Project, Variation};
+use cadence_core::{Project, Variation, form::Block};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -74,26 +74,23 @@ fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
     (last > first).then_some((first, last))
 }
 
-fn sound_phrase(take: &Variation, selected: Option<u64>) -> Option<(f64, f64)> {
+fn sound_phrase(a: &Project, take: &Variation, selected: Option<u64>) -> Option<(f64, f64)> {
     let affected = &take.entry.tracks;
-    let phrase = |c: &Clip| {
-        let onset = if c.audio.is_some() {
-            c.start
-        } else {
-            c.start + c.notes.iter().map(|n| n.start).min_by(f64::total_cmp)?
-        };
-        Some((Some(c.id) != selected, onset, c.start + c.length))
+    let b = &take.change.project;
+    let song = Block {
+        start: 0.,
+        beats: a.length.max(b.length),
+        mute: vec![],
     };
-    take.change
-        .project
-        .tracks
-        .iter()
-        .filter(|t| affected.is_empty() || affected.contains(&t.id))
-        .flat_map(|t| &t.clips)
-        .filter(|c| !c.muted)
-        .filter_map(phrase)
-        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
-        .map(|(_, start, end)| (start, end))
+    song.phrases(b)
+        .chain(song.phrases(a))
+        .filter(|p| affected.is_empty() || affected.contains(&p.track.id))
+        .min_by(|a, b| {
+            (Some(a.clip.id) != selected)
+                .cmp(&(Some(b.clip.id) != selected))
+                .then_with(|| a.entrance.total_cmp(&b.entrance))
+        })
+        .map(|p| (p.entrance, p.clip.start + p.clip.length))
 }
 
 impl Cue {
@@ -101,7 +98,7 @@ impl Cue {
         let b = &take.change.project;
         let (start, end) = span
             .or_else(|| changed_phrases(a, take))
-            .or_else(|| sound_phrase(take, selected))
+            .or_else(|| sound_phrase(a, take, selected))
             .unwrap_or((a.loop_start, a.loop_end));
         let start = (start / 4.).floor() * 4.;
         let longest = a.length.max(b.length);
@@ -437,6 +434,44 @@ mod tests {
                 edits: vec![edit(json!({"op":"track","track":3,"gain":0.4}))],
             });
             assert_eq!(s.cue.as_ref().unwrap().start, start);
+            s.act(Command::Discard);
+        }
+    }
+
+    #[test]
+    fn a_mix_cue_passes_over_silent_layers_but_still_finds_a_note_muted_by_b() {
+        let mut s = Studio::startup(true);
+        let edit = |data| serde_json::from_value::<Edit>(data).unwrap();
+        s.edit(
+            "A silent layer and a late voice",
+            vec![
+                edit(json!({"op":"track","track":1,"muted":true})),
+                edit(
+                    json!({"op":"add_clip","track":1,"id":20,"start":0,"length":4,
+                            "notes":[{"start":0,"length":2,"pitch":61}]}),
+                ),
+                edit(json!({"op":"add_track","id":3})),
+                edit(
+                    json!({"op":"add_clip","track":3,"id":4,"start":40,"length":4,
+                            "notes":[{"start":0.125,"length":2,"pitch":72}]}),
+                ),
+            ],
+        );
+        s.select(None, Some(20), None, None).unwrap();
+        for edits in [
+            vec![edit(json!({"op":"master","gain":0.23}))],
+            vec![edit(json!({"op":"track","track":3,"muted":true}))],
+            vec![
+                edit(json!({"op":"track","track":1,"gain":0.2})),
+                edit(json!({"op":"track","track":3,"gain":0.2})),
+            ],
+        ] {
+            s.act(Command::Propose {
+                label: "Mix".into(),
+                edits,
+            });
+            let cue = s.cue.as_ref().unwrap();
+            assert_eq!((cue.start, cue.end), (40., 44.));
             s.act(Command::Discard);
         }
     }

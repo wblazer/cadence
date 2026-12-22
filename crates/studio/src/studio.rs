@@ -221,6 +221,10 @@ impl Studio {
         self.engine = Some(engine);
     }
 
+    pub fn missing_output(&self) -> bool {
+        self.engine.is_some() && !self.silent && self.status.device.is_none()
+    }
+
     pub fn serve(blank: bool) -> Result<()> {
         let mut studio = Self::startup(blank);
         let current = std::thread::current();

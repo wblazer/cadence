@@ -42,13 +42,17 @@ def isolated_env(folder):
     for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "WAYLAND_SOCKET", "SWAYSOCK", "I3SOCK",
                 "XDG_SESSION_ID", "DESKTOP_STARTUP_ID", "XDG_ACTIVATION_TOKEN", "AT_SPI_BUS_ADDRESS"):
         env.pop(key, None)
+    home = folder / "home"
+    home.mkdir(mode=0o700, exist_ok=True)
     env.update(
+        HOME=str(home),
         CADENCE_SOCKET=str(folder / "control.sock"),
         CADENCE_HOME=str(folder / "music"),
         XDG_RUNTIME_DIR=str(folder),
         XDG_CONFIG_HOME=str(folder / "config"),
         XDG_CACHE_HOME=str(folder / "cache"),
         XDG_DATA_HOME=str(folder / "data"),
+        XDG_STATE_HOME=str(folder / "state"),
         DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(folder / "bus"),
         PULSE_SERVER="unix:" + str(folder / "pulse"),
         PIPEWIRE_REMOTE=str(folder / "pw"),
