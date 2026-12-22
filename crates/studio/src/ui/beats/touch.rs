@@ -46,9 +46,9 @@ pub(super) fn fill(s: &mut Studio, g: Grid, pitch: u8, n: usize) {
         .step_by(g.columns / n)
         .filter(|&i| row[i].is_empty())
         .filter_map(|i| {
-            let level = if (i * 4).is_multiple_of(g.columns) {
+            let level = if i.is_multiple_of(g.group) {
                 0.88
-            } else if (i * 8).is_multiple_of(g.columns) {
+            } else if (i * 2).is_multiple_of(g.group) {
                 0.66
             } else {
                 0.46
@@ -114,7 +114,10 @@ impl Stroke {
         } else if s.ui.beat_editor.strength && g.head > 0. || d.press_mods.alt {
             Tool::Strength
         } else if let Some(n) = first {
-            let delta = (n.start - g.beat(i)) * 60000. / s.project().bpm;
+            let delta = s
+                .project()
+                .seconds_between(g.start + g.beat(i), g.start + n.start)
+                * 1000.;
             s.ui.value_tip = Some(format!(
                 "{}  ·  {:.0}%  ·  {delta:+.0} ms  ·  Drag up or down for strength",
                 pads::name(pitch),

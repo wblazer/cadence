@@ -190,10 +190,11 @@ fn record_button(
 
 pub(super) fn capture(s: &Studio, w: f32) -> El {
     let beat = s.input.take.as_ref().map_or(s.status.beat, |t| t.beat);
+    let bar = s.timeline().measure(beat);
     let at = format!(
         "Bar {} · beat {:.2}",
-        (beat / 4.).floor() as usize + 1,
-        beat % 4. + 1.
+        bar.index + 1,
+        (beat - bar.start) / bar.pulse() + 1.
     );
     let mut content = body(w);
     let Some(take) = &s.input.take else {

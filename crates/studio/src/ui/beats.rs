@@ -35,7 +35,7 @@ struct Navigation {
     lane: usize,
     column: usize,
     part: usize,
-    selection: Option<(u64, u8, usize)>,
+    selection: Option<(u64, u8, u64)>,
     captured: usize,
 }
 
@@ -63,6 +63,10 @@ struct Grid {
     snap: f64,
     bar: usize,
     bars: usize,
+    origin: f64,
+    span: f64,
+    group: usize,
+    step: f64,
     columns: usize,
     stride: usize,
     keys: f32,
@@ -98,7 +102,7 @@ impl Grid {
         };
         let space = (h - head - ruler - 4.).max(1.);
         let steps = (4. / s.ui.grid).round() as usize;
-        let columns = match steps {
+        let quarters = match steps {
             3 | 6 | 12 => 12,
             0..=16 => 16,
             _ => steps.next_multiple_of(4).min(64),
@@ -138,18 +142,48 @@ impl Grid {
         }
         let target = if h < 200. { 21. } else { 25. };
         let rows = ((space / target).floor() as usize).clamp(3, nav.pads.len());
-        let mut g = Self {
+        let p = s.project();
+        let first = p.measure(clip.start).index;
+        let bars = (p.bars_until(clip.start + clip.length) - first).max(1);
+        let selected = s
+            .selection
+            .notes
+            .first()
+            .and_then(|id| clip.notes.iter().find(|n| n.id == *id));
+        let selection = selected.map(|n| (n.id, n.pitch, n.start.to_bits()));
+        let focus = s.ui.beat_editor.stroke.is_none() && nav.selection != selection;
+        if focus {
+            nav.selection = selection;
+            if let Some(n) = selected {
+                nav.bar = p.measure(clip.start + n.start).index - first;
+            }
+        }
+        nav.bar = nav.bar.min(bars - 1);
+        let bar = p.measure(p.bar_start(first + nav.bar));
+        let start = bar.start.max(clip.start);
+        let span = bar.end - start;
+        let mut group = (bar.pulse() * quarters as f64 * 0.25).round().max(1.) as usize;
+        while group * usize::from(bar.numerator) > 256 {
+            group /= 2;
+        }
+        let step = bar.pulse() / group as f64;
+        let columns = ((span / step - 1e-9).ceil() as usize).max(1);
+        let stride = (s.ui.grid / step).round().max(1.) as usize;
+        let g = Self {
             id: clip.id,
             start: clip.start,
             length: clip.length,
             swing: s.project().swing,
             snap: s.ui.grid,
-            bars: ((clip.length - MIN_BEAT) / 4.).floor() as usize + 1,
-            bar: 0,
+            bars,
+            bar: nav.bar,
+            origin: start - clip.start,
+            span,
+            group,
+            step,
             columns,
-            stride: if (s.ui.grid * steps as f64 - 4.).abs() < 1e-8 && columns.is_multiple_of(steps)
-            {
-                columns / steps
+            stride: if (step * stride as f64 - s.ui.grid).abs() < 1e-8 {
+                stride
             } else {
                 1
             },
@@ -160,27 +194,18 @@ impl Grid {
             row: space / rows as f32,
             rows,
         };
-        let selection = s
-            .selection
-            .notes
-            .first()
-            .and_then(|id| clip.notes.iter().find(|n| n.id == *id))
-            .map(|n| (n.id, n.pitch, g.step(n.start)));
-        if s.ui.beat_editor.stroke.is_none() {
-            if let Some((id, pitch, step)) = selection.filter(|sel| Some(*sel) != nav.selection)
-                && let Some(i) = nav.pads.iter().position(|p| *p == pitch)
-            {
-                nav.show_lane(i, rows);
-                nav.bar = step / columns;
-                nav.column = step % columns;
-                nav.part = clip
-                    .notes
-                    .iter()
-                    .take_while(|n| n.id != id)
-                    .filter(|n| n.pitch == pitch && g.step(n.start) == step)
-                    .count();
-            }
-            nav.selection = selection;
+        if focus
+            && let Some(note) = selected
+            && let Some(i) = nav.pads.iter().position(|p| *p == note.pitch)
+        {
+            nav.show_lane(i, rows);
+            nav.column = g.column(note.start).unwrap_or(0);
+            nav.part = clip
+                .notes
+                .iter()
+                .take_while(|n| n.id != note.id)
+                .filter(|n| n.pitch == note.pitch && g.column(n.start) == Some(nav.column))
+                .count();
         }
         let captured = recording.map_or(0, |r| r.notes.len());
         if nav.captured != captured
@@ -191,34 +216,27 @@ impl Grid {
         }
         nav.captured = captured;
         nav.scroll(0, rows);
-        nav.bar = nav.bar.min(g.bars - 1);
-        g.bar = nav.bar;
         nav.column = nav.column.min(g.last());
         g
     }
 
     fn subdivision(self) -> f64 {
-        4. / self.columns as f64
+        self.step
     }
 
     fn beat(self, column: usize) -> f64 {
-        self.bar as f64 * 4. + column as f64 * self.subdivision()
-    }
-
-    fn step(self, start: f64) -> usize {
-        let last = ((self.length - MIN_BEAT) / self.subdivision() + 1e-9).floor() as usize;
-        ((start / self.subdivision()).round() as usize).min(last)
+        self.origin + column as f64 * self.subdivision()
     }
 
     fn last(self) -> usize {
-        self.step(self.length)
-            .saturating_sub(self.bar * self.columns)
-            .min(self.columns - 1)
+        let available = (self.length - self.origin).min(self.span) - MIN_BEAT;
+        (((available / self.step) + 1e-9).floor() as usize).min(self.columns - 1)
     }
 
     fn column(self, start: f64) -> Option<usize> {
-        let step = self.step(start);
-        (step / self.columns == self.bar).then_some(step % self.columns)
+        let t = start - self.origin;
+        (t >= 0. && t < self.span && start < self.length)
+            .then(|| ((t / self.step).round() as usize).min(self.last()))
     }
 
     fn at(self, x: f32) -> usize {
@@ -234,7 +252,7 @@ impl Grid {
         let gap = (cell * 0.09).clamp(1., 4.);
         let gutter = (gap * 2.2).min(cell * 0.26);
         let pad = |i: usize| {
-            if i.is_multiple_of(self.columns / 4) {
+            if i.is_multiple_of(self.group) {
                 gutter / 2.
             } else {
                 gap / 2.
@@ -269,11 +287,13 @@ impl Grid {
     }
 
     fn new_hit(self, pitch: u8, column: usize, velocity: f32) -> Option<NoteInput> {
-        let start = (self.beat(column) / self.snap).round() * self.snap;
+        let start =
+            self.origin + ((self.beat(column) - self.origin) / self.snap).round() * self.snap;
         if self.column(start) != Some(column) {
             return None;
         }
-        let length = (self.length - start).min(self.subdivision() * 0.9);
+        let length =
+            (self.length.min(self.origin + self.span) - start).min(self.subdivision() * 0.9);
         (length >= MIN_BEAT && self.swing_time(start) < self.start + self.length).then_some(
             NoteInput {
                 id: 0,
@@ -326,7 +346,12 @@ pub fn update(s: &Studio) -> bool {
     }
     light(s, g);
     let t = s.status.beat - g.start;
-    let playing = (s.status.playing && (0. ..g.length).contains(&t)).then_some((t / 4.) as usize);
+    let playing = (s.status.playing && (0. ..g.length).contains(&t)).then(|| {
+        s.timeline()
+            .measure(s.status.beat)
+            .index
+            .saturating_sub(s.timeline().measure(g.start).index)
+    });
     let previous = lights.playing_bar.replace(playing);
     if let Some(next) = playing
         && next != g.bar
@@ -345,16 +370,21 @@ fn light(s: &Studio, g: Grid) {
     let local = s.status.beat - g.start;
     let t = local - g.beat(0);
     let (first, count, w) = lights.overview.get();
-    let progress = local / 4. - first as f64;
+    let bar = s.timeline().measure(s.status.beat);
+    let origin = bar.start.max(g.start);
+    let progress = bar.index as f64 - (s.timeline().measure(g.start).index + first) as f64
+        + (s.status.beat - origin) / (bar.end - origin).max(MIN_BEAT);
     lights.phrase.set(
-        if (0. ..count as f64).contains(&progress) && local < g.length {
+        if (0. ..count as f64).contains(&progress) && (0. ..g.length).contains(&local) {
             [progress as f32 * w, 0.]
         } else {
             HIDDEN
         },
     );
-    if (0. ..4.).contains(&t) && local < g.length {
-        lights.needle.set([(t as f32 * g.width / 4.).round(), 0.]);
+    if (0. ..g.span).contains(&t) && local < g.length {
+        lights
+            .needle
+            .set([(t as f32 * g.width / g.span as f32).round(), 0.]);
         let column = (t / g.subdivision()).floor() as usize;
         let active = (0..=column).rev().find(|&i| s.status.beat >= g.heard(i));
         lights
@@ -520,7 +550,7 @@ fn tools(s: &Studio, g: Grid, w: f32, pitch: u8) -> (El, f32) {
     let mut line = rune::row().gap(4.).size(0., 25.).center_y();
     let mut width = 0.;
     let start = g.start + g.beat(0);
-    let end = (start + 4.).min(g.start + g.length);
+    let end = (start + g.span).min(g.start + g.length);
     if w >= 640. && end - start >= 1. / 16. {
         let p = s.project();
         let looping = p.looping && p.loop_start == start && p.loop_end == end;
@@ -561,11 +591,8 @@ fn tools(s: &Studio, g: Grid, w: f32, pitch: u8) -> (El, f32) {
         width += 90.;
     }
     let divisions = g.columns / g.stride;
-    if (divisions as f64 * g.snap - 4.).abs() < 1e-8 {
-        let mut n = if divisions.is_multiple_of(3) { 12 } else { 16 };
-        while !divisions.is_multiple_of(n) {
-            n /= 2;
-        }
+    if divisions > 0 && (divisions as f64 * g.snap - g.span).abs() < 1e-8 {
+        let mut n = divisions;
         let mut counts = vec![n];
         while n.is_multiple_of(2) && counts.len() < 3 {
             n /= 2;
@@ -627,10 +654,14 @@ fn header(s: &Studio, clip: &Clip, g: Grid, w: f32, pitch: u8) -> El {
     let width = (available / count as f32).min(110.);
     let mut strip = el().size(width * count as f32, 25.).clip_rounded(0.);
     let mut levels = vec![[0f32; 16]; count];
+    let origin = s.project().measure(g.start).index;
     for note in &clip.notes {
-        let at = (note.start * 4.).floor() as usize;
-        if let Some(bar) = levels.get_mut((at / 16).wrapping_sub(first)) {
-            bar[at % 16] = bar[at % 16].max(note.velocity);
+        let t = note.start + g.start;
+        let m = s.project().measure(t);
+        let start = m.start.max(g.start);
+        let at = ((t - start) * 16. / (m.end - start)).floor() as usize;
+        if let Some(bar) = levels.get_mut(m.index.wrapping_sub(first + origin)) {
+            bar[at.min(15)] = bar[at.min(15)].max(note.velocity);
         }
     }
     let tint = accent_for(s);
@@ -694,9 +725,13 @@ fn ruler(g: Grid) -> El {
                 }
             }
         });
-    let group = g.columns / 4;
+    let group = g.group;
+    let label_stride = (24. / (group as f32 * g.cell())).ceil().max(1.) as usize;
     for i in 0..=g.last() {
         let beat = i.is_multiple_of(group);
+        if (beat && !(i / group).is_multiple_of(label_stride)) || (!beat && g.cell() < 8.) {
+            continue;
+        }
         let text = if beat {
             (i / group + 1).to_string()
         } else if group == 4 {

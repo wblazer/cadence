@@ -13,6 +13,7 @@ mod icons;
 mod layout;
 mod live;
 mod mixer;
+mod music_grid;
 mod navigation;
 mod phrases;
 mod piano;
@@ -74,6 +75,7 @@ pub enum Modal {
     Replace,
     Import,
     SongSettings,
+    Conductor,
     Input,
     Midi,
     Capture,
@@ -130,6 +132,7 @@ impl Ui {
                     | Modal::Clip
                     | Modal::Phrases
                     | Modal::SongSettings
+                    | Modal::Conductor
                     | Modal::Pick(_)
                     | Modal::Presets
                     | Modal::AddTrack
@@ -219,7 +222,7 @@ impl Ui {
                 (self.center_pitch / 12 - 1).clamp(-1, 8) as i8
             };
             if c.start + c.length <= self.start || c.start >= self.start + self.beats {
-                self.start = (c.start / 4.).floor() * 4.;
+                self.start = p.measure(c.start).start;
             }
         }
         self.normalize(p, s);
@@ -305,6 +308,7 @@ pub fn run(args: &[String]) {
             ("export", |s: &mut Studio| s.open(Modal::Export)),
             ("help", |s: &mut Studio| s.open(Modal::Help)),
             ("settings", |s: &mut Studio| s.open(Modal::SongSettings)),
+            ("conductor", Studio::open_conductor),
             ("inputs", |s: &mut Studio| s.open(Modal::Input)),
             ("midi", |s: &mut Studio| s.open(Modal::Midi)),
             ("capture", |s: &mut Studio| s.open(Modal::Capture)),

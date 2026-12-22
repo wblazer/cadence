@@ -112,13 +112,14 @@ fn preset_edits(s: &Studio, index: usize, add: bool) -> (u64, Vec<Edit>) {
             instrument: Some(patch.instrument),
             color: None,
         });
-        let start = (s.status.beat / 4.).floor() * 4.;
+        let bar = s.timeline().measure(s.status.beat);
+        let start = bar.start;
         edits.push(Edit::AddClip {
             track: id,
             id: None,
             name: Some(name.clone()),
             start,
-            length: 16.,
+            length: s.timeline().bar_start(bar.index + 4) - start,
             notes: vec![],
         });
         id

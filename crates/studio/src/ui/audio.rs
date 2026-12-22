@@ -42,9 +42,9 @@ impl Region {
         let source = clip.audio?;
         let sample = project.sample(source.source)?;
         let duration = sample.seconds();
-        let seconds = clip.length * 60. / project.bpm;
+        let seconds = project.duration(clip.start, clip.length);
         let lo = source.offset / duration;
-        let hi = source.end(clip.length, project.bpm) / duration;
+        let hi = (source.offset + seconds * source.speed) / duration;
         let (lo, hi) = if source.reverse {
             (1. - hi, 1. - lo)
         } else {
@@ -63,18 +63,14 @@ impl Region {
         })
     }
 
-    fn per_file(self) -> f64 {
-        self.beats / (self.hi - self.lo)
-    }
-
-    fn window(self, lo: f64, hi: f64, start: f64) -> Edit {
+    fn window(self, p: &Project, lo: f64, hi: f64, start: f64) -> Edit {
         let offset = if self.source.reverse { 1. - hi } else { lo };
         Edit::Clip {
             clip: self.id,
             track: None,
             name: None,
             muted: None,
-            length: Some((hi - lo) * self.per_file()),
+            length: Some(p.beat_span(start.max(0.), (hi - lo) * self.duration / self.source.speed)),
             start: Some(start.max(0.)),
             audio: Some(AudioUpdate {
                 offset: Some(offset.max(0.) * self.duration),
@@ -83,23 +79,31 @@ impl Region {
         }
     }
 
-    fn change(self, target: Handle, delta: f64) -> (Edit, String) {
-        let min = (MIN_BEAT * 1.0001 / self.per_file())
+    fn change(self, p: &Project, target: Handle, delta: f64) -> (Edit, String) {
+        let min_time = if target == Handle::In {
+            -p.duration(self.start + self.beats, -MIN_BEAT)
+        } else {
+            p.duration(self.start, MIN_BEAT)
+        };
+        let min = (min_time * 1.0001 * self.source.speed / self.duration)
             .max(1. / (self.duration * self.rate))
             .min(self.hi - self.lo);
         let region = match target {
             Handle::In => {
                 let lo = (self.lo + delta).clamp(0., (self.hi - min).max(0.));
-                let start = self.start + (lo - self.lo) * self.per_file();
-                self.window(lo, self.hi, start)
+                let start = p.beat_after(
+                    self.start,
+                    (lo - self.lo) * self.duration / self.source.speed,
+                );
+                self.window(p, lo, self.hi, start)
             }
             Handle::Out => {
                 let hi = (self.hi + delta).clamp((self.lo + min).min(1.), 1.);
-                self.window(self.lo, hi, self.start)
+                self.window(p, self.lo, hi, self.start)
             }
             Handle::Slip => {
                 let d = delta.clamp(-self.lo, (1. - self.hi).max(0.));
-                self.window(self.lo + d, self.hi + d, self.start)
+                self.window(p, self.lo + d, self.hi + d, self.start)
             }
             Handle::FadeIn | Handle::FadeOut => {
                 let mut update = AudioUpdate::default();
@@ -123,13 +127,14 @@ impl Region {
         let Edit::Clip {
             audio: Some(update),
             length: Some(beats),
+            start: Some(at),
             ..
         } = &region
         else {
             unreachable!()
         };
         let start = update.offset.unwrap();
-        let length = beats * self.seconds / self.beats;
+        let length = p.duration(*at, *beats);
         let end = start + length * self.source.speed;
         (
             region,
@@ -156,19 +161,20 @@ impl Region {
         [left, right, fade_in, fade_out]
     }
 
-    fn fit(self) -> Option<(String, f64)> {
-        let target = if self.beats < 3. {
-            2f64.powf(self.beats.log2().round()).max(0.25)
+    fn fit(self, p: &Project) -> Option<(String, f64)> {
+        let first = p.measure(self.start);
+        let width = first.end - first.start;
+        let (target, bars) = if self.beats < 0.75 * width {
+            (2f64.powf(self.beats.log2().round()).max(0.25), 0)
         } else {
-            (self.beats / 4.).round().max(1.) * 4.
+            let end = p.measure(first.start + self.beats);
+            let next = usize::from(first.start + self.beats >= (end.start + end.end) * 0.5);
+            let n = (end.index + next).max(first.index + 1);
+            (p.bar_start(n) - first.start, n - first.index)
         };
-        let speed = self.source.speed * self.beats / target;
-        let label = if target >= 4. {
-            if target == 4. {
-                "Fit 1 bar".into()
-            } else {
-                format!("Fit {:.0} bars", target / 4.)
-            }
+        let speed = self.source.speed * self.seconds / p.duration(self.start, target);
+        let label = if bars > 0 {
+            format!("Fit {bars} bar{}", if bars == 1 { "" } else { "s" })
         } else if target == 1. {
             "Fit 1 beat".into()
         } else {
@@ -249,11 +255,11 @@ fn drag(s: &mut Studio, id: u64, d: &mut Drag) {
     if target == Handle::Seek {
         let progress = ((d.x - handles[0]) / (handles[1] - handles[0]).max(0.01)).clamp(0., 1.);
         s.act(Command::Seek {
-            beat: r.start + r.beats * progress as f64,
+            beat: p.beat_after(r.start, r.seconds * progress as f64),
         });
         s.ui.value_tip = Some(format!(
             "Cue   {}   ·   {:.3} s",
-            stamp(s.status.beat),
+            s.project().stamp(s.status.beat),
             progress as f64 * r.seconds
         ));
         return;
@@ -273,7 +279,7 @@ fn drag(s: &mut Studio, id: u64, d: &mut Drag) {
         let fine = if d.press_mods.shift { 0.1 } else { 1. };
         d.dx as f64 / d.w as f64 * scale * fine
     };
-    let (change, label) = r.change(target, delta);
+    let (change, label) = r.change(p, target, delta);
     s.trial(&[change]);
     s.ui.value_tip = Some(label);
 }
@@ -336,7 +342,7 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
         let name = format!(
             "{}   ·   {}",
             c.name,
-            time(c.length * 60. / s.project().bpm)
+            time(s.project().duration(c.start, c.length))
         );
         let size = (end - x - 8.).min(244.);
         t = t.child(
@@ -396,7 +402,7 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
         )
         .help("Play the source window backwards"),
     );
-    if let Some((name, speed)) = r.fit()
+    if let Some((name, speed)) = r.fit(s.project())
         && (!compact || name.len() < 11)
     {
         tools = tools.child(
@@ -442,9 +448,9 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
                 &UNDO,
                 sub(),
                 move |s| {
-                    let mut change = r.window(0., 1., r.start);
+                    let mut change = r.window(s.project(), 0., 1., r.start);
                     if let Edit::Clip { length, audio, .. } = &mut change {
-                        *length = Some(r.duration * s.project().bpm / 60.);
+                        *length = Some(s.project().beat_span(r.start, r.duration));
                         *audio = Some(AudioUpdate {
                             offset: Some(0.),
                             gain: Some(1.),
@@ -536,7 +542,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let height = (h - 48. - if stripe { 24. } else { 0. }).max(52.);
     let [left, right, fade_in, fade_out] = r.handles(width, focus);
     s.ui.live.audio_range.set((left, right));
-    let signal = wave::detail(sample, r, width, height, color, focus);
+    let signal = wave::detail(s.project(), sample, r, width, height, color, focus);
     let mut plot = panel(width,height,base()).radius(6.).clip_rounded(6.)
         .key("audio-wave").label("Stereo waveform")
         .child(canvas(signal).size(width,height).absolute(0.,0.).inert())

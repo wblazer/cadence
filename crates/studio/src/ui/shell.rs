@@ -393,6 +393,12 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         650.,
         main(),
     );
+    let bpm = if p.conductor.tempos().is_empty() {
+        bpm
+    } else {
+        bpm.w(if large { 32. } else { 27. })
+            .live_text(&s.ui.live.tempo)
+    };
     let tempo = row()
         .key("tempo")
         .size(tempo_w, 32.)
@@ -403,11 +409,22 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         .hover(raised())
         .child(bpm)
         .child(txt("BPM", 10.5, 600., sub()));
-    add(scrub(tempo, Control::Bpm, p.bpm as f32), tempo_w);
+    let tempo = scrub(tempo, Control::Bpm, p.bpm as f32);
     add(
-        action("tempo-options", "Tempo & song settings", 18., 32.)
+        if p.conductor.tempos().is_empty() {
+            tempo
+        } else {
+            tempo.help(format!(
+                "Current BPM · Drag to change opening tempo ({:.1} BPM)",
+                p.bpm
+            ))
+        },
+        tempo_w,
+    );
+    add(
+        action("tempo-options", "Tempo & meter · Open the conductor", 18., 32.)
             .child(glyph(&CHEVRON, 14., sub()))
-            .on_press(|s: &mut Studio| s.open(Modal::SongSettings)),
+            .on_press(Studio::open_conductor),
         18.,
     );
     (cluster, width - 3.)

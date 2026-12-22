@@ -129,13 +129,14 @@ pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
     cached(sample, |cache| {
         let n = (w / 1.7).floor().clamp(2., 1024.) as usize;
         let mut shape = Shape::new();
+        let progress = |i: f64| p.duration(r.start, r.beats * i / n as f64) / r.seconds;
         let at = |i: usize| {
-            let t = r.lo + (r.hi - r.lo) * i as f64 / n as f64;
+            let t = r.lo + (r.hi - r.lo) * progress(i as f64);
             if r.source.reverse { 1. - t } else { t }
         };
         for i in 0..n {
             let peak = cache.read(sample, at(i), at(i + 1));
-            let gain = scale(r, (i as f64 + 0.5) / n as f64);
+            let gain = scale(r, progress(i as f64 + 0.5));
             let height = (h * (peak.height() * cache.scale * gain).min(1.)).max(0.85);
             shape = shape.rect(
                 [
@@ -152,6 +153,7 @@ pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
 }
 
 pub(super) fn detail(
+    p: &Project,
     sample: &Arc<Sample>,
     r: Region,
     w: f32,
@@ -173,8 +175,12 @@ pub(super) fn detail(
         }
         let mut beat = (r.start / grid).ceil() * grid;
         while beat < r.start + r.beats {
-            let x = left + span * ((beat - r.start) / r.beats) as f32;
-            let strength = if beat % 4. == 0. { 0.14 } else { 0.05 };
+            let x = left + span * (p.seconds_between(r.start, beat) / r.seconds) as f32;
+            let strength = if p.measure(beat).start == beat {
+                0.14
+            } else {
+                0.05
+            };
             shape = shape.rect([x.round(), 0., 1., h], main().alpha(strength));
             beat += grid;
         }

@@ -10,7 +10,7 @@ pub(crate) enum Copied {
     Clip {
         clip: Clip,
         sample: Option<Arc<Sample>>,
-        bpm: f64,
+        seconds: f64,
     },
 }
 
@@ -95,7 +95,7 @@ fn copy(s: &mut Studio, cut: bool) -> Result<()> {
             Copied::Clip {
                 clip: clip.clone(),
                 sample,
-                bpm: s.project().bpm,
+                seconds: s.project().duration(clip.start, clip.length),
             },
             "clip".to_string(),
         )
@@ -185,7 +185,11 @@ fn paste(s: &mut Studio) -> Result<()> {
             reveal_notes(s);
         }
         Copied::Phrase(_) => s.paste_phrase()?,
-        Copied::Clip { clip, sample, bpm } => {
+        Copied::Clip {
+            clip,
+            sample,
+            seconds,
+        } => {
             let track = s.selection.track.context("Select a destination track")?;
             let mut project = (**s.session.project()).clone();
             let mut next = s.session.next_id().max(project.next_id());
@@ -198,7 +202,7 @@ fn paste(s: &mut Studio) -> Result<()> {
             }
             if let Some(a) = &mut clip.audio {
                 let sample = sample.as_ref().context("The source audio is unavailable")?;
-                clip.length *= project.bpm / bpm;
+                clip.length = project.beat_span(at, *seconds);
                 a.source = if let Some(media) = project
                     .media
                     .iter()
@@ -234,9 +238,20 @@ fn paste(s: &mut Studio) -> Result<()> {
 
 fn horizontal(s: &mut Studio, delta: f64, resize: bool) -> Result<()> {
     if !s.ui.clip_focus && s.selection.notes.is_empty() {
-        let step = if resize { 4. * delta.signum() } else { delta };
+        let beat = if resize {
+            let p = s.timeline();
+            let bar = p.measure(s.status.beat);
+            if bar.index == 0 && delta < 0. {
+                0.
+            } else {
+                let index = bar.index.saturating_add_signed(delta.signum() as isize);
+                (p.bar_start(index) + s.status.beat - bar.start).min(p.bar_start(index + 1))
+            }
+        } else {
+            s.status.beat + delta
+        };
         s.act(Command::Seek {
-            beat: (s.status.beat + step).clamp(0., s.timeline().length),
+            beat: beat.clamp(0., s.timeline().length),
         });
         return Ok(());
     }

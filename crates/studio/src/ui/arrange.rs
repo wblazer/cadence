@@ -113,8 +113,8 @@ impl Studio {
         }
         self.ui.value_tip = Some(format!(
             "View   {} – {}   ·   Double-click to fit the whole song",
-            stamp(self.ui.start),
-            stamp(self.ui.start + self.ui.beats)
+            self.timeline().stamp(self.ui.start),
+            self.timeline().stamp(self.ui.start + self.ui.beats)
         ));
     }
 
@@ -181,8 +181,17 @@ impl Studio {
 
     fn ruler_drag(&mut self, d: &Drag) {
         let to_beat = |x: f32| self.ui.start + (x / d.w).clamp(0., 1.) as f64 * self.ui.beats;
-        let quantum = if d.press_mods.shift { self.ui.grid } else { 1. };
-        let snap = |b: f64| ((b / quantum).round() * quantum).clamp(0., self.timeline().length);
+        let snap = |b: f64| {
+            let bar = self.timeline().measure(b);
+            let step = if d.press_mods.shift {
+                self.ui.grid
+            } else {
+                bar.pulse()
+            };
+            (bar.start + ((b - bar.start) / step).round() * step)
+                .min(bar.end)
+                .clamp(0., self.timeline().length)
+        };
         let (a, b) = (snap(to_beat(d.start_x)), snap(to_beat(d.x)));
         match d.phase {
             Phase::Down => {
@@ -194,8 +203,11 @@ impl Studio {
                     end: Some(a.max(b)),
                     enabled: Some(true),
                 }]);
-                self.ui.value_tip =
-                    Some(format!("Loop   {} → {}", stamp(a.min(b)), stamp(a.max(b))));
+                self.ui.value_tip = Some(format!(
+                    "Loop   {} → {}",
+                    self.timeline().stamp(a.min(b)),
+                    self.timeline().stamp(a.max(b))
+                ));
             }
             Phase::Up => {
                 let moved = self.preview.is_some();
@@ -249,17 +261,11 @@ pub fn view(s: &Studio, l: Layout) -> El {
     let start = s.ui.start;
     let ppb = timeline / span as f32;
     let mut grid = Shape::new();
-    let first = start.floor() as usize;
-    let stride = if ppb >= 12. {
-        1
-    } else {
-        4 * (9. / ppb / 4.).ceil().max(1.) as usize
-    };
-    for i in (first / stride * stride..=(start + span).ceil() as usize).step_by(stride) {
-        let x = ((i as f64 - start) as f32 * ppb).round();
-        let color = if i % 16 == 0 {
+    for tick in super::music_grid::ticks(p, start, span, 12. / ppb as f64) {
+        let x = ((tick.beat - start) as f32 * ppb).round();
+        let color = if tick.pulse == 0 && tick.bar.is_multiple_of(4) {
             c(0x424148)
-        } else if i % 4 == 0 {
+        } else if tick.pulse == 0 {
             c(0x323138)
         } else {
             c(0x222227)
@@ -542,9 +548,9 @@ fn navigator(s: &Studio, l: Layout) -> El {
     let p = s.timeline();
     let h = l.navigator;
     let w = l.timeline();
-    let first = (s.ui.start / 4.).floor() as u32 + 1;
-    let last = ((s.ui.start + s.ui.beats) / 4.).ceil() as u32;
-    let bars = (p.length / 4.).ceil() as u32;
+    let first = p.measure(s.ui.start).index + 1;
+    let last = p.bars_until(s.ui.start + s.ui.beats);
+    let bars = p.bars_until(p.length);
     let fitted = s.ui.beats >= p.length - 1e-6;
     let size = if l.tiny { 22. } else { 25. };
     let mut rail = row().size(l.rail, h).center_y().px(4.).gap(2.);
@@ -774,15 +780,6 @@ fn ruler(s: &Studio, l: Layout) -> El {
     let w = l.timeline();
     let start = s.ui.start;
     let span = s.ui.beats;
-    let bar = (w / span as f32) * 4.;
-    let step = if bar > 38. {
-        1
-    } else if bar > 18. {
-        2
-    } else {
-        ((44. / bar).ceil() as usize).next_power_of_two()
-    };
-    let first = (start / 4.).floor() as usize / step * step;
     let mut r = panel(w, l.ruler, c(0x1d1d22))
         .key("ruler")
         .cursor(Cursor::Crosshair)
@@ -802,8 +799,11 @@ fn ruler(s: &Studio, l: Layout) -> El {
             r = r.child(panel(3., 7., fill).absolute(pos, 4.));
         }
     }
-    for i in (first..=((start + span) / 4.).ceil() as usize).step_by(step) {
-        let x = ((i as f64 - start / 4.) as f32 * bar).round();
+    for tick in
+        super::music_grid::ticks(p, start, span, 36. * span / w as f64).filter(|t| t.pulse == 0)
+    {
+        let i = tick.bar;
+        let x = ((tick.beat - start) as f32 * w / span as f32).round();
         if x < -1. || x > w - 13. {
             continue;
         }
@@ -821,7 +821,7 @@ fn ruler(s: &Studio, l: Layout) -> El {
             )
             .child(panel(1., 8., if bold { sub() } else { dim() }).absolute(x, l.ruler - 8.));
     }
-    r.child(rule(0., l.ruler - 1., w, 1.))
+    super::music_grid::flags(r, p, start, span, w, l.ruler).child(rule(0., l.ruler - 1., w, 1.))
 }
 
 fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: bool) -> El {
@@ -988,7 +988,11 @@ fn clip_card(
         .clip_rounded(5.)
         .role("group")
         .label(if cx.audio.is_some() {
-            format!("{} · Audio · {:.2} s", cx.name, cx.length * 60. / p.bpm)
+            format!(
+                "{} · Audio · {:.2} s",
+                cx.name,
+                p.duration(cx.start, cx.length)
+            )
         } else {
             format!("{} · {} · {} beats", cx.name, note_count(count), cx.length)
         })

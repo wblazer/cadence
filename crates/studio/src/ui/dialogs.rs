@@ -1,4 +1,5 @@
 mod agent;
+mod conductor;
 mod extensions;
 mod find;
 mod guide;
@@ -31,6 +32,7 @@ enum Destination {
 }
 
 pub struct State {
+    conductor: conductor::Editor,
     input: TextEdit,
     search: find::Selection,
     position_only: bool,
@@ -52,6 +54,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            conductor: conductor::Editor::default(),
             input: TextEdit::new(""),
             search: Default::default(),
             position_only: false,
@@ -238,6 +241,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Replace => ("Replace this file?", &SAVE, 468.),
         Modal::Import => ("Import audio or MIDI", &OPEN, 556.),
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
+        Modal::Conductor => ("Tempo & meter", &CLOCK, 680.),
         Modal::Input => ("Play & record", &KEYS, 510.),
         Modal::Midi => ("MIDI input", &KEYS, 500.),
         Modal::Capture => ("Record audio", &MIC, 516.),
@@ -265,6 +269,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Form => super::form::view(s, w),
         Modal::Melody => guide::melody(s, w),
         Modal::SongSettings => tools::settings(s, w),
+        Modal::Conductor => conductor::view(s, w),
         Modal::Input => input::options(s, w),
         Modal::Midi => input::midi(s, w),
         Modal::Capture => input::capture(s, w),

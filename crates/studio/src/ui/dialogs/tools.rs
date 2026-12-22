@@ -25,7 +25,7 @@ pub(super) fn settings(s: &Studio, w: f32) -> El {
         ));
     }
     let click = p.metronome;
-    let bars = (p.length / 4.).ceil() as usize;
+    let bars = p.bars_until(p.length);
     let options = line_of(w)
         .child(option(
             "click-track",
@@ -46,7 +46,7 @@ pub(super) fn settings(s: &Studio, w: f32) -> El {
                     s.edit(
                         "Shorten song",
                         vec![Edit::Length {
-                            beats: bars.saturating_sub(4).max(1) as f64 * 4.,
+                            beats: s.project().bar_start(bars.saturating_sub(4).max(1)),
                         }],
                     );
                 },
@@ -59,7 +59,7 @@ pub(super) fn settings(s: &Studio, w: f32) -> El {
                 s.edit(
                     "Extend song",
                     vec![Edit::Length {
-                        beats: (bars + 4) as f64 * 4.,
+                        beats: s.project().bar_start(bars + 4),
                     }],
                 );
             })
@@ -70,8 +70,19 @@ pub(super) fn settings(s: &Studio, w: f32) -> El {
         .child(divider(w))
         .child(strip)
         .child(options)
+        .child(
+            command_row(
+                "settings-conductor",
+                "Tempo & meter changes",
+                &CLOCK,
+                mint(),
+                w,
+                Studio::open_conductor,
+            )
+            .fill(raised()),
+        )
         .child(info(
-            "Cadence extends the song as you draw beyond its end. A bar is four beats.",
+            "The tempo knob sets the opening BPM. Add changes to shape the rest of the song.",
             w,
         ))
         .child(divider(w))
@@ -284,7 +295,7 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
             for (i, layer) in layers.into_iter().enumerate() {
                 let id = layer.id;
                 let kind = if layer.audio.is_some() {
-                    format!("{:.2} s", layer.length * 60. / s.project().bpm)
+                    format!("{:.2} s", s.project().duration(layer.start, layer.length))
                 } else {
                     note_count(layer.notes.len())
                 };
@@ -293,7 +304,7 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
                     i + 1,
                     layer.name,
                     kind,
-                    (layer.start / 4.).floor() as u32 + 1
+                    s.project().measure(layer.start).index + 1
                 );
                 let on = id == clip;
                 let color = lane(t.color);
@@ -429,9 +440,9 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
                 "{}  ·  {} Hz  ·  {:.2} s   /   Source {:.3} – {:.3} s",
                 sample.name,
                 sample.sample_rate,
-                c.length * 60. / s.project().bpm,
+                s.project().duration(c.start, c.length),
                 a.offset,
-                a.end(c.length, s.project().bpm)
+                a.offset + s.project().duration(c.start, c.length) * a.speed
             ),
             w,
         ));

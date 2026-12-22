@@ -107,7 +107,7 @@ impl Canvas {
             "{}    {}    ·    {}",
             view.ctrl().name(),
             view.ctrl().format(value),
-            stamp(beat)
+            s.timeline().stamp(beat)
         );
         s.ui.value_tip = Some(label);
         s.trial(&[Edit::Automate {
@@ -241,27 +241,19 @@ pub fn view(s: &Studio, l: Layout) -> El {
             }
         });
     let beat_w = w / view.span as f32;
-    let grid = if beat_w > 11. {
-        1.
-    } else {
-        4. * (14. / (4. * beat_w)).ceil() as f64
-    };
-    let mut b = (view.start / grid).ceil() * grid;
     let mut last_label = -100.;
-    while b < view.start + view.span {
-        let x = view.x(b);
-        let bar = b.rem_euclid(4.) < 1e-6;
+    for tick in super::music_grid::ticks(s.timeline(), view.start, view.span, 11. / beat_w as f64) {
+        let x = view.x(tick.beat);
+        let bar = tick.pulse == 0;
         shape = shape.rect(
             [x.round(), 0., 1., height],
             main().alpha(if bar { 0.12 } else { 0.04 }),
         );
         if bar && x - last_label > 42. {
-            time = time.child(
-                txt(format!("{}", (b / 4.) as u32 + 1), 11., 570., sub()).absolute(x + 5., 6.),
-            );
+            time =
+                time.child(txt(format!("{}", tick.bar + 1), 11., 570., sub()).absolute(x + 5., 6.));
             last_label = x;
         }
-        b += grid;
     }
     let mut path = vec![[0., view.y(t.value_at(view.param, view.start))]];
     for p in line {

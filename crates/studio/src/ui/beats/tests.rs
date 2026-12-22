@@ -38,6 +38,64 @@ fn kit(notes: &[(f64, u8, f32)], snap: f64) -> Studio {
     s
 }
 
+#[test]
+fn partial_and_compound_bars_drive_the_step_editor() {
+    let mut s = kit(&[], 0.25);
+    s.edit(
+        "Mixed meter",
+        vec![
+            Edit::Meter {
+                beat: 8.,
+                numerator: 7,
+                denominator: 8,
+                from: None,
+            },
+            Edit::Meter {
+                beat: 13.,
+                numerator: 3,
+                denominator: 4,
+                from: None,
+            },
+        ],
+    );
+    let current = || Grid::new(&s, s.project().clip(2).unwrap().1, 850., 333.);
+    let grid = current();
+    assert_eq!(
+        (grid.origin, grid.span, grid.group, grid.columns, grid.bars),
+        (0., 3.5, 2, 14, 4)
+    );
+    assert_eq!(grid.column(3.5), None);
+    s.ui.beat_editor.nav.borrow_mut().bar = 1;
+    let pickup = current();
+    assert_eq!((pickup.origin, pickup.span, pickup.columns), (3.5, 1.5, 6));
+    assert_eq!(pickup.column(3.5), Some(0));
+    s.ui.beat_editor.nav.borrow_mut().bar = 2;
+    let quarter = current();
+    assert_eq!(
+        (quarter.origin, quarter.span, quarter.group, quarter.columns),
+        (5., 3., 4, 12)
+    );
+    s.ui.beat_editor.nav.borrow_mut().bar = 3;
+    assert_eq!(current().last(), 1);
+}
+
+#[test]
+fn extreme_meter_keeps_one_pulse_per_pad_without_building_a_subpixel_grid() {
+    let mut s = kit(&[], 1. / 16.);
+    s.edit(
+        "Whole note pulses",
+        vec![Edit::Meter {
+            beat: 8.,
+            numerator: 255,
+            denominator: 1,
+            from: None,
+        }],
+    );
+    let g = Grid::new(&s, s.project().clip(2).unwrap().1, 720., 240.);
+    assert_eq!((g.group, g.columns, g.last()), (1, 255, 2));
+    assert_eq!(g.beat(2), 8.);
+}
+
 fn open(s: Studio) -> Runtime<Studio> {
     let mut rt = Runtime::new(
         s,

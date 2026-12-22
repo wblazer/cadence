@@ -273,7 +273,7 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
     let mut list = row().w(w).gap(4.).flex_wrap();
     for (i, p) in songs().iter().enumerate() {
         let name = p.name.clone();
-        let bars = (p.length / 4.).ceil() as u64;
+        let bars = p.bars_until(p.length);
         let label = if compact {
             format!("{:.0} BPM  ·  {bars} bars", p.bpm)
         } else {
@@ -283,7 +283,7 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
                 p.tracks.len()
             )
         };
-        let seconds = (p.length * 60. / p.bpm).round() as usize;
+        let seconds = p.seconds_at(p.length).round() as usize;
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
         let mut song = action(
             format!("song-{i}"),
@@ -387,7 +387,7 @@ pub(super) fn imports(s: &Studio, w: f32) -> El {
     let mut content=body(w)
         .child(info("Drop a WAV or MIDI file anywhere on the editor, or copy it into this folder and refresh the list.",w))
         .child(copy_path("import-path",root(s).join("imports"),w))
-        .child(line_of(w).child(heading(format!("Add at {} · New tracks",stamp(s.status.beat))))
+        .child(line_of(w).child(heading(format!("Add at {} · New tracks",s.timeline().stamp(s.status.beat))))
             .child(el().grow(1.)).child(chip("refresh","Refresh",78.,raised(),main(),|s|s.act(Command::Files))));
     for (i, name) in s.catalog.imports.iter().enumerate() {
         let target = name.clone();

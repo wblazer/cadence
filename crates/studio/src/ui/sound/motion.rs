@@ -12,7 +12,8 @@ fn lfo(s: &Studio, t: &Track, w: f32, h: f32) -> El {
     for beat in 1..8 {
         trace = trace.rect([u * beat as f32 / 8., 0., 1., v], main().alpha(0.06));
     }
-    let duration = (4. * 60. / s.project().bpm) as f32;
+    let bar = s.timeline().measure(s.song_beat());
+    let duration = s.timeline().seconds_between(bar.start, bar.end) as f32;
     let steps = u.ceil().clamp(128., 572.) as usize;
     let path = (0..=steps)
         .map(|i| {

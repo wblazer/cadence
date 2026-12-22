@@ -197,11 +197,6 @@ pub fn voice_name(t: &Track) -> &str {
     t.patch.instrument.name()
 }
 
-pub fn stamp(beat: f64) -> String {
-    let q = (beat.max(0.) * 4. + 1e-7).floor() as usize;
-    format!("{:02}.{}.{}", q / 16 + 1, q / 4 % 4 + 1, q % 4 + 1)
-}
-
 pub fn grid_name(grid: f64) -> String {
     let d = 4. / grid;
     if (d.round() as usize).is_multiple_of(3) && (d - d.round()).abs() < 1e-4 {

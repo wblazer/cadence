@@ -57,9 +57,9 @@ fn opencode(path: &Path, socket: Option<&Path>) -> String {
     config.to_string()
 }
 
-fn bars(c: &Clip) -> String {
-    let first = (c.start / 4.).floor() as usize + 1;
-    let last = ((c.start + c.length - 1e-9) / 4.).ceil() as usize;
+fn bars(p: &Project, c: &Clip) -> String {
+    let first = p.measure(c.start).index + 1;
+    let last = p.bars_until(c.start + c.length - 1e-9);
     if first == last {
         format!("Bar {first}")
     } else {
@@ -114,7 +114,7 @@ fn brief(s: &Studio) -> String {
                 "track ID {}, clip ID {}, {} (project beats {:.5} to {:.5}){notes}",
                 t.id,
                 c.id,
-                bars(c),
+                bars(s.project(), c),
                 c.start,
                 c.start + c.length
             )
@@ -237,7 +237,7 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
     let (selection, mut range) = match (s.track(), s.clip()) {
         (Some(t), Some(c)) => (
             format!("{}   /   {}", t.name, c.name),
-            format!("{}    ·    Clip {}", bars(c), c.id),
+            format!("{}    ·    Clip {}", bars(s.project(), c), c.id),
         ),
         (Some(t), None) => (t.name.clone(), format!("Track {}", t.id)),
         _ => (s.project().name.clone(), String::new()),

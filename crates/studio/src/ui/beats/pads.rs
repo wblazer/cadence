@@ -315,7 +315,7 @@ pub(super) fn matrix(s: &Studio, clip: &Clip, g: Grid, nav: &Navigation) -> El {
     for (i, slot) in slots(s, clip, g, nav).iter().enumerate() {
         let col = i % g.columns;
         let lane = i / g.columns + nav.top;
-        let group = g.columns / 4;
+        let group = g.group;
         let (x, w) = g.bounds(col);
         let y = ((i / g.columns) as f32 * g.row + 1.5).round();
         let h = g.row.round() - 3.;

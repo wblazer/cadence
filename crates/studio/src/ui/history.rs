@@ -174,7 +174,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 );
             }
             details = details.child(panel(main_width, 1., line())).child(title);
-            for line in track_diff(old, new) {
+            for line in track_diff(a, b, old, new) {
                 details = details.child(summary(line, main_width));
             }
         }
@@ -217,6 +217,18 @@ fn project_diff(a: &Project, b: &Project) -> Vec<String> {
     if a.bpm != b.bpm {
         changes.push(format!("Tempo   {} → {} BPM", a.bpm, b.bpm));
     }
+    if a.conductor.tempos() != b.conductor.tempos() {
+        changes.push(format!(
+            "Tempo map   {} changes",
+            b.conductor.tempos().len()
+        ));
+    }
+    if a.conductor.meters() != b.conductor.meters() {
+        changes.push(format!(
+            "Meter map   {} changes",
+            b.conductor.meters().len()
+        ));
+    }
     if a.swing != b.swing {
         changes.push(format!(
             "Swing   {:.0}% → {:.0}%",
@@ -246,7 +258,7 @@ fn project_diff(a: &Project, b: &Project) -> Vec<String> {
     }
     if a.looping != b.looping || a.loop_start != b.loop_start || a.loop_end != b.loop_end {
         changes.push(if b.looping {
-            format!("Loop   {} – {}", stamp(b.loop_start), stamp(b.loop_end))
+            format!("Loop   {} – {}", b.stamp(b.loop_start), b.stamp(b.loop_end))
         } else {
             "Loop off".into()
         });
@@ -258,7 +270,12 @@ fn project_diff(a: &Project, b: &Project) -> Vec<String> {
     changes
 }
 
-fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
+fn track_diff(
+    old_project: &Project,
+    new_project: &Project,
+    a: Option<&Track>,
+    b: Option<&Track>,
+) -> Vec<String> {
     let mut changes = vec![];
     let (Some(a), Some(b)) = (a, b) else {
         if let Some(t) = a.or(b) {
@@ -370,7 +387,7 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
             clips.push(format!(
                 "Added “{}” at {}  ·  {detail}",
                 c.name,
-                stamp(c.start)
+                new_project.stamp(c.start)
             ));
             continue;
         };
@@ -407,7 +424,11 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
             }
             changes.join("  ·  ")
         } else if c.start != before.start {
-            format!("{} → {}", stamp(before.start), stamp(c.start))
+            format!(
+                "{} → {}",
+                old_project.stamp(before.start),
+                new_project.stamp(c.start)
+            )
         } else if c.length != before.length {
             format!("{:.2} → {:.2} beats", before.length, c.length)
         } else if c.muted != before.muted {

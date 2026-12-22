@@ -314,8 +314,11 @@ fn propose(s: &mut Studio) {
             if let Some(cue) = &mut s.cue
                 && !(cue.start..cue.end).contains(&beat)
             {
-                cue.start = ((beat / 4.).floor() * 4. - 4.).max(0.);
-                cue.end = (cue.start + 32.).min(length);
+                let p = s.session.project();
+                let bar = p.measure(beat).index.saturating_sub(1);
+                cue.start = p.bar_start(bar);
+                cue.end = p.bar_start(bar + 8).min(length);
+                cue.bars = (bar + 1, p.bars_until(cue.end));
             }
             s.focus_form_at(beat);
             s.seek(resume);

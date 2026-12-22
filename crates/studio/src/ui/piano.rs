@@ -552,24 +552,34 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     for i in from..=to {
         let b = i as f64 * step;
         let x = spec.x(b).round();
-        let bar = (b / 4. - (b / 4.).round()).abs() < 0.0001;
-        let beat = (b - b.round()).abs() < 0.0001;
-        let tint = if bar {
-            c(0x55535a)
-        } else if beat {
-            c(0x414148)
-        } else {
-            c(0x2d2d34)
-        };
-        if beat || spec.x(spec.start + step) > 5. {
-            background = background.rect([x, 0., 1., height], tint);
+        if spec.x(spec.start + step) > 5. {
+            background = background.rect([x, 0., 1., height], c(0x2d2d34));
         }
-        if x >= 0. && x < width - 14. && beat && (bar || spec.x(spec.start + 1.) > 43.) {
-            let n = b.round() as usize;
+    }
+    let mut last_label = -100.;
+    for tick in super::music_grid::ticks(
+        s.timeline(),
+        clip.start + spec.start,
+        spec.span,
+        8. * spec.span / width as f64,
+    ) {
+        let x = spec.x(tick.beat - clip.start).round();
+        let bar = tick.pulse == 0;
+        background = background.rect(
+            [x, 0., 1., height],
+            if bar { c(0x55535a) } else { c(0x414148) },
+        );
+        let pulse = s.timeline().measure(tick.beat).pulse();
+        if x >= 0.
+            && x < width - 14.
+            && x - last_label > 32.
+            && (bar || spec.x(spec.start + pulse) > 43.)
+        {
+            last_label = x;
             let number = if bar {
-                format!("{}", n / 4 + 1)
+                format!("{}", tick.bar + 1)
             } else {
-                format!("{}.{}", n / 4 + 1, n % 4 + 1)
+                format!("{}.{}", tick.bar + 1, tick.pulse + 1)
             };
             ticks = ticks.child(
                 txt(

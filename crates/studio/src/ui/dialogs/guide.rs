@@ -194,7 +194,7 @@ pub(super) fn melody(s: &Studio, w: f32) -> El {
     let Some(c) = s.clip().filter(|c| c.audio.is_some()) else {
         return body(w).child(info("Select an audio clip, then open Melody again.", w));
     };
-    let seconds = c.length * 60. / s.project().bpm;
+    let seconds = s.project().duration(c.start, c.length);
     let color = accent_for(s);
     let wave = super::super::audio::miniature(s.project(), c, w - 24., 37., color);
     let mut content = body(w)

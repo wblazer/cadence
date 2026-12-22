@@ -29,18 +29,22 @@ fn stepper(
     }
 }
 
-fn bars(beats: f64) -> String {
-    if beats % 4. == 0. {
-        format!("{}", beats as usize / 4)
+fn bars(p: &Project, beats: f64) -> String {
+    let bar = p.measure(beats);
+    if beats == bar.start {
+        format!("{}", bar.index)
     } else {
-        format!("{:.2}", beats / 4.)
+        format!(
+            "{:.2}",
+            bar.index as f64 + (beats - bar.start) / (bar.end - bar.start)
+        )
     }
 }
 
-fn range(b: &Block) -> String {
-    if b.start % 4. == 0. && b.beats % 4. == 0. {
-        let first = b.start as usize / 4 + 1;
-        let last = b.end() as usize / 4;
+fn range(p: &Project, b: &Block) -> String {
+    if p.measure(b.start).start == b.start && p.measure(b.end()).start == b.end() {
+        let first = p.measure(b.start).index + 1;
+        let last = p.bars_until(b.end());
         if first == last {
             format!("Bar {first}")
         } else {
@@ -58,7 +62,7 @@ fn decimal(value: f64) -> String {
         .into()
 }
 
-fn toolbar(p: &Project, o: &Order, w: f32) -> El {
+fn toolbar(p: &Project, clock: &Project, o: &Order, w: f32) -> El {
     let narrow = w < 600.;
     let blocks = o.blocks();
     let chart = &o.chart;
@@ -97,9 +101,12 @@ fn toolbar(p: &Project, o: &Order, w: f32) -> El {
         ));
     }
     let units = chart.bars;
-    let min = (p.length / (4. * MAX_BLOCKS as f64)).ceil() as u16;
+    let min = p
+        .bars_until(p.length)
+        .div_ceil(MAX_BLOCKS)
+        .min(u16::MAX as usize) as u16;
     let small = (units / 2).max(min);
-    let large = (units * 2).min(4096);
+    let large = units.saturating_mul(2).min(4096_u16.max(min));
     line = line.child(el().w(if narrow { 3. } else { 15. }));
     if !narrow {
         line = line.child(txt("Split by", 12., 530., sub()));
@@ -127,21 +134,25 @@ fn toolbar(p: &Project, o: &Order, w: f32) -> El {
         ))
         .child(el().grow(1.));
     let length = o.at(o.slots.len());
-    let time = (length * 60. / p.bpm).round() as usize;
+    let time = clock.seconds_at(length).round() as usize;
     let old = if length == p.length {
         String::new()
     } else {
-        format!("{} → ", bars(p.length))
+        format!("{} → ", bars(p, p.length))
     };
     let duration = if narrow {
         String::new()
     } else {
         format!("   ·   {}:{:02}", time / 60, time % 60)
     };
-    let unit = if length == 4. { "bar" } else { "bars" };
+    let unit = if length == clock.bar_start(1) {
+        "bar"
+    } else {
+        "bars"
+    };
     line.child(
         txt(
-            format!("{old}{} {unit}{duration}", bars(length)),
+            format!("{old}{} {unit}{duration}", bars(clock, length)),
             13.,
             660.,
             main(),
@@ -229,8 +240,8 @@ fn thumb(p: &Project, t: &Track, block: &Block, color: Color, w: f32, h: f32) ->
                     if time >= end {
                         break;
                     }
-                    let secs = (time - c.start).max(0.) * 60. / p.bpm;
-                    let left = c.length * 60. / p.bpm - secs;
+                    let secs = p.seconds_between(c.start, time).max(0.);
+                    let left = p.duration(c.start, c.length) - secs;
                     let source = a.offset + if a.reverse { left } else { secs } * a.speed;
                     if let Some([l, r]) = sample
                         .frames
@@ -274,7 +285,7 @@ fn thumb(p: &Project, t: &Track, block: &Block, color: Color, w: f32, h: f32) ->
     canvas(shape).size(w, h).inert()
 }
 
-fn header(s: &Studio, o: &Order, g: &Grid, i: usize) -> El {
+fn header(s: &Studio, clock: &Project, o: &Order, g: &Grid, i: usize) -> El {
     let slot = &o.slots[i];
     let selected = i == o.selected;
     let target =
@@ -282,16 +293,16 @@ fn header(s: &Studio, o: &Order, g: &Grid, i: usize) -> El {
             .drag
             .is_some_and(|(from, to)| to == i && from != to);
     let bar = o.at(i);
-    let at = if bar % 4. == 0. {
-        format!("Bar {}", bar as usize / 4 + 1)
+    let at = if bar == clock.measure(bar).start {
+        format!("Bar {}", clock.measure(bar).index + 1)
     } else {
-        stamp(bar)
+        clock.stamp(bar)
     };
     let name = format!(
         "{} · {} · Drag to move · From {}",
         slot.name,
         at,
-        range(&o.chart.original[slot.source])
+        range(s.session.project(), &o.chart.original[slot.source])
     );
     let width = g.col;
     let fg = if target || selected { ink() } else { main() };
@@ -370,7 +381,7 @@ fn cell(p: &Project, o: &Order, t: &Track, g: &Grid, i: usize) -> El {
     tile.on_press(move |s: &mut Studio| mute(s, i, id))
 }
 
-fn matrix(s: &Studio, d: &Draft, g: &Grid, w: f32) -> El {
+fn matrix(s: &Studio, clock: &Project, d: &Draft, g: &Grid, w: f32) -> El {
     let p = s.session.project();
     let o = &d.order;
     let height = g.head + g.visible as f32 * g.row;
@@ -434,7 +445,10 @@ fn matrix(s: &Studio, d: &Draft, g: &Grid, w: f32) -> El {
     }
     let mut columns = row().size(w - g.rail, height).clip_rounded(0.);
     for i in g.first..g.first + g.count {
-        let mut col = col().size(g.col, height).gap(3.).child(header(s, o, g, i));
+        let mut col = col()
+            .size(g.col, height)
+            .gap(3.)
+            .child(header(s, clock, o, g, i));
         for t in p.tracks.iter().skip(g.top).take(g.visible) {
             col = col.child(cell(p, o, t, g, i));
         }
@@ -456,13 +470,15 @@ fn matrix(s: &Studio, d: &Draft, g: &Grid, w: f32) -> El {
     row().size(w, height).child(rail).child(columns)
 }
 
-fn tools(d: &Draft, w: f32) -> El {
+fn tools(p: &Project, d: &Draft, w: f32) -> El {
     let o = &d.order;
     let slot = &o.slots[o.selected];
     let narrow = w < 600.;
     let block = &o.chart.original[slot.source];
     let multiple = o.chart.original.len() > 1;
-    let source = if block.start % 4. != 0. || block.beats % 4. != 0. {
+    let source = if p.measure(block.start).start != block.start
+        || p.measure(block.end()).start != block.end()
+    {
         col()
             .center()
             .child(txt(
@@ -478,7 +494,7 @@ fn tools(d: &Draft, w: f32) -> El {
                 main(),
             ))
     } else {
-        let label = range(block);
+        let label = range(p, block);
         txt(
             if !multiple && narrow {
                 format!("From {label}")
@@ -683,12 +699,23 @@ pub(super) fn editor(s: &Studio, d: &Draft, w: f32) -> El {
         610.,
         main(),
     ));
-    let mut content = col().w(w).gap(gap).child(toolbar(p, o, w)).child(intro);
+    let (bpm, conductor) =
+        score::timing(p, &o.blocks()).unwrap_or_else(|_| (p.bpm, p.conductor.clone()));
+    let clock = Project {
+        bpm,
+        conductor,
+        ..Default::default()
+    };
+    let mut content = col()
+        .w(w)
+        .gap(gap)
+        .child(toolbar(p, &clock, o, w))
+        .child(intro);
     if paged {
         content = content.child(overview(s, o, &g, w));
     }
     content
-        .child(matrix(s, d, &g, w))
-        .child(tools(d, w))
+        .child(matrix(s, &clock, d, &g, w))
+        .child(tools(p, d, w))
         .child(footer(s, d, w))
 }
