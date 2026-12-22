@@ -355,7 +355,7 @@ const ACTIONS: &[Action] = &[
     item(
         "Open songbook",
         "Ctrl O",
-        "files recovery projects",
+        "files recovery projects apricot radio porch swing switchyard moth atlas six forty-six kite string",
         &OPEN,
         Target::Open(Modal::Songbook),
     ),

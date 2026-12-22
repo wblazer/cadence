@@ -207,15 +207,16 @@ impl Studio {
 }
 
 fn album(i: usize, size: f32) -> El {
-    static COVERS: OnceLock<[Pixels; 5]> = OnceLock::new();
+    static COVERS: OnceLock<[Pixels; 6]> = OnceLock::new();
     let covers = COVERS.get_or_init(|| {
-        let svg: [&[u8]; 4] = [
+        let svg: [&[u8]; 5] = [
             include_bytes!("../../../assets/covers/apricot-radio.svg"),
             include_bytes!("../../../assets/covers/porch-swing.svg"),
             include_bytes!("../../../assets/covers/switchyard.svg"),
             include_bytes!("../../../assets/covers/moth-atlas.svg"),
+            include_bytes!("../../../assets/covers/kite-string.svg"),
         ];
-        let [a, b, c, d] = svg.map(|bytes| {
+        let [a, b, c, d, kite] = svg.map(|bytes| {
             let (w, h, pixels) = svg_rgba_with_options(bytes, &SvgRasterOptions::new(138))
                 .expect("Embedded song cover");
             Pixels::from_rgba(w, h, pixels)
@@ -223,7 +224,7 @@ fn album(i: usize, size: f32) -> El {
         let (w, h, pixels) =
             rune::image::png_rgba_bytes(include_bytes!("../../../assets/covers/six-forty-six.png"))
                 .expect("Embedded song cover");
-        [a, b, c, d, Pixels::from_rgba(w, h, pixels)]
+        [a, b, c, d, Pixels::from_rgba(w, h, pixels), kite]
     });
     let Some(cover) = covers.get(i) else {
         return panel(size, size, lilac().alpha(0.2))
@@ -285,12 +286,16 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         .child(divider(w))
         .child(heading("From the studio"));
     let compact = s.ui.live.layout.get().h < 620.;
-    let width = if compact { (w - 4.) / 2. } else { w };
     let mut list = row().w(w).gap(4.).flex_wrap();
     for (i, p) in songs().iter().enumerate() {
         let name = p.name.clone();
+        let original = i >= 4;
+        let paired = compact || original;
+        let width = if paired { (w - 4.) / 2. } else { w };
         let bars = p.bars_until(p.length);
-        let label = if compact {
+        let label = if original {
+            format!("{} tracks  ·  {bars} bars", p.tracks.len())
+        } else if compact {
             format!("{:.0} BPM  ·  {bars} bars", p.bpm)
         } else {
             format!(
@@ -303,33 +308,29 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
         let mut song = action(
             format!("song-{i}"),
-            &name,
+            &format!("{name} · {label} · {time}"),
             width,
             if compact { 53. } else { 59. },
         )
-        .px(if compact { 6. } else { 8. })
-        .gap(if compact { 8. } else { 14. })
+        .px(if paired { 6. } else { 8. })
+        .gap(if paired { 8. } else { 14. })
         .child(album(i, if compact { 39. } else { 46. }))
         .child(
             col()
                 .gap(4.)
-                .w(if compact { width - 95. } else { 215. })
-                .child(txt(&name, if compact { 13.5 } else { 15. }, 660., main()))
-                .child(txt(label, if compact { 11. } else { 12. }, 500., sub())),
+                .w(if paired { width - 95. } else { 215. })
+                .child(txt(&name, if paired { 13.5 } else { 15. }, 660., main()))
+                .child(txt(label, if paired { 11. } else { 12. }, 500., sub())),
         )
         .child(el().grow(1.));
-        if !compact {
-            if i == 4 {
-                song = song.child(glyph(&AGENT, 15., lilac()));
-                if width > 520. {
-                    song = song.child(txt("Agent original", 11., 600., lilac()));
-                }
-            }
+        if original {
+            song = song
+                .child(glyph(&AGENT, 15., lilac()))
+                .help(format!("Agent original · {name} · {label} · {time}"));
+        } else if !compact {
             song = song
                 .child(txt(time, 12., 540., sub()))
                 .child(glyph(&NEXT, 17., dim()));
-        } else if i == 4 {
-            song = song.child(glyph(&AGENT, 15., lilac()));
         }
         list = list.child(
             song.on_press(move |s: &mut Studio| s.ask_before(Destination::Song(name.clone()))),

@@ -16,7 +16,11 @@ use std::{
 
 pub(crate) fn songs() -> &'static [Project] {
     static SONGS: OnceLock<Vec<Project>> = OnceLock::new();
-    SONGS.get_or_init(library::songs)
+    SONGS.get_or_init(|| {
+        let mut book = library::songs();
+        book.push(library::kite_string());
+        book
+    })
 }
 
 pub(crate) fn presets() -> &'static [(String, Patch)] {
@@ -133,10 +137,7 @@ impl Studio {
         let song = if blank {
             Project::blank("Untitled")
         } else {
-            songs()
-                .first()
-                .cloned()
-                .unwrap_or_else(|| Project::blank("Untitled"))
+            library::opening_song()
         };
         let selection = Selection::first(&song);
         let ui = ui::Ui::new(&song);

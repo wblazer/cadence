@@ -39,8 +39,11 @@ Moving the view through time turns off playhead follow; click **Follow**
 or press **\\** to bring the playhead back. Drag the **Master** slider
 to change volume; the stereo **Peak** bars are read-only.
 
-**Ctrl+O** opens Songbook; try *Six Forty-Six*, a complete piece
-written through the agent bridge. The built-ins are never overwritten.
+**Ctrl+O** opens Songbook. Try *Kite String*, a 36-track song that moves
+from 7/8 into 4/4, through 6/8 and back. Press **Space** to play, or use
+**Ctrl+P** → `41.1.1` to jump to the 128 BPM return. *Kite String* and
+*Six Forty-Six* were both written through the agent bridge. Save your own
+edit with **Ctrl+S**; the built-ins are never overwritten.
 
 **Ctrl+P** or the magnifying glass finds commands, tracks, clips and
 positions. Type `mixer`, a track name, or a clip name and use Up/Down and

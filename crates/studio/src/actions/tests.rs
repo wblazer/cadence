@@ -3,6 +3,55 @@ use crate::storage;
 use std::path::Path;
 
 #[test]
+fn songbook_appends_kite_string_after_the_originals_and_opens_an_editable_copy() {
+    let mut s = Studio::new();
+    assert_eq!(s.project(), &songs()[0]);
+    let Outcome::Ready(book) = s.run_command(Command::Library, Author::Agent).unwrap() else {
+        panic!()
+    };
+    let titles: Vec<_> = book["songs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Apricot Radio",
+            "Porch Swing",
+            "Switchyard",
+            "Moth Atlas",
+            "Six Forty-Six",
+            "Kite String",
+        ]
+    );
+    s.act(Command::Song {
+        name: "Kite String".into(),
+    });
+    let p = s.project();
+    assert_eq!(p.tracks.len(), 36);
+    assert_eq!(p.note_count(), 3498);
+    assert_eq!(p.bars_until(p.length), 64);
+    assert_eq!(p.bar_start(40), 144.);
+    assert_eq!(p.bpm_at(144.), 128.);
+    assert!(p.sources().next().is_none());
+    assert!(s.saved.is_none() && !s.session.dirty());
+    s.edit(
+        "Retitle",
+        vec![Edit::Rename {
+            name: "Copy".into(),
+        }],
+    );
+    assert_eq!(s.project().name, "Copy");
+    assert_eq!(songs()[5].name, "Kite String");
+    s.act(Command::Undo);
+    assert_eq!(s.project(), &songs()[5]);
+    s.act(Command::Undo);
+    assert_eq!(s.project(), &songs()[0]);
+}
+
+#[test]
 fn agent_can_frame_the_view_and_restore_follow_without_changing_the_song() {
     let mut s = Studio::new();
     let mut layout = s.ui.live.layout.get();

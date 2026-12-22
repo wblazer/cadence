@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 96 96">
+  <title>Kite String</title>
+  <path fill="#8de0cf" d="M0 0h96v96H0z"/>
+  <circle fill="#fff5cf" cx="24" cy="26" r="17"/>
+  <path fill="#17919a" d="M0 74Q18 60 39 69T96 58V96H0Z"/>
+  <path fill="#32264c" d="M0 85Q30 70 58 79T96 72V96H0Z"/>
+  <path fill="none" stroke="#32264c" stroke-width="3" d="M52 48C36 74 12 36 10 65S66 75 51 101"/>
+  <path fill="#ff663d" d="M68 6 34 20 44 64 84 34Z"/>
+  <path fill="#ffcc52" d="M68 6 56 26 34 20ZM44 64 56 26 84 34Z"/>
+  <path fill="none" stroke="#32264c" stroke-width="2" d="M68 6 34 20 44 64 84 34ZM68 6 44 64M34 20 84 34"/>
+  <path fill="#ff663d" d="M18 66 26 56 22 43 16 51 9 50Z"/>
+  <path fill="#fff5cf" d="M69 54 71 62 78 64 71 66 69 74 67 66 60 64 67 62Z"/>
+</svg>

@@ -11,11 +11,20 @@ mod yard;
 
 pub use patches::presets;
 
+pub fn opening_song() -> Project {
+    radio::song()
+}
+
+pub fn kite_string() -> Project {
+    serde_json::from_slice(include_bytes!("kite-string.cadence"))
+        .expect("Embedded Kite String project")
+}
+
 pub fn songs() -> Vec<Project> {
     let six = serde_json::from_slice(include_bytes!("six-forty-six.cadence"))
         .expect("Embedded Six Forty-Six project");
     vec![
-        radio::song(),
+        opening_song(),
         porch::song(),
         yard::song(),
         moth::song(),
