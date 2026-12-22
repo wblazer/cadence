@@ -533,7 +533,7 @@ fn sample_track(song: &Project, id: u64, name: String) -> Track {
     Track {
         id,
         name,
-        color: song.tracks.len() as u8 % COLOR_COUNT,
+        color: (song.tracks.len() % COLOR_COUNT as usize) as u8,
         gain: 0.8,
         reverb: 0.,
         patch: Patch {
