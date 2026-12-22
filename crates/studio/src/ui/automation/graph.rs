@@ -205,10 +205,11 @@ impl Canvas {
         }
         chart = chart.child(canvas(shape).size(self.w, self.h).absolute(0., 0.).inert());
         if empty && self.hover(s).is_none() {
-            let hint = if self.tool(s) == Tool::Point {
-                "Click to set a point"
-            } else {
-                "Drag to draw · Shift for line"
+            let hint = match self.tool(s) {
+                Tool::Draw => "Drag to draw · Shift for line",
+                Tool::Line => "Drag to draw a line",
+                Tool::Point => "Click to set a point",
+                Tool::Erase => "Nothing to erase · Try Draw",
             };
             chart = chart.child(
                 panel(198., 22., base().alpha(0.9))
