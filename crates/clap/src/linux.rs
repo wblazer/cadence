@@ -40,10 +40,12 @@ fn write_until(socket: &mut UnixStream, mut buf: &[u8], deadline: Instant) -> Re
     while !buf.is_empty() {
         let left = deadline
             .checked_duration_since(Instant::now())
-            .context("CLAP worker timed out")?;
+            .context("Plug-in worker timed out")?;
         socket.set_write_timeout(Some(left))?;
-        let n = socket.write(buf).context("CLAP worker stopped reading")?;
-        ensure!(n > 0, "CLAP worker stopped");
+        let n = socket
+            .write(buf)
+            .context("Plug-in worker stopped reading")?;
+        ensure!(n > 0, "Plug-in worker stopped");
         buf = &buf[n..];
     }
     Ok(())
@@ -55,7 +57,7 @@ fn write_packet(
     deadline: Option<Instant>,
 ) -> Result<()> {
     let buf = serde_json::to_vec(value)?;
-    ensure!(buf.len() <= MAX_PACKET, "CLAP message too large");
+    ensure!(buf.len() <= MAX_PACKET, "Plug-in message too large");
     let len = (buf.len() as u32).to_le_bytes();
     if let Some(end) = deadline {
         write_until(socket, &len, end)?;
@@ -76,13 +78,13 @@ fn read_until(
         if let Some(end) = deadline {
             let left = end
                 .checked_duration_since(Instant::now())
-                .context("CLAP worker timed out")?;
+                .context("Plug-in worker timed out")?;
             socket.set_read_timeout(Some(left))?;
         }
         let len = socket
             .read(buf)
-            .context("CLAP worker timed out or stopped")?;
-        ensure!(len > 0, "CLAP worker stopped");
+            .context("Plug-in worker timed out or stopped")?;
+        ensure!(len > 0, "Plug-in worker stopped");
         buf = &mut buf[len..];
     }
     Ok(())
@@ -95,7 +97,7 @@ fn read_packet<T: DeserializeOwned>(
     let mut len = [0; 4];
     read_until(socket, &mut len, deadline)?;
     let len = u32::from_le_bytes(len) as usize;
-    ensure!(len <= MAX_PACKET, "Invalid CLAP response");
+    ensure!(len <= MAX_PACKET, "Invalid plug-in response");
     let mut bytes = vec![0; len];
     read_until(socket, &mut bytes, deadline)?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -111,7 +113,7 @@ impl Permit {
                 .try_update(Ordering::AcqRel, Ordering::Relaxed, |n| (n < 64)
                     .then_some(n + 1))
                 .is_ok(),
-            "CLAP worker budget in use; print or bypass a track"
+            "Plug-in worker budget in use; print or bypass a track"
         );
         Ok(Self)
     }
@@ -133,9 +135,9 @@ pub struct Worker {
 pub(crate) fn probe(binary: &Candidate) -> Result<Vec<Descriptor>> {
     let deadline = Instant::now() + Duration::from_secs(20);
     let (_, Ready::List(ids)) = Worker::start(Open::List(binary.clone()), deadline)? else {
-        anyhow::bail!("Invalid CLAP factory");
+        anyhow::bail!("Invalid plug-in factory");
     };
-    ensure!(ids.len() <= 1024, "Too many CLAP descriptors");
+    ensure!(ids.len() <= 1024, "Too many plug-in descriptors");
     let mut accepted = Vec::new();
     let mut bytes = 0;
     let mut last = None;
@@ -147,16 +149,16 @@ pub(crate) fn probe(binary: &Candidate) -> Result<Vec<Descriptor>> {
             continue;
         }
         match Worker::start(Open::Probe(binary.clone(), id.clone()), deadline) {
-            Ok((_, Ready::Probe(device))) if id == device.clap_id => {
+            Ok((_, Ready::Probe(device))) if id == device.class_id => {
                 device.validate()?;
                 bytes += serde_json::to_vec(&device)?.len();
                 ensure!(
                     bytes <= 32 << 20,
-                    "CLAP descriptors exceed the shelf budget"
+                    "Plug-in descriptors exceed the shelf budget"
                 );
                 accepted.push(device);
             }
-            Ok(_) => anyhow::bail!("Unexpected CLAP device identity"),
+            Ok(_) => anyhow::bail!("Unexpected plug-in device identity"),
             Err(err) => last = Some(err),
         }
     }
@@ -181,7 +183,7 @@ impl Worker {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .context("Could not start CLAP worker")?;
+            .context("Could not start plug-in worker")?;
         let mut worker = Self {
             child,
             socket,
@@ -209,23 +211,23 @@ impl Worker {
             .iter()
             .filter(|s| !s.bypass)
             .map(|s| {
-                let entry = lookup(&s.id).context("CLAP approval changed")?;
+                let entry = lookup(&s.id).context("Plug-in approval changed")?;
                 Ok((
                     entry.binary.clone(),
-                    entry.descriptor.clap_id.clone(),
+                    entry.descriptor.class_id.clone(),
                     s.clone(),
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        ensure!(!devices.is_empty(), "No active CLAP devices");
+        ensure!(!devices.is_empty(), "No active plug-in devices");
         let (worker, Ready::Play(reported)) =
             Self::start(Open::Play { devices, rate }, Instant::now() + START)?
         else {
-            anyhow::bail!("CLAP worker could not activate this chain")
+            anyhow::bail!("Plug-in worker could not activate this chain")
         };
         ensure!(
             reported == latency,
-            "CLAP latency changed at {rate} Hz; try another rate or bypass"
+            "Plug-in latency changed at {rate} Hz; try another rate or bypass"
         );
         Ok(worker)
     }
@@ -252,6 +254,7 @@ impl Worker {
         out.extend_from_slice(&block.motion.to_le_bytes());
         ensure!(block.count <= EVENTS, "Too many events");
         out.extend_from_slice(&(block.count as u16).to_le_bytes());
+        out.extend_from_slice(&block.seconds.to_le_bytes());
         for note in &block.notes[..block.count] {
             out.extend_from_slice(&note.time.to_le_bytes());
             out.push(note.pitch);
@@ -269,7 +272,7 @@ impl Worker {
                 .iter()
                 .flatten()
                 .all(|x| x.is_finite() && x.abs() <= 64.),
-            "CLAP returned unsafe audio"
+            "Plug-in returned unsafe audio"
         );
         Ok(result)
     }
@@ -305,7 +308,7 @@ fn append_frames(out: &mut Vec<u8>, input: &Frames) {
 }
 
 fn block(input: &mut UnixStream) -> Result<Block> {
-    let mut header = [0; 24];
+    let mut header = [0; 32];
     input.read_exact(&mut header)?;
     let mut block = Block {
         reset: header[0] != 0,
@@ -314,6 +317,7 @@ fn block(input: &mut UnixStream) -> Result<Block> {
         bpm: f64::from_le_bytes(header[10..18].try_into()?),
         motion: f32::from_le_bytes(header[18..22].try_into()?),
         count: u16::from_le_bytes(header[22..24].try_into()?) as usize,
+        seconds: f64::from_le_bytes(header[24..32].try_into()?),
         ..Block::default()
     };
     ensure!(block.count <= EVENTS, "Invalid event count");

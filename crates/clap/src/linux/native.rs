@@ -1,4 +1,8 @@
 mod events;
+mod rack;
+mod vst3;
+pub(super) use rack::open;
+use rack::{Change, Image, Instance, Processor};
 
 use super::*;
 use cadence_core::PluginKind;
@@ -14,10 +18,7 @@ use clap_sys::{
 };
 use std::{
     cell::Cell,
-    collections::HashMap,
     ffi::{CStr, CString, c_char, c_void},
-    fs::File,
-    os::fd::AsRawFd,
     ptr::{null, null_mut},
 };
 
@@ -59,33 +60,21 @@ unsafe extern "C" fn host_extension(_: *const clap_host, name: *const c_char) ->
 }
 
 struct Bundle {
-    _file: File,
-    handle: *mut c_void,
+    _image: Image,
     entry: &'static clap_plugin_entry,
     factory: &'static clap_plugin_factory,
 }
 
 impl Bundle {
-    fn load(file: File) -> Result<Self> {
-        let path = CString::new(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+    fn load(image: Image) -> Result<Self> {
         unsafe {
-            let handle = libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL);
-            if handle.is_null() {
-                let err = libc::dlerror();
-                let text = if err.is_null() {
-                    "unknown library".into()
-                } else {
-                    CStr::from_ptr(err).to_string_lossy()
-                };
-                anyhow::bail!("Cannot load CLAP: {text}");
-            }
-            let entry = libc::dlsym(handle, c"clap_entry".as_ptr())
+            let entry = libc::dlsym(image.handle, c"clap_entry".as_ptr())
                 .cast::<clap_plugin_entry>()
                 .as_ref()
                 .context("Missing clap_entry")?;
             ensure!(entry.clap_version.major == 1, "Expected CLAP 1.x");
             ensure!(
-                entry.init.context("Missing init")?(path.as_ptr()),
+                entry.init.context("Missing init")?(image.path.as_ptr()),
                 "CLAP entry refused init"
             );
             let factory =
@@ -94,8 +83,7 @@ impl Bundle {
                     .as_ref()
                     .context("Missing plug-in factory")?;
             Ok(Self {
-                _file: file,
-                handle,
+                _image: image,
                 entry,
                 factory,
             })
@@ -122,7 +110,7 @@ impl Bundle {
         }
     }
 
-    fn create(&self, id: &str, rate: u32) -> Result<Device> {
+    fn create(&self, id: &str, rate: u32) -> Result<Instance> {
         let state = Box::<State>::default();
         let host = Box::new(clap_host {
             clap_version: CLAP_VERSION,
@@ -156,10 +144,7 @@ impl Bundle {
                 active: false,
                 processing: false,
                 params: vec![],
-                changes: vec![],
-                dry: vec![],
-                cursor: 0,
-                wet: 1.,
+                latency: 0,
                 steady: 0,
                 events: events::List::default(),
             };
@@ -168,7 +153,7 @@ impl Bundle {
                 "CLAP refused initialization"
             );
             device.configure(rate)?;
-            Ok(device)
+            Instance::new(device.descriptor()?, device.inputs, device.outputs, device)
         }
     }
 }
@@ -179,7 +164,6 @@ impl Drop for Bundle {
             if let Some(deinit) = self.entry.deinit {
                 deinit()
             }
-            libc::dlclose(self.handle);
         }
     }
 }
@@ -198,14 +182,6 @@ unsafe fn text(ptr: *const c_char, len: usize) -> String {
     }
 }
 
-struct Change {
-    id: u32,
-    start: f64,
-    end: Option<f64>,
-    stepped: bool,
-    sent: Option<f64>,
-}
-
 struct Device {
     _host: Box<clap_host>,
     state: Box<State>,
@@ -216,10 +192,7 @@ struct Device {
     active: bool,
     processing: bool,
     params: Vec<Parameter>,
-    changes: Vec<Change>,
-    dry: Vec<[f32; 2]>,
-    cursor: usize,
-    wet: f32,
+    latency: u32,
     steady: i64,
     events: events::List,
 }
@@ -320,7 +293,7 @@ impl Device {
             if let Some(latency) = self.extension::<clap_plugin_latency>(CLAP_EXT_LATENCY) {
                 let frames = latency.get.context("Missing latency")?(p);
                 ensure!(frames <= 192000, "Excessive CLAP latency");
-                self.dry.resize(frames as usize, [0.; 2]);
+                self.latency = frames;
             }
             self.state.audio.set(true);
             ensure!(
@@ -333,50 +306,36 @@ impl Device {
         Ok(())
     }
 
-    fn descriptor(&self) -> Result<Descriptor> {
+    fn descriptor(&mut self) -> Result<Descriptor> {
         let desc = unsafe { self.plugin.desc.as_ref() }.context("Missing CLAP info")?;
         let descriptor = unsafe {
             Descriptor {
-                clap_id: text(desc.id, 512),
+                class_id: text(desc.id, 512),
                 name: text(desc.name, 256).chars().take(64).collect(),
                 vendor: text(desc.vendor, 256),
                 version: text(desc.version, 256),
-                latency_48k: self.dry.len() as u32,
-                latency_44100: self.dry.len() as u32,
+                latency_48k: self.latency,
+                latency_44100: self.latency,
                 kind: if self.inputs == 0 {
                     PluginKind::Instrument
                 } else {
                     PluginKind::Effect
                 },
-                params: self.params.clone(),
+                params: std::mem::take(&mut self.params),
             }
         };
-        descriptor.validate()?;
         Ok(descriptor)
     }
+}
 
-    fn update(&mut self, slot: &Plugin) -> Result<()> {
-        self.descriptor()?.check(slot)?;
-        let values: HashMap<_, _> = slot.params.iter().map(|p| (p.id, p)).collect();
-        let previous: HashMap<_, _> = self.changes.drain(..).map(|p| (p.id, p.sent)).collect();
-        for p in &self.params {
-            let value = values.get(&p.id);
-            if value.is_none() && !previous.contains_key(&p.id) {
-                continue;
-            }
-            self.changes.push(Change {
-                id: p.id,
-                stepped: p.stepped,
-                start: value.map_or(p.default, |v| v.value),
-                end: value.and_then(|v| v.motion),
-                sent: previous.get(&p.id).copied().flatten(),
-            });
-        }
-        self.wet = slot.wet;
-        Ok(())
-    }
-
-    fn process(&mut self, block: &mut Block) -> Result<()> {
+impl Processor for Device {
+    fn render(
+        &mut self,
+        block: &Block,
+        changes: &mut [Change],
+        input: &mut [*mut f32; 2],
+        output: &mut [*mut f32; 2],
+    ) -> Result<()> {
         let p = self.plugin;
         if self.state.callback.replace(false)
             && let Some(run) = p.on_main_thread
@@ -390,22 +349,9 @@ impl Device {
         self.state.audio.set(true);
         if block.reset {
             unsafe { p.reset.context("Missing CLAP reset")?(p) };
-            self.dry.fill([0.; 2]);
-            self.cursor = 0;
-            for change in &mut self.changes {
-                change.sent = None;
-            }
         }
-        self.events.fill(&mut self.changes, self.dialect, block);
+        self.events.fill(changes, self.dialect, block);
         let (input_events, output_events) = self.events.ports();
-        let (mut left, mut right) = ([0.; BLOCK], [0.; BLOCK]);
-        for (i, &[l, r]) in block.frames.iter().enumerate() {
-            left[i] = if self.inputs == 1 { (l + r) * 0.5 } else { l };
-            right[i] = r;
-        }
-        let (mut a, mut b) = ([0f32; BLOCK], [0f32; BLOCK]);
-        let mut input = [left.as_mut_ptr(), right.as_mut_ptr()];
-        let mut output = [a.as_mut_ptr(), b.as_mut_ptr()];
         let buffer = |data32, channel_count| clap_audio_buffer {
             data32,
             data64: null_mut(),
@@ -431,21 +377,6 @@ impl Device {
         self.state.audio.set(false);
         ensure!((1..=4).contains(&status), "CLAP processing failed");
         self.steady += BLOCK as i64;
-        for (i, dry) in block.frames.iter_mut().enumerate() {
-            let wet = [a[i], if self.outputs == 1 { a[i] } else { b[i] }];
-            if !self.dry.is_empty() {
-                std::mem::swap(dry, &mut self.dry[self.cursor]);
-                self.cursor = (self.cursor + 1) % self.dry.len();
-            }
-            for (value, out) in dry.iter_mut().zip(wet) {
-                ensure!(out.is_finite() && out.abs() <= 64., "Unsafe CLAP output");
-                if self.inputs == 0 {
-                    *value += out * self.wet;
-                } else {
-                    *value = *value * (1. - self.wet) + out * self.wet;
-                }
-            }
-        }
         Ok(())
     }
 }
@@ -470,86 +401,4 @@ impl Drop for Device {
             }
         }
     }
-}
-
-#[derive(Default)]
-pub(super) struct Chain {
-    devices: Vec<Device>,
-    bundles: HashMap<String, Bundle>,
-}
-
-impl Chain {
-    pub(super) fn update(&mut self, slots: Vec<Plugin>) -> Result<()> {
-        ensure!(slots.len() == self.devices.len(), "CLAP chain changed");
-        for (dev, slot) in self.devices.iter_mut().zip(slots) {
-            dev.update(&slot)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn process(&mut self, block: &mut Block) -> Result<()> {
-        for dev in &mut self.devices {
-            dev.process(block)?;
-        }
-        Ok(())
-    }
-}
-
-pub(super) fn open(request: Open) -> Result<(Ready, Chain)> {
-    let mut chain = Chain::default();
-    let mut files = HashMap::new();
-    match &request {
-        Open::List(binary) | Open::Probe(binary, _) => {
-            files.insert(binary.sha256.clone(), sandbox::image(binary)?);
-        }
-        Open::Play { devices, .. } => {
-            let mut total = 0;
-            for (binary, _, _) in devices {
-                if !files.contains_key(&binary.sha256) {
-                    let image = sandbox::image(binary)?;
-                    total += image.metadata()?.len();
-                    ensure!(total <= 256 << 20, "CLAP rack images exceed 256 MiB");
-                    files.insert(binary.sha256.clone(), image);
-                }
-            }
-        }
-    }
-    sandbox::restrict()?;
-    for (hash, file) in files {
-        chain.bundles.insert(hash, Bundle::load(file)?);
-    }
-    let response = match request {
-        Open::List(binary) => {
-            let bundle = &chain.bundles[&binary.sha256];
-            let mut ids = vec![];
-            for i in 0..bundle.count()? {
-                ids.push(unsafe { text(bundle.descriptor(i)?.id, 512) });
-            }
-            Ready::List(ids)
-        }
-        Open::Probe(binary, id) => {
-            let bundle = &chain.bundles[&binary.sha256];
-            let mut device = bundle.create(&id, 48000)?;
-            let mut desc = device.descriptor()?;
-            device.process(&mut Block::default())?;
-            if desc.latency_48k != 0 {
-                drop(device);
-                if let Ok(second) = bundle.create(&id, 44100) {
-                    desc.latency_44100 = second.dry.len() as u32;
-                }
-            } else {
-                chain.devices.push(device);
-            }
-            Ready::Probe(desc)
-        }
-        Open::Play { devices, rate } => {
-            for (binary, id, slot) in devices {
-                let mut device = chain.bundles[&binary.sha256].create(&id, rate)?;
-                device.update(&slot)?;
-                chain.devices.push(device);
-            }
-            Ready::Play(chain.devices.iter().map(|d| d.dry.len()).sum())
-        }
-    };
-    Ok((response, chain))
 }

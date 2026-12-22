@@ -181,6 +181,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cadence-core",
+ "cc",
  "clap-sys",
  "libc",
  "serde",

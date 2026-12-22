@@ -188,7 +188,7 @@ impl Studio {
         }
         self.silent = silent;
         if let Err(e) = cadence_clap::configure(&storage::home()) {
-            self.error(format!("CLAP shelf disabled · {e}"));
+            self.error(format!("Plug-in shelf disabled · {e}"));
         }
         let (submit, work) = mpsc::sync_channel::<Work>(8);
         let (results, complete) = mpsc::channel();

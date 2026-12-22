@@ -34,7 +34,7 @@ impl Studio {
             self.review_extension(path);
         } else if self.ui.modal == Some(Modal::Extensions) && self.extensions.draft.is_some() {
             self.error("Close the tool workshop before dropping another file");
-        } else if extension == "clap" {
+        } else if cadence_clap::is_plugin(&path) {
             self.review_plugin(path);
         } else if extension.eq_ignore_ascii_case("cadence") {
             self.ask_before(Destination::Drop(path));

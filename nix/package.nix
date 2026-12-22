@@ -67,6 +67,7 @@ rustPlatform.buildRustPackage {
       ../skills/cadence/references/extensions.md
       ../skills/cadence/references/arranging.md
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml" || file.hasExt "rs") ../crates)
+      ../crates/clap/vst3
       ../crates/stretch/stereo.cpp
       ../crates/stretch/vendor
       (lib.fileset.fileFilter (file: file.hasExt "cadence") ../crates/core/src/library)
@@ -97,6 +98,8 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     mkdir -p "$out/libexec" "$out/share/applications"
     mv "$out/bin/cadence" "$out/libexec/cadence-studio"
+    install -Dm644 crates/clap/vst3/pluginterfaces/LICENSE.txt "$out/share/doc/cadence/steinberg-license.txt"
+    install -Dm644 crates/clap/vst3/README.md "$out/share/doc/cadence/steinberg-credits.md"
     cp -r skills "$out/libexec/"
     install -Dm644 crates/stretch/vendor/LICENSE.txt "$out/share/licenses/cadence/stretch.txt"
     install -Dm644 crates/stretch/vendor/signalsmith-linear/LICENSE.txt "$out/share/licenses/cadence/linear.txt"

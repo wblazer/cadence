@@ -12,6 +12,9 @@ use std::{
     sync::{Arc, mpsc},
 };
 
+pub(super) const VST_CREDIT: &str =
+    "VST is a registered trademark of Steinberg Media Technologies GmbH.";
+
 #[derive(Default)]
 pub(crate) struct State {
     slot: usize,
@@ -69,7 +72,7 @@ impl Studio {
                             self.message(message);
                         }
                         Ok(Err(e)) => self.error(format!("{e:#}")),
-                        Err(_) => self.error("Could not inspect CLAP file"),
+                        Err(_) => self.error("Could not inspect plug-in file"),
                     }
                 }
             }
@@ -167,7 +170,7 @@ impl Studio {
 
     fn choose_plugin(&mut self, device: &Approved) {
         let mut chosen = 0;
-        self.rack_edit("Insert CLAP device", |rack| {
+        self.rack_edit("Insert plug-in", |rack| {
             if device.descriptor.kind == PluginKind::Instrument {
                 rack.retain(|p| p.kind == PluginKind::Effect);
                 rack.insert(0, device.slot());

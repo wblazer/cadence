@@ -13,10 +13,12 @@ fn list_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
         };
         for item in items.flatten() {
             let path = item.path();
-            if path.extension().is_some_and(|ext| ext == "clap")
-                && item
-                    .file_type()
-                    .is_ok_and(|f| f.is_file() || f.is_symlink())
+            if cadence_clap::is_plugin(&path)
+                && item.file_type().is_ok_and(|f| {
+                    f.is_file()
+                        || f.is_symlink()
+                        || (f.is_dir() && path.extension().is_some_and(|e| e == "vst3"))
+                })
             {
                 files.push(path);
             }
@@ -33,10 +35,15 @@ fn find(s: &mut Studio, installed: bool) {
                 PathBuf::from("/usr/lib/clap"),
                 PathBuf::from("/usr/local/lib/clap"),
                 PathBuf::from("/run/current-system/sw/lib/clap"),
+                PathBuf::from("/usr/lib/vst3"),
+                PathBuf::from("/usr/local/lib/vst3"),
+                PathBuf::from("/run/current-system/sw/lib/vst3"),
             ];
             if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
                 paths.push(home.join(".clap"));
                 paths.push(home.join(".nix-profile/lib/clap"));
+                paths.push(home.join(".vst3"));
+                paths.push(home.join(".nix-profile/lib/vst3"));
             }
             paths
         } else {
@@ -61,9 +68,9 @@ fn confirm(file: &Candidate, forget: Option<String>, w: f32, h: f32) -> El {
     let path = file.path.display().to_string();
     let name = file.path.file_name().unwrap_or_default().to_string_lossy();
     let caption = if forget.is_some() {
-        "Remove trust for this file?"
+        "Remove trust for this file?".to_owned()
     } else {
-        "Trust this CLAP file?"
+        format!("Trust this {} module?", file.format().label())
     };
     let note = if forget.is_some() {
         "Stops its devices here. Songs keep their settings."
@@ -81,6 +88,13 @@ fn confirm(file: &Candidate, forget: Option<String>, w: f32, h: f32) -> El {
         .child(txt("SHA-256", 10., 640., sub()));
     for part in file.sha256.as_bytes().chunks(32) {
         details = details.child(label(String::from_utf8_lossy(part), 11., mint()));
+    }
+    if file.format() == cadence_clap::Format::Vst3 {
+        details = details.child(
+            label(super::VST_CREDIT, 10., dim())
+                .max_w(w - 15.)
+                .help(super::VST_CREDIT),
+        );
     }
     let candidate = file.clone();
     let title = if forget.is_some() {
@@ -108,7 +122,11 @@ fn confirm(file: &Candidate, forget: Option<String>, w: f32, h: f32) -> El {
                             Ok(Done::Updated("Plug-in trust removed".into()))
                         } else {
                             let n = file.approve()?;
-                            Ok(Done::Updated(format!("Approved · {n} CLAP device(s)")))
+                            Ok(Done::Updated(format!(
+                                "Approved · {n} {} {}",
+                                file.format().label(),
+                                if n == 1 { "device" } else { "devices" }
+                            )))
                         }
                     });
                 },
@@ -149,14 +167,9 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
             |s| s.plugins.files = None,
         )
     } else {
-        chip(
-            "plug-find",
-            "Find .clap files",
-            119.,
-            raised(),
-            mint(),
-            |s| find(s, false),
-        )
+        chip("plug-find", "Find plug-ins", 119., raised(), mint(), |s| {
+            find(s, false)
+        })
         .help(format!(
             "List files without loading them · {}",
             folder().display()
@@ -177,7 +190,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                 mint(),
                 move |s| find(s, !installed),
             )
-            .help("List names in user and system CLAP folders without opening files"),
+            .help("List names in user and system plug-in folders without opening files"),
         );
     }
     let head = head.child(button);
@@ -188,7 +201,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         .scroll(ScrollSpec::default());
     if let Some((_, files)) = &s.plugins.files {
         let path = if installed {
-            "User and system CLAP folders · Linux".to_owned()
+            "User and system plug-in folders · Linux".to_owned()
         } else {
             folder().display().to_string()
         };
@@ -196,7 +209,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         if files.is_empty() {
             list = list.child(
                 label(
-                    "No .clap files here. Drop one from your file manager.",
+                    "No plug-ins here. Drop a .clap file or .vst3 bundle.",
                     12.,
                     sub(),
                 )
@@ -228,7 +241,9 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                     .fill(base())
                     .radius(9.)
                     .child(glyph(&SOUND, 26., mint()))
-                    .child(txt("Drop a .clap file here", 16., 670., main()))
+                    .child(
+                        txt("Drop a .clap file or .vst3 bundle", 15., 670., main()).max_w(w - 20.),
+                    )
                     .child(
                         label("Instruments and effects from sources you trust", 12., sub())
                             .max_w(w - 20.),
@@ -262,7 +277,12 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                         .child(txt(&descriptor.name, 13., 620., main()).max_w(available))
                         .child(
                             label(
-                                format!("{}  ·  {}", descriptor.vendor, descriptor.version),
+                                format!(
+                                    "{}  ·  {}  ·  {}",
+                                    item.binary.format().label(),
+                                    descriptor.vendor,
+                                    descriptor.version
+                                ),
                                 11.,
                                 dim(),
                             )

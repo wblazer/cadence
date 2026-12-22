@@ -118,9 +118,9 @@ const ACTIONS: &[Action] = &[
         Target::Run(|s| s.show_effects(s.selection.track)),
     ),
     item(
-        "Plug-ins · CLAP",
+        "Plug-ins · CLAP & VST3",
         "",
-        "external native instrument rack effects plugin plugins print",
+        "external native instrument rack effects plugin plugins print audio vst",
         &TUNE,
         Target::Run(|s| {
             s.show_panel(Panel::Sound);

@@ -44,7 +44,7 @@ pub(super) fn image(candidate: &Candidate) -> Result<File> {
     let mut file = unsafe { File::from_raw_fd(sys(raw as _)?) };
     ensure!(
         digest(&candidate.path, &mut file)? == candidate.sha256,
-        "CLAP file changed. Review and trust the new build in Sound → Plug-ins"
+        "Plug-in file changed. Review and trust the new build in Sound → Plug-ins"
     );
     let seals = libc::F_SEAL_WRITE | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
     sys(unsafe { libc::fcntl(raw, libc::F_ADD_SEALS, seals) } as _)?;
@@ -57,7 +57,7 @@ struct PathBeneath {
     parent_fd: i32,
 }
 
-fn filesystem() -> Result<()> {
+fn filesystem(sealed_only: bool) -> Result<()> {
     unsafe {
         libc::dlopen(
             c"libstdc++.so.6".as_ptr(),
@@ -65,10 +65,21 @@ fn filesystem() -> Result<()> {
         );
     }
     let abi = sys(unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, 0, 0, 1) })?;
-    ensure!(abi >= 3, "CLAP isolation requires Landlock ABI 3 or later");
+    ensure!(
+        abi >= 3,
+        "Plug-in isolation requires Landlock ABI 3 or later"
+    );
     let handled = (1u64 << 15) - 1;
     let fd = sys(unsafe { libc::syscall(libc::SYS_landlock_create_ruleset, &handled, 8usize, 0) })?;
     let rules = unsafe { OwnedFd::from_raw_fd(fd) };
+    if !sealed_only {
+        allow_runtime_dirs(&rules)?;
+    }
+    sys(unsafe { libc::syscall(libc::SYS_landlock_restrict_self, rules.as_raw_fd(), 0) })?;
+    Ok(())
+}
+
+fn allow_runtime_dirs(rules: &OwnedFd) -> Result<()> {
     let mappings = std::fs::read_to_string("/proc/self/maps")?;
     let mut dirs = std::collections::BTreeSet::from([
         "/usr/lib",
@@ -99,12 +110,11 @@ fn filesystem() -> Result<()> {
         };
         sys(unsafe { libc::syscall(libc::SYS_landlock_add_rule, rules.as_raw_fd(), 1, &rule, 0) })?;
     }
-    sys(unsafe { libc::syscall(libc::SYS_landlock_restrict_self, rules.as_raw_fd(), 0) })?;
     Ok(())
 }
 
-pub(super) fn restrict() -> Result<()> {
-    filesystem().context("Could not isolate CLAP file access")?;
+pub(super) fn restrict(sealed_only: bool) -> Result<()> {
+    filesystem(sealed_only).context("Could not isolate plug-in file access")?;
     let instruction = |code, jt, jf, k| libc::sock_filter { code, jt, jf, k };
     let mut code = vec![
         instruction(0x20, 0, 0, 4),
@@ -112,6 +122,16 @@ pub(super) fn restrict() -> Result<()> {
         instruction(0x06, 0, 0, libc::SECCOMP_RET_KILL_PROCESS),
         instruction(0x20, 0, 0, 0),
     ];
+    if sealed_only {
+        let flags = std::mem::offset_of!(libc::seccomp_data, args) + 2 * size_of::<u64>();
+        code.extend([
+            instruction(0x15, 0, 3, libc::SYS_openat as u32),
+            instruction(0x20, 0, 0, flags as u32),
+            instruction(0x45, 0, 1, libc::O_PATH as u32),
+            instruction(0x06, 0, 0, libc::SECCOMP_RET_ERRNO | libc::EPERM as u32),
+            instruction(0x20, 0, 0, 0),
+        ]);
+    }
     for syscall in [
         libc::SYS_read,
         libc::SYS_write,
@@ -165,6 +185,20 @@ pub(super) fn restrict() -> Result<()> {
         libc::SYS_exit,
         libc::SYS_exit_group,
     ] {
+        if sealed_only
+            && matches!(
+                syscall,
+                libc::SYS_getdents64
+                    | libc::SYS_readlink
+                    | libc::SYS_readlinkat
+                    | libc::SYS_access
+                    | libc::SYS_faccessat
+                    | libc::SYS_statx
+                    | libc::SYS_newfstatat
+            )
+        {
+            continue;
+        }
         code.push(instruction(0x15, 0, 1, syscall as u32));
         code.push(instruction(0x06, 0, 0, libc::SECCOMP_RET_ALLOW));
     }
@@ -179,6 +213,6 @@ pub(super) fn restrict() -> Result<()> {
         filter: code.as_mut_ptr(),
     };
     sys(unsafe { libc::prctl(libc::PR_SET_SECCOMP, libc::SECCOMP_MODE_FILTER, &program) } as _)
-        .context("Could not isolate CLAP system calls")?;
+        .context("Could not isolate plug-in system calls")?;
     Ok(())
 }

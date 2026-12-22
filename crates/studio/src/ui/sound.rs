@@ -370,7 +370,8 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     rail = rail.child(el().grow(1.));
     if page == SoundPage::Plugins {
         if w >= 660. {
-            rail = rail.child(label("CLAP   /   Linux", 11., dim()));
+            rail =
+                rail.child(label("CLAP  /  VST® 3", 11., dim()).help(super::plugins::VST_CREDIT));
         }
         if w >= 820. {
             rail = rail.child(titled("plug-save", "Save sound", &SAVE, 122., sub(), |s| {

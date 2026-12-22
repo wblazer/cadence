@@ -56,17 +56,9 @@ impl List {
     pub(super) fn fill(&mut self, changes: &mut [Change], dialect: u32, block: &Block) {
         self.0.clear();
         for change in changes {
-            let mut value = change.start;
-            if let Some(end) = change.end {
-                value += (end - value) * block.motion as f64;
-            }
-            if change.stepped {
-                value = value.round();
-            }
-            if change.sent == Some(value) {
+            let Some(value) = change.next(block.motion) else {
                 continue;
-            }
-            change.sent = Some(value);
+            };
             self.0.push(Event::Param(clap_event_param_value {
                 header: header::<clap_event_param_value>(0, CLAP_EVENT_PARAM_VALUE),
                 param_id: change.id,

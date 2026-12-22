@@ -128,7 +128,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"track":1,"name":"<preset name>"}),
         ),
         "plugin_rack" => (
-            "Replace one track's ordered CLAP rack. Copy id, name and kind from cadence_plugins; pass id there for parameter ranges. Instrument first (optional), then effects. Native values, optional motion endpoint follows the Motion automation lane. wet 0–1, bypass true to skip, [] clears. Only the musician can approve binaries in Sound → Plug-ins.",
+            "Replace one track's ordered plug-in rack. Copy id, name and kind from cadence_plugins; pass id there for parameter ranges. Instrument first (optional), then effects. CLAP native values or .vst3 0–1 / integer steps, optional motion endpoint follows the Motion automation lane. wet 0–1, bypass true to skip, [] clears. Only the musician can approve binaries in Sound → Plug-ins.",
             json!({"track":1,"plugins":[{"id":"0123456789abcdef".repeat(4),"kind":"effect","name":"Example","params":[{"id":7,"value":0.25,"motion":0.8}],"wet":0.75}]}),
         ),
         "inserts" => (

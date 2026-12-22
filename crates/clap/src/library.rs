@@ -35,7 +35,8 @@ impl Parameter {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Descriptor {
-    pub clap_id: String,
+    #[serde(rename = "clap_id")]
+    pub class_id: String,
     pub name: String,
     pub vendor: String,
     pub version: String,
@@ -62,14 +63,14 @@ impl Descriptor {
         let text = |s: &str| s.len() <= 512 && !s.chars().any(char::is_control);
         cadence_core::check_name(&self.name)?;
         ensure!(
-            text(&self.clap_id)
-                && !self.clap_id.is_empty()
+            text(&self.class_id)
+                && !self.class_id.is_empty()
                 && text(&self.vendor)
                 && text(&self.version)
                 && self.latency_48k <= 192000
                 && self.latency_44100 <= 192000
                 && self.params.len() <= 16384,
-            "Invalid CLAP descriptor"
+            "Invalid plug-in descriptor"
         );
         let mut ids = HashSet::new();
         for p in &self.params {
@@ -83,7 +84,7 @@ impl Descriptor {
                     && p.accepts(p.default)
                     && p.accepts(p.min)
                     && p.accepts(p.max),
-                "Invalid CLAP parameter"
+                "Invalid plug-in parameter"
             );
         }
         Ok(())
@@ -125,6 +126,39 @@ pub struct Candidate {
     pub sha256: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Clap,
+    Vst3,
+}
+
+impl Format {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Clap => "CLAP",
+            Self::Vst3 => "VST® 3",
+        }
+    }
+}
+
+pub fn is_plugin(path: &Path) -> bool {
+    path.extension().is_some_and(|s| s == "clap" || s == "vst3")
+}
+
+fn module_path(bundle: &Path) -> PathBuf {
+    let mut name = bundle.file_stem().unwrap_or_default().to_owned();
+    name.push(".so");
+    bundle.join("Contents/x86_64-linux").join(name)
+}
+
+fn is_module(path: &Path) -> bool {
+    is_plugin(path)
+        || path.ancestors().nth(3).is_some_and(|bundle| {
+            bundle.extension().is_some_and(|s| s == "vst3") && module_path(bundle) == path
+        })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approved {
@@ -156,11 +190,11 @@ pub(crate) fn digest(path: &Path, out: &mut dyn Write) -> Result<String> {
     }
     let mut input = options
         .open(path)
-        .context("CLAP file is missing or unreadable")?;
+        .context("Plug-in file is missing or unreadable")?;
     let metadata = input.metadata()?;
     ensure!(
         metadata.is_file() && metadata.len() <= MAX_BINARY,
-        "Choose a regular CLAP file up to 256 MiB"
+        "Choose a regular plug-in file up to 256 MiB"
     );
     let mut hasher = Sha256::new();
     let mut buf = [0; 65536];
@@ -171,30 +205,52 @@ pub(crate) fn digest(path: &Path, out: &mut dyn Write) -> Result<String> {
             break;
         }
         total += n as u64;
-        ensure!(total <= MAX_BINARY, "CLAP file too large");
+        ensure!(total <= MAX_BINARY, "Plug-in file too large");
         hasher.update(&buf[..n]);
         out.write_all(&buf[..n])?;
     }
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn identity(hash: &str, id: &str) -> String {
-    format!(
-        "{:x}",
-        Sha256::new().chain_update(hash).chain_update(id).finalize()
-    )
-}
-
 impl Candidate {
+    pub fn format(&self) -> Format {
+        if self.path.extension().is_some_and(|s| s == "clap") {
+            Format::Clap
+        } else {
+            Format::Vst3
+        }
+    }
+
+    fn identity(&self, id: &str) -> String {
+        let mut hash = Sha256::new();
+        if self.format() == Format::Vst3 {
+            hash.update(b"vst3\0");
+        }
+        format!(
+            "{:x}",
+            hash.chain_update(&self.sha256).chain_update(id).finalize()
+        )
+    }
+
     pub fn inspect(path: &Path) -> Result<Self> {
-        let path = path.canonicalize()?;
+        let mut path = path.canonicalize()?;
         ensure!(
-            path.extension().is_some_and(|s| s == "clap")
+            is_plugin(&path)
                 && path
                     .to_str()
                     .is_some_and(|p| !p.chars().any(char::is_control)),
-            "Drop a .clap file with a readable path"
+            "Drop a .clap file or .vst3 bundle with a readable path"
         );
+        if path.extension().is_some_and(|s| s == "vst3") && path.is_dir() {
+            path = module_path(&path);
+            let resolved = path
+                .canonicalize()
+                .with_context(|| format!("Missing Linux module: {}", path.display()))?;
+            ensure!(
+                resolved == path,
+                "Use a .vst3 bundle without internal links"
+            );
+        }
         let sha256 = digest(&path, &mut std::io::sink())?;
         Ok(Self { path, sha256 })
     }
@@ -202,12 +258,12 @@ impl Candidate {
     pub fn approve(&self) -> Result<usize> {
         let descriptors = crate::probe(self)?;
         let n = descriptors.len();
-        ensure!(n > 0, "No compatible CLAP instruments or effects");
+        ensure!(n > 0, "No compatible instruments or effects");
         update(|entries| {
             entries.retain(|e| e.binary.sha256 != self.sha256 && e.binary.path != self.path);
             for descriptor in descriptors {
                 entries.push(Arc::new(Approved {
-                    id: identity(&self.sha256, &descriptor.clap_id),
+                    id: self.identity(&descriptor.class_id),
                     binary: self.clone(),
                     descriptor,
                 }));
@@ -232,12 +288,12 @@ fn validate(entries: &[Arc<Approved>]) -> Result<()> {
         let b = &entry.binary;
         ensure!(
             b.path.is_absolute()
-                && b.path.extension().is_some_and(|s| s == "clap")
+                && is_module(&b.path)
                 && b.sha256.len() == 64
                 && b.sha256.bytes().all(|c| c.is_ascii_hexdigit())
-                && entry.id == identity(&b.sha256, &entry.descriptor.clap_id)
+                && entry.id == b.identity(&entry.descriptor.class_id)
                 && ids.insert(&entry.id),
-            "Invalid CLAP shelf"
+            "Invalid plug-in shelf"
         );
         entry.descriptor.validate()?;
     }
@@ -251,7 +307,7 @@ pub fn configure(root: &Path) -> Result<()> {
             let meta = file.symlink_metadata()?;
             ensure!(
                 meta.is_file() && meta.len() <= MAX_LIBRARY,
-                "Invalid CLAP shelf file"
+                "Invalid plug-in shelf file"
             );
             let entries: Vec<_> = serde_json::from_reader(File::open(&file)?.take(MAX_LIBRARY))?;
             validate(&entries)?;
@@ -296,26 +352,26 @@ pub fn lookup(id: &str) -> Option<Arc<Approved>> {
 }
 
 fn update(f: impl FnOnce(&mut Vec<Arc<Approved>>)) -> Result<()> {
-    let shelf = SHELF.get().context("CLAP shelf unavailable")?;
+    let shelf = SHELF.get().context("Plug-in shelf unavailable")?;
     let (file, mut entries, generation) = {
-        let s = shelf.read().ok().context("CLAP shelf unavailable")?;
+        let s = shelf.read().ok().context("Plug-in shelf unavailable")?;
         (s.file.clone(), s.entries.clone(), s.generation)
     };
     f(&mut entries);
     validate(&entries)?;
-    let parent = file.parent().context("No CLAP folder")?;
+    let parent = file.parent().context("No plug-in folder")?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer(&mut tmp, &entries)?;
     ensure!(
         tmp.as_file().metadata()?.len() <= MAX_LIBRARY,
-        "CLAP shelf too large"
+        "Plug-in shelf too large"
     );
     tmp.as_file().sync_all()?;
-    let mut s = shelf.write().ok().context("CLAP shelf unavailable")?;
+    let mut s = shelf.write().ok().context("Plug-in shelf unavailable")?;
     ensure!(
         s.generation == generation,
-        "CLAP shelf changed, please try again"
+        "Plug-in shelf changed, please try again"
     );
     tmp.persist(file)?;
     s.entries = entries;
@@ -337,4 +393,65 @@ pub fn check(slots: &[Plugin]) -> Result<()> {
             .check(slot)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_pins_only_the_named_linux_image() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let bundle = root.path().join("Echo.2.vst3");
+        let image = bundle.join("Contents/x86_64-linux/Echo.2.so");
+        fs::create_dir_all(image.parent().unwrap())?;
+        fs::write(image.with_file_name("another.so"), b"ignore")?;
+        assert!(Candidate::inspect(&bundle).is_err());
+        fs::write(&image, b"data, not code")?;
+        assert!(Candidate::inspect(&image).is_err());
+        let candidate = Candidate::inspect(&bundle)?;
+        assert_eq!(candidate.format(), Format::Vst3);
+        assert_eq!(candidate.path, image.canonicalize()?);
+        assert!(is_module(&candidate.path));
+        assert!(!is_module(&image.with_file_name("another.so")));
+        fs::write(bundle.join("Contents/moduleinfo.json"), b"ignored")?;
+        assert_eq!(Candidate::inspect(&bundle)?.sha256, candidate.sha256);
+        fs::write(&image, b"different build")?;
+        assert_ne!(Candidate::inspect(&bundle)?.sha256, candidate.sha256);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn internal_bundle_symlinks_cannot_redirect_review() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let bundle = root.path().join("Synth.vst3");
+        let image = module_path(&bundle);
+        fs::create_dir_all(image.parent().unwrap())?;
+        let file = root.path().join("different.so");
+        fs::write(&file, b"other")?;
+        std::os::unix::fs::symlink(file, image)?;
+        assert!(Candidate::inspect(&bundle).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn existing_clap_shelves_and_format_specific_identities() -> Result<()> {
+        let entry: Approved = serde_json::from_value(serde_json::json!({
+            "binary": {"path":"/rack/Old.clap", "sha256":"6789abcdef0123456789abcdef0123456789abcdef0123456789abcdef012345"},
+            "descriptor":{"clap_id":"org.test.device","name":"Old","vendor":"Demo","version":"1","kind":"effect","params":[]},
+            "id":"c4cfd6a9885a21271ab1821f9a98328ddbd97c968ffcca729f3e81015241530f"
+        }))?;
+        let key = &entry.descriptor.class_id;
+        assert_eq!(entry.id, entry.binary.identity(key));
+        let mut other = entry.binary.clone();
+        other.path.set_extension("vst3");
+        assert_ne!(entry.id, other.identity(key));
+        assert_ne!(other.identity(key), other.identity("other"));
+        assert_eq!(
+            serde_json::to_value(&entry)?["descriptor"]["clap_id"],
+            key.as_str()
+        );
+        Ok(())
+    }
 }

@@ -53,6 +53,9 @@ def notices(packages, dest):
     ]
     parts = ["Third-party components (including build and test dependencies).\n"
              "These notices do not license Cadence itself."]
+    interfaces = Path("crates/clap/vst3")
+    parts.extend((interfaces / f).read_text().strip()
+                 for f in ("README.md", "pluginterfaces/LICENSE.txt"))
     for p in sorted(packages, key=lambda p: (p["name"], p["version"])):
         source = p["source"]
         if not source:

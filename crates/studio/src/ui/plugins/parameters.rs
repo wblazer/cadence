@@ -251,7 +251,7 @@ pub(super) fn view(s: &Studio, track: &Track, i: usize, w: f32, h: f32) -> El {
     let Some(entry) = entry else {
         return body
             .child(label(
-                "Drop the original .clap file to reconnect.",
+                "Drop the original .clap file or .vst3 bundle to reconnect.",
                 13.,
                 sub(),
             ))
@@ -322,10 +322,16 @@ pub(super) fn view(s: &Studio, track: &Track, i: usize, w: f32, h: f32) -> El {
     list = list.child(
         label(
             format!(
-                "{}  ·  {}  ·  {} controls",
+                "{}  ·  {}  ·  {}  ·  {} {}",
+                entry.binary.format().label(),
                 entry.descriptor.vendor,
                 entry.descriptor.version,
-                params.len()
+                params.len(),
+                if params.len() == 1 {
+                    "control"
+                } else {
+                    "controls"
+                }
             ),
             11.,
             dim(),

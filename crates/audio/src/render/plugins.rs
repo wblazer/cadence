@@ -11,7 +11,7 @@ pub(crate) use live::Pool;
 const DELAY: usize = BLOCK * 3;
 const POLYPHONY: usize = 128;
 const ALIGNMENT_BUDGET: usize = 64 << 20;
-const EXCESS_LATENCY: &str = "CLAP latency exceeds one second or the 64 MiB alignment budget. Print or bypass the high-latency device.";
+const EXCESS_LATENCY: &str = "Plug-in latency exceeds one second or the 64 MiB alignment budget. Print or bypass the high-latency device.";
 
 struct Held {
     hit: Trigger,
@@ -389,6 +389,7 @@ impl Board {
                 route.block.beat = beat;
                 route.block.playing = playing;
                 route.block.bpm = project.bpm_at(beat);
+                route.block.seconds = project.seconds_at(beat);
                 route.block.motion = project.tracks[i].value_at(Param::Motion, beat);
             }
             route.block.frames[offset] = input;
@@ -406,7 +407,7 @@ impl Board {
                     && self.error.is_none()
                 {
                     if reset {
-                        self.error = Some(anyhow::anyhow!("Too many CLAP events at once"));
+                        self.error = Some(anyhow::anyhow!("Too many plug-in events at once"));
                     } else {
                         match worker.process(&route.block) {
                             Ok(wet) => {
@@ -488,10 +489,10 @@ pub fn print_plugins(project: &Project, track: u64, rate: u32) -> Result<cadence
             .plan
             .plugins
             .as_ref()
-            .context("No active CLAP device")?
+            .context("No active plug-in")?
             .first;
         high = high.max(peak(tap));
-        ensure!(high <= 4., "Lower CLAP output before printing");
+        ensure!(high <= 4., "Lower plug-in output before printing");
         result.frames.push(tap);
     }
     render.check_media()?;
@@ -522,7 +523,7 @@ impl Renderer {
                 let latency = route.latency.context(EXCESS_LATENCY)?;
                 route.offline = Some(
                     Worker::open(&track.plugins, self.sr as u32, latency).with_context(|| {
-                        format!("{} · CLAP unavailable; restore or bypass it", track.name)
+                        format!("{} · plug-in unavailable; restore or bypass it", track.name)
                     })?,
                 );
             }

@@ -48,7 +48,7 @@ impl crate::Track {
 }
 
 pub fn validate_plugins(rack: &[Plugin]) -> Result<()> {
-    ensure!(rack.len() <= 64, "Use up to 64 CLAP devices per track");
+    ensure!(rack.len() <= 64, "Use up to 64 plug-ins per track");
     for (slot, device) in rack.iter().enumerate() {
         ensure!(
             device.id.len() == 64
@@ -60,20 +60,20 @@ pub fn validate_plugins(rack: &[Plugin]) -> Result<()> {
         );
         ensure!(
             slot == 0 || device.kind == PluginKind::Effect,
-            "Only the first CLAP device can be an instrument"
+            "Only the first plug-in can be an instrument"
         );
         crate::check_name(&device.name)?;
-        crate::check_unit(device.wet, "CLAP mix")?;
-        ensure!(device.params.len() <= 16384, "Too many CLAP parameters");
+        crate::check_unit(device.wet, "Plug-in mix")?;
+        ensure!(device.params.len() <= 16384, "Too many plug-in parameters");
         let mut ids = HashSet::new();
         for p in &device.params {
             ensure!(
                 p.id != u32::MAX && ids.insert(p.id),
-                "Invalid or repeated CLAP parameter ID"
+                "Invalid or repeated plug-in parameter ID"
             );
             ensure!(
                 p.value.is_finite() && p.motion.is_none_or(f64::is_finite),
-                "CLAP parameter values must be finite"
+                "plug-in parameter values must be finite"
             );
         }
     }

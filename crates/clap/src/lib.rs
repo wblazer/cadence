@@ -8,6 +8,7 @@ pub const BLOCK: usize = 256;
 pub type Frames = [[f32; 2]; BLOCK];
 pub const EVENTS: usize = 256;
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Note {
     pub time: u16,
@@ -20,6 +21,7 @@ pub struct Note {
 pub struct Block {
     pub frames: Frames,
     pub beat: f64,
+    pub seconds: f64,
     pub bpm: f64,
     pub playing: bool,
     pub motion: f32,
@@ -33,6 +35,7 @@ impl Default for Block {
         Self {
             frames: [[0.; 2]; BLOCK],
             beat: 0.,
+            seconds: 0.,
             bpm: 120.,
             playing: false,
             motion: 0.,
@@ -56,20 +59,20 @@ mod unsupported {
 
     pub struct Worker;
     pub fn worker_main() -> Result<()> {
-        anyhow::bail!("Hosting CLAP requires x86-64 Linux")
+        anyhow::bail!("Hosting native plug-ins requires x86-64 Linux")
     }
     pub fn probe(_: &Candidate) -> Result<Vec<Descriptor>> {
-        anyhow::bail!("Hosting CLAP requires x86-64 Linux")
+        anyhow::bail!("Hosting native plug-ins requires x86-64 Linux")
     }
     impl Worker {
         pub fn open(_: &[Plugin], _: u32, _: usize) -> Result<Self> {
-            anyhow::bail!("Hosting CLAP requires x86-64 Linux")
+            anyhow::bail!("Hosting native plug-ins requires x86-64 Linux")
         }
         pub fn update(&mut self, _: &[Plugin]) -> Result<()> {
             worker_main()
         }
         pub fn process(&mut self, _: &Block) -> Result<Frames> {
-            anyhow::bail!("CLAP unavailable")
+            anyhow::bail!("Plug-ins unavailable")
         }
     }
 }
