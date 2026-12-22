@@ -23,6 +23,7 @@ pub(crate) fn pcm24(x: f32) -> i32 {
 
 pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()> {
     project.validate()?;
+    project.require_audio()?;
     ensure!(
         (8_000..=192_000).contains(&sample_rate),
         "WAV sample rate must be 8000–192000 Hz"
@@ -46,10 +47,14 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         .with_context(|| format!("Could not create {}", path.display()))?;
     renderer.play();
     for i in 0..frames {
+        if i.is_multiple_of(8192) {
+            renderer.check_media()?;
+        }
         let fade = fade(frames - i - 1, sample_rate);
         for x in renderer.frame() {
             writer.write_sample(pcm24(x * fade))?;
         }
     }
+    renderer.check_media()?;
     writer.finalize().context("Could not finish the stereo WAV")
 }

@@ -299,8 +299,13 @@ Tempo changes keep each region's duration in seconds and its start beat.
 reference releases that source from the document; Undo restores it. `audio.source`
 can reference another existing media ID in a matching or empty clip. Audio
 regions cannot hold notes; create a second MIDI clip for playing over them.
-The project limit is 9,600,000 frames across sources and embedded sampler patches,
-with up to 96 audio regions overlapping. Recording into the microphone requires
+The 9,600,000-frame budget is for **embedded** PCM only. Longer sources use
+managed stereo WAVs, not file paths in JSON. `project.media[].sample.disk`
+in agent output includes `file`, `bytes` and `online`. `save` and `save_patch`
+report `media_folder` (null for self-contained files). If status reports
+`missing_media`, WAV `import` relinks matching audio rather than adding a
+track; save a new copy after the last match. See [storage](media.md).
+Up to 96 audio regions may overlap. Recording into the microphone requires
 the musician's explicit Start in the app. `record` records MIDI notes only.
 
 `record {enabled:true}` temporarily loops the selected MIDI clip, even if it
@@ -344,9 +349,10 @@ note indices), `voiced_seconds`, `snap`, `preset`, `swing`, `warning`,
 analysis while pending. Listen to both sides and let the person decide.
 Weak signals can be refused; do not use this for chords or a whole mix.
 
-`save_patch { track, name, overwrite? }` saves the patch, embedded sample,
+`save_patch { track, name, overwrite? }` saves the patch, sample,
 Grid, inserts and reverb/delay sends to `patches/<name>.cadence-patch`;
-overwrite requires `if_revision`. `files` lists `patches`.
+disk audio travels alongside it in `<name>.cadence-patch.media/`.
+Overwrite requires `if_revision`. `files` lists `patches`.
 `recall_patch { track, name, propose? }` requires `if_revision`, replaces
 those fields only (not gain/pan/clips or automation), and is one undo.
 `propose:true` stages the sound as B instead of committing.

@@ -204,7 +204,7 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
             "Default microphone or line input".into()
         };
         content = content.child(heading(source))
-            .child(info("Start recording opens the input. You’ll hear no live mic monitoring. Review your take before adding it as a new track.", w))
+            .child(info("Start recording opens the input without live monitoring. Every take is kept as a WAV in Imports, even if you set it aside.", w))
             .child(divider(w))
             .child(line_of(w).child(heading("Start at the playhead")).child(el().grow(1.)).child(txt(at, 13., 620., main())));
         let mut actions = line_of(w)
@@ -246,7 +246,10 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
                             ),
                     )
                     .child(info(
-                        format!("Up to {} at 48 kHz · Space to stop", timecode(duration)),
+                        format!(
+                            "Up to {} at 48 kHz · 22 MiB/min · Space stops",
+                            timecode(duration)
+                        ),
                         w,
                     ));
                 actions = actions.child(record_button(
@@ -261,7 +264,7 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
         return content.child(actions);
     };
     if let Some(sample) = &take.audio {
-        let time = timecode(sample.frames.len() as f64 / sample.sample_rate as f64);
+        let time = timecode(sample.seconds());
         let waveform = super::super::arrange::waveform(sample, w - 22., 66., mint(), 0., 1.);
         let mut wave = panel(w, 82., base()).radius(8.).child(
             canvas(waveform)
@@ -290,7 +293,7 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
                     )),
             )
             .child(wave)
-            .child(heading(format!("Input closed · New track at {at}")));
+            .child(heading(format!("WAV in Imports · New track at {at}")));
         if take
             .levels
             .is_some_and(|v| v.failed || v.dropped_frames > 0)
@@ -323,8 +326,8 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
                 .child(el().grow(1.))
                 .child(chip(
                     "discard-take",
-                    "Discard",
-                    88.,
+                    "Set aside",
+                    94.,
                     raised(),
                     red(),
                     Studio::discard_capture,
@@ -355,14 +358,16 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
                 .child(label(format!("/ {}", timecode(take.limit)), 12., sub())),
         )
         .child(levels(w, take.levels.map_or([0.; 2], |v| v.peak)))
-        .child(heading(format!("{at}  ·  No live monitoring")));
+        .child(heading(format!(
+            "{at}  ·  Saving to Imports  ·  No monitoring"
+        )));
     let mut actions = line_of(w);
     if matches!(take.phase, Phase::Opening | Phase::Recording) {
         actions = actions
             .child(chip(
                 "cancel-capture",
-                "Discard",
-                88.,
+                "Set aside",
+                94.,
                 raised(),
                 sub(),
                 Studio::discard_capture,

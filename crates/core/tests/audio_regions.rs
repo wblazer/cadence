@@ -9,6 +9,7 @@ fn song() -> Project {
     p.media.push(Media {
         id: 3,
         sample: Arc::new(Sample {
+            disk: None,
             name: "Reeds".into(),
             sample_rate: 8000,
             frames: vec![[0.42, -0.25]; 16000],
@@ -80,6 +81,7 @@ fn moving_an_earlier_region_does_not_replace_the_sample_on_the_keys() {
     project.media.push(Media {
         id: 4,
         sample: Arc::new(Sample {
+            disk: None,
             name: "Doorbell".into(),
             sample_rate: 8000,
             frames: vec![[0.1, 0.5]; 8000],

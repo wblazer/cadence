@@ -109,6 +109,7 @@ dependencies = [
  "midly",
  "rtrb",
  "rune",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -120,9 +121,11 @@ version = "0.1.0"
 dependencies = [
  "allocation-counter",
  "anyhow",
+ "bytemuck",
  "cadence-core",
  "cadence-grid",
  "cpal",
+ "getrandom",
  "hound",
  "rtrb",
  "serde_json",
@@ -151,7 +154,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64",
+ "bytemuck",
  "cadence-grid",
+ "crc32fast",
  "schemars",
  "serde",
  "serde_json",
@@ -273,6 +278,15 @@ dependencies = [
  "web-sys",
  "windows",
  "windows-core",
+]
+
+[[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]

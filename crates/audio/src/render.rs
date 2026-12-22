@@ -1,6 +1,7 @@
 use crate::{
     dsp::*,
     fx::{Guard, Rack, Returns},
+    stream::Reader,
     voice::{Color, Trigger, Voice},
 };
 use cadence_core::{Instrument, Param, Project, Track};
@@ -25,6 +26,12 @@ struct Event {
     start: f64,
     hit: Trigger,
     last_off: f64,
+}
+
+impl Event {
+    fn elapsed(self, project: &Project, beat: f64) -> f64 {
+        project.seconds_between(self.start, beat)
+    }
 }
 
 struct Score {
@@ -304,10 +311,10 @@ impl Plan {
         let score = Score::new(&project);
         Self {
             voice_pool: score.voice_pool(),
-            score,
             mix: Mix::new(&project.tracks),
             by_id,
-            regions: Regions::new(&project, sr),
+            regions: Regions::new(&project, sr, &score),
+            score,
             master: Rack::new(&project.inserts, sr, bpm),
             strips,
             project,
@@ -341,6 +348,7 @@ impl Plan {
 
 #[derive(Clone, Copy, Default)]
 pub struct Meters {
+    pub media: (u64, u64),
     pub playing: bool,
     pub beat: f64,
     pub master: Frame,
@@ -376,6 +384,8 @@ impl Click {
 
 pub struct Renderer {
     plan: Plan,
+    reader: Reader,
+    prime_frames: u32,
     sr: f32,
     offline: bool,
     voices: Vec<Voice>,
@@ -409,11 +419,13 @@ impl Renderer {
         let gain = plan.project.master;
         let time = Time::new(&plan.project, 0., sr);
         let step = time.map_or(bpm / (60. * sr as f64), |t| t.step(&plan.project, 0.));
-        Self {
+        let mut renderer = Self {
             sr,
             voices: std::mem::take(&mut plan.voice_pool),
             time,
             plan,
+            reader: Reader::new(offline),
+            prime_frames: 0,
             offline,
             returns: Returns::new(sr, bpm as f32),
             guard: Guard::new(sr),
@@ -436,12 +448,56 @@ impl Renderer {
             smooth: coefficient(0.003, sr),
             quiet: u64::MAX,
             live_seed: 0x51cab0ba,
+        };
+        renderer.preload();
+        renderer
+    }
+
+    pub fn check_media(&self) -> anyhow::Result<()> {
+        self.reader.check()
+    }
+
+    pub fn media_status(&self) -> (u64, u64) {
+        (self.reader.underruns, self.reader.errors)
+    }
+
+    fn preload(&mut self) {
+        if self.offline {
+            return;
         }
+        self.reader.pump();
+        self.prime_frames = if self.prime_start() {
+            0
+        } else {
+            self.sr as u32 / 2
+        };
+    }
+
+    fn prime_regions(&mut self) -> bool {
+        let (position, ahead) = self
+            .time
+            .as_ref()
+            .map_or((self.beat, self.step * 3072.), |t| {
+                (t.seconds, t.half_sample * 6144.)
+            });
+        self.plan
+            .regions
+            .prime(&self.plan.project, position, ahead, &mut self.reader)
+    }
+
+    fn prime_start(&mut self) -> bool {
+        let mut ready = self.prime_regions();
+        let project = &self.plan.project;
+        for voice in &self.voices {
+            ready &= voice.prime(&project.tracks[voice.hit.track].patch, &mut self.reader);
+        }
+        ready & self.plan.regions.preload_keys(project, &mut self.reader)
     }
 
     pub fn meters(&self) -> Meters {
         self.plan.mix.publish(&self.plan.strips);
         Meters {
+            media: self.media_status(),
             playing: self.playing,
             beat: self.beat,
             master: self.meter,
@@ -674,6 +730,7 @@ impl Renderer {
         });
         self.click.next = self.plan.project.measure(from).click_at_or_after(from);
         if !chase {
+            self.preload();
             return;
         }
         for i in (0..self.next).rev() {
@@ -695,9 +752,10 @@ impl Renderer {
                 continue;
             }
             let mut hit = e.hit;
-            hit.elapsed = self.plan.project.seconds_between(e.start, from);
+            hit.elapsed = e.elapsed(&self.plan.project, from);
             self.strike(hit);
         }
+        self.preload();
     }
 
     fn strike(&mut self, hit: Trigger) {
@@ -831,8 +889,25 @@ impl Renderer {
         if self.asleep() {
             return SILENCE;
         }
+        if !self.offline && (self.prime_frames > 0 || self.tick.is_multiple_of(64)) {
+            let changed = self.reader.pump();
+            if self.prime_frames > 0 && self.playing {
+                self.prime_frames -= 1;
+                if self.prime_frames > 0 && (!changed || !self.prime_start()) {
+                    return SILENCE;
+                }
+                self.prime_frames = 0;
+            } else if self.playing {
+                self.prime_regions();
+            } else {
+                self.prime_frames = 0;
+            }
+        }
         if self.playing {
             self.schedule();
+            if self.prime_frames > 0 {
+                return SILENCE;
+            }
             self.fx_beat = self.beat;
         }
         if self.tick.is_multiple_of(CONTROL_PERIOD) {
@@ -846,7 +921,9 @@ impl Renderer {
                 .time
                 .as_ref()
                 .map_or((self.beat, now), |t| (t.seconds, t.seconds + t.half_sample));
-            self.plan.regions.mix(project, position, until, buses);
+            self.plan
+                .regions
+                .mix(project, position, until, &mut self.reader, buses);
         }
         self.voices.retain_mut(|voice| {
             if now >= voice.hit.off {
@@ -859,6 +936,7 @@ impl Renderer {
                 strip.params.color,
                 self.sr,
                 strip.program.as_ref(),
+                &mut self.reader,
             );
             buses.add(i, v);
             !voice.done()

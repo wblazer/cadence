@@ -43,6 +43,7 @@ pub(super) fn vowel() -> Arc<Sample> {
                 *frame = frame.map(|x| x * (0.89 / peak));
             }
             Arc::new(Sample {
+                disk: None,
                 name: "Apricot vowel".into(),
                 sample_rate,
                 frames,

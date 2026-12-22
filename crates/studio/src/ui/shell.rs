@@ -422,9 +422,14 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         tempo_w,
     );
     add(
-        action("tempo-options", "Tempo & meter · Open the conductor", 18., 32.)
-            .child(glyph(&CHEVRON, 14., sub()))
-            .on_press(Studio::open_conductor),
+        action(
+            "tempo-options",
+            "Tempo & meter · Open the conductor",
+            18.,
+            32.,
+        )
+        .child(glyph(&CHEVRON, 14., sub()))
+        .on_press(Studio::open_conductor),
         18.,
     );
     (cluster, width - 3.)

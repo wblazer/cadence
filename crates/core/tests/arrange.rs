@@ -8,6 +8,7 @@ fn mixed() -> Project {
     p.media.push(Media {
         id: 3,
         sample: Arc::new(Sample {
+            disk: None,
             name: "Reeds".into(),
             sample_rate: 8000,
             frames: vec![[0.5, -0.1]; 64000],

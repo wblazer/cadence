@@ -181,6 +181,7 @@ fn modal_guards_edits_and_dismissal_cancels_result() {
 fn clip_tool_makes_motion_on_audio_without_touching_pcm() {
     let mut s = song();
     let source = Arc::new(cadence_core::Sample {
+        disk: None,
         name: "Fixture".into(),
         sample_rate: 24000,
         frames: vec![[0.04; 2]; 48000],

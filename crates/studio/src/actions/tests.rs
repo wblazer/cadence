@@ -30,6 +30,7 @@ fn agent_can_frame_the_view_and_restore_follow_without_changing_the_song() {
 fn with_phrase() -> Studio {
     let mut s = Studio::startup(true);
     let sample = Arc::new(Sample {
+        disk: None,
         name: "Guide".into(),
         sample_rate: 24000,
         frames: (0..24000)

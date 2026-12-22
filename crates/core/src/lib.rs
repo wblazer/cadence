@@ -4,6 +4,7 @@ pub mod form;
 pub mod harmony;
 pub mod ideas;
 pub mod library;
+mod media;
 mod model;
 mod protocol;
 mod resources;
@@ -12,6 +13,7 @@ mod validation;
 
 pub use conductor::*;
 pub use edit::*;
+pub use media::*;
 pub use model::*;
 pub use protocol::*;
 pub use session::*;

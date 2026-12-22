@@ -90,6 +90,7 @@ fn session() -> Project {
     })
     .collect();
     let sample = Arc::new(Sample {
+        disk: None,
         name: "Stereo take".into(),
         sample_rate: 16_000,
         frames: (0..16000)

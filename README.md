@@ -125,8 +125,10 @@ This is a starting point for editing, not a promise of transcription accuracy.
 **Ctrl+I** opens input options. Choose a MIDI input explicitly for notes,
 velocity and sustain. **Record audio → Start recording** opens the default
 mic or line input. No live mic monitoring; use headphones with Play along.
-Stop, listen and choose **Add to song** or **Discard**. No agent command
-can start microphone capture or connect a hardware MIDI device.
+Stop, listen and choose **Add to song** or **Set aside**. A WAV remains in
+**Songbook → Import** either way; an interrupted take can be recovered
+there up to its last checkpoint. No agent command can start microphone
+capture or connect a hardware MIDI device.
 
 In **Audio**, drag the edges to trim or the dots to fade. Alt-drag slips
 inside the source. Click to cue. Reverse and varispeed are nondestructive;
@@ -183,7 +185,13 @@ values for isolation.
 
 ## Keep the work
 
-- **Ctrl+S** saves a self-contained `.cadence` project, including samples.
+- **Ctrl+S** saves a `.cadence` project. Small songs are self-contained.
+  For longer audio, **keep the song and its matching `.cadence.media`
+  folder together**. The folder contains independent stereo WAVs; the
+  originals are never moved or edited. Rename both if renaming by hand.
+  If audio is missing, drop the original WAV or choose it in Import, then
+  use Save As to collect a fresh copy. [Audio storage](docs/media.md)
+  covers recovery, space and portability.
   **Ctrl+Shift+S** saves a copy. **Ctrl+O** reopens it. On Linux, projects,
   imports, exports and patches live under `$XDG_DATA_HOME/cadence-studio`
   (normally `~/.local/share/cadence-studio`), or `CADENCE_HOME` if set.
@@ -200,9 +208,10 @@ values for isolation.
   files on the window. MIDI imports notes and velocity into new tracks;
   importing at zero in a blank song also adopts tempo and meter changes.
   Projects support changing meters and 30–300 BPM, up to 4,096 clips, 65,536 notes
-  and 9.6 million source frames total (200 seconds at 48 kHz).
-  Each recording is also capped at three minutes. Managed input/project
-  files are limited to 160 MiB. WAV and stems exports must fit below 4 GiB.
+  with up to 96 overlapping audio regions. Each source must fit in a
+  4 GiB stereo float WAV (over three hours at 48 kHz) and the arrangement.
+  JSON and MIDI input files are limited to 160 MiB. WAV and stems exports
+  must fit below 4 GiB each.
 - **Large sessions** have no fixed track count. Scroll the mixer or drag its
   lower rail; click the range to return to the selected channel. The master
   stays pinned. Empty dry tracks don't run a signal chain. Dense chords,

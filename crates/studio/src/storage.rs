@@ -8,9 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::NamedTempFile;
 
+mod media;
+pub(crate) use media::folder as media_folder;
 mod recovery;
 pub use recovery::{Recovery, RecoverySlot};
 
+#[cfg(test)]
+mod long_tests;
 #[cfg(test)]
 mod tests;
 
@@ -89,11 +93,12 @@ pub enum Done {
     Heard(serde_json::Value),
     Opened(Project, Option<Saved>),
     Saved(PathBuf, Saved),
-    PatchSaved(PathBuf),
+    PatchSaved(PathBuf, Option<PathBuf>),
     PatchLoaded(Box<Sound>, u64, bool),
     BackedUp(Vec<RecoverySlot>),
     Exported(PathBuf, Option<serde_json::Value>),
     Imported(Project, String, u64),
+    Relinked(Project, usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,7 +239,9 @@ fn atomic(
 
 fn save(project: &Project, path: &Path, overwrite: bool) -> Result<()> {
     project.validate()?;
+    project.require_audio()?;
     atomic(path, overwrite, |file| {
+        media::gather(path, project.sources())?;
         let mut buf = BufWriter::new(file.as_file_mut());
         serde_json::to_writer(&mut buf, project)?;
         buf.flush()?;
@@ -260,14 +267,18 @@ fn check_input(path: &Path) -> Result<()> {
 fn load(path: &Path) -> Result<Project> {
     check_input(path)?;
     let bytes = fs::read(path)?;
-    let value: serde_json::Value =
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(rename = "version")]
+        _version: u32,
+        #[serde(rename = "tracks")]
+        _tracks: serde::de::IgnoredAny,
+    }
+    let _: Header = serde_json::from_slice(&bytes).context("Not a Cadence session")?;
+    let mut project: Project =
         serde_json::from_slice(&bytes).context("Not a valid Cadence file")?;
-    ensure!(
-        value.get("version").is_some() && value.get("tracks").is_some(),
-        "Not a Cadence session"
-    );
-    let project: Project = serde_json::from_value(value)?;
     project.validate()?;
+    media::open_project(path, &mut project)?;
     Ok(project)
 }
 
@@ -378,12 +389,19 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                 delay: t.delay,
             };
             atomic(&path, overwrite, |f| {
+                media::gather(&path, sound.patch.sample.iter())?;
                 let mut buf = BufWriter::new(f.as_file_mut());
                 serde_json::to_writer(&mut buf, &sound)?;
                 buf.flush()?;
                 Ok(())
             })?;
-            Ok(Done::PatchSaved(path))
+            let sidecar = sound
+                .patch
+                .sample
+                .as_ref()
+                .is_some_and(|s| s.disk.is_some())
+                .then(|| media::folder(&path));
+            Ok(Done::PatchSaved(path, sidecar))
         }
         Job::RecallPatch {
             name,
@@ -392,10 +410,11 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         } => {
             let path = named_file(&patches, &name, "cadence-patch")?;
             check_input(&path)?;
-            let sound: Sound = serde_json::from_slice(&fs::read(path)?)?;
+            let mut sound: Sound = serde_json::from_slice(&fs::read(&path)?)?;
             ensure!(sound.version == FORMAT_VERSION, "Unsupported sound version");
             check_name(&sound.name)?;
             sound.patch.validate()?;
+            media::open_patch(&path, &mut sound)?;
             Ok(Done::PatchLoaded(Box::new(sound), track, propose))
         }
         Job::Export {
@@ -434,6 +453,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                 "Unsupported import type"
             );
             import(
+                root,
                 project,
                 &named_file(&imports, &name, ext)?,
                 track,
@@ -452,20 +472,20 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             {
                 Ok(Done::Opened(load(&path)?, None))
             } else {
-                import(project, &path, None, beat, next_id)
+                import(root, project, &path, None, beat, next_id)
             }
         }
     }
 }
 
 fn import(
+    root: &Path,
     project: &Arc<Project>,
     path: &Path,
     track: Option<u64>,
     beat: f64,
     next_id: u64,
 ) -> Result<Done> {
-    check_input(path)?;
     let name: String = path
         .file_stem()
         .and_then(|n| n.to_str())
@@ -480,10 +500,20 @@ fn import(
         .to_ascii_lowercase();
     let (song, focus) = match ext.as_str() {
         "wav" => {
-            let sample = read_wav(path, &name)?;
+            let missing = project.sources().any(|s| s.missing());
+            let budget = if missing {
+                0
+            } else {
+                MAX_SAMPLE_FRAMES.saturating_sub(project.sample_frames())
+            };
+            let sample = media::read_wav(root, path, &name, budget)?;
+            if missing {
+                return media::resolve(project, &sample);
+            }
             add_sample(project, sample, track, beat, next_id)?
         }
         "mid" | "midi" => {
+            check_input(path)?;
             ensure!(track.is_none(), "MIDI files create new tracks");
             midi::read(project, &fs::read(path)?, beat, next_id)?
         }
@@ -493,48 +523,17 @@ fn import(
 }
 
 pub fn input_fixture(name: &str) -> Result<Arc<Sample>> {
-    let path = named_file(&home().join("imports"), name, "wav")?;
-    check_input(&path)?;
-    read_wav(&path, name)
+    let root = home();
+    let path = named_file(&root.join("imports"), name, "wav")?;
+    media::read_wav(&root, &path, name, 0)
 }
 
-fn read_wav(path: &Path, name: &str) -> Result<Arc<Sample>> {
-    let mut wav = hound::WavReader::new(BufReader::new(File::open(path)?))?;
-    let spec = wav.spec();
-    ensure!((1..=2).contains(&spec.channels), "Use a mono or stereo WAV");
-    ensure!(
-        (8000..=192000).contains(&spec.sample_rate),
-        "Unsupported sample rate"
-    );
-    ensure!(
-        wav.duration() as usize <= MAX_SAMPLE_FRAMES,
-        "WAV exceeds {MAX_SAMPLE_FRAMES} frames"
-    );
-    ensure!(
-        (8..=32).contains(&spec.bits_per_sample),
-        "Unsupported PCM width"
-    );
-    let divisor = (1u64 << (spec.bits_per_sample - 1)) as f32;
-    let values = match spec.sample_format {
-        hound::SampleFormat::Float => wav.samples::<f32>().collect::<Result<Vec<_>, _>>()?,
-        hound::SampleFormat::Int => wav
-            .samples::<i32>()
-            .map(|s| s.map(|s| s as f32 / divisor))
-            .collect::<Result<Vec<_>, _>>()?,
-    };
-    ensure!(
-        values.iter().all(|v| v.is_finite() && v.abs() <= 4.),
-        "Invalid sample data"
-    );
-    let frames = values
-        .chunks_exact(spec.channels as usize)
-        .map(|c| [c[0], c[c.len() - 1]])
-        .collect();
-    Ok(Arc::new(Sample {
-        name: name.into(),
-        sample_rate: spec.sample_rate,
-        frames,
-    }))
+pub fn take_writer(name: &str, rate: u32) -> Result<cadence_audio::MediaWriter> {
+    let root = home();
+    directory(&root)?;
+    let imports = root.join("imports");
+    directory(&imports)?;
+    cadence_audio::MediaWriter::recording(&imports, rate, name)
 }
 
 pub fn add_sample(

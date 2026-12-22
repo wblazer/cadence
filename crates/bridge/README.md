@@ -349,6 +349,11 @@ tracks or a lower sample rate. Archives must fit below 4 GiB.
   `./cadence ctl save name="First mix"`, `./cadence ctl export name=Parts format=midi`.
   Import a WAV or MIDI already in the studio's `imports/`. Existing files
   aren't replaced by default. No shell, eval, remote listener or file browser.
+- When `status.missing_media` is present, WAV import reconnects exact matches
+  instead of creating new clips. Recheck status, then save to a new name.
+  For both `save` and `save_patch`, transfer the returned `media_folder`
+  alongside `path` when it isn't null. See [long audio](../../docs/media.md).
+  `record` captures notes only; no remote command opens the microphone.
 - `files.recovery_slots` lists autosaves newest first, with a slot number,
   timestamp and, when available, a title. Concurrent studios use separate
   slots. With permission, `recover slot=2 --if-revision N` restores the

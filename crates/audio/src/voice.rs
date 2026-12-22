@@ -1,4 +1,4 @@
-use crate::{dsp::*, kit::Kit};
+use crate::{dsp::*, kit::Kit, stream::Reader};
 use cadence_core::{Instrument, Patch, Source, Target, Wave};
 use cadence_grid::{Controls, Program, VoiceState};
 
@@ -75,6 +75,7 @@ impl Envelope {
 #[derive(Clone, Copy)]
 struct Mod {
     color: Color,
+    velocity: f32,
     pitch: f32,
     lfo: f32,
     pan: Frame,
@@ -103,14 +104,17 @@ fn osc(wave: Wave, phase: f32, step: f32, noise: f32, duty: f32) -> f32 {
     }
 }
 
-fn sample(patch: &Patch, position: f64, stride: f64) -> Option<Frame> {
-    let frames = &patch.sample.as_ref()?.frames;
-    let start = (patch.sample_start as f64 * frames.len() as f64).floor() as usize;
-    let end = (patch.sample_end as f64 * frames.len() as f64).ceil() as usize;
-    let data = frames.get(start..end)?;
-    let fade_frames = (48. * stride).min(data.len() as f64 * 0.125).max(1.);
-    let fade = ((data.len() as f64 - position) / fade_frames).min(1.) as f32;
-    interpolate(data, position, stride, fade)
+fn sample(patch: &Patch, position: f64, stride: f64, reader: &mut Reader) -> Option<Frame> {
+    let source = patch.sample.as_ref()?;
+    let start = (patch.sample_start as f64 * source.frame_count() as f64).floor() as usize;
+    let end = (patch.sample_end as f64 * source.frame_count() as f64).ceil() as usize;
+    let len = end.checked_sub(start)? as f64;
+    let fade_frames = (48. * stride).min(len * 0.125).max(1.);
+    let fade = ((len - position) / fade_frames).min(1.) as f32;
+    if source.disk.is_some() && position < len {
+        reader.prime(source, start + position as usize, false);
+    }
+    reader.interpolate(source, start..end, position, stride, fade)
 }
 
 pub fn interpolate(data: &[Frame], position: f64, stride: f64, fade: f32) -> Option<Frame> {
@@ -149,11 +153,15 @@ pub fn interpolate(data: &[Frame], position: f64, stride: f64, fade: f32) -> Opt
     }))
 }
 
+pub(crate) fn sample_ratio(rate: f32, sr: f32, key: i16) -> f64 {
+    rate as f64 / sr as f64 * ((key as f64 - 60.) / 12.).exp2()
+}
+
 impl Part {
     fn new(kind: Instrument, key: i16, patch: &Patch, hit: Trigger, c: Color, sr: f32) -> Self {
         let freq = note_hz(key as f32);
         let sample_rate = patch.sample.as_ref().map_or(sr, |s| s.sample_rate as f32);
-        let ratio = sample_rate as f64 / sr as f64 * ((key as f64 - 60.) / 12.).exp2();
+        let ratio = sample_ratio(sample_rate, sr, key);
         let phase = (hit.elapsed * freq as f64).fract() as f32;
         let kit = (kind == Instrument::Kit).then(|| {
             Kit::new(
@@ -205,7 +213,15 @@ impl Part {
         self.coeffs = Coeffs::new(base * bright, 1.46 - 1.22 * c.resonance, sr);
     }
 
-    fn tick(&mut self, p: &Patch, m: Mod, env: f32, v: f32, fall: [f32; 3], noise: f32) -> Frame {
+    fn tick(
+        &mut self,
+        p: &Patch,
+        m: Mod,
+        env: f32,
+        fall: [f32; 3],
+        noise: f32,
+        reader: &mut Reader,
+    ) -> Frame {
         if self.done {
             return SILENCE;
         }
@@ -215,6 +231,7 @@ impl Part {
             return out;
         }
         let [decay, pluck, transient] = fall;
+        let v = m.velocity;
         let step = (self.step * m.pitch).min(0.44);
         let morph = m.color.morph;
         let motion = m.color.motion;
@@ -324,7 +341,7 @@ impl Part {
             }
             Instrument::Sampler => {
                 let stride = self.ratio * m.pitch as f64;
-                let Some(frame) = sample(p, self.position, stride) else {
+                let Some(frame) = sample(p, self.position, stride, reader) else {
                     self.done = true;
                     return SILENCE;
                 };
@@ -370,6 +387,20 @@ pub struct Voice {
 }
 
 impl Voice {
+    pub fn prime(&self, patch: &Patch, reader: &mut Reader) -> bool {
+        let Some(source) = patch.sample.as_ref().filter(|s| s.disk.is_some()) else {
+            return true;
+        };
+        let start = (patch.sample_start as f64 * source.frame_count() as f64) as usize;
+        let mut ready = true;
+        for part in std::iter::once(&self.a).chain(self.b.as_ref()) {
+            if part.kind == Instrument::Sampler && !part.done {
+                ready &= reader.prime(source, start.saturating_add(part.position as usize), false);
+            }
+        }
+        ready
+    }
+
     pub fn new(
         hit: Trigger,
         patch: &Patch,
@@ -425,6 +456,7 @@ impl Voice {
             rates: time.map(|t| (-1.0 / (sr * t)).exp()),
             modulation: Mod {
                 color,
+                velocity: hit.velocity,
                 pitch: 1.,
                 lfo: 0.,
                 pan: [1.; 2],
@@ -443,6 +475,7 @@ impl Voice {
         self.env.decay = env.decay;
         self.env.release = env.release;
         let v = self.hit.velocity;
+        self.modulation.velocity = v;
         self.desired_gain = v * (0.57 + 0.43 * v);
     }
 
@@ -495,6 +528,7 @@ impl Voice {
         amp = amp.clamp(0., 2.);
         self.modulation = Mod {
             color: c,
+            velocity: v,
             lfo,
             pitch: pitch_ratio(tune.clamp(-24., 24.)),
             pan: [(1.0 - pan).sqrt() * amp, (1.0 + pan).sqrt() * amp],
@@ -511,6 +545,7 @@ impl Voice {
         color: Color,
         sr: f32,
         program: Option<&Program>,
+        reader: &mut Reader,
     ) -> Frame {
         if self.tick & 15 == 0 {
             self.control(patch, color, sr);
@@ -539,24 +574,11 @@ impl Voice {
             let signal = grid.tick(program, !self.env.released, m.pitch, controls);
             self.a.filtered(signal, env * 0.32)
         } else {
-            self.a.tick(
-                patch,
-                m,
-                env,
-                self.hit.velocity,
-                self.fall,
-                self.random.sample(),
-            )
+            self.a
+                .tick(patch, m, env, self.fall, self.random.sample(), reader)
         };
         if let Some(b) = &mut self.b {
-            let layer = b.tick(
-                patch,
-                m,
-                env,
-                self.hit.velocity,
-                self.fall,
-                self.random.sample(),
-            );
+            let layer = b.tick(patch, m, env, self.fall, self.random.sample(), reader);
             self.layer_mix = mix(self.layer_mix, patch.layer_mix, self.smooth);
             frame = blend(frame, layer, self.layer_mix);
         }

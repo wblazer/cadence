@@ -99,6 +99,7 @@ pub(crate) struct Studio {
     pub input: crate::capture::Input,
     pub preview: Option<Arc<Project>>,
     pub status: Status,
+    media_issues: (u64, u64),
     pub engine: Option<Engine>,
     pub services: Option<Services>,
     pub held: HashMap<(u64, u8), Held>,
@@ -143,6 +144,7 @@ impl Studio {
             compare_selection: None,
             cue: None,
             preview: None,
+            media_issues: (0, 0),
             status: Status {
                 playing: false,
                 beat: 0.,
@@ -472,6 +474,7 @@ impl Studio {
             changed |= status.playing != self.status.playing || status.device != self.status.device;
             self.status = status;
             let warning = engine.voice_warning();
+            let issues = engine.media_status();
             if let Some(warning) = warning
                 && !self.ui.live.voice_warning
             {
@@ -479,6 +482,14 @@ impl Studio {
                 changed = true;
             }
             self.ui.live.voice_warning = warning.is_some();
+            let previous = std::mem::replace(&mut self.media_issues, issues);
+            if issues.1 > previous.1 {
+                self.error("Audio file changed or unreadable · Reopen and relink the original WAV");
+                changed = true;
+            } else if issues.0 > previous.0 {
+                self.error("Disk too slow · Some streamed audio arrived late");
+                changed = true;
+            }
         }
         changed |= self.pump_capture();
         changed |= self.pump_midi();
