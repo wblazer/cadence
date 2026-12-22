@@ -20,6 +20,8 @@ impl Project {
         let mut parts: HashMap<usize, Vec<Clip>> = HashMap::new();
         let mut clips = 0;
         let mut notes = 0;
+        let mut expression = crate::resources::Resources::default();
+        let mut pin = None;
         let mut last = HashMap::new();
         for run in runs {
             let &(track, source) = sources.get(&run.clip).context("Clip no longer exists")?;
@@ -49,6 +51,8 @@ impl Project {
                     clips <= MAX_CLIPS && notes <= MAX_NOTES,
                     "Take exceeds {MAX_CLIPS} clips or {MAX_NOTES} notes. Use a shorter end beat."
                 );
+                expression.score += std::mem::size_of_val(source.performance.as_slice());
+                expression.check()?;
                 let mut piece = source.clone();
                 piece.start = start;
                 piece.length = length.max(MIN_BEAT);
@@ -69,12 +73,16 @@ impl Project {
                         ));
                     }
                 } else {
+                    piece.performance.retain(|point| point.beat < piece.length);
                     piece.notes.retain_mut(|note| {
                         note.length = note.length.min(piece.length - note.start);
                         note.length >= MIN_BEAT
                     });
                 }
                 ids.copy_clip(&mut piece, None)?;
+                if self.midi.clip == Some(source.id) && pin.is_none() {
+                    pin = Some(piece.id);
+                }
                 parts.entry(track).or_default().push(piece);
                 start = cut;
                 if run.once {
@@ -89,6 +97,7 @@ impl Project {
             "Play a longer phrase before making a take"
         );
         let length = end.max(0.25);
+        self.midi.clip = pin;
         self.cut_conductor(length)?;
         for (i, track) in self.tracks.iter_mut().enumerate() {
             track.clips = parts.remove(&i).unwrap_or_default();

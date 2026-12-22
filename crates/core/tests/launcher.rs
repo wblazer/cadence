@@ -57,6 +57,43 @@ fn take(clip: u64, start: f64, end: f64, once: bool) -> Edit {
 }
 
 #[test]
+fn launcher_capture_repeats_expression_and_remaps_the_record_pin() {
+    let mut p = score();
+    let clip = &mut p.tracks[0].clips[0];
+    clip.performance = vec![
+        PerformancePoint {
+            beat: 0.,
+            state: Expression {
+                bend: 1024,
+                ..Default::default()
+            },
+        },
+        PerformancePoint {
+            beat: 1.1,
+            state: Expression {
+                bend: 4096,
+                ..Default::default()
+            },
+        },
+    ];
+    p.midi.track = Some(1);
+    p.midi.clip = Some(2);
+    p.validate().unwrap();
+    let q = p
+        .apply(&[take(2, 0.19, 4.32, false)], 80, &[])
+        .unwrap()
+        .project;
+    q.validate().unwrap();
+    assert_eq!(q.midi.clip, Some(80));
+    assert_eq!(
+        q.tracks[0].clips[1].performance,
+        p.tracks[0].clips[0].performance
+    );
+    assert_eq!(q.tracks[0].clips[2].performance.len(), 1);
+    assert_eq!(q.tracks[0].clips[2].performance[0].state.bend, 1024);
+}
+
+#[test]
 fn launcher_take_has_new_ids_exact_cuts_automation_and_an_unchanged_clock() {
     let p = score();
     let change = p.apply(&[take(2, 0.19, 4.32, false)], 80, &[]).unwrap();

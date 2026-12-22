@@ -84,6 +84,27 @@ fn accepts_only_supported_complete_messages() {
 }
 
 #[test]
+fn launcher_releases_held_keys_and_ignores_incoming_midi_until_return() {
+    let mut s = Studio::new();
+    s.start_engine();
+    let (mut keys, _) = keyboard(&mut s);
+    keys.receive(&[0x90, 60, 90], Instant::now());
+    s.pump();
+    assert_eq!(s.held.len(), 1);
+    s.open_launcher();
+    assert!(s.launcher.active() && s.held.is_empty());
+    keys.receive(&[0x90, 67, 90], Instant::now());
+    s.pump();
+    assert!(s.held.is_empty());
+    s.perform(cadence_core::LaunchAction::Back { discard: false });
+    assert!(!s.launcher.active());
+    keys.receive(&[0x90, 69, 90], Instant::now());
+    s.pump();
+    assert_eq!(s.held.len(), 1);
+    assert!(s.held.keys().any(|&(_, pitch)| pitch == 69));
+}
+
+#[test]
 fn shared_pitch_and_pedal_are_channel_specific() {
     let mut s = instrument();
     let (mut keys, _) = keyboard(&mut s);

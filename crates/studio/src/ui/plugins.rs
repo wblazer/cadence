@@ -61,7 +61,9 @@ impl Studio {
                         Ok(Ok(Done::Updated(message))) => {
                             self.plugins.files = None;
                             self.plugins.browser = true;
-                            if let Some(engine) = &mut self.engine {
+                            if !self.launcher.active()
+                                && let Some(engine) = &mut self.engine
+                            {
                                 engine.refresh_plugins();
                             }
                             self.message(message);

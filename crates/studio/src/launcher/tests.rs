@@ -78,6 +78,57 @@ fn launcher_human_ownership_stale_generation_and_return() {
 }
 
 #[test]
+fn launcher_routes_the_audible_source_of_a_soloed_bus() {
+    let mut p = Project::blank("Bus");
+    let mut bus = p.tracks[0].clone();
+    bus.id = 4;
+    bus.clips.clear();
+    bus.solo = true;
+    p.tracks.push(bus);
+    p.tracks[0].routing.output = Some(4);
+    p.validate().unwrap();
+    let board = Board::new(&p);
+    assert!(!board.muted(&p.tracks[0]));
+    p.tracks[1].muted = true;
+    assert!(Board::new(&p).muted(&p.tracks[0]));
+}
+
+#[test]
+fn launcher_blocks_performance_preview_and_commit_before_and_during_play() {
+    let mut s = studio();
+    let rev = s.session.revision();
+    let clip = s.selection.clip.unwrap();
+    let edit = Edit::Performance {
+        clip,
+        points: vec![PerformancePoint {
+            beat: 0.,
+            state: Expression {
+                bend: -1536,
+                ..Default::default()
+            },
+        }],
+    };
+    s.trial(std::slice::from_ref(&edit));
+    assert!(s.preview.is_some());
+    s.open_launcher();
+    assert!(!s.launcher.active());
+    s.cancel_preview();
+    s.open_launcher();
+    for playing in [false, true] {
+        if playing {
+            s.perform(fire(clip));
+            until(&mut s, |s| s.status.playing);
+        }
+        s.trial(std::slice::from_ref(&edit));
+        s.edit("Bend", vec![edit.clone()]);
+        assert!(s.preview.is_none());
+        assert_eq!(s.session.revision(), rev);
+        assert!(s.launcher.active());
+    }
+    s.perform(LaunchAction::Back { discard: true });
+}
+
+#[test]
 fn automation_preview_and_launcher_cannot_steal_each_others_plan() {
     let mut s = studio();
     let rev = s.session.revision();

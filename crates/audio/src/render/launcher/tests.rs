@@ -173,6 +173,50 @@ fn supersede_then_cancel_never_plays_an_old_cue_or_bounces_the_song_loop() {
 }
 
 #[test]
+fn expression_follows_the_pad_cycle_not_the_timeline_start() {
+    use cadence_core::{Expression, PerformancePoint};
+    let mut p = mapped();
+    let midi = &mut p.tracks[0].clips[0];
+    midi.start = 4.23;
+    midi.length = 0.7;
+    midi.notes[0].start = 0.;
+    midi.notes[0].length = 0.68;
+    midi.performance = vec![
+        PerformancePoint {
+            beat: 0.,
+            state: Expression {
+                bend: 1414,
+                ..Default::default()
+            },
+        },
+        PerformancePoint {
+            beat: 0.25,
+            state: Expression {
+                bend: -2222,
+                ..Default::default()
+            },
+        },
+    ];
+    p.validate().unwrap();
+    let (mut r, mut ctl) = setup(&p, 44100.);
+    cue(&mut r, &mut ctl, fire(2), Bar);
+    let swung = 0.7 + f64::from(p.swing) * 0.15;
+    for (beat, bend) in [
+        (0.1, Some(1414)),
+        (0.4, Some(-2222)),
+        (swung - 0.001, None),
+        (swung + 0.001, Some(1414)),
+        (1.1, Some(-2222)),
+    ] {
+        while r.beat < beat {
+            r.frame();
+        }
+        let v = r.voices.iter().find(|v| !v.released());
+        assert_eq!(v.map(|v| v.expression.bend), bend, "beat {beat}");
+    }
+}
+
+#[test]
 fn one_shot_pcm_and_swing_keep_their_own_length_on_a_shared_clock() {
     let mut p = mapped();
     let midi = &mut p.tracks[0].clips[0];

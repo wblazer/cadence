@@ -238,7 +238,7 @@ impl Studio {
                 .and_then(|r| r.monitored.clone())
                 .unwrap_or_else(|| self.playback_document().clone()),
             beat: self.status.beat,
-            playing: self.status.playing,
+            playing: self.status.playing && !self.launcher.active(),
             at: Instant::now(),
         }
     }

@@ -108,6 +108,29 @@ fn leaving_a_check_cancels_it_and_blocks_take_until_closed() {
 }
 
 #[test]
+fn launcher_and_input_check_cannot_take_over_each_others_audio() {
+    let mut studio = Studio::new();
+    studio.start_engine();
+    studio.silent = false;
+    let (stop, _cancelled) = mpsc::sync_channel(1);
+    let (send, readings) = mpsc::channel();
+    studio.audio.check = Some(Check { stop, readings });
+    studio.open_launcher();
+    assert!(!studio.launcher.active());
+    send.send(Reading::Finished(Ok(()))).unwrap();
+    studio.pump_audio();
+    assert!(!studio.setup_locked());
+    studio.open_launcher();
+    assert!(studio.launcher.active());
+    assert!(studio.setup_locked());
+    assert!(studio.ensure_audio_ready().is_err());
+    studio.apply_audio();
+    assert!(!studio.audio.opening());
+    studio.perform(cadence_core::LaunchAction::Back { discard: false });
+    assert!(!studio.setup_locked());
+}
+
+#[test]
 fn note_take_locks_output_and_source() {
     let mut studio = Studio::startup(false);
     studio.start_engine();

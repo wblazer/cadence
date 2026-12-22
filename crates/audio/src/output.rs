@@ -381,7 +381,11 @@ impl Engine {
     pub fn start_launcher(&mut self, project: &Project) -> crate::LaunchControl {
         let session = self.session.get_mut();
         self.project = Plan::launcher_backing(project);
-        let mut plan = Plan::new(self.project.clone(), session.rate as f32);
+        let mut plan = Plan::live(
+            self.project.clone(),
+            session.rate,
+            &mut session.remote.plugins,
+        );
         let control = plan.enable_launcher(project, session.rate as f32);
         session.remote.update(plan);
         control

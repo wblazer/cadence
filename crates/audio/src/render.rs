@@ -1039,9 +1039,15 @@ impl Renderer {
             }
             let i = voice.hit.track;
             let strip = &self.plan.strips[i];
+            let voice_beat = match (&self.plan.deck, voice.hit.clip) {
+                (Some(deck), Some(index)) => {
+                    deck.expression_beat(i, self.beat, &project.tracks[i].clips[index])
+                }
+                _ => self.beat,
+            };
             let v = voice.tick(
                 &project.tracks[i],
-                self.beat,
+                voice_beat,
                 strip.params.color,
                 self.sr,
                 strip.program.as_ref(),

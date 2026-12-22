@@ -275,7 +275,8 @@ impl Studio {
     }
 
     fn can_control(&self) -> bool {
-        self.input.take.is_none()
+        !self.launcher.active()
+            && self.input.take.is_none()
             && !self.hand_editing()
             && self.recording.is_none()
             && self.session.variation().is_none()

@@ -267,6 +267,12 @@ impl Studio {
     }
 
     fn begin_jam(&mut self, author: Author) -> Result<()> {
+        self.ensure_audio_ready()?;
+        ensure!(!self.source_active(), "Finish browsing audio first");
+        ensure!(
+            !self.stretch.active(),
+            "Wait for the stretch job to finish first"
+        );
         ensure!(
             self.session.variation().is_none()
                 && self.input.take.is_none()

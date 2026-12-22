@@ -170,6 +170,7 @@ impl Run {
                 }
                 hits.push(Trigger {
                     track,
+                    clip: (!clip.performance.is_empty()).then_some(self.source),
                     note: Some(note.id),
                     pitch: note.pitch,
                     velocity: note.velocity,
@@ -274,6 +275,13 @@ impl Plan {
 }
 
 impl Deck {
+    pub(super) fn expression_beat(&self, track: usize, beat: f64, clip: &Clip) -> f64 {
+        self.lanes[track]
+            .live
+            .as_ref()
+            .map_or(beat, |live| clip.start + (beat - live.start).max(0.))
+    }
+
     fn accept(&mut self, project: &Project, beat: f64) -> bool {
         let mut remaining = self.commands.slots();
         let was_started = self.started;
@@ -422,10 +430,16 @@ impl Renderer {
         if now >= deck.end {
             self.beat = deck.end;
             self.playing = false;
+            if let Some(board) = &mut self.plan.plugins {
+                board.release_score();
+            }
             for voice in &mut self.voices {
                 voice.release();
             }
         } else {
+            if let Some(board) = &mut self.plan.plugins {
+                board.release_due(now);
+            }
             if now >= deck.due {
                 deck.advance(&self.plan.project, now);
                 if !deck.cuts.is_empty() {
@@ -435,6 +449,9 @@ impl Renderer {
                         }
                     }
                     for track in deck.cuts.drain(..) {
+                        if let Some(board) = &mut self.plan.plugins {
+                            board.release_track(track);
+                        }
                         deck.lanes[track].cut = false;
                     }
                 }

@@ -288,6 +288,12 @@ impl Board {
         }
     }
 
+    pub(super) fn release_track(&mut self, i: usize) {
+        if let Some(route) = &mut self.lanes[i].route {
+            route.release(self.clock.phase % BLOCK, |h| h.note.is_some());
+        }
+    }
+
     pub(super) fn release_score(&mut self) {
         for lane in &mut self.lanes {
             if let Some(route) = &mut lane.route {

@@ -82,12 +82,11 @@ impl Board {
             scenes[index].clips.push((row, clip));
             previous = Some((start, row));
         }
-        let solo = p.tracks.iter().any(|t| t.solo);
         let muted = p
             .tracks
             .iter()
-            .filter(|t| t.muted || solo && !t.solo)
-            .map(|t| t.id)
+            .zip(p.audible_tracks())
+            .filter_map(|(t, on)| (!on).then_some(t.id))
             .collect();
         Self {
             rows,

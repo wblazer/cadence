@@ -178,7 +178,7 @@ impl Studio {
 
     pub(in crate::ui) fn drop_paths(&mut self, paths: &[PathBuf]) {
         let Some(first) = paths.first() else { return };
-        if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
+        if self.ui.dialog.waiting.is_some() || self.input.take.is_some() || self.launcher.active() {
             return;
         }
         let browsing = self.ui.modal == Some(Modal::Import);

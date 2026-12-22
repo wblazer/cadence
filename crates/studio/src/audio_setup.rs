@@ -243,13 +243,14 @@ impl Studio {
 
     pub fn ensure_audio_ready(&self) -> Result<()> {
         ensure!(
+            !self.launcher.active(),
+            "Return to the timeline before using the audio device"
+        );
+        ensure!(
             !self.audio.opening(),
             "Wait for the audio output to connect"
         );
-        ensure!(
-            !self.audio.checking(),
-            "Stop checking input levels before recording"
-        );
+        ensure!(!self.audio.checking(), "Stop checking input levels first");
         Ok(())
     }
 
@@ -258,6 +259,7 @@ impl Studio {
             || self.engine.is_none()
             || self.input.take.is_some()
             || self.recording.is_some()
+            || self.launcher.active()
             || self.auditioning_source()
             || self.audio.checking()
             || self.audio.opening()

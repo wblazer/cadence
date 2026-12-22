@@ -11,6 +11,10 @@ pub(super) fn help(w: f32) -> El {
                 ("W E T Y U", "Play the black keys"),
                 ("R", "Record into the pinned or selected clip"),
                 ("Ctrl I", "MIDI & Learn, Audio setup or Record audio"),
+                (
+                    "Ctrl P → Launcher",
+                    "Play clips together and capture a new arrangement",
+                ),
                 ("Shift L", "Toggle loop"),
                 ("Clock", "Click to jump to a bar, pulse or subdivision"),
                 ("Arrow beside BPM", "Edit tempo changes, ramps and meters"),
