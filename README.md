@@ -46,8 +46,7 @@ positions. Type `mixer`, a track name, or a clip name and use Up/Down and
 Enter. Use `track 7` for the seventh row or `track #18` and `clip #25`
 for IDs shared with an agent. A clip result frames it in the timeline.
 Type `31.3.2` to move the playhead to bar 31, pulse 3, subdivision 2.
-Or click the position
-readout in the transport and type a bar. Numbering starts at 1; each
+Or click the position readout in the transport and type a bar. Numbering starts at 1; each
 pulse has four subdivisions. Esc closes without choosing.
 
 Select a clip and click **Extensions** in the footer, right-click the clip,
@@ -68,6 +67,11 @@ the managed folder, Refresh, script controls and live agent tools.
   to change length and **Q** to quantize. Click a clip first to move or
   resize the clip instead. **Ctrl+L** loops it; **Ctrl+B** splits at the
   playhead. **Ctrl+Z** undoes the whole gesture. **?** opens the shortcuts.
+- In the piano roll, middle-drag to pan. Ctrl+wheel over notes zooms time;
+  over keys it zooms pitch. **Fit** frames the part and **Back** returns.
+  **Guides** can show a reference part or fold the keyboard to a scale.
+  Shift-drag across **Vel** to shape a line of attacks. The piano ruler
+  shows song bars; snapping stays relative to the start of this clip.
 - Add a Kit track. Paint the kick, snare and hats in **Steps**. Those hits
   are ordinary notes: switch to the piano roll for fine timing. Open
   **Chords** with **Ctrl+K**, play a progression and try it as take B.
@@ -142,6 +146,9 @@ inside the source. Click to cue. Reverse and varispeed are nondestructive;
 speed changes pitch and duration together. Changing song tempo preserves
 recording duration. Splits share the source frames. A sampler track can
 also play a recording from keys; right-click a clip → **Use this on keys**.
+For independent timing and tuning, select a waveform and open
+**Ctrl+P → Stretch & pitch**. [Fit a loop or pin a hit](docs/stretch.md),
+then compare with the original before keeping take B.
 
 **Songbook → Song settings → Tempo & meter changes** draws the conductor
 map. Choose Tempo or Meter, click the desired beat in the graph or type

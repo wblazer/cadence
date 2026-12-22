@@ -249,7 +249,8 @@ pub fn view(s: &Studio, l: Layout) -> El {
             [x.round(), 0., 1., height],
             main().alpha(if bar { 0.12 } else { 0.04 }),
         );
-        if bar && x - last_label > 42. {
+        let width = super::music_grid::bar_label_width(tick.bar);
+        if bar && x - last_label > width.max(42.) && x + width <= w {
             time =
                 time.child(txt(format!("{}", tick.bar + 1), 11., 570., sub()).absolute(x + 5., 6.));
             last_label = x;

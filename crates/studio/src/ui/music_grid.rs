@@ -8,6 +8,10 @@ pub(super) struct Tick {
     pub pulse: usize,
 }
 
+pub(super) fn bar_label_width(index: usize) -> f32 {
+    8. * (index + 1).ilog10() as f32 + 15.
+}
+
 pub(super) fn ticks(
     p: &Project,
     start: f64,

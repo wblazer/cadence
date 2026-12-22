@@ -411,10 +411,22 @@ try {
     copyFileSync(mid, join(home, "imports", "Spark.mid"));
     copyFileSync(wav, join(home, "imports", "Spark.wav"));
     const midi = await call("import", { name: "Spark.mid", if_revision: opened.revision });
-    await call("import", { name: "Spark.wav", if_revision: midi.revision });
+    const audio = await call("import", { name: "Spark.wav", if_revision: midi.revision });
     assert(cli("project").data.tracks.length >= 3);
     assert((await call("files")).data.exports.includes("Spark.wav"));
     console.log("Scoped save, no-clobber, reconnect, reopen and WAV/MIDI import: OK");
+    const stretch = await call("stretch", { clip: audio.data.selection.clip, semitones: 3, seconds: 12, if_revision: audio.revision });
+    const cancel = await call("cancel_stretch", { job: stretch.data.job, if_revision: audio.revision });
+    assert.equal(cancel.data.state, "cancelling");
+    let state = await call("status");
+    for (let i = 0; i < 100 && state.data.stretch.state === "cancelling"; i++) {
+      await sleep(20);
+      state = await call("status");
+    }
+    assert.equal(state.data.stretch.state, "cancelled");
+    assert.equal(state.revision, audio.revision);
+    assert.equal(state.data.variation, null);
+    console.log("Stretch cancellation leaves the original revision and no pending take: OK");
     await checkRegions(call, cli);
     const draft = await call("edit", {
       if_revision: cli("status").revision, edits: [{ op: "rename", name: "Hold that thought" }],

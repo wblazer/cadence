@@ -799,12 +799,13 @@ fn ruler(s: &Studio, l: Layout) -> El {
             r = r.child(panel(3., 7., fill).absolute(pos, 4.));
         }
     }
-    for tick in
-        super::music_grid::ticks(p, start, span, 36. * span / w as f64).filter(|t| t.pulse == 0)
+    let spacing = super::music_grid::bar_label_width(p.measure(start + span).index).max(36.);
+    for tick in super::music_grid::ticks(p, start, span, spacing as f64 * span / w as f64)
+        .filter(|t| t.pulse == 0)
     {
         let i = tick.bar;
         let x = ((tick.beat - start) as f32 * w / span as f32).round();
-        if x < -1. || x > w - 13. {
+        if x < -1. || x + super::music_grid::bar_label_width(i) > w {
             continue;
         }
         let bold = i % 4 == 0;
