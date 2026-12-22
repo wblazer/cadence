@@ -12,6 +12,7 @@ impl Studio {
         json!({
             "playing":status.playing,"beat":self.song_beat(),"sample_rate":status.sample_rate,
             "device":status.device,"silent":self.silent,"master_peak":status.master,
+            "audio_io":self.audio_state(),
             "track_peaks":status.tracks,"xruns":self.engine.as_ref().map(|e|e.xruns()),
             "media_late_frames":late,"media_read_errors":errors,
             "recording":self.recording.is_some(),"held":self.held.len(),
@@ -265,6 +266,7 @@ impl Studio {
     }
 
     fn start_recording(&mut self, author: Author) -> Result<()> {
+        self.ensure_audio_ready()?;
         ensure!(
             self.session.variation().is_none(),
             "Keep or discard the take first"

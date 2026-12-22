@@ -95,6 +95,7 @@ pub(crate) struct Studio {
     pub grid: crate::grid_editor::Editor,
     pub midi_input: crate::midi_input::MidiInput,
     pub input: crate::capture::Input,
+    pub audio: crate::audio_setup::AudioSetup,
     pub preview: Option<Arc<Project>>,
     pub status: Status,
     media_issues: (u64, u64),
@@ -138,6 +139,7 @@ impl Studio {
             grid: Default::default(),
             midi_input: Default::default(),
             input: Default::default(),
+            audio: Default::default(),
             compare_selection: None,
             cue: None,
             preview: None,
@@ -214,17 +216,28 @@ impl Studio {
     }
 
     pub fn start_engine(&mut self) {
-        let mut engine = Engine::new(self.session.project().clone(), self.silent);
+        let project = self.session.project().clone();
+        let mut engine = if self.silent {
+            Engine::new(project, true)
+        } else {
+            Engine::waiting(project)
+        };
         engine.seek(self.status.beat);
         if self.status.playing {
             engine.play();
         }
         self.status = engine.status();
         self.engine = Some(engine);
+        if !self.silent {
+            self.start_output();
+        }
     }
 
     pub fn missing_output(&self) -> bool {
-        self.engine.is_some() && !self.silent && self.status.device.is_none()
+        self.engine.is_some()
+            && !self.silent
+            && !self.audio.opening()
+            && self.status.device.is_none()
     }
 
     pub fn serve(blank: bool) -> Result<()> {
@@ -433,6 +446,7 @@ impl Studio {
         [
             self.autosave,
             self.notice.as_ref().map(|(_, until, _)| *until),
+            self.audio_poll().map(|delay| instant + delay),
         ]
         .into_iter()
         .flatten()
@@ -441,7 +455,7 @@ impl Studio {
     }
 
     pub fn pump(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.pump_audio();
         if let Some(engine) = &self.engine {
             let status = engine.status();
             changed |= status.playing != self.status.playing || status.device != self.status.device;

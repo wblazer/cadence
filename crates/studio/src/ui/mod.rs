@@ -70,6 +70,7 @@ pub enum Modal {
     Import,
     SongSettings,
     Input,
+    AudioSetup,
     Midi,
     Capture,
     Pick(sound::Pick),
@@ -120,6 +121,7 @@ impl Ui {
             self.modal,
             Some(
                 Modal::Track
+                    | Modal::AudioSetup
                     | Modal::Clip
                     | Modal::SongSettings
                     | Modal::Pick(_)
@@ -291,6 +293,7 @@ pub fn run(args: &[String]) {
             ("help", |s: &mut Studio| s.open(Modal::Help)),
             ("settings", |s: &mut Studio| s.open(Modal::SongSettings)),
             ("inputs", |s: &mut Studio| s.open(Modal::Input)),
+            ("audio-setup", |s: &mut Studio| s.open(Modal::AudioSetup)),
             ("midi", |s: &mut Studio| s.open(Modal::Midi)),
             ("capture", |s: &mut Studio| s.open(Modal::Capture)),
             ("history", |s: &mut Studio| {
@@ -325,6 +328,7 @@ pub fn run(args: &[String]) {
     })
     .on_focus(|s, focused, _| {
         if !focused {
+            s.audio.stop_check();
             chords::stop(s);
             form::stop(s);
             s.release_all();
@@ -379,7 +383,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.key_repeat()
         && matches!(
             s.ui.modal,
-            None | Some(Modal::Input | Modal::Capture | Modal::Chords | Modal::Form)
+            None | Some(
+                Modal::Input | Modal::AudioSetup | Modal::Capture | Modal::Chords | Modal::Form
+            )
         )
         && matches!(
             k.key,

@@ -505,7 +505,7 @@ pub fn footer(s: &Studio, l: Layout) -> El {
         ("Working on audio & files…".into(), sub())
     } else if s.missing_output() {
         (
-            "No output device · Click to retry. Offline export is available.".into(),
+            "No output device · Click to retry · Ctrl I for Audio setup".into(),
             accent(),
         )
     } else if let Some(tip) = &s.ui.focus_tip {
@@ -536,19 +536,16 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             .w(l.w - status_w - 22.)
             .absolute(14., y)
             .on_press(|s: &mut Studio| {
-                if s.missing_output()
-                    && let Some(engine) = &mut s.engine
-                {
-                    match engine.reconnect() {
-                        Ok(()) => s.message("Audio output reconnected"),
-                        Err(e) => s.error(format!("Audio unavailable · {e}")),
-                    }
+                if s.missing_output() {
+                    s.retry_audio();
                 }
             }),
     );
     if !l.compact {
         let short = format!("{:.1} kHz", s.status.sample_rate as f32 / 1000.);
-        let status = if s.missing_output() {
+        let status = if s.audio.opening() {
+            "Connecting".into()
+        } else if s.missing_output() {
             "No output".into()
         } else if s.silent && s.engine.is_some() {
             "Silent".into()
@@ -556,9 +553,17 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             short
         };
         foot = foot.child(
-            label(status, 11.5, sub())
-                .key("output-rate")
-                .absolute(l.w - 215., y),
+            action(
+                "output-rate",
+                "Audio setup · Devices, latency and channels",
+                88.,
+                h,
+            )
+            .gap(5.)
+            .child(glyph(&VOLUME, 14., sub()))
+            .child(label(status, 11.5, sub()))
+            .absolute(l.w - 232., 0.)
+            .on_press(|s: &mut Studio| s.open(Modal::AudioSetup)),
         );
     }
     let midi = s.midi_input.connected().is_some();

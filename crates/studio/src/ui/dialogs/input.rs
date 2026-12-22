@@ -32,8 +32,9 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             })))
         .child(divider(w))
         .child(line_of(w)
-            .child(command_row("midi-picker","MIDI keyboard…",&KEYS,main(),(w-7.)*0.5,|s|s.open(Modal::Midi)).fill(raised()))
-            .child(command_row("audio-picker","Record audio…",&MIC,main(),(w-7.)*0.5,|s|s.open(Modal::Capture)).fill(raised())));
+            .child(command_row("midi-picker","MIDI input",&KEYS,main(),(w-14.)/3.,|s|s.open(Modal::Midi)).fill(raised()))
+            .child(command_row("audio-setup","Audio setup",&SOUND,main(),(w-14.)/3.,|s|s.open(Modal::AudioSetup)).fill(raised()).help("Outputs, latency and recording channels"))
+            .child(command_row("audio-picker","Record audio",&MIC,main(),(w-14.)/3.,|s|s.open(Modal::Capture)).fill(raised())));
     if let Some(name) = s.midi_input.connected() {
         content = content.child(txt(format!("Connected · {name}"), 12., 570., mint()).w(w));
     }
@@ -143,7 +144,7 @@ fn timecode(seconds: f64) -> String {
     clock((seconds * 10.).floor() as u64)
 }
 
-fn levels(w: f32, peak: [f32; 2]) -> El {
+pub(super) fn levels(w: f32, peak: [f32; 2]) -> El {
     let mut view = panel(w, 78., base()).radius(8.);
     let mut shape = Shape::new();
     let width = w - 57.;
@@ -198,11 +199,26 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
     let mut content = body(w);
     let Some(take) = &s.input.take else {
         let source = if let Some(name) = &s.input.fixture {
-            format!("Test input · {name}")
+            heading(format!("Test input · {name}"))
         } else {
-            "Default microphone or line input".into()
+            let input = &s.audio.active.input;
+            let name = input
+                .port
+                .as_ref()
+                .map_or("System input", |p| p.name.as_str());
+            line_of(w)
+                .child(heading(format!("{} · {name}", input.channels.label())).max_w(w - 114.))
+                .child(el().grow(1.))
+                .child(chip(
+                    "capture-setup",
+                    "Audio setup",
+                    102.,
+                    raised(),
+                    mint(),
+                    |s| s.open(Modal::AudioSetup),
+                ))
         };
-        content = content.child(heading(source))
+        content = content.child(source)
             .child(info("Start recording opens the input without live monitoring. Every take is kept as a WAV in Imports, even if you set it aside.", w))
             .child(divider(w))
             .child(line_of(w).child(heading("Start at the playhead")).child(el().grow(1.)).child(txt(at, 13., 620., main())));
@@ -361,6 +377,19 @@ pub(super) fn capture(s: &Studio, w: f32) -> El {
             "{at}  ·  Saving to Imports  ·  No monitoring"
         )));
     let mut actions = line_of(w);
+    if s.input.fixture.is_none()
+        && let Some(levels) = take.levels
+    {
+        content = content.child(info(
+            format!(
+                "{} · {} Hz · {} frames",
+                s.audio.active.input.channels.label(),
+                levels.sample_rate,
+                levels.block_frames
+            ),
+            w,
+        ));
+    }
     if matches!(take.phase, Phase::Opening | Phase::Recording) {
         actions = actions
             .child(chip(

@@ -160,7 +160,7 @@ pub fn home() -> PathBuf {
     data.join("cadence-studio")
 }
 
-fn directory(path: &Path) -> Result<()> {
+pub(crate) fn directory(path: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

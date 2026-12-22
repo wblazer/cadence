@@ -19,9 +19,10 @@ The launcher reuses the optimized binary. A fresh checkout builds on first
 launch; `./cadence --build` explicitly rebuilds it after source changes.
 `./cadence --dev` builds and starts a development version.
 
-For live playing, `CADENCE_LOW_LATENCY=1 ./cadence` requests 128 frames
-instead of 256 on supported Linux mono or stereo outputs at 44.1 or 48 kHz.
-If the mix breaks up, launch normally with `./cadence`.
+For live playing, **Ctrl+I → Audio setup → Live → Apply** requests 128
+frames instead of 256 on supported mono or stereo devices at 44.1 or 48 kHz.
+`CADENCE_LOW_LATENCY=1 ./cadence` still requests Live on Linux. If the mix
+breaks up, try Normal or Mix. See [audio setup](docs/audio-setup.md).
 
 **Space** plays or pauses *Apricot Radio*. **Home** goes back to the
 beginning. Click a clip to see its notes, drag a velocity stem to change
@@ -100,8 +101,9 @@ a time, not a mixed song. Light snap nudges nearby starts toward sixteenths.
 This is a starting point for editing, not a promise of transcription accuracy.
 
 **Ctrl+I** opens input options. Choose a MIDI input explicitly for notes,
-velocity and sustain. **Record audio → Start recording** opens the default
-mic or line input. No live mic monitoring; use headphones with Play along.
+velocity and sustain. **Audio setup** selects a recording input and a mono
+channel or stereo pair. **Record audio → Start recording** opens that input
+(system default initially). No live mic monitoring; use headphones with Play along.
 Stop, listen and choose **Add to song** or **Set aside**. A WAV remains in
 **Songbook → Import** either way; an interrupted take can be recovered
 there up to its last checkpoint. No agent command can start microphone

@@ -44,7 +44,7 @@ pub struct Input {
 }
 
 fn record(
-    fixture: Option<String>,
+    source: crate::audio_setup::Source,
     name: String,
     (seconds, frames): (f64, usize),
     embed: usize,
@@ -52,7 +52,7 @@ fn record(
     reports: &mpsc::SyncSender<Report>,
     wake: &Waker,
 ) -> Result<Option<Arc<Sample>>> {
-    let mut recorder = if let Some(fixture) = fixture {
+    let mut recorder = if let Some(fixture) = source.fixture {
         let sample = storage::input_fixture(&fixture)?;
         ensure!(
             sample.frame_count() <= frames && sample.seconds() <= seconds,
@@ -60,7 +60,8 @@ fn record(
         );
         Recorder::from_fixture(sample)?
     } else {
-        Recorder::prepare_stream(seconds, frames)?
+        Recorder::prepare_input(seconds, frames, &source.input, source.profile)
+            .map_err(|e| anyhow::anyhow!(cadence_audio::devices::explain(&e)))?
     };
     if !matches!(finish.try_recv(), Err(mpsc::TryRecvError::Empty)) {
         return Ok(None);
@@ -149,6 +150,7 @@ impl Studio {
         );
         ensure!(self.busy == 0, "Wait for file operations to finish");
         let (seconds, frames) = self.capture_limits()?;
+        self.ensure_audio_ready()?;
         let embed = MAX_SAMPLE_FRAMES.saturating_sub(self.session.project().sample_frames());
         let wake = self
             .services
@@ -156,7 +158,7 @@ impl Studio {
             .context("Studio is still starting")?
             .wake
             .clone();
-        let fixture = self.input.fixture.clone();
+        let source = self.capture_source();
         let (finish, commands) = mpsc::channel();
         let (send, reports) = mpsc::sync_channel(3);
         let number = self
@@ -175,7 +177,7 @@ impl Studio {
             .name("cadence-capture".into())
             .spawn(move || {
                 let result = record(
-                    fixture,
+                    source,
                     name,
                     (seconds, frames),
                     embed,
