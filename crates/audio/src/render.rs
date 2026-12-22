@@ -9,6 +9,7 @@ use cadence_grid::{Effect as GridEffect, Program};
 use std::sync::Arc;
 
 mod mix;
+pub(crate) mod plugins;
 mod regions;
 mod time;
 use mix::Mix;
@@ -273,6 +274,7 @@ impl Strip {
 
 pub struct Plan {
     project: Arc<Project>,
+    plugins: Option<Box<plugins::Board>>,
     score: Score,
     regions: Regions,
     strips: Vec<Strip>,
@@ -314,6 +316,7 @@ impl Plan {
             voice_pool: score.voice_pool(),
             mix: Mix::new(&project.tracks),
             by_id,
+            plugins: plugins::Board::new(&project, sr),
             regions: Regions::new(&project, sr, &score),
             score,
             master: Rack::new(&project.inserts, sr, bpm),
@@ -497,10 +500,17 @@ impl Renderer {
 
     pub fn meters(&self) -> Meters {
         self.plan.mix.publish(&self.plan.strips);
+        let beat = if self.playing
+            && let Some(board) = &self.plan.plugins
+        {
+            board.delayed(self.beat)
+        } else {
+            self.beat
+        };
         Meters {
             media: self.media_status(),
             playing: self.playing,
-            beat: self.beat,
+            beat,
             master: self.meter,
         }
     }
@@ -534,18 +544,26 @@ impl Renderer {
         if snap {
             self.gain = self.plan.project.master;
         }
+        let delayed = self
+            .plan
+            .plugins
+            .as_ref()
+            .map_or(self.beat, |b| b.delayed(self.beat));
         let p = &self.plan.project;
         if self.time.is_some() {
-            self.returns.sync(p, self.beat, snap);
-            self.plan.master.sync(p, self.beat, snap);
+            self.returns.sync(p, delayed, snap);
+            self.plan.master.sync(p, delayed, snap);
         }
         for &i in &self.plan.mix.active {
             let strip = &mut self.plan.strips[i];
             let track = &p.tracks[i];
             if self.time.is_some() {
-                strip.rack.sync(p, self.beat, snap);
+                strip.rack.sync(p, delayed, snap);
             }
-            let c = Controls::from_track(track, self.beat, strip.audible);
+            let mut c = Controls::from_track(track, delayed, strip.audible);
+            if delayed != self.beat {
+                c.color = Controls::from_track(track, self.beat, strip.audible).color;
+            }
             strip.target = c;
             if snap {
                 strip.params = c;
@@ -556,7 +574,10 @@ impl Renderer {
     }
 
     fn asleep(&self) -> bool {
-        !self.playing && self.voices.is_empty() && self.quiet > self.sr as u64 * 3
+        !self.playing
+            && self.voices.is_empty()
+            && self.quiet > self.sr as u64 * 3
+            && self.plan.plugins.as_ref().is_none_or(|b| !b.held())
     }
 
     pub fn replace(&mut self, incoming: &mut Plan) {
@@ -568,7 +589,7 @@ impl Renderer {
         }
         self.step = incoming.project.bpm / (60. * self.sr as f64);
         self.returns.tempo(incoming.project.bpm as f32);
-        if self.asleep() {
+        if self.asleep() && self.plan.plugins.is_none() {
             std::mem::swap(&mut self.plan, incoming);
             self.seek(self.beat);
             return;
@@ -578,6 +599,11 @@ impl Renderer {
             self.after_loop = self.beat >= incoming.project.loop_end;
         }
         let mut edge = old.strips.len() != incoming.strips.len();
+        if let (Some(prev), Some(next)) = (&mut old.plugins, &mut incoming.plugins) {
+            next.inherit(prev);
+        } else {
+            edge |= old.plugins.is_some() != incoming.plugins.is_some();
+        }
         for &i in &old.mix.active {
             let track = &old.project.tracks[i];
             old.strips[i].moved = None;
@@ -587,6 +613,9 @@ impl Renderer {
             };
             incoming.mix.activate(j);
             let new_track = &incoming.project.tracks[j];
+            if let (Some(prev), Some(next)) = (&mut old.plugins, &mut incoming.plugins) {
+                edge |= next.inherit_track(prev, i, j, &incoming.score, self.beat);
+            }
             let a = &mut old.strips[i];
             let b = &mut incoming.strips[j];
             match (&a.fx, &mut b.fx) {
@@ -626,6 +655,14 @@ impl Renderer {
                 return false;
             };
             voice.hit.track = track;
+            if self
+                .plan
+                .plugins
+                .as_ref()
+                .is_some_and(|b| b.instrument(track))
+            {
+                return false;
+            }
             let patch = &self.plan.project.tracks[track].patch;
             if let Some(note) = voice.hit.note {
                 let Some(e) = self.plan.score.find(note) else {
@@ -681,6 +718,9 @@ impl Renderer {
     pub fn panic(&mut self) {
         self.declick();
         self.voices.clear();
+        if let Some(board) = &mut self.plan.plugins {
+            board.reset();
+        }
         self.returns.reset();
         self.plan.master.reset();
         for &i in &self.plan.mix.active {
@@ -747,6 +787,11 @@ impl Renderer {
             }
             if e.hit.off <= from
                 || (self.plan.project.tracks[e.hit.track].patch.instrument == Instrument::Kit
+                    && !self
+                        .plan
+                        .plugins
+                        .as_ref()
+                        .is_some_and(|b| b.instrument(e.hit.track))
                     && self.plan.strips[e.hit.track].program.is_none())
             {
                 continue;
@@ -767,6 +812,10 @@ impl Renderer {
 
     fn strike(&mut self, hit: Trigger) {
         self.plan.mix.activate(hit.track);
+        if self.plan.plugins.as_mut().is_some_and(|b| b.strike(hit)) {
+            self.quiet = 0;
+            return;
+        }
         let patch = &self.plan.project.tracks[hit.track].patch;
         let strip = &self.plan.strips[hit.track];
         if strip.program.is_none()
@@ -833,6 +882,11 @@ impl Renderer {
     }
 
     pub fn note_off(&mut self, id: u64, pitch: u8) {
+        if let Some(i) = self.plan.index(id)
+            && let Some(board) = &mut self.plan.plugins
+        {
+            board.note_off(i, pitch);
+        }
         for voice in &mut self.voices {
             if voice.hit.note.is_none()
                 && voice.hit.pitch == pitch
@@ -864,6 +918,9 @@ impl Renderer {
             project.length
         };
         if self.beat + 0.5 * self.step >= end {
+            if let Some(board) = &mut self.plan.plugins {
+                board.release_score();
+            }
             for voice in &mut self.voices {
                 if voice.hit.note.is_some() {
                     voice.release();
@@ -886,6 +943,9 @@ impl Renderer {
             self.controls(false);
         }
         let until = self.beat + self.step * 0.5;
+        if let Some(board) = &mut self.plan.plugins {
+            board.release_due(until);
+        }
         let mut fired = 0;
         while let Some(event) = self.plan.score.events.get(self.next) {
             if event.start > until || event.start >= end {
@@ -962,9 +1022,18 @@ impl Renderer {
             buses.add(i, v);
             !voice.done()
         });
+        let click = if !self.offline && project.metronome && self.playing {
+            self.click.tick(now, self.sr, project)
+        } else {
+            0.
+        };
+        let (mix_beat, click) = match &mut self.plan.plugins {
+            Some(board) => board.process(buses, project, self.fx_beat, self.playing, click),
+            None => (self.fx_beat, click),
+        };
         let (mut main, delay, reverb) = buses.process(
             &mut self.plan.strips,
-            self.fx_beat,
+            mix_beat,
             self.smooth,
             self.meter_decay,
         );
@@ -972,9 +1041,8 @@ impl Renderer {
         add(&mut main, returns[0], 1.);
         add(&mut main, returns[1], 1.);
         tap(returns, main);
-        main = self.plan.master.process(main, self.fx_beat);
-        if !self.offline && project.metronome && self.playing {
-            let click = self.click.tick(now, self.sr, project);
+        main = self.plan.master.process(main, mix_beat);
+        if click != 0. {
             add(&mut main, [click; 2], 1.);
         }
         self.gain = mix(self.gain, project.master, self.smooth);

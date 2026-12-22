@@ -6,6 +6,7 @@ mod cue;
 mod grid_editor;
 mod midi;
 mod midi_input;
+mod plugins;
 mod storage;
 mod studio;
 mod transport;
@@ -16,6 +17,7 @@ use studio::Studio;
 fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("--clap-worker") => return cadence_clap::worker_main(),
         Some("ctl") => return cadence_bridge::run_ctl(&args[1..]),
         Some("mcp") => return cadence_bridge::run_mcp(),
         Some("--help" | "-h") => {

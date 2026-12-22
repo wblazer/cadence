@@ -45,6 +45,7 @@ impl Studio {
                 | Command::Library
                 | Command::Extension { .. }
                 | Command::CheckExtension { .. }
+                | Command::Plugins { .. }
                 | Command::Track { .. }
                 | Command::Clip { .. }
                 | Command::ChordPalette { .. }
@@ -91,6 +92,7 @@ impl Studio {
                 | Command::Extensions { .. }
                 | Command::Extension { .. }
                 | Command::CheckExtension { .. }
+                | Command::Plugins { .. }
                 | Command::History
                 | Command::Variation
                 | Command::Files
@@ -191,6 +193,15 @@ impl Studio {
                     v["media"]["id"] = a.source.into();
                 }
                 v
+            }
+            Command::Plugins { id, offset, limit } => self.plugin_catalog(id, offset, limit)?,
+            Command::PrintPlugins { track } => {
+                self.no_pending()?;
+                return Ok(Outcome::Later(Job::PrintPlugins {
+                    track,
+                    next_id: self.session.next_id(),
+                    rate: self.status.sample_rate,
+                }));
             }
             Command::Library => json!({
                 "songs":songs().iter().map(|p|json!({"name":p.name,"bpm":p.bpm,"tracks":p.tracks.len(),"beats":p.length})).collect::<Vec<_>>(),
@@ -352,6 +363,7 @@ impl Studio {
                 }));
             }
             Command::Edit { label, edits } => {
+                self.check_plugin_edits(&edits, author)?;
                 let change = self.session.stage(&edits, presets())?;
                 let label = label.unwrap_or_else(|| {
                     if author == Author::Agent {
@@ -375,6 +387,7 @@ impl Studio {
             }
             Command::Propose { label, edits } => {
                 let group = matches!(edits.as_slice(), [Edit::Arrange { .. }]);
+                self.check_plugin_edits(&edits, author)?;
                 self.session.propose(&label, author, edits, presets())?;
                 self.prepare_comparison(None);
                 let created = self.session.variation().unwrap().change.created.clone();
@@ -876,6 +889,10 @@ impl Studio {
                             track: Some(track),
                             effects: sound.inserts,
                         },
+                        Edit::PluginRack {
+                            track,
+                            plugins: sound.plugins,
+                        },
                         Edit::Track {
                             track,
                             name: None,
@@ -888,6 +905,7 @@ impl Studio {
                             delay: Some(sound.delay),
                         },
                     ];
+                    self.check_plugin_edits(&edits, author)?;
                     if propose {
                         self.session.propose(&label, author, edits, &library)?;
                         self.prepare_comparison(None);

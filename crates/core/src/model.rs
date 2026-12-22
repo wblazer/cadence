@@ -466,6 +466,8 @@ pub struct Track {
     pub reverb: f32,
     pub delay: f32,
     pub inserts: Vec<Effect>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<crate::Plugin>,
     pub automation: Vec<Automation>,
     pub clips: Vec<Clip>,
 }
@@ -485,6 +487,7 @@ impl Default for Track {
             reverb: 0.1,
             delay: 0.,
             inserts: vec![],
+            plugins: vec![],
             automation: vec![],
             clips: vec![],
         }

@@ -34,6 +34,11 @@ pub struct Catalog {
 pub enum Job {
     Extension(crate::actions::extensions::Task),
     Files,
+    PrintPlugins {
+        track: u64,
+        next_id: u64,
+        rate: u32,
+    },
     Melody {
         clip: u64,
         next_id: u64,
@@ -137,6 +142,8 @@ pub struct Sound {
     pub name: String,
     pub patch: Patch,
     pub inserts: Vec<Effect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<Plugin>,
     pub reverb: f32,
     pub delay: f32,
 }
@@ -327,6 +334,18 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         directory(path)?;
     }
     match job {
+        Job::PrintPlugins {
+            track,
+            next_id,
+            rate,
+        } => {
+            let printed = crate::plugins::print(project, track, next_id, rate)?;
+            Ok(Done::Imported(
+                printed,
+                "Print plug-ins · source muted".into(),
+                next_id,
+            ))
+        }
         Job::Extension(_) | Job::Listen { .. } | Job::Melody { .. } => unreachable!(),
         Job::Files => {
             let recovery_slots = recovery::slots(root);
@@ -385,6 +404,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                     ..t.patch.clone()
                 },
                 inserts: t.inserts.clone(),
+                plugins: t.plugins.clone(),
                 reverb: t.reverb,
                 delay: t.delay,
             };
@@ -415,6 +435,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             check_name(&sound.name)?;
             sound.patch.validate()?;
             media::open_patch(&path, &mut sound)?;
+            validate_plugins(&sound.plugins)?;
             Ok(Done::PatchLoaded(Box::new(sound), track, propose))
         }
         Job::Export {

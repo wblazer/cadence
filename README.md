@@ -79,6 +79,9 @@ the managed folder, Refresh, script controls and live agent tools.
   opens the instrument Grid; **Ctrl+Shift+G** opens the stereo FX Grid.
   Try a patch, drag cables, bypass an insert or automate a parameter.
   [Audio and routing](crates/audio/README.md) describes the signal path.
+- **Sound → Plug-ins** hosts [Linux CLAP instruments and effects](docs/plugins.md).
+  Drop a trusted `.clap` file, review it, then insert it on the selected
+  track. **Print audio** makes an editable recording and mutes the original.
 - In **Mixer**, drag a fader to change volume. Lilac controls follow your
   automation. Click one to edit its curve, or **Clear line** to return
   that parameter to manual control.
@@ -243,6 +246,7 @@ cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked -p cadence
+cargo build --locked -p cadence-clap --example calibration
 python3 scripts/live-test.py target/debug/cadence
 node crates/bridge/tests/studio.mjs target/debug/cadence
 ```

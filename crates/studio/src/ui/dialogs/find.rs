@@ -88,6 +88,17 @@ const ACTIONS: &[Action] = &[
         Target::Run(|s| s.show_effects(s.selection.track)),
     ),
     item(
+        "Plug-ins · CLAP",
+        "",
+        "external native instrument rack effects plugin plugins print",
+        &TUNE,
+        Target::Run(|s| {
+            s.show_panel(Panel::Sound);
+            s.ui.fx_master = false;
+            s.ui.sound_page = crate::ui::SoundPage::Plugins;
+        }),
+    ),
+    item(
         "Extensions",
         "",
         "script cadenza tools add refresh custom notes midi",

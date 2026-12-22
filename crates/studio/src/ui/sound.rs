@@ -324,7 +324,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     };
     if let Some(track) = s.track() {
         let bw = if compact {
-            (w - 380.).clamp(106., 176.)
+            (w - 470.).clamp(80., 176.)
         } else {
             195.
         };
@@ -350,6 +350,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         (SoundPage::Voice, "Voice", 62.),
         (SoundPage::Motion, "Modulation", 98.),
         (SoundPage::Effects, "Effects", 73.),
+        (SoundPage::Plugins, "Plug-ins", 80.),
     ] {
         let active = page == page_id;
         rail = rail.child(chip(
@@ -367,15 +368,24 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         ));
     }
     rail = rail.child(el().grow(1.));
-    if effects && s.track().is_some() && !s.ui.fx_master {
+    if page == SoundPage::Plugins {
+        if w >= 660. {
+            rail = rail.child(label("CLAP   /   Linux", 11., dim()));
+        }
+        if w >= 820. {
+            rail = rail.child(titled("plug-save", "Save sound", &SAVE, 122., sub(), |s| {
+                s.open(Modal::SavePatch)
+            }));
+        }
+    } else if effects && s.track().is_some() && !s.ui.fx_master {
         rail = rail.child(
             titled("fx-grid", "FX Grid", &GRID, 88., lilac(), |s| {
                 s.enter_grid(true)
             })
             .fill(raised()),
         );
-    } else if s.track().is_some() {
-        if !compact {
+    } else if s.track().is_some() && w >= 600. {
+        if w >= 820. {
             rail = rail.child(titled(
                 "sound-save",
                 "Save sound",
@@ -398,6 +408,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         SoundPage::Voice => voice::view(s, inner_w, child_h),
         SoundPage::Motion => motion::view(s, inner_w, child_h),
         SoundPage::Effects => effects::view(s, inner_w, child_h),
+        SoundPage::Plugins => super::plugins::view(s, inner_w, child_h),
     };
     panel(w, h, surface())
         .clip_rounded(0.)

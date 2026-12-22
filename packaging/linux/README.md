@@ -48,6 +48,7 @@ separate bridge regression suite can also target a temporary extraction:
 ```sh
 tmp=$(mktemp -d)
 tar -xzf dist/Cadence-*.tar.gz -C "$tmp"
+cargo build --locked -p cadence-clap --example calibration
 node crates/bridge/tests/studio.mjs "$tmp/Cadence/cadence"
 rm -r -- "$tmp"
 ```

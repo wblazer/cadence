@@ -375,11 +375,13 @@ tracks or a lower sample rate. Archives must fit below 4 GiB.
 ```sh
 source scripts/env.sh
 cargo test -j2 -p cadence-bridge
+cargo build --locked -p cadence-clap --example calibration
 node crates/bridge/tests/studio.mjs target/debug/cadence
 ```
 
 The Rust tests include a real child-process MCP/CLI round trip with a core
-session fixture. The Node test requires a current **built** studio. It starts
+session fixture. The Node test requires a current **built** studio and the
+Linux x86-64 calibration example for a temporary, test-only CLAP shelf. It starts
 the real silent dispatcher with a fresh private socket and `CADENCE_HOME`,
 tests the duet, seeded ideas, effect defaults, patch recall, A/B, revision
 guards, offline sound, save, export, restart and imports, then removes its

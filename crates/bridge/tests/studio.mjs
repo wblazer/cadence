@@ -13,6 +13,7 @@ import { checkChords, checkRegions } from "./chords-and-regions.mjs";
 import { checkMelody } from "./melody.mjs";
 import { checkForm } from "./form.mjs";
 import { checkExtensions } from "./extensions.mjs";
+import { calibration, checkPlugins } from "./plugins.mjs";
 
 const exe = resolve(process.argv[2] ?? "./cadence");
 const root = mkdtempSync(join(tmpdir(), "cadence-test-"));
@@ -132,6 +133,7 @@ async function vocabulary(call, index) {
     { op: "time_map", bpm: 108, map: { tempos: [{ beat: 16, bpm: 144, ramp: true }], meters: [{ beat: 8, numerator: 7, denominator: 8 }] } },
     { op: "swing", amount: 0.2 }, { op: "metronome", enabled: false }, { op: "master", gain: 0.78 },
     { op: "add_track", id: track, name: "Lift", instrument: "keys" },
+    { op: "plugin_rack", track, plugins: [] },
     { op: "preset", track, name: library.presets[0].name },
     { op: "patch", track, patch: { layer: "bell", layer_mix: 0.3, mods: [{ source: "velocity", target: "tone", amount: 0.25 }] } },
     { op: "track", track, gain: 0.76, pan: -0.2 },
@@ -230,6 +232,7 @@ try {
     const names = tools.map(t => t.name);
     for (const op of index.commands) assert(names.includes(`cadence_${op}`));
     await assert.rejects(call("status"), /Launch Cadence/);
+    calibration(home);
     const initial = await start();
     const live = await call("status");
     const focus = await call("inspect");
@@ -442,6 +445,7 @@ try {
     await checkBank(call, cli);
     await checkPatches(call, cli);
     await checkExtensions(call, cli, home);
+    await checkPlugins(call);
     assert.deepEqual([...covered].sort(), names.sort());
     console.log(`Every advertised tool (${covered.size}) returned a successful result`);
   }, env);

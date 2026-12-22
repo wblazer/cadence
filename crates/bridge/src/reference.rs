@@ -111,6 +111,10 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "Apply a named sound. Use an exact preset name from library.",
             json!({"track":1,"name":"<preset name>"}),
         ),
+        "plugin_rack" => (
+            "Replace one track's ordered CLAP rack. Copy id, name and kind from cadence_plugins; pass id there for parameter ranges. Instrument first (optional), then effects. Native values, optional motion endpoint follows the Motion automation lane. wet 0–1, bypass true to skip, [] clears. Only the musician can approve binaries in Sound → Plug-ins.",
+            json!({"track":1,"plugins":[{"id":"0123456789abcdef".repeat(4),"kind":"effect","name":"Example","params":[{"id":7,"value":0.25,"motion":0.8}],"wet":0.75}]}),
+        ),
         "inserts" => (
             "Replace the ordered effects chain, up to 6. Omit track for master. Knobs 0–1; [] clears the chain. See describe effects for each kind's defaults and controls.",
             json!({"track":1,"effects":[{"kind":"chorus","mix":0.2},{"kind":"delay","mix":0.13,"time":0.36}]}),

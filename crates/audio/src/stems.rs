@@ -26,6 +26,7 @@ fn excluded(track: &Track, solo: bool) -> Option<&'static str> {
     } else if solo && !track.solo {
         Some("not_soloed")
     } else if track.patch.fx_graph.is_none()
+        && !track.plugins.iter().any(|s| !s.bypass)
         && !track
             .clips
             .iter()
@@ -215,6 +216,7 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
     plan.check_bounce()?;
     let mut renderer = Renderer::new(plan, sample_rate as f32, true);
     renderer.play();
+    renderer.prime_plugins()?;
     for start in (0..frames).step_by(block) {
         for i in start..(start + block as u64).min(frames) {
             let fade = wav::fade(frames - i - 1, sample_rate);
@@ -234,6 +236,7 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
             reference.reference(master, fade);
         }
         renderer.check_media()?;
+        renderer.check_plugins()?;
         for wave in writers
             .iter_mut()
             .map(|(_, wave)| &mut **wave)

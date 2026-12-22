@@ -43,12 +43,14 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         bits_per_sample: 24,
         sample_format: SampleFormat::Int,
     };
+    renderer.play();
+    renderer.prime_plugins()?;
     let mut writer = WavWriter::create(path, spec)
         .with_context(|| format!("Could not create {}", path.display()))?;
-    renderer.play();
     for i in 0..frames {
         if i.is_multiple_of(8192) {
             renderer.check_media()?;
+            renderer.check_plugins()?;
         }
         let fade = fade(frames - i - 1, sample_rate);
         for x in renderer.frame() {
@@ -56,5 +58,6 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         }
     }
     renderer.check_media()?;
+    renderer.check_plugins()?;
     writer.finalize().context("Could not finish the stereo WAV")
 }

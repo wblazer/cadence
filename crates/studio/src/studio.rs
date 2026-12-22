@@ -98,6 +98,7 @@ pub(crate) struct Studio {
     pub compare_selection: Option<Selection>,
     pub cue: Option<crate::cue::Cue>,
     pub ui: ui::Ui,
+    pub plugins: ui::plugins::State,
     pub grid: crate::grid_editor::Editor,
     pub midi_input: crate::midi_input::MidiInput,
     pub input: crate::capture::Input,
@@ -142,6 +143,7 @@ impl Studio {
             selection,
             clipboard: None,
             ui,
+            plugins: Default::default(),
             grid: Default::default(),
             midi_input: Default::default(),
             input: Default::default(),
@@ -179,6 +181,9 @@ impl Studio {
             return Ok(());
         }
         self.silent = silent;
+        if let Err(e) = cadence_clap::configure(&storage::home()) {
+            self.error(format!("CLAP shelf disabled · {e}"));
+        }
         let (submit, work) = mpsc::sync_channel::<Work>(8);
         let (results, complete) = mpsc::channel();
         let waker = wake.clone();
@@ -318,6 +323,7 @@ impl Studio {
     pub fn hand_editing(&self) -> bool {
         self.preview.is_some()
             || self.panning()
+            || self.confirming_plugin()
             || self.grid.editing()
             || self.ui.value_tip.is_some()
             || self.ui.arrange_drag.is_some()
@@ -461,6 +467,9 @@ impl Studio {
         {
             return Some(Duration::from_millis(16));
         }
+        if self.watching_plugins() {
+            return Some(Duration::from_millis(180));
+        }
         let instant = Instant::now();
         [
             self.autosave,
@@ -497,6 +506,7 @@ impl Studio {
             }
         }
         changed |= self.pump_capture();
+        changed |= self.pump_plugins();
         changed |= self.pump_midi();
         changed |= self.pump_output();
         let now = Instant::now();

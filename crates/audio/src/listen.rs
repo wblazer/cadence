@@ -134,6 +134,7 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         render.seek(project.beat_at_sample(from - warmup, RATE));
     }
     render.play();
+    render.prime_plugins()?;
     for _ in 0..warmup {
         render.frame();
     }
@@ -163,6 +164,7 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         }
     }
     render.check_media()?;
+    render.check_plugins()?;
     let track_levels: Vec<_> = project
         .tracks
         .iter()
