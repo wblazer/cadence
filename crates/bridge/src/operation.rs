@@ -55,7 +55,11 @@ impl Inspect {
         );
         let command = match (self.track, self.clip) {
             (Some(track), None) => Command::Track { track },
-            (None, Some(clip)) => Command::Clip { clip },
+            (None, Some(clip)) => Command::Clip {
+                clip,
+                offset: Some(self.offset.unwrap_or(0)),
+                limit: Some(self.limit.unwrap_or(48)),
+            },
             (None, None) => {
                 ensure!(
                     self.offset.is_none() && self.limit.is_none(),
@@ -106,9 +110,11 @@ impl Inspect {
         };
         let items = obj.remove(key).with_context(|| format!("Expected {key}"))?;
         let items = items.as_array().context("Expected a list")?;
-        let page = items.iter().skip(offset).take(size);
+        let paged = self.clip.is_some() && obj.contains_key("total");
+        let page = items.iter().skip(if paged { 0 } else { offset }).take(size);
         let rows: Vec<_> = if self.clip.is_some() {
-            if let Some(mut points) = obj.remove("performance")
+            if !paged
+                && let Some(mut points) = obj.remove("performance")
                 && let Some(points) = points.as_array_mut()
             {
                 obj.insert("performance_total".into(), json!(points.len()));
@@ -145,12 +151,14 @@ impl Inspect {
                 row
             }).collect()
         };
-        let end = offset + rows.len();
-        obj.insert("total".into(), json!(items.len()));
-        obj.insert(
-            "next_offset".into(),
-            json!((end < items.len()).then_some(end)),
-        );
+        if !paged {
+            let end = offset + rows.len();
+            obj.insert("total".into(), json!(items.len()));
+            obj.insert(
+                "next_offset".into(),
+                json!((end < items.len()).then_some(end)),
+            );
+        }
         obj.insert(key.into(), Value::Array(rows));
         Ok(())
     }
@@ -161,6 +169,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn compact_clip_keeps_pre_paged_rows_and_independent_performance_cursor() {
+        let op = Operation::parse(json!({"op":"inspect","clip":9,"offset":45,"limit":2})).unwrap();
+        assert_eq!(
+            serde_json::to_value(op.request.command).unwrap(),
+            json!({"op":"clip","clip":9,"offset":45,"limit":2})
+        );
+        let mut data = json!({
+            "total":46,"next_offset":null,
+            "notes":[{"id":55,"start":6,"length":1,"pitch":64,"velocity":0.5}],
+            "performance_total":81920,"performance_next_offset":47,
+            "performance":[{"beat":0.5,"state":{"bend":100}},{"beat":1,"state":{"bend":0}}]
+        });
+        let expected = data["performance"].clone();
+        op.inspect.unwrap().compact(&mut data).unwrap();
+        assert_eq!(data["notes"], json!([[55, 6, 1, 64, 0.5]]));
+        assert_eq!(data["total"], 46);
+        assert_eq!(data["next_offset"], Value::Null);
+        assert_eq!(data["performance"], expected);
+        assert_eq!(data["performance_next_offset"], 47);
+        assert_eq!(data["performance_total"], 81920);
+        let full = Operation::parse(json!({"op":"clip","clip":9})).unwrap();
+        assert_eq!(
+            serde_json::to_value(full.request.command).unwrap(),
+            json!({"op":"clip","clip":9})
+        );
+    }
+
+    #[test]
     fn inspect_pages_keep_ids_and_omit_unrelated_notes() {
         let mut snapshot = json!({"track":1,"notes":[
             {"start":0,"length":1,"id":3,"pitch":62,"velocity":0.7},
@@ -168,7 +204,14 @@ mod tests {
         ]});
         let op =
             Operation::parse(json!({"op":"inspect","clip":2,"limit":1,"if_revision":4})).unwrap();
-        assert!(matches!(op.request.command, Command::Clip { clip: 2 }));
+        assert!(matches!(
+            op.request.command,
+            Command::Clip {
+                clip: 2,
+                offset: Some(0),
+                limit: Some(1)
+            }
+        ));
         assert_eq!(op.request.if_revision, Some(4));
         op.inspect.unwrap().compact(&mut snapshot).unwrap();
         assert_eq!(snapshot["total"], 2);

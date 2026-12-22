@@ -131,6 +131,10 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "Replace clip expression with strictly increasing clip-relative beat snapshots. Each state defaults to bend 0 (−8192…8191, ±2 semitones), modulation 0 (CC1), expression 127 (CC11), brightness 64 (CC74), channel pressure 0. All except bend 0–127. [] clears.",
             json!({"clip":2,"points":[{"beat":0,"state":{"bend":4096}},{"beat":1,"state":{}}]}),
         ),
+        "performance_range" => (
+            "Change one controller in [start,end) without replacing the others. Clip-relative beats. Begin at start; strictly increasing steps, not interpolated. Integer bend −8192…8191 (4096 per semitone); modulation CC1, expression CC11, brightness CC74 or pressure 0–127. [] restores that controller's default in the range. Finish any pending A/B comparison first.",
+            json!({"clip":2,"controller":"bend","start":1,"end":2,"points":[{"beat":1,"value":4096},{"beat":1.5,"value":2048}]}),
+        ),
         "add_clip" => (
             "Start in project beats; note starts are relative to this clip. Omit IDs to allocate. MIDI C4=60. Velocity 0–1.",
             json!({"track":1,"name":"Reply","start":16,"length":4,"notes":[{"pitch":67,"start":0.5,"length":0.7,"velocity":0.64}]}),

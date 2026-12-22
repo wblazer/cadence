@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(crate) mod extensions;
+mod inspection;
 
 #[cfg(test)]
 mod tests;
@@ -180,9 +181,13 @@ impl Studio {
                     .context("No such track")?;
                 readable_track(self.session.project(), t)
             }
-            Command::Clip { clip } => {
+            Command::Clip {
+                clip,
+                offset,
+                limit,
+            } => {
                 let (t, c) = self.session.project().clip(clip).context("No such clip")?;
-                let mut v = serde_json::to_value(c)?;
+                let mut v = inspection::clip_page(c, offset, limit)?;
                 v["track"] = t.id.into();
                 if let Some(a) = c.audio
                     && let Some(sample) = self.session.project().sample(a.source)
