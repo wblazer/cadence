@@ -278,6 +278,14 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     if browser {
         head = head.child(sound::search(s, m, (w - 240.).clamp(144., 218.)));
     }
+    if m == Modal::Midi {
+        head = head.child(
+            chip("midi-panic", "Panic", 78., red().alpha(0.12), red(), |s| {
+                s.act(Command::Panic)
+            })
+            .help("Release keys, stop effects and silence the connected output channel"),
+        );
+    }
     let head = head.child(tool(
         "dialog-close",
         "Close · Esc",

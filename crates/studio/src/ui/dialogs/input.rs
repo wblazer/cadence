@@ -25,17 +25,59 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             .fill(raised()),
         );
     let keyboard = keybed(s, w, false);
-    let mut content=body(w).child(keys).child(keyboard)
-        .child(info("Play A–K and W E T Y U. Z and X shift octaves. R records over a repeating MIDI clip. Turn Snap keys off to keep your timing.",w))
-        .child(line_of(w)
-            .child(heading(format!("Clip · {clip}")).max_w(w-162.)).child(el().grow(1.))
-            .child(primary("toggle-rec",if recording{"Finish take"}else{"Record notes"},136.,|s|{
-                s.dismiss();s.act(Command::Record{enabled:s.recording.is_none()});
-            })))
+    let mut content = body(w)
+        .child(keys)
+        .child(keyboard)
+        .child(info(
+            "Play A–K and W E T Y U. Z/X shift octaves. R records into the clip.",
+            w,
+        ))
+        .child(
+            line_of(w)
+                .child(heading(format!("Clip · {clip}")).max_w(w - 162.))
+                .child(el().grow(1.))
+                .child(primary(
+                    "toggle-rec",
+                    if recording {
+                        "Finish take"
+                    } else {
+                        "Record notes"
+                    },
+                    136.,
+                    |s| {
+                        s.dismiss();
+                        s.act(Command::Record {
+                            enabled: s.recording.is_none(),
+                        });
+                    },
+                )),
+        )
         .child(divider(w))
-        .child(line_of(w)
-            .child(command_row("midi-picker","MIDI & Learn…",&KEYS,main(),(w-7.)*0.5,|s|s.open(Modal::Midi)).fill(raised()))
-            .child(command_row("audio-picker","Record audio…",&MIC,main(),(w-7.)*0.5,|s|s.open(Modal::Capture)).fill(raised())));
+        .child(
+            line_of(w)
+                .child(
+                    command_row(
+                        "midi-picker",
+                        "MIDI & Learn…",
+                        &KEYS,
+                        main(),
+                        (w - 7.) * 0.5,
+                        |s| s.open(Modal::Midi),
+                    )
+                    .fill(raised()),
+                )
+                .child(
+                    command_row(
+                        "audio-picker",
+                        "Record audio…",
+                        &MIC,
+                        main(),
+                        (w - 7.) * 0.5,
+                        |s| s.open(Modal::Capture),
+                    )
+                    .fill(raised()),
+                ),
+        );
     if let Some(name) = s.midi_input.connected() {
         content = content.child(txt(format!("Connected · {name}"), 12., 570., mint()).w(w));
     }

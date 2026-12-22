@@ -28,7 +28,7 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
         tabs = tabs.child(option(
             format!("midi-{key}"),
             name,
-            (w - 98.) / 3.,
+            (w - 14.) / 3.,
             tab == page,
             accent(),
             move |s| {
@@ -37,12 +37,6 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
             },
         ));
     }
-    let tabs = tabs.child(
-        chip("midi-panic", "Panic", 77., red().alpha(0.12), red(), |s| {
-            s.act(Command::Panic)
-        })
-        .help("Release all keys, stop effects and silence the connected output channel"),
-    );
     let page = match page {
         Page::Play => input(s, w),
         Page::Learn => learn(s, w),
@@ -167,6 +161,9 @@ fn input(s: &Studio, w: f32) -> El {
     let p = s.session.project();
     let setup = &p.midi;
     let mut list = body(w).child(activity(s, w));
+    if m.connected().is_some() {
+        list = list.child(keys(s, w));
+    }
     if let Some(error) = m.error() {
         list = list.child(info(error, w));
     }
@@ -326,7 +323,89 @@ fn input(s: &Studio, w: f32) -> El {
         }
         list = list.child(line);
     }
-    list.child(info("Records notes with sustain. Bend (±2 st), pressure, mod wheel, expression and brightness replace the clip’s expression when moved.",w))
+    list.child(
+        col()
+            .gap(2.)
+            .child(info("Sustain extends notes. Bend range: ±2 semitones.", w))
+            .child(info(
+                "Moving wheels, pressure, CC11 or CC74 replaces clip expression.",
+                w,
+            )),
+    )
+}
+
+fn keys(s: &Studio, w: f32) -> El {
+    let mut keys = [None; 128];
+    let mut names = vec![];
+    for (_, pitch, velocity, sustained) in s.midi_notes() {
+        keys[pitch as usize] = Some((velocity, sustained));
+        names.push(pitch_name(pitch));
+    }
+    let mut face = rune::Shape::new();
+    let step = w / 75.;
+    for black in [false, true] {
+        let mut index = 0;
+        for (pitch, voice) in keys.into_iter().enumerate() {
+            let sharp = matches!(pitch % 12, 1 | 3 | 6 | 8 | 10);
+            if sharp == black {
+                let color = if let Some((v, held)) = voice {
+                    if held {
+                        lilac()
+                    } else {
+                        mint().alpha(0.5 + v * 0.5)
+                    }
+                } else if sharp {
+                    base()
+                } else if pitch == 60 {
+                    main()
+                } else {
+                    c(0x7a7981)
+                };
+                let (x, width, h) = if sharp {
+                    ((index as f32 - 0.35) * step, 0.7 * step, 14.)
+                } else {
+                    (index as f32 * step, step - 1., 24.)
+                };
+                face = face.rounded_rect([x, 0., width, h], 1., color);
+            }
+            if !sharp {
+                index += 1;
+            }
+        }
+    }
+    col()
+        .gap(6.)
+        .w(w)
+        .child(rune::canvas(face).size(w, 24.).inert())
+        .child(
+            line_of(w)
+                .child(
+                    label(
+                        if names.is_empty() {
+                            "Play your keyboard".into()
+                        } else {
+                            names.join("  ")
+                        },
+                        12.,
+                        mint(),
+                    )
+                    .max_w(w - 135.),
+                )
+                .child(el().grow(1.))
+                .child(label(
+                    if s.midi_input.pedal_down() {
+                        "Sustain · On"
+                    } else {
+                        "Sustain · Off"
+                    },
+                    12.,
+                    if s.midi_input.pedal_down() {
+                        lilac()
+                    } else {
+                        sub()
+                    },
+                )),
+        )
 }
 
 fn learn(s: &Studio, w: f32) -> El {
@@ -459,7 +538,15 @@ fn learn(s: &Studio, w: f32) -> El {
             page = page.child(bank);
         }
     }
-    page=page.child(info("Move through the current value to take control without a jump. Existing automation and recording take priority.",w));
+    page = page.child(
+        col()
+            .gap(2.)
+            .child(info(
+                "Move through the current value to take control without a jump.",
+                w,
+            ))
+            .child(info("Automation and recording take priority.", w)),
+    );
     if !setup.mappings.is_empty() {
         page = page
             .child(divider(w))
@@ -599,12 +686,17 @@ fn output(s: &Studio, w: f32) -> El {
                     out.thru = !out.thru;
                 },
             ))
-            .child(info(
-                "Also send live keys. Avoid routing back into the same input.",
-                w - 138.,
-            )),
+            .child(info("Also send live keys. Avoid MIDI feedback.", w - 138.)),
     );
-    page=page.child(divider(w)).child(info("Send this track’s playback to an external instrument alongside Cadence. Mute and solo affect playback. No program changes or clock.",w));
+    page = page.child(divider(w)).child(
+        col()
+            .gap(2.)
+            .child(info(
+                "Play this track on an external instrument alongside Cadence.",
+                w,
+            ))
+            .child(info("Mute and solo apply. No program changes or clock.", w)),
+    );
     if s.silent {
         return page.child(info("Hardware is disabled in silent mode.", w));
     }
@@ -650,7 +742,7 @@ fn output(s: &Studio, w: f32) -> El {
         }
     }
     page.child(info(
-        "The connection closes when you switch songs. Only connect gear you control.",
+        "Switching songs closes this port. Only connect gear you control.",
         w,
     ))
 }
