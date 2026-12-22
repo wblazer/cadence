@@ -122,13 +122,8 @@ impl Studio {
             Modal::Track => self.track().map(|t| t.name.clone()),
             Modal::Clip => self.clip().map(|t| t.name.clone()),
             Modal::SavePatch => self.track().map(|t| voice_name(t).to_owned()),
-            Modal::Save => Some(
-                self.saved
-                    .as_ref()
-                    .map(|saved| saved.name.clone())
-                    .unwrap_or_else(|| self.project().name.clone()),
-            ),
-            Modal::Export | Modal::SongSettings => Some(self.project().name.clone()),
+            Modal::Save | Modal::Export => Some(self.suggested_name().to_owned()),
+            Modal::SongSettings => Some(self.project().name.clone()),
             _ => None,
         }
         .unwrap_or_default();

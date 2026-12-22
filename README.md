@@ -228,6 +228,10 @@ values for isolation.
 ## Keep the work
 
 - **Ctrl+S** saves a `.cadence` project. Small songs are self-contained.
+  Dropping a project opens a copy. If its filename and song title differ,
+  Save suggests the filename and leaves the title intact. It never binds
+  Ctrl+S to the dropped path. Use **Ctrl+O → Your songs** for saved files;
+  **From the studio** always opens a factory song, even with the same name.
   For longer audio, **keep the song and its matching `.cadence.media`
   folder together**. The folder contains independent stereo WAVs; the
   originals are never moved or edited. Rename both if renaming by hand.

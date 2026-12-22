@@ -373,6 +373,54 @@ fn overwriting_without_a_name_requires_a_bound_file() {
 }
 
 #[test]
+fn dropping_a_project_suggests_its_filename_but_never_grants_overwrite() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = Project::blank("Switchyard");
+    let mut s = Studio::startup(true);
+    for (file, suggested) in [
+        ("Switchyard Live.cadence", Some("Switchyard Live")),
+        ("Bad:Name.cadence", None),
+        ("Switchyard.cadence", None),
+    ] {
+        let path = dir.path().join(file);
+        std::fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        let snapshot = s.session.project().clone();
+        let done = storage::run(
+            dir.path(),
+            &mut storage::Recovery::default(),
+            Job::Drop {
+                path,
+                beat: 0.,
+                next_id: snapshot.next_id(),
+            },
+            &snapshot,
+        );
+        s.finish(Completion {
+            snapshot,
+            done,
+            author: Author::You,
+            revision: s.session.revision(),
+            call: None,
+        });
+        assert_eq!(s.project(), &p);
+        assert_eq!(s.ui.dropped_name.as_deref(), suggested);
+        assert!(s.saved.is_none());
+        assert!(
+            s.run_command(
+                Command::Save {
+                    name: None,
+                    overwrite: true
+                },
+                Author::Agent
+            )
+            .is_err()
+        );
+        s.act(Command::Undo);
+        assert!(s.ui.dropped_name.is_none());
+    }
+}
+
+#[test]
 fn opening_equal_content_switches_documents_without_leaking_the_save_target() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Studio::startup(true);

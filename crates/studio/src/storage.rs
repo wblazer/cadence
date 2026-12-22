@@ -110,7 +110,7 @@ pub enum Done {
         selection: Option<u64>,
     },
     Heard(serde_json::Value),
-    Opened(Project, Option<Saved>),
+    Opened(Project, Origin),
     Saved(PathBuf, Saved),
     PatchSaved(PathBuf, Option<PathBuf>),
     PatchLoaded(Box<Sound>, u64, bool),
@@ -119,6 +119,11 @@ pub enum Done {
     Imported(Project, String, u64),
     PreparedSource(Arc<source::Progress>, Result<source::Audio>),
     Relinked(Project, usize),
+}
+
+pub enum Origin {
+    Managed(Saved),
+    Copy(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,9 +206,7 @@ pub(crate) fn directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn named_file(dir: &Path, name: &str, ext: &str) -> Result<PathBuf> {
-    let suffix = format!(".{ext}");
-    let name = name.strip_suffix(&suffix).unwrap_or(name);
+fn check_stem(name: &str) -> Result<()> {
     check_name(name)?;
     ensure!(
         !name.starts_with('.')
@@ -212,6 +215,13 @@ fn named_file(dir: &Path, name: &str, ext: &str) -> Result<PathBuf> {
             && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']),
         "Use a simple file name, not a path"
     );
+    Ok(())
+}
+
+fn named_file(dir: &Path, name: &str, ext: &str) -> Result<PathBuf> {
+    let suffix = format!(".{ext}");
+    let name = name.strip_suffix(&suffix).unwrap_or(name);
+    check_stem(name)?;
     let path = dir.join(format!("{name}{suffix}"));
     if let Ok(meta) = path.symlink_metadata() {
         ensure!(meta.is_file(), "Not a regular file: {}", path.display());
@@ -382,9 +392,12 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         Job::Open(name) => {
             let path = named_file(&projects, &name, "cadence")?;
             let saved = Saved::read(&path)?;
-            Ok(Done::Opened(load(&path)?, Some(saved)))
+            Ok(Done::Opened(load(&path)?, Origin::Managed(saved)))
         }
-        Job::Recover(slot) => Ok(Done::Opened(recovery::load_slot(root, slot)?, None)),
+        Job::Recover(slot) => Ok(Done::Opened(
+            recovery::load_slot(root, slot)?,
+            Origin::Copy(None),
+        )),
         Job::Backup => Ok(Done::BackedUp(recovery.backup(root, project)?)),
         Job::Save {
             name,
@@ -502,7 +515,17 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("cadence"))
             {
-                Ok(Done::Opened(load(&path)?, None))
+                let project = load(&path)?;
+                let suggested = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .filter(|&stem| {
+                        stem != project.name
+                            && !stem.ends_with(".cadence")
+                            && check_stem(stem).is_ok()
+                    })
+                    .map(str::to_owned);
+                Ok(Done::Opened(project, Origin::Copy(suggested)))
             } else {
                 source::import(
                     root,

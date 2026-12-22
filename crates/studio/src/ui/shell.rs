@@ -42,19 +42,29 @@ pub fn header(s: &Studio, l: Layout) -> El {
     } else {
         s.project().name.clone()
     };
+    let file = s.suggested_name();
+    let filename = (file != s.project().name).then(|| format!("{file}.cadence"));
     let mut title = col().gap(1.);
     if !l.tiny {
-        title = title.child(txt("Songbook", 10.5, 560., dim()));
+        title = title.child(
+            txt(filename.as_deref().unwrap_or("Songbook"), 10.5, 560., dim()).max_w(title_w - 26.),
+        );
     }
     title =
         title.child(txt(name, if l.tiny { 12. } else { 14. }, 620., main()).max_w(title_w - 26.));
+    let tip = filename.map(|name| format!("Songbook · {name} · {}", s.project().name));
     body = body.child(
-        action("songbook", "Songbook · New, open or import", title_w, 39.)
-            .gap(5.)
-            .child(title)
-            .child(glyph(&CHEVRON, 13., sub()))
-            .on_press(|s: &mut Studio| s.open(Modal::Songbook))
-            .absolute(title_x, (h - 39.) * 0.5),
+        action(
+            "songbook",
+            tip.as_deref().unwrap_or("Songbook · New, open or import"),
+            title_w,
+            39.,
+        )
+        .gap(5.)
+        .child(title)
+        .child(glyph(&CHEVRON, 13., sub()))
+        .on_press(|s: &mut Studio| s.open(Modal::Songbook))
+        .absolute(title_x, (h - 39.) * 0.5),
     );
     let mut undo_x = title_x + title_w + 3.;
     if l.w >= 720. {

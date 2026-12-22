@@ -3,6 +3,14 @@ use rune::{Pixels, SvgRasterOptions, svg_rgba_with_options};
 use std::sync::OnceLock;
 
 impl Studio {
+    pub(in crate::ui) fn suggested_name(&self) -> &str {
+        self.saved
+            .as_ref()
+            .map(|file| file.name.as_str())
+            .or(self.ui.dropped_name.as_deref())
+            .unwrap_or(&self.project().name)
+    }
+
     pub(in crate::ui) fn new_blank(&mut self) {
         self.ask_before(Destination::New);
     }
@@ -162,9 +170,7 @@ impl Studio {
         let name = stem.to_owned();
         let cmd = match m {
             Modal::Save => {
-                if self.project().name != name
-                    && self.saved.as_ref().is_none_or(|saved| saved.name != name)
-                {
+                if self.project().name != name && self.suggested_name() != name {
                     self.edit("Rename song", vec![Edit::Rename { name: name.clone() }]);
                     if self.project().name != name {
                         return;

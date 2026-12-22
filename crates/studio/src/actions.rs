@@ -1,5 +1,5 @@
 use crate::{
-    storage::{Done, Job},
+    storage::{Done, Job, Origin},
     studio::{Completion, Selection, Studio, Work, presets, songs},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -920,12 +920,17 @@ impl Studio {
                     self.message("Printed · Editable comp muted underneath");
                     self.summary()
                 }
-                Done::Opened(project, name) => {
+                Done::Opened(project, origin) => {
                     ensure!(
                         can_stage,
                         "Song changed while opening. Try again."
                     );
-                    self.replace(project, "Open session", author, name)?;
+                    let (saved, suggested) = match origin {
+                        Origin::Managed(saved) => (Some(saved), None),
+                        Origin::Copy(name) => (None, name),
+                    };
+                    self.replace(project, "Open session", author, saved)?;
+                    self.ui.dropped_name = suggested;
                     let missing = self.project().sources().find(|s| s.missing()).map(|s| s.name.clone());
                     if let Some(name) = missing {
                         self.error(format!("Missing audio · {name} · Drop the original or open Import to relink"));
@@ -938,6 +943,7 @@ impl Studio {
                     if revision >= self.opened_at {
                         self.session.mark_saved(snapshot);
                         self.saved = Some(saved);
+                        self.ui.dropped_name = None;
                     }
                     self.message(if sidecar.is_some() {
                         format!("Saved with media · Move {} and its .media folder together", file_label(&path))
