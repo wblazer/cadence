@@ -1,0 +1,122 @@
+[
+  {
+    "tool": "chord-loom",
+    "clip": 2,
+    "notes": [],
+    "params": {
+      "shape": 1,
+      "rake": 15,
+      "blend": 58
+    },
+    "seed": 31,
+    "summary": {
+      "added": 21,
+      "changed": 0,
+      "lanes": [],
+      "mix": [],
+      "points": 0,
+      "removed": 0
+    }
+  },
+  {
+    "tool": "glass-trail",
+    "clip": 15,
+    "notes": [],
+    "params": {
+      "interval": 1,
+      "pulse": 2,
+      "taps": 2,
+      "decay": 44
+    },
+    "seed": 31,
+    "summary": {
+      "added": 32,
+      "changed": 0,
+      "lanes": [],
+      "mix": [],
+      "points": 0,
+      "removed": 0
+    }
+  },
+  {
+    "tool": "orbit",
+    "clip": 15,
+    "notes": [],
+    "params": {
+      "depth": 48,
+      "wash": 24
+    },
+    "seed": 31,
+    "summary": {
+      "added": 0,
+      "changed": 0,
+      "lanes": [
+        "pan",
+        "reverb"
+      ],
+      "mix": [],
+      "points": 194,
+      "removed": 0
+    }
+  },
+  {
+    "tool": "gravity-roll",
+    "clip": 13,
+    "notes": [
+      54
+    ],
+    "params": {
+      "hits": 5,
+      "tail": 49
+    },
+    "seed": 31,
+    "summary": {
+      "added": 4,
+      "changed": 1,
+      "lanes": [],
+      "mix": [],
+      "points": 0,
+      "removed": 0
+    }
+  },
+  {
+    "tool": "seed-bank",
+    "clip": 17,
+    "notes": [],
+    "params": {
+      "root": 42,
+      "scale": 3,
+      "steps": 16,
+      "hits": 10,
+      "turn": 1
+    },
+    "seed": 31,
+    "summary": {
+      "added": 40,
+      "changed": 0,
+      "lanes": [],
+      "mix": [],
+      "points": 0,
+      "removed": 0
+    }
+  },
+  {
+    "tool": "pocket-press",
+    "clip": 17,
+    "notes": [],
+    "params": {
+      "lean": 19,
+      "scatter": 4,
+      "accent": 21
+    },
+    "seed": 31,
+    "summary": {
+      "added": 0,
+      "changed": 40,
+      "lanes": [],
+      "mix": [],
+      "points": 0,
+      "removed": 0
+    }
+  }
+]

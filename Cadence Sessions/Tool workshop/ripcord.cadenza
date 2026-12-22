@@ -1,0 +1,62 @@
+@api 1
+@id loosechange.ripcord
+@version 1.0.0
+@name Ripcord
+@about Roll into hard hits on one row. Auto picks 38 if present, else the hardest hit after beat zero. Use the whole clip so quiet strokes can block a roll. Trapdoor cuts out early.
+@target notes
+@knob row -1 127 1 -1 | Row (-1 auto) | MIDI
+@knob accent 0 100 1 76 | Accent floor | %
+@knob reach 1 12 1 4 | Run-up | 16ths
+@knob taps 2 12 1 5 | Max taps
+@choice shape 0 | Motion | Rush | Brake | Trapdoor
+@knob touch 10 100 1 78 | Tap level | %
+
+// Lock onto one voice. Everything below works in the player's time.
+let voice = row;
+if row < 0 {
+    let best = -1;
+    for i in count {
+        if pitch(i) == 38 { voice = 38; }
+        if voice != 38 && time(i) > 0 && velocity(i) > best {
+            best = velocity(i);
+            voice = pitch(i);
+        }
+    }
+}
+
+// A little room between attacks, even when the tempo is high.
+let step = max(1 / 16, tempo * .028 / 60);
+let clear = 0;
+for i in count {
+    if pitch(i) == voice {
+        let hit = time(i);
+        let strength = velocity(i);
+        let room = min(reach / 4, hit - clear);
+        let air = 0;
+        if shape == 2 { air = min(.5, room * .45); }
+        let span = room - air;
+        if strength > 0 && strength + .000001 >= accent / 100 && span >= 2 * step {
+            let pressure = clamp(1 - (1 - strength) / max(.01, 1 - accent / 100), 0, 1);
+            let strokes = round(lerp(2, taps, sqrt(pressure)));
+            let n = min(strokes, floor(span / step));
+
+            // Reserve a minimum step per tap. Bend only the spare time.
+            let spare = span - n * step;
+            for j in n {
+                let k = n - j;
+                if shape == 1 { k = j + 1; }
+                let far = k * step + spare * pow(k / n, 2.4);
+                let near = (k - 1) * step + spare * pow((k - 1) / n, 2.4);
+                let distance = far;
+                if shape == 1 { distance = span - near; }
+                let at = max(0, hit - air - distance);
+                let gate = min(.12, (far - near) * .56);
+                let level = lerp(1, .46, (k - 1) / max(1, n - 1));
+                if j % 2 == 1 { level = level * .78; }
+                add(at, gate, voice, strength * touch / 100 * level);
+            }
+        }
+        // Even a soft ghost or a long overlapping note protects this space.
+        clear = max(clear, hit + max(beats(i) + tick, step));
+    }
+}

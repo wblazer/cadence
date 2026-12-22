@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {bar,name} from './kite.mjs';
+export async function measure(call,start,beats,side) {
+  const {analysis:a,variation}=await call('listen',{start,beats,side});
+  if(side) assert.equal(variation.side,side);
+  assert.ok(!a.clipped_samples && !a.silent);
+  const rows=a.tracks.filter(t=>t.rms_dbfs>-60).sort((a,b)=>b.rms_dbfs-a.rms_dbfs);
+  const db=n=>Number(n.toFixed(1));
+  console.log(`${side||'mix'} ${start} → ${a.end} | ${db(a.rms_dbfs)} dB RMS, ${db(a.peak_dbfs)} peak, ${db(a.pre_limiter_peak_dbfs)} pre, ${a.overload_frames} over | bands ${[a.balance.low_pct,a.balance.mid_pct,a.balance.high_pct].map(db)}, side ${db(a.stereo.side_pct)}%`);
+  console.log(rows.map(t=>t.id+':'+db(t.rms_dbfs)+'/'+db(t.peak_dbfs)).join('  '));
+  return a;
+}
+export default async function tack({call,inspect,env,revision}) {
+  const source=readFileSync(new URL('./tacking.cadenza',import.meta.url),'utf8');
+  const s=await inspect();
+  assert.equal(s.name,name);
+  assert.equal(s.selected_clip.name,'Four across six');
+  assert.equal(s.selected_clip.notes,32);
+  assert.equal(s.selected_clip.start,bar(33));
+  assert.equal(s.selected_track.name,'Cedar • tacking');
+  assert.ok(!s.variation && !s.selection.notes.length);
+  const params={lift:12,first:0,swing:20,span:55};
+  const seed=22;
+  const checked=await call('check_extension',{source,seed,params});
+  assert.equal(checked.clip,s.selection.clip);
+  assert.equal(checked.summary.added,40);
+  assert.equal(checked.summary.removed,32);
+  assert.equal(checked.staged,false);
+  const path=join(env.CADENCE_HOME,'extensions');
+  mkdirSync(path,{recursive:true});
+  const file=join(path,'tacking.cadenza');
+  writeFileSync(file,source,{flag:'wx'});
+  const id=checked.manifest.id;
+  const list=await call('extensions',{refresh:true});
+  const ext=await call('extension',{id});
+  assert.equal(ext.source,source);
+  assert.equal(list.generation,ext.generation);
+  assert.deepEqual(ext.selection.notes,[]);
+  assert.equal(ext.selection.clip,s.selection.clip);
+  const recheck=await inspect();
+  assert.deepEqual(recheck.selection,s.selection);
+  const take=await call('run_extension',{id,generation:ext.generation,clip:ext.selection.clip,notes:[],params,seed});
+  const v=await call('variation');
+  console.log('Tacking • revision',revision(),JSON.stringify(take).slice(0,240),JSON.stringify(v).slice(0,250));
+  const after=await call('clip',{clip:s.selection.clip});
+  assert.equal(after.notes.length,40);
+  const a=await measure(call,bar(33),12,'a');
+  const b=await measure(call,bar(33),12,'b');
+  assert.notEqual(a.rms_dbfs,b.rms_dbfs);
+  const staged=await inspect();
+  assert.ok(staged.variation.label.includes('Tacking') && staged.variation.side==='b');
+  assert.equal(staged.selection.clip,s.selection.clip);
+  await call('keep');
+}

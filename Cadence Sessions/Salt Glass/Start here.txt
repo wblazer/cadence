@@ -1,0 +1,9 @@
+SALT GLASS   |   Six bars in F-sharp minor
+
+Drop Salt Glass.cadence onto Cadence. Select Glass flute and press Ctrl P, type punch, then Return. No recording device is needed.
+
+Press Space to hear the four-bar trade. In bar 2 the brass jumps up; at 3, the ice keys answer. Click Lead to hear the flute's long notes in the same place. Drag across Brass from 3 to 4 to swap out the response. Drag the white seam on the Comp stripe a half-beat left, or shorten the 12 ms fade. Context adds a beat of runway on both sides. Keep comp is a single Undo. Print makes a separate ordinary clip for processing, keeping the editable stack muted underneath.
+
+The project has embedded audio. The Takes folder supplies the same source files separately to try importing them yourself. Lead starts at beat 0, Brass and Ice keys at beat 4 in the project. Opening BPM 120; beat 4 steps to 108, ramps to 132 at beat 12, returns to 106 at beat 20.
+
+All music and audio performances were synthesized for this demonstration. See Take guide.md for punch recording, alignment and the agent interface.

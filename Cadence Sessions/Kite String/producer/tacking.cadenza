@@ -1,0 +1,49 @@
+@api 1
+@id stringyard.tacking
+@version 1.0.0
+@name Tacking
+@about Turn held chords into a tipped-over 4-against-6 mallet line. Select all the notes in each chord. The shortest part of the phrase is the last note of each tack.
+@target notes
+@choice first 0 | First tack | Four | Six
+@knob lift 0 12 12 12 | Leap | st
+@knob swing 0 60 5 20 | Drag | ms
+@knob span 0 100 5 55 | Pan arc | %
+
+let edge = 0;
+let pass = 0;
+for i in count {
+    if i == edge {
+        let t = time(i);
+        edge = edge + 1;
+        for j in 127 {
+            if edge < count && time(edge) == t {
+                edge = edge + 1;
+            }
+        }
+        let size = edge - i;
+        let run = min(length - t, beats(i));
+        let back = (pass + first) % 2;
+        let n = 4 + back * 2;
+        let step = run / n;
+        if step > tick * 4 && size > 1 {
+            for k in size {
+                drop(i + k);
+            }
+            for k in n {
+                let finger = pick(k, 0, 2, 1, 3, 0, 2) % size;
+                let high = 0;
+                if back {
+                    finger = pick(k, 3, 1, 2, 0, 2, 1) % size;
+                    if k == 3 { high = lift; }
+                }
+                let start = t + k * step + (k % 2) * min(step * .21, swing * tempo / 60000);
+                let v = velocity(i + finger) * pick(k, 1, .74, .88, .94, .67, .79);
+                let gate = step * (.64 + random() * .15);
+                if k == n - 1 { gate = step * .43; }
+                add(start, gate, min(127, pitch(i + finger) + high), v);
+                point(pan, start, (back * 2 - 1) * span / 100 * cos(k * pi / (n - 1)));
+            }
+            pass = pass + 1;
+        }
+    }
+}
