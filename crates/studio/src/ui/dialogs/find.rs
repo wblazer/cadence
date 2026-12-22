@@ -98,6 +98,13 @@ const ACTIONS: &[Action] = &[
         Target::Run(Studio::open_takes),
     ),
     item(
+        "Pan, scroll & zoom",
+        "Middle-drag",
+        "time tracks timeline navigation help arrangement move wheel mouse trackpad pinch",
+        &HELP,
+        Target::Open(Modal::Help),
+    ),
+    item(
         "Mixer",
         "",
         "master volume gain pan levels sends",
@@ -165,11 +172,25 @@ const ACTIONS: &[Action] = &[
         Target::Run(Studio::open_position),
     ),
     item(
-        "Fit song / restore zoom",
+        "Fit song / Back",
         "0",
-        "arrangement timeline",
+        "arrangement timeline restore zoom pan scroll",
         &FIT,
         Target::Run(Studio::toggle_fit),
+    ),
+    item(
+        "Zoom in on the song",
+        "+",
+        "arrangement timeline pan scroll",
+        &PLUS,
+        Target::Run(|s| s.zoom(0.5, 0.5)),
+    ),
+    item(
+        "Zoom out of the song",
+        "−",
+        "arrangement timeline",
+        &MINUS,
+        Target::Run(|s| s.zoom(2., 0.5)),
     ),
     item(
         "Follow playhead",
@@ -537,10 +558,14 @@ fn matches(s: &Studio) -> Vec<Hit> {
         let label = item.name.to_lowercase();
         if terms.iter().all(|q| label.contains(q)) {
             hits.push(Hit::Command(item));
-        } else if terms
-            .iter()
-            .all(|q| label.contains(q) || item.keywords.contains(q))
-        {
+        } else if terms.iter().all(|q| {
+            label.contains(q)
+                || if *q == "pan" {
+                    item.keywords.split_whitespace().any(|word| word == "pan")
+                } else {
+                    item.keywords.contains(q)
+                }
+        }) {
             related.push(Hit::Command(item));
         }
     }

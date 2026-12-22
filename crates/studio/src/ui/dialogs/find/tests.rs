@@ -2,6 +2,63 @@ use super::*;
 use rune::{Env, Runtime};
 
 #[test]
+fn navigation_queries_show_the_gestures_before_the_mixer_or_follow() {
+    let mut s = Studio::new();
+    for query in ["pan", "scroll", "pan time", "scroll tracks"] {
+        s.ui.dialog.input = TextEdit::new(query.to_owned());
+        let hits = matches(&s);
+        assert!(matches!(
+            hits[0],
+            Hit::Command(Action {
+                target: Target::Open(Modal::Help),
+                ..
+            })
+        ));
+        assert!(
+            !hits
+                .iter()
+                .any(|h| matches!(h, Hit::Command(a) if a.name == "Stop stuck notes"))
+        );
+    }
+    s.ui.dialog.input = TextEdit::new("pan".to_owned());
+    assert!(
+        matches(&s)
+            .iter()
+            .any(|h| matches!(h, Hit::Command(a) if a.name == "Mixer"))
+    );
+}
+
+#[test]
+fn tiny_songbook_gives_mouse_access_to_devices_search_and_navigation() {
+    for (key, modal) in [
+        ("book-audio", Modal::AudioSetup),
+        ("book-midi", Modal::Midi),
+        ("book-find", Modal::Find),
+        ("book-help", Modal::Help),
+    ] {
+        let mut s = Studio::new();
+        s.silent = true;
+        let rev = s.session.revision();
+        s.toggle_fit();
+        let mut rt = Runtime::new(s, crate::ui::view, (480., 360.), Env::new(true, 1.));
+        rt.frame(0.);
+        rt.click("songbook");
+        rt.frame(0.02);
+        rt.click(key);
+        rt.frame(0.02);
+        assert_eq!(rt.state.ui.modal, Some(modal));
+        if modal == Modal::Help {
+            rt.click("help-fit");
+            rt.frame(0.02);
+            assert!(rt.state.ui.modal.is_none());
+            assert_eq!(rt.state.ui.beats, 64.);
+        }
+        assert_eq!(rt.state.session.revision(), rev);
+        assert!(!rt.state.status.playing);
+    }
+}
+
+#[test]
 fn bar_lookup_honors_meter_changes_and_rejects_positions_outside_the_bar() {
     let mut p = Project::blank("Short pickup");
     p.conductor = Conductor::new(

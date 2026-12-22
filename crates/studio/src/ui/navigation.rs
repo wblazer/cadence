@@ -21,6 +21,23 @@ struct Pan {
 }
 
 impl Studio {
+    pub(super) fn pan_hint(&self) -> &'static str {
+        let end = self.timeline().length;
+        if self.ui.beats >= end - 1e-6 {
+            if self.project().tracks.len() > self.ui.live.layout.get().visible {
+                "The whole song fits. Wheel to scroll tracks. Click Back or + to pan time again."
+            } else {
+                "All tracks and the whole song fit. Click Back or + to zoom in, then pan time."
+            }
+        } else if self.ui.start <= 1e-6 {
+            "At the start. Wheel down over clips or middle-drag left to see later bars."
+        } else if self.ui.start + self.ui.beats >= end - 1e-6 {
+            "At the end. Wheel up over clips or middle-drag right to see earlier bars."
+        } else {
+            "Wheel over clips for time or track names for rows. Middle-drag to pan both."
+        }
+    }
+
     pub(crate) fn panning(&self) -> bool {
         self.ui.navigation.pan.is_some()
     }
@@ -132,10 +149,16 @@ impl Studio {
     pub(super) fn toggle_fit(&mut self) {
         let length = self.timeline().length;
         if self.ui.beats >= length - 1e-6 {
-            let (start, span) = self.ui.navigation.restore.take().unwrap_or_else(|| {
-                let span = (length / 2.).clamp(0.25, 64.);
-                (self.status.beat - span / 2., span)
-            });
+            let (start, span) = self
+                .ui
+                .navigation
+                .restore
+                .take()
+                .filter(|(_, span)| *span < length - 1e-6)
+                .unwrap_or_else(|| {
+                    let span = (length / 2.).clamp(0.25, 64.);
+                    (self.status.beat - span / 2., span)
+                });
             self.ui.beats = span.min(length);
             self.ui.start = start.clamp(0., length - self.ui.beats);
             self.ui.follow = false;

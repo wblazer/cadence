@@ -316,7 +316,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Replace => song::replace(s, w),
         Modal::Unsaved => song::unsaved(s, w),
         Modal::Agent => agent::view(s, w),
-        Modal::Help => guide::help(w),
+        Modal::Help => guide::help(s, w),
         Modal::Presets | Modal::AddTrack => sound::browser(s, m, w),
         Modal::Track => tools::track(s, w),
         Modal::Routing => super::mixer::routing::view(s, w, l.h - 108.),
@@ -362,6 +362,47 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         .child(el().grow(1.));
     if m == Modal::Find && !s.ui.dialog.position_only {
         head = head.child(label("Ctrl P", 12., dim()));
+    }
+    if m == Modal::Songbook {
+        head = head.gap(6.);
+        for (key, label, tip, target) in [
+            (
+                "book-audio",
+                "Audio",
+                "Audio setup · Inputs, outputs & latency",
+                Modal::AudioSetup,
+            ),
+            (
+                "book-midi",
+                "MIDI",
+                "MIDI devices, routing & Learn",
+                Modal::Midi,
+            ),
+            (
+                "book-find",
+                "Find",
+                "Find a command, track or bar · Ctrl P",
+                Modal::Find,
+            ),
+            (
+                "book-help",
+                "Help",
+                "Pan, zoom and keyboard shortcuts",
+                Modal::Help,
+            ),
+        ] {
+            head = head.child(
+                chip(
+                    key,
+                    label,
+                    if w < 470. { 52. } else { 65. },
+                    raised(),
+                    main(),
+                    move |s| s.open(target),
+                )
+                .help(tip),
+            );
+        }
     }
     let browser = matches!(m, Modal::Presets | Modal::AddTrack);
     if browser {

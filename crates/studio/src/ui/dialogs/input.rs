@@ -58,7 +58,7 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
                 .child(
                     command_row(
                         "midi-picker",
-                        "MIDI & Learn…",
+                        if w < 440. { "MIDI" } else { "MIDI & Learn…" },
                         &KEYS,
                         main(),
                         (w - 14.) / 3.,
@@ -81,7 +81,11 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
                 .child(
                     command_row(
                         "audio-picker",
-                        "Record audio…",
+                        if w < 440. {
+                            "Audio take"
+                        } else {
+                            "Record audio…"
+                        },
                         &MIC,
                         main(),
                         (w - 14.) / 3.,

@@ -647,10 +647,15 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             accent(),
         )
     } else if s.ui.navigation.hovered && s.ui.modal.is_none() {
-        let hint = if l.compact {
-            "Ctrl-drag to select · Middle-drag to pan · Ctrl + wheel to zoom"
+        let fitted = s.ui.beats >= s.timeline().length - 1e-6;
+        let hint = if fitted && l.compact {
+            "Whole song visible · Back or + to zoom in and pan"
+        } else if fitted {
+            s.pan_hint()
+        } else if l.compact {
+            "Middle-drag to pan · Ctrl + wheel to zoom"
         } else {
-            "Ctrl-drag to select clips · Wheel over clips for time, headers for tracks · Middle-drag to pan · Ctrl + wheel to zoom"
+            "Wheel over clips for time, headers for tracks · Middle-drag to pan · Ctrl + wheel to zoom · Ctrl-drag to select"
         };
         (hint.into(), sub())
     } else if let Some(tip) = &s.ui.focus_tip {

@@ -31,7 +31,9 @@ taking it out. Drag the ruler to loop a passage. The small overview below
 the tracks shows where you are in the whole song.
 
 **Middle-drag** anywhere in the arrangement to grab and pan, even over
-clips. Wheel over clips to move through time, over headers to scroll tracks.
+clips. Wheel down over clips to move later, up to move earlier. Wheel over
+track names to scroll through rows. If the whole song fits, the wheel
+scrolls hidden tracks instead. Click **Back** or **+** to zoom in and pan.
 Two-finger scroll pans both axes. Shift+wheel pans time from either area;
 Ctrl+wheel or pinch zooms at the pointer. **[ / ]** page through the song,
 **− / +** zoom, and **0** fits the song or restores the previous view.
@@ -39,7 +41,9 @@ Moving the view through time turns off playhead follow; click **Follow**
 or press **\\** to bring the playhead back. Drag the **Master** slider
 to change volume; the stereo **Peak** bars are read-only.
 
-**Ctrl+O** opens Songbook. Try *Kite String*, a 36-track song that moves
+Click the song title or press **Ctrl+O** for Songbook, including **Audio**,
+**MIDI**, **Clip launcher**, **Find** and **Help** even in a small tile.
+Try *Kite String*, a 36-track song that moves
 from 7/8 into 4/4, through 6/8 and back. Press **Space** to play, or use
 **Ctrl+P** → `41.1.1` to jump to the 128 BPM return. *Kite String* and
 *Six Forty-Six* were both written through the agent bridge. Save your own

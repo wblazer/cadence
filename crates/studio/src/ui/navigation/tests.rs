@@ -17,6 +17,20 @@ fn move_middle(rt: &mut Runtime<Studio>, x: f32, y: f32, dx: f32, dy: f32) {
 }
 
 #[test]
+fn back_zooms_in_when_the_old_view_is_longer_than_the_song() {
+    let mut s = Studio::startup(true);
+    s.ui.beats = s.project().length;
+    s.ui.navigation.restore = Some((50., 128.));
+    assert!(s.pan_hint().contains("whole song"));
+    s.toggle_fit();
+    assert!(s.ui.beats < s.project().length);
+    assert_eq!(s.ui.start, 0.);
+    assert!(s.pan_hint().contains("start"));
+    s.ui.start = s.project().length - s.ui.beats;
+    assert!(s.pan_hint().contains("end"));
+}
+
+#[test]
 fn drag_pans_from_clips_headers_and_ruler_without_touching_music() {
     let mut rt = studio(Studio::new(), (1280., 800.));
     let before = rt.state.session.revision();

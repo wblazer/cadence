@@ -1,12 +1,91 @@
 use super::*;
 
-pub(super) fn help(w: f32) -> El {
-    let mut content=body(w).child(info("Space starts or pauses. Click a clip to see its notes; drag in an empty lane to make a new one.",w));
+pub(super) fn help(s: &Studio, w: f32) -> El {
+    let fitted = s.ui.beats >= s.timeline().length - 1e-6;
+    let mut content = body(w)
+        .child(
+            line_of(w)
+                .child(heading("Pan, scroll & zoom"))
+                .child(el().grow(1.))
+                .child(chip(
+                    "help-fit",
+                    if fitted { "Back · 0" } else { "Fit song · 0" },
+                    96.,
+                    raised(),
+                    main(),
+                    |s| {
+                        s.dismiss();
+                        s.toggle_fit();
+                    },
+                ))
+                .child(chip(
+                    "help-zoom",
+                    "Zoom in · +",
+                    96.,
+                    accent().alpha(0.14),
+                    accent(),
+                    |s| {
+                        s.dismiss();
+                        s.zoom(0.5, 0.5);
+                    },
+                )),
+        )
+        .child(info(s.pan_hint(), w));
     for (title, rows) in [
+        (
+            "",
+            &[
+                ("Wheel over clips", "Down moves later, up moves earlier."),
+                (
+                    "Wheel over headers",
+                    "Scroll through tracks when more are hidden.",
+                ),
+                ("Middle-drag", "Grab time and tracks, even on a clip."),
+                ("Ctrl + wheel / pinch", "Zoom around the pointer."),
+                (
+                    "Shift + wheel",
+                    "Pan time from anywhere in the arrangement.",
+                ),
+                (
+                    "Two-finger scroll",
+                    "Move across time and up or down the tracks.",
+                ),
+                (
+                    "Fit / Back · 0",
+                    "Fit the whole song or return to a closer view.",
+                ),
+                ("− / +", "Zoom out / in"),
+                ("[ / ]", "Move the view earlier / later"),
+                (
+                    "Follow · \\",
+                    "Follow the playhead. Panning time turns this off.",
+                ),
+                (
+                    "Overview",
+                    "Drag to pan, resize an edge to zoom. Shift-click to seek.",
+                ),
+                (
+                    "Ctrl P",
+                    "Find a command, track or clip, or type bar.pulse.",
+                ),
+                (
+                    "Search by number",
+                    "Type track 7 for a row or clip #25 for an ID.",
+                ),
+            ][..],
+        ),
         (
             "Play & record",
             &[
                 ("Space / Home", "Play or pause / rewind"),
+                (
+                    "Songbook",
+                    "Click the title for the clip launcher, Audio, MIDI and Help.",
+                ),
+                (
+                    "Master",
+                    "Drag the volume slider. Peak shows stereo output.",
+                ),
                 ("A S D F G H J K", "Play the white keys"),
                 ("W E T Y U", "Play the black keys"),
                 ("R", "Record into the pinned or selected clip"),
@@ -28,39 +107,12 @@ pub(super) fn help(w: f32) -> El {
             ][..],
         ),
         (
-            "Navigate the song",
-            &[
-                (
-                    "Ctrl P",
-                    "Find a command, track or clip, or type a bar.pulse position",
-                ),
-                (
-                    "Wheel",
-                    "Over clips: pan time. Over headers: scroll tracks.",
-                ),
-                ("Middle-drag", "Pan in either direction, even over a clip"),
-                (
-                    "Search by number",
-                    "Type track 7 for a row or clip #25 for an ID",
-                ),
-                ("Shift + wheel", "Pan time from anywhere in the arrangement"),
-                ("Ctrl + wheel / pinch", "Zoom around the pointer"),
-                ("− / +", "Zoom out / in"),
-                ("[ / ]", "Move the view earlier / later"),
-                ("0 / \\", "Fit or restore zoom / toggle playhead follow"),
-                (
-                    "Overview",
-                    "Drag to pan, resize an edge to zoom. Shift-click to seek.",
-                ),
-                (
-                    "Master",
-                    "Drag the volume slider. Peak shows stereo output.",
-                ),
-            ][..],
-        ),
-        (
             "Arrange across tracks",
             &[
+                (
+                    "Click a clip",
+                    "See its notes or audio. Drag in an empty lane to make a clip.",
+                ),
                 (
                     "Ctrl-click / drag",
                     "Toggle a clip / draw a selection box, even over clips",
@@ -101,6 +153,10 @@ pub(super) fn help(w: f32) -> El {
                 ("Fit / Back", "Frame the part or restore the previous view"),
                 ("Guides", "Show a reference, highlight or fold to a scale"),
                 ("Shift-drag in Vel", "Draw a velocity ramp through attacks"),
+                (
+                    "MIDI below the keys",
+                    "Draw bend, modulation, expression, brightness or pressure.",
+                ),
             ][..],
         ),
         (
@@ -131,6 +187,10 @@ pub(super) fn help(w: f32) -> El {
                 ),
                 ("Right-click a track", "Rename, color, move or remove"),
                 ("Ctrl G", "Open the modular instrument"),
+                (
+                    "Takes",
+                    "Mark a punch range and combine passes on a lead recording.",
+                ),
                 (
                     "Mixer → Route",
                     "Group tracks, send to a return or choose a sidechain",
@@ -178,7 +238,10 @@ pub(super) fn help(w: f32) -> El {
                     .child(label(action, 12.5, sub()).w(w - 159.).wrap()),
             );
         }
-        content = content.child(divider(w)).child(heading(title)).child(list);
+        if !title.is_empty() {
+            content = content.child(divider(w)).child(heading(title));
+        }
+        content = content.child(list);
     }
     content.child(
         line_of(w)
