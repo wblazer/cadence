@@ -174,3 +174,32 @@ fn song_switch_panic_and_stale_port_cannot_reuse_authority() {
     assert!(s.midi_input.connected().is_none());
     assert!(!s.midi_input.busy());
 }
+
+#[test]
+fn a_controller_only_pass_is_channel_filtered_and_undoable() {
+    let mut s = instrument();
+    let (mut keys, _) = keyboard(&mut s);
+    s.edit(
+        "Ch 3",
+        vec![Edit::MidiRoute {
+            track: None,
+            clip: None,
+            channel: Some(3),
+        }],
+    );
+    s.act(Command::Record { enabled: true });
+    let at = Instant::now() + Duration::from_millis(50);
+    for bytes in [[0xe2, 0, 96], [0xb2, 11, 49], [0xb3, 121, 0], [0xe3, 0, 0]] {
+        keys.receive(&bytes, at);
+    }
+    s.status.beat = 1.;
+    s.pump();
+    s.act(Command::Record { enabled: false });
+    let c = s.clip().unwrap();
+    assert!(c.notes.is_empty());
+    assert_eq!(c.performance.len(), 1);
+    assert_eq!(c.performance[0].state.bend, 4096);
+    assert_eq!(c.performance[0].state.expression, 49);
+    s.act(Command::Undo);
+    assert!(s.clip().unwrap().performance.is_empty());
+}

@@ -143,7 +143,7 @@ impl Player {
         self.state = state;
     }
 
-    fn release(&mut self, live: bool) {
+    fn release_keys(&mut self, live: bool) {
         for key in 0..128u8 {
             let i = key as usize;
             if live && self.live[i] {
@@ -154,11 +154,15 @@ impl Player {
                 self.key(key, 0, false);
             }
         }
+    }
+
+    fn release(&mut self, live: bool) {
+        self.release_keys(live);
         self.express(Expression::default());
     }
 
     fn chase(&mut self) {
-        self.release(false);
+        self.release_keys(false);
         let mut velocities = [0u8; 128];
         let mut state = Expression::default();
         self.cursor = self
@@ -187,7 +191,7 @@ impl Player {
         }
     }
 
-    fn sync(&mut self, clock: Clock) {
+    fn sync(&mut self, mut clock: Clock) {
         let old = &self.clock;
         let a = &old.project;
         let b = &clock.project;
@@ -199,8 +203,24 @@ impl Player {
         if changed {
             self.events = score(b, self.track);
         }
-        let jump = b.seconds_between(old.beat, clock.beat).abs() > 0.055;
-        let chase = clock.playing && (changed || !old.playing || jump);
+        if clock.playing
+            && old.playing
+            && b.looping
+            && old.beat < b.loop_end
+            && clock.beat < b.loop_end
+        {
+            let wrap = b.seconds_between(clock.beat, b.loop_end)
+                + b.seconds_between(b.loop_start, old.beat);
+            if old.beat < clock.beat
+                && old.beat >= b.loop_start
+                && wrap < 0.012
+                && b.seconds_between(old.beat, clock.beat) > wrap
+            {
+                clock.beat = old.beat;
+            }
+        }
+        let jump = b.seconds_between(old.beat, clock.beat);
+        let chase = clock.playing && (changed || !old.playing || !(-0.012..=0.055).contains(&jump));
         if old.playing && !clock.playing {
             self.release(false);
         }

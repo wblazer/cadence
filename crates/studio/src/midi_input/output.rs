@@ -181,15 +181,17 @@ impl Hardware {
             }
         }
         if let Some(link) = &mut self.link {
-            match link.updates.try_recv() {
-                Ok(Ok(())) => {
-                    link.ready = true;
-                    changed = true;
-                }
-                Ok(Err(error)) => return Err(error),
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    return Err("MIDI output stopped. Refresh to retry.".into());
+            loop {
+                match link.updates.try_recv() {
+                    Ok(Ok(())) => {
+                        link.ready = true;
+                        changed = true;
+                    }
+                    Ok(Err(error)) => return Err(error),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        return Err("MIDI output stopped. Refresh to retry.".into());
+                    }
                 }
             }
         }
@@ -230,7 +232,11 @@ impl Studio {
 
     fn output_clock(&self) -> Clock {
         Clock {
-            project: self.playback_document().clone(),
+            project: self
+                .recording
+                .as_ref()
+                .and_then(|r| r.monitored.clone())
+                .unwrap_or_else(|| self.playback_document().clone()),
             beat: self.status.beat,
             playing: self.status.playing,
             at: Instant::now(),

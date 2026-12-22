@@ -116,3 +116,28 @@ fn panic_no_hanging_unisons_and_heartbeat_stall_cleanup() {
     player.accept(Command::Close);
     assert!(sent(&mut player).is_empty());
 }
+
+#[test]
+fn a_late_pre_wrap_heartbeat_cannot_strike_the_downbeat_twice() {
+    let mut clock = clock();
+    clock.beat = 1.99;
+    let mut p = Player::new(1, 1, clock.clone());
+    assert_eq!(sent(&mut p), [[0xe0, 0, 96]]);
+    clock.at += Duration::from_millis(6);
+    p.advance(clock.at);
+    assert_eq!(sent(&mut p), [[0xe0, 0, 64], [0x90, 60, 102]]);
+    p.accept(Command::Sync(clock.clone()));
+    p.advance(clock.at + Duration::from_millis(10));
+    assert!(sent(&mut p).is_empty());
+}
+
+#[test]
+fn a_rescore_keeps_unchanged_controller_values_steady() {
+    let mut clock = clock();
+    clock.beat = 1.5;
+    let mut p = Player::new(1, 1, clock.clone());
+    assert_eq!(sent(&mut p), [[0xe0, 0, 96]]);
+    Arc::make_mut(&mut clock.project).tracks[0].clips[0].notes[0].velocity = 0.1;
+    p.accept(Command::Sync(clock));
+    assert!(sent(&mut p).is_empty());
+}

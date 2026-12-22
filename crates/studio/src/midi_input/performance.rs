@@ -20,6 +20,14 @@ pub(super) struct Controls {
 }
 
 impl MidiInput {
+    pub fn performing(&self) -> bool {
+        self.controls_pending()
+            || self
+                .controls
+                .last
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(480))
+    }
+
     pub fn owns(&self, track: u64, pitch: u8, down: Instant) -> bool {
         self.voices
             .iter()
@@ -46,14 +54,14 @@ impl Recording {
         edits
     }
 
-    fn capture(&mut self, at: Instant, playhead: f64, state: Expression) {
+    fn capture(&mut self, at: Instant, polled: Instant, playhead: f64, state: Expression) {
         if at < self.started {
             return;
         }
         let project = &self.backing;
         let start = project.loop_start;
         let duration = project.seconds_between(start, project.loop_end);
-        let lag = Instant::now().saturating_duration_since(at).as_secs_f64();
+        let lag = polled.saturating_duration_since(at).as_secs_f64();
         let seconds = project.seconds_between(start, playhead) - lag;
         let seconds = if seconds < 0. && at.duration_since(self.started).as_secs_f64() < duration {
             0.
@@ -72,10 +80,18 @@ impl Recording {
         } else if index == 0 || self.performance[index - 1].state != state {
             self.performance.insert(index, point);
         }
+        self.new_expression = true;
     }
 }
 
 impl Studio {
+    pub fn midi_notes(&self) -> impl Iterator<Item = (u64, u8, f32, bool)> + '_ {
+        self.midi_input.voices.iter().filter_map(|v| {
+            let current = self.held.get(&(v.track, v.pitch))?;
+            (current.down == v.down).then_some((v.track, v.pitch, current.velocity, v.pressed == 0))
+        })
+    }
+
     pub fn midi_target(&self) -> Option<u64> {
         self.recording
             .as_ref()
@@ -86,6 +102,12 @@ impl Studio {
 
     pub fn midi_record_target(&self) -> Result<(u64, &Clip)> {
         let p = self.session.project();
+        if let Some(take) = &self.recording {
+            return Ok((
+                take.track,
+                p.clip(take.clip).context("Missing take clip")?.1,
+            ));
+        }
         if let Some(id) = p.midi.track {
             let track = p.track(id).context("Missing MIDI track")?;
             let clip = p.midi.clip.or_else(|| {
@@ -117,6 +139,11 @@ impl Studio {
             "monitor_track":self.midi_target(),
             "record_clip":self.midi_record_target().ok().filter(|(_,c)|c.audio.is_none()).map(|(_,c)|c.id),
             "learn":m.learn, "activity":m.activity,
+            "keys":self.midi_notes().map(|(track,pitch,velocity,sustained)|json!({
+                "track":track,"pitch":pitch,"velocity":velocity,"sustained":sustained
+            })).collect::<Vec<_>>(),
+            "expression":m.expression.iter().enumerate().filter(|(_,state)|**state!=Expression::default())
+                .map(|(i,state)|json!({"channel":i+1,"state":state})).collect::<Vec<_>>(),
             "sustain_channels":(1..=16).filter(|ch|m.pedals & (1 << (ch-1)) != 0).collect::<Vec<_>>(),
         })
     }
@@ -137,12 +164,13 @@ impl Studio {
         {
             return None;
         }
-        if self
+        let accepted = self
             .session
             .project()
             .midi
             .channel
-            .is_some_and(|want| want != ch)
+            .is_none_or(|want| mask & (1 << (want - 1)) != 0);
+        if !accepted
             && !matches!(
                 message,
                 Message::Up(..)
@@ -175,10 +203,18 @@ impl Studio {
                 None
             }
             Message::Silence(_) => {
+                let mut reset = false;
                 for (i, state) in self.midi_input.expression.iter_mut().enumerate() {
-                    if mask & (1 << i) != 0 {
+                    if mask & (1 << i) != 0 && *state != Expression::default() {
+                        reset = true;
                         *state = Default::default();
                     }
+                }
+                if accepted
+                    && reset
+                    && let Some(id) = self.midi_target()
+                {
+                    self.midi_input.output.expression(id, Expression::default());
                 }
                 return Some(message);
             }
@@ -194,21 +230,18 @@ impl Studio {
             Message::Up(..) => return Some(message),
         };
         self.midi_input.changed_channels |= mask;
+        if !accepted {
+            return response;
+        }
         if let Some(id) = self.midi_target() {
             self.midi_input
                 .output
                 .expression(id, self.midi_input.expression[(ch - 1) as usize]);
         }
-        if let Some(take) = &mut self.recording
-            && self
-                .session
-                .project()
-                .midi
-                .channel
-                .is_none_or(|want| want == ch)
-        {
+        if let Some(take) = &mut self.recording {
             take.capture(
                 at,
+                self.midi_input.polled.unwrap_or(at),
                 self.status.beat,
                 self.midi_input.expression[(ch - 1) as usize],
             );
@@ -265,6 +298,7 @@ impl Studio {
             );
             let controls = &mut self.midi_input.controls;
             *controls = Default::default();
+            controls.revision = Some(self.session.revision());
             controls.positions.insert(
                 MidiMapping {
                     channel,

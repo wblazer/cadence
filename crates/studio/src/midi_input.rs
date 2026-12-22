@@ -78,6 +78,7 @@ pub(crate) struct MidiInput {
     voices: Vec<Voice>,
     expression: [Expression; 16],
     changed_channels: u16,
+    polled: Option<Instant>,
     controls: performance::Controls,
     pub learn: Option<(u64, Param)>,
     pub activity: String,
@@ -111,7 +112,16 @@ impl MidiInput {
         self.error.as_deref()
     }
 
+    pub fn pedal_down(&self) -> bool {
+        self.pedals != 0
+    }
+
     pub fn reset(&mut self) {
+        if self.expression.iter().any(|s| *s != Expression::default())
+            && let Some(id) = self.output.track()
+        {
+            self.output.expression(id, Expression::default());
+        }
         self.voices.clear();
         self.pedals = 0;
         self.learn = None;
@@ -200,9 +210,6 @@ impl Studio {
         self.midi_input.connection = None;
         self.midi_input.error = None;
         self.midi_event(Message::Silence(u16::MAX), Instant::now());
-        if let Some(id) = self.midi_input.output.track() {
-            self.midi_input.output.expression(id, Expression::default());
-        }
         self.midi_input.reset();
         self.midi_input.activity.clear();
     }
@@ -260,6 +267,7 @@ impl Studio {
             return true;
         }
         changed |= was_ready != connection.ready;
+        self.midi_input.polled = Some(Instant::now());
         for _ in 0..count {
             if let Some(event) = self
                 .midi_input
@@ -347,6 +355,15 @@ impl Studio {
         if self.input.take.is_some() {
             return;
         }
+        let state = self.midi_input.expression[channel.trailing_zeros() as usize];
+        if self
+            .midi_input
+            .expression
+            .iter()
+            .any(|s| *s != Expression::default())
+        {
+            self.midi_input.output.expression(voice.track, state);
+        }
         if let Err(e) = self.press(voice.track, voice.pitch, velocity as f32 / 127., None) {
             self.error(format!("{e:#}"));
             return;
@@ -357,9 +374,7 @@ impl Studio {
                 key.start_beat -= lag * self.session.project().bpm / 60.;
             }
             key.down = voice.down;
-            if self.midi_input.expression[channel.trailing_zeros() as usize]
-                != Expression::default()
-            {
+            if state != Expression::default() {
                 self.midi_input.changed_channels |= channel;
             }
             self.midi_input.voices.push(voice);

@@ -56,6 +56,8 @@ pub(crate) struct Recording {
     pub clip: u64,
     pub notes: Vec<NoteInput>,
     pub performance: Vec<PerformancePoint>,
+    pub new_expression: bool,
+    pub monitored: Option<Arc<Project>>,
     pub started: Instant,
     pub backing: Arc<Project>,
     pub grid: Option<f64>,

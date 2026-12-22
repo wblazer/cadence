@@ -312,6 +312,8 @@ impl Studio {
             clip,
             notes: vec![],
             performance: vec![],
+            new_expression: false,
+            monitored: None,
             started: Instant::now(),
             backing,
             grid,
@@ -345,7 +347,7 @@ impl Studio {
         let wrapped = beat < take.last_beat;
         take.last_beat = beat;
         let pending = &take.notes[take.published..];
-        if pending.is_empty() || self.engine.is_none() {
+        if (pending.is_empty() && !(wrapped && take.new_expression)) || self.engine.is_none() {
             return false;
         }
         if !wrapped
@@ -356,12 +358,14 @@ impl Studio {
             return false;
         }
         take.published = take.notes.len();
+        take.new_expression = false;
         let added = take.edits();
         match take
             .backing
             .apply(&added, self.session.next_id(), presets())
         {
             Ok(change) => {
+                take.monitored = Some(change.project.clone());
                 if let Some(engine) = &mut self.engine {
                     engine.update(change.project);
                 }
