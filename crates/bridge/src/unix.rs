@@ -45,6 +45,10 @@ impl Ticket {
 }
 
 impl Server {
+    pub fn address(&self) -> Option<&Path> {
+        Some(&self._endpoint.path)
+    }
+
     pub fn try_recv(&self) -> Option<Call> {
         while let Ok(call) = self.inbox.try_recv() {
             if call.ticket.valid() && call.ticket.accepted.try_send(()).is_ok() {

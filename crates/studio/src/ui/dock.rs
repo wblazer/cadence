@@ -15,12 +15,13 @@ pub fn view(s: &Studio, l: Layout) -> El {
     let mut dock = panel(l.w, l.dock_h, surface())
         .key("dock")
         .child(toolbar(s, l).absolute(0., 0.));
-    let w = if s.selection.panel == Panel::Notes {
+    let w = if s.selection.panel == Panel::Notes && !s.audio_clip() {
         l.rack_w()
     } else {
         0.
     };
     let body = match s.selection.panel {
+        Panel::Notes if s.audio_clip() => super::audio::view(s, l.w, h),
         Panel::Notes if s.using_steps() => super::beats::view(s, l.w - w, h),
         Panel::Notes => piano::view(s, l.w - w, h),
         Panel::Sound => super::sound::view(s, l.w, h),
@@ -83,7 +84,9 @@ fn toolbar(s: &Studio, l: Layout) -> El {
         Panel::Automation,
         Panel::History,
     ] {
-        let (g, name, width) = if p == Panel::Notes
+        let (g, name, width) = if p == Panel::Notes && s.audio_clip() {
+            (&MIC, "Audio", 82.)
+        } else if p == Panel::Notes
             && s.ui.drum_steps
             && s.track()
                 .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none())
@@ -138,7 +141,20 @@ fn toolbar(s: &Studio, l: Layout) -> El {
     };
     t = t.child(ideas.fill(lilac().alpha(0.105)).absolute(end, y));
     end -= 9.;
+    if s.selection.panel == Panel::Notes && !s.audio_clip() && end - x > 470. {
+        end -= 97.;
+        t = t.child(
+            titled("chords", "Chords", &KEYS, 92., lilac(), |s| {
+                s.open(Modal::Chords)
+            })
+            .help("Play and arrange chords · Ctrl K")
+            .absolute(end, y),
+        );
+    }
     match s.selection.panel {
+        Panel::Notes if s.audio_clip() => {
+            t = super::audio::toolbar(t, s, x, end, y);
+        }
         Panel::Notes => {
             if s.track()
                 .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none())
@@ -361,10 +377,25 @@ pub fn rack(s: &Studio, w: f32, h: f32) -> El {
         .cursor(Cursor::Pointer)
         .help("Play a note · Click the sound name for more presets")
         .child(
-            canvas(contours(&t.patch, color, pad_w, pad_h))
-                .size(pad_w, pad_h)
-                .absolute(0., 0.)
-                .inert(),
+            canvas(
+                if t.patch.instrument == Instrument::Sampler
+                    && let Some(sample) = s.project().sampler(t)
+                {
+                    super::arrange::waveform(
+                        sample,
+                        pad_w,
+                        pad_h,
+                        color,
+                        t.patch.sample_start,
+                        t.patch.sample_end,
+                    )
+                } else {
+                    contours(&t.patch, color, pad_w, pad_h)
+                },
+            )
+            .size(pad_w, pad_h)
+            .absolute(0., 0.)
+            .inert(),
         )
         .on_drag(|s: &mut Studio, d, tx| {
             tx.instant();

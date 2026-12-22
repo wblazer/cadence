@@ -4,27 +4,47 @@ use rune::{Env, Key, Runtime};
 
 fn kit(notes: &[(f64, u8, f32)], snap: f64) -> Studio {
     let mut s = Studio::new();
-    let mut track = Track { name: "Drums".into(), ..Default::default() };
+    let mut track = Track {
+        name: "Drums".into(),
+        ..Default::default()
+    };
     track.patch.instrument = Instrument::Kit;
     track.clips.push(Clip {
         name: "Groove".into(),
         length: 8.375,
         start: 8.,
-        notes: notes.iter().map(|&(start, pitch, velocity)| Note {
-            id: 0, start, pitch, velocity, length: 0.097,
-        }).collect(),
+        notes: notes
+            .iter()
+            .map(|&(start, pitch, velocity)| Note {
+                id: 0,
+                start,
+                pitch,
+                velocity,
+                length: 0.097,
+            })
+            .collect(),
         ..Default::default()
     });
-    let mut p = Project { tracks: vec![track], swing: 0.5, ..Default::default() };
+    let mut p = Project {
+        tracks: vec![track],
+        swing: 0.5,
+        ..Default::default()
+    };
     p.number_objects();
     s.session = Session::new(p).unwrap();
-    s.select(Some(1), Some(2), Some(vec![]), Some(Panel::Notes)).unwrap();
+    s.select(Some(1), Some(2), Some(vec![]), Some(Panel::Notes))
+        .unwrap();
     s.ui.grid = snap;
     s
 }
 
 fn open(s: Studio) -> Runtime<Studio> {
-    let mut rt = Runtime::new(s, |s, _| view(s, 1061., 260.), (1061., 260.), Env::new(true, 1.));
+    let mut rt = Runtime::new(
+        s,
+        |s, _| view(s, 1061., 260.),
+        (1061., 260.),
+        Env::new(true, 1.),
+    );
     rt.frame(0.);
     rt
 }
@@ -45,7 +65,10 @@ fn gesture(rt: &mut Runtime<Studio>, a: (f32, f32), b: (f32, f32)) {
 
 #[test]
 fn sparse_pointer_events_paint_without_overwriting_live_hits() {
-    let mut rt = open(kit(&[(0.493, 36, 0.231), (0.554, 36, 0.895), (4.07, 36, 0.72)], 0.25));
+    let mut rt = open(kit(
+        &[(0.493, 36, 0.231), (0.554, 36, 0.895), (4.07, 36, 0.72)],
+        0.25,
+    ));
     let before = rt.state.session.project().clone();
     let revision = rt.state.session.revision();
     let a = point(&rt, 0.5, 0.5);
@@ -63,7 +86,15 @@ fn sparse_pointer_events_paint_without_overwriting_live_hits() {
     assert_eq!(rt.state.clip().unwrap().notes.len(), 18);
     let notes = &rt.state.clip().unwrap().notes;
     assert!(notes.iter().all(|n| n.pitch == 36));
-    assert!(before.clip(2).unwrap().1.notes.iter().all(|n| notes.contains(n)));
+    assert!(
+        before
+            .clip(2)
+            .unwrap()
+            .1
+            .notes
+            .iter()
+            .all(|n| notes.contains(n))
+    );
     rt.state.act(Command::Undo);
     assert_eq!(rt.state.session.project(), &before);
     rt.state.act(Command::Redo);
@@ -72,7 +103,10 @@ fn sparse_pointer_events_paint_without_overwriting_live_hits() {
 
 #[test]
 fn coarse_snap_and_erase_leave_stacked_flams_intact() {
-    let mut rt = open(kit(&[(0.19, 36, 0.612), (0.256, 36, 0.383), (0.256, 36, 0.898)], 1.));
+    let mut rt = open(kit(
+        &[(0.19, 36, 0.612), (0.256, 36, 0.383), (0.256, 36, 0.898)],
+        1.,
+    ));
     let before = rt.state.clip().unwrap().notes.clone();
     let a = point(&rt, 1.5, 0.5);
     rt.secondary_down(a.0, a.1);
@@ -90,12 +124,25 @@ fn coarse_snap_and_erase_leave_stacked_flams_intact() {
     let notes = &rt.state.clip().unwrap().notes;
     assert_eq!(notes.len(), 6);
     assert!(notes.contains(&before[0]) && notes.contains(&before[1]));
-    assert!(notes.iter().filter(|n| n.id > 5).all(|n| n.start.fract() == 0.));
+    assert!(
+        notes
+            .iter()
+            .filter(|n| n.id > 5)
+            .all(|n| n.start.fract() == 0.)
+    );
 }
 
 #[test]
 fn shape_one_split_hit_or_interpolate_the_whole_lane() {
-    let mut rt = open(kit(&[(0., 38, 0.431), (0.055, 38, 0.74), (1., 38, 0.71), (2., 38, 0.93)], 0.25));
+    let mut rt = open(kit(
+        &[
+            (0., 38, 0.431),
+            (0.055, 38, 0.74),
+            (1., 38, 0.71),
+            (2., 38, 0.93),
+        ],
+        0.25,
+    ));
     let before = rt.state.session.project().clone();
     let a = point(&rt, 0.8, 0.5);
     gesture(&mut rt, a, (a.0, a.1 - 13.));
@@ -171,8 +218,24 @@ fn pads_record_and_fills_respect_bar_boundaries_and_triplets() {
 #[test]
 fn agent_take_selection_and_swing_aware_live_lights() {
     let mut s = kit(&[(0., 36, 0.84)], 0.25);
-    let note = NoteInput { id: 0, pitch: 82, velocity: 0.66, start: 5.023, length: 0.13 };
-    s.session.propose("Reply", Author::Agent, vec![Edit::AddNotes { clip: 2, notes: vec![note] }], &[]).unwrap();
+    let note = NoteInput {
+        id: 0,
+        pitch: 82,
+        velocity: 0.66,
+        start: 5.023,
+        length: 0.13,
+    };
+    s.session
+        .propose(
+            "Reply",
+            Author::Agent,
+            vec![Edit::AddNotes {
+                clip: 2,
+                notes: vec![note],
+            }],
+            &[],
+        )
+        .unwrap();
     s.selection.notes = vec![4];
     let mut rt = open(s);
     let g = rt.state.ui.beat_editor.lights.view.get();
@@ -191,7 +254,10 @@ fn agent_take_selection_and_swing_aware_live_lights() {
         update(&rt.state);
         let lights = &rt.state.ui.beat_editor.lights;
         assert_eq!(lights.step.get(), [g.cell() * col, 0.]);
-        assert_eq!(lights.needle.get()[0], (((beat - 12.) / 4.) as f32 * g.width).round());
+        assert_eq!(
+            lights.needle.get()[0],
+            (((beat - 12.) / 4.) as f32 * g.width).round()
+        );
     }
 }
 
@@ -210,4 +276,102 @@ fn grid_focus_arrows_enter_and_delete_edit_one_step() {
     rt.key(Key::Delete.into());
     rt.frame(0.02);
     assert_eq!(rt.state.clip().unwrap().notes.len(), 1);
+}
+
+#[test]
+fn bar_follow_only_invalidates_at_boundaries_and_manual_browsing_stays_put() {
+    let mut rt = open(kit(&[], 0.25));
+    rt.state.status.playing = true;
+    for i in 0..400 {
+        rt.state.status.beat = 8. + i as f64 / 100.;
+        assert!(!update(&rt.state));
+    }
+    rt.state.status.beat = 12.01;
+    assert!(update(&rt.state));
+    assert_eq!(rt.state.ui.beat_editor.nav.borrow().bar, 1);
+    rt.click("beat-bar-0");
+    rt.frame(0.02);
+    rt.state.status.beat = 16.01;
+    assert!(!update(&rt.state));
+    assert_eq!(rt.state.ui.beat_editor.nav.borrow().bar, 0);
+}
+
+#[test]
+fn bar_loop_cues_and_undo_restores_the_exact_song() {
+    let mut rt = open(kit(&[], 0.25));
+    let before = rt.state.session.project().clone();
+    rt.click("beat-bar-2");
+    rt.frame(0.02);
+    rt.click("beat-loop");
+    rt.frame(0.02);
+    let p = rt.state.project();
+    assert!(p.looping);
+    assert_eq!((p.loop_start, p.loop_end), (16., 16.375));
+    assert_eq!(rt.state.status.beat, 16.);
+    rt.state.act(Command::Undo);
+    assert_eq!(rt.state.session.project(), &before);
+}
+
+#[test]
+fn custom_agent_snap_never_writes_rounded_grid_values_or_hidden_duplicates() {
+    for snap in [
+        4.,
+        2.,
+        1.,
+        0.5,
+        0.25,
+        0.125,
+        0.0625,
+        4. / 3.,
+        2. / 3.,
+        1. / 3.,
+        1. / 6.,
+        1. / 12.,
+        0.7,
+        0.18,
+        1. / 64.,
+    ] {
+        let s = kit(&[(0.255, 42, 0.211), (0.267, 42, 0.827)], snap);
+        let clip = s.clip().unwrap();
+        let g = Grid::new(&s, clip, 540., 118.);
+        let mut count = 0;
+        for i in 0..g.columns {
+            if let Some(n) = g.new_hit(36, i, 0.84) {
+                assert!((n.start / snap - (n.start / snap).round()).abs() < 1e-8);
+                assert_eq!(g.column(n.start), Some(i));
+                count += 1;
+            }
+        }
+        if (4. / snap).fract() == 0. {
+            assert_eq!(count, ((4. / snap) as usize).min(64));
+        }
+        assert_eq!(clip.notes.len(), 2);
+        assert_eq!(clip.notes[0].start, 0.255);
+    }
+}
+
+#[test]
+fn changing_agent_view_mid_drag_cancels_the_transaction() {
+    let mut s = kit(&[(0.255, 36, 0.6)], 0.25);
+    s.selection.notes = vec![3];
+    let mut rt = open(s);
+    let before = rt.state.session.project().clone();
+    let a = point(&rt, 0.5, 0.5);
+    let b = point(&rt, 15.5, 0.5);
+    rt.pointer_down(a.0, a.1);
+    rt.frame(0.02);
+    assert!(rt.state.preview.is_some());
+    rt.state.act(Command::View {
+        start: None,
+        beats: None,
+        grid: Some(0.0625),
+        param: None,
+        octave: None,
+    });
+    rt.pointer_move(b.0, b.1);
+    rt.pointer_up(b.0, b.1);
+    rt.frame(0.02);
+    assert!(rt.state.preview.is_none());
+    assert_eq!(rt.state.session.project(), &before);
+    assert_eq!(rt.state.selection.notes, [3]);
 }

@@ -1,63 +1,5 @@
 use super::*;
 
-fn launcher() -> PathBuf {
-    let exe = std::env::current_exe().unwrap_or_else(|_| "cadence".into());
-    if let Some(target) = exe.parent().and_then(|p| p.parent())
-        && target.ends_with("target")
-        && let Some(root) = target.parent()
-    {
-        return root.join("cadence");
-    }
-    exe
-}
-
-fn copy(key: &str, title: &str, value: String, w: f32) -> El {
-    action(key, title, w, 34.)
-        .gap(7.)
-        .fill(raised())
-        .child(glyph(&DUP, 15., sub()))
-        .child(txt(title, 12.5, 600., main()))
-        .on_press(move |s: &mut Studio, tx: &mut Tx| {
-            tx.copy(value.clone());
-            s.message("Copied to the clipboard");
-        })
-}
-
-pub(super) fn agent(s: &Studio, w: f32) -> El {
-    let path = launcher();
-    let config = serde_json::json!({"mcpServers":{"cadence":{"command":path,"args":["mcp"]}}});
-    let prompt = "Listen to the selected phrase in Cadence. Propose one named answer on a new track. Keep my playhead where it is, and leave the A/B choice to me.";
-    let mut content = body(w);
-    if let Some(error) = &s.bridge_error {
-        content = content.child(
-            txt(format!("Not connected · {error}"), 12., 560., red())
-                .w(w)
-                .wrap(),
-        );
-    } else if s.services.as_ref().is_some_and(|v| v.server.is_some()) {
-        content = content.child(
-            line_of(w)
-                .child(panel(7., 7., mint()).radius(4.))
-                .child(txt("Listening on this computer", 13., 600., mint())),
-        );
-    }
-    content=content.child(info("An agent can see this song, hear a short offline render and play or edit the same instruments you use. It connects locally; Cadence doesn’t send your work to a service.",w))
-        .child(divider(w))
-        .child(heading("Connect a trusted MCP client"))
-        .child(info("Use this executable with the argument mcp, or copy the configuration into your client’s MCP settings. Leave this window open.",w))
-        .child(copy_path("agent-path",path.clone(),w))
-        .child(line_of(w).child(copy("mcp-config","Copy configuration",serde_json::to_string_pretty(&config).unwrap(),178.))
-            .child(copy("terminal-code","Copy inspect command",format!("'{}' ctl inspect",path.display().to_string().replace('\'',"'\\''")),204.)))
-        .child(divider(w)).child(heading("Try a duet"))
-        .child(txt(format!("“{prompt}”"),14.,540.,main()).wrap().w(w))
-        .child(line_of(w).child(copy("agent-prompt","Copy prompt",prompt.into(),135.))
-            .child(el().grow(1.))
-            .child(titled("agent-history","History",&HISTORY,102.,sub(),|s|{
-                s.dismiss();s.selection.panel=Panel::History;
-            })));
-    content.child(info("A proposal is a preview. Compare A and B while the song plays. Keep makes one undo step. Direct agent edits also appear in History.",w))
-}
-
 pub(super) fn help(w: f32) -> El {
     let mut content=body(w).child(info("Space starts or pauses. Click a clip to see its notes; drag in an empty lane to make a new one.",w));
     for (title, rows) in [
@@ -69,6 +11,8 @@ pub(super) fn help(w: f32) -> El {
                 ("W E T Y U", "Play the black keys"),
                 ("R", "Record keys into the selected clip"),
                 ("Shift L", "Toggle loop"),
+                ("Ctrl K", "Play and arrange chords"),
+                ("Ctrl Shift A", "Copy a task for an agent"),
             ][..],
         ),
         (
@@ -86,6 +30,14 @@ pub(super) fn help(w: f32) -> El {
                 ),
                 ("Right-click a track", "Rename, color, move or remove"),
                 ("Ctrl G", "Open the modular instrument"),
+                (
+                    "Audio waveform",
+                    "Click to cue. Drag edges to trim or the top dots to fade.",
+                ),
+                (
+                    "Alt + drag audio",
+                    "Slide the trim window inside the source",
+                ),
             ][..],
         ),
         (
@@ -93,7 +45,7 @@ pub(super) fn help(w: f32) -> El {
             &[
                 ("Ctrl N / Ctrl O", "New blank / open Songbook"),
                 ("Ctrl S / Ctrl Shift S", "Save / save as"),
-                ("Ctrl E", "Export WAV or MIDI"),
+                ("Ctrl E", "Export WAV, stems ZIP or MIDI"),
                 ("Drop a file", "Import WAV, MIDI or .cadence"),
             ][..],
         ),
@@ -129,9 +81,23 @@ pub(super) fn ideas(s: &Studio, w: f32) -> El {
             .child(primary("idea-done","Back to the song",161.,Studio::dismiss));
     }
     let state = &s.ui.dialog;
+    let chords = titled("ideas-chords", "Chords", &KEYS, 125., lilac(), |s| {
+        s.open(Modal::Chords)
+    })
+    .fill(lilac().alpha(0.12))
+    .help("Play and arrange chords · Ctrl K");
+    if !s.project().media.is_empty() && s.project().note_count() == 0 {
+        return body(w)
+            .child(info("Try chords over this recording, or add a MIDI phrase first to make a melodic answer.", w))
+            .child(chords)
+            .child(primary("idea-done", "Back to the song", 161., Studio::dismiss));
+    }
     let mut kinds = line_of(w);
     let tw = (w - 16.) / 3.;
     for &kind in IdeaKind::ALL {
+        if kind == IdeaKind::Answer && s.audio_clip() {
+            continue;
+        }
         if kind == IdeaKind::Start && s.project().note_count() != 0 {
             continue;
         }
@@ -147,6 +113,7 @@ pub(super) fn ideas(s: &Studio, w: f32) -> El {
             move |s| s.ui.dialog.kind = kind,
         ));
     }
+    kinds = kinds.child(el().grow(1.)).child(chords);
     let mut choices = col().gap(6.);
     for (index, &style) in IdeaStyle::ALL.iter().enumerate() {
         let active = state.style == style;

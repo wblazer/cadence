@@ -1,12 +1,11 @@
 # Cadence · integration contract
 
 One workspace, one `cadence` executable, one authoritative in-process project.
-The studio owns the workspace/lockfile, `crates/core` and `crates/studio`.
-Audio and bridge owners each create **their own** library manifest and code
-in `crates/audio` and `crates/bridge` respectively. No Git commits outside
-the studio lead. Use `cargo test -p cadence-... -j2`. No sound on this PC in
-tests. Send proposed amendments to DAW-2. Rust 2024. Workspace dependencies
-`cadence-core`, `serde` (+derive,rc), `serde_json`, `anyhow`, `schemars`.
+The native UI and bridge share the `cadence-core` session, edit reducer,
+selection and undo history. For a separate, silent test session use a private
+`CADENCE_HOME`, a unique `CADENCE_SOCKET` in a mode-0700 directory, and
+`./cadence --serve --silent --blank`. Never run a mutating test against a
+musician’s live session.
 
 ## Shared values
 
@@ -51,10 +50,12 @@ pub fn export_wav(project: &Project, path: &std::path::Path, sample_rate: u32) -
 Render project start to project length plus musical tail, ignoring looping.
 Studio will call export on a background worker with a fresh temporary path.
 `Engine` should be usable in a UI thread and needn't implement Send.
-Studio will load imported WAVs into an optional in-memory sample on a patch,
-so support `Instrument::Sampler` via `patch.sample`, stereo frames, middle C
-at original pitch. No file access in callback. Please support track automation
-via `track.value_at(Param::Gain, beat)` etc (returns base value if no curve).
+`Project.media` stores one stereo source for each imported WAV or recording.
+Clips with `audio` bypass the instrument and swing, but still run through
+the track's stereo graph, inserts, mix and sends. `Instrument::Sampler`
+uses `patch.sample` or a track's first audio source for keyboard notes
+(C4 at original pitch). No file access in the callback. Track automation
+uses `track.value_at(Param::Gain, beat)` etc (base value if no curve).
 
 ## cadence-bridge
 
@@ -95,12 +96,13 @@ Unknown properties are errors. The bridge can list tools without a window.
 The local command `./cadence ctl status` targets the running studio; it
 does not launch another instance or mutate an on-disk copy.
 
-Start with `status` (project overview, arrangement IDs, active selection,
+Start with `ctl inspect` or `cadence_inspect` for a small first read. Use
+`status` (project overview, arrangement IDs, active selection,
 transport, revision), then `clip`, `track`, `project`, `library`, `files`,
 `history`, `variation` for detail. `track`, `clip`, `note` fields refer to
 object IDs, not indices. `project`/`track` omit PCM frames. `library` lists
 available song and preset names. `files` lists managed project/import/export
-locations; use simple names only, never paths. WAV + MIDI import, WAV or MIDI
+locations; use simple names only, never paths. WAV + MIDI import, WAV, stems ZIP or MIDI
 export, default 48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
 `$XDG_DATA_HOME/cadence-studio` (`~/.local/share/cadence-studio` on Linux).
 
@@ -111,12 +113,16 @@ This takes a snapshot of the active take, renders it on a worker, and returns
 `data.analysis` (exact rendered extent, levels, stereo
 and balance); request `audio:true` to additionally receive `data.wav_base64`
 (mono 24 kHz PCM16 WAV). Bounded to song end and 12 s, or 6 s with audio.
-Default start is selected clip start or 0, default length 8 beats. Playback,
-history, revision and project files are untouched.
+Default start is selected clip start or 0, default length 8 beats. During A/B,
+pass `side:"a"` or `side:"b"` to render either side without switching the live
+one; this defaults to `variation.cue.start` and can render past the shorter
+song’s end for aligned comparisons. Playback, history, revision and project
+files are untouched.
 
 For every command, a supplied `if_revision` must match; it is required on
-`new`, `song`, `open`, `import`, `edit`, `propose`, `keep`, `discard`, `undo`,
-`redo`, `record`, and `save`/`export` when overwrite is true. Inspect status
+`new`, `song`, `open`, `import`, `edit`, `propose`, `idea`, `chords`, `cue`,
+`recall_patch`, `keep`, `discard`, `undo`, `redo`, `record`, and
+`save`/`save_patch`/`export` when overwrite is true. Inspect status
 again after a conflict. Seek, play, stop, select, view, and compare do not
 change the document revision. Accepted changes increment revision (including
 propose, discard, keep, undo and redo). A new GUI session begins at a fresh
@@ -131,6 +137,23 @@ one undo, `discard` restores A; there is no independent proposal file or
 generated audio. Do not stack proposals. An intervening edit to A invalidates
 the take. To edit B directly, keep it first. Use `select` to bring the relevant
 clip or instrument into view, then `play` if the user wants to hear it.
+
+`variation.cue` and `status.transport.comparison` report `{start,beats,active}`.
+The suggested audition spans the first changed bars (up to eight), or the
+selected phrase for a sound-only change. `cue {enabled:true}` corresponds to
+**Hear bars**: play this range on repeat, temporarily overriding the loop.
+Only start it with permission. Compare A and B while it runs. `cue {enabled:false}`
+(**Return**), Keep and Discard restore the previous playhead, playback state
+and timeline view. Stop or explicitly seeking outside the range leaves the
+cue instead. Neither cue command advances the revision.
+
+`export {name,format:"stems",sample_rate?:48000}` snapshots the active side.
+It returns `data.path` (`exports/<name>.zip`), `data.rendered_revision` and
+`data.manifest` matching `manifest.json`. The archive contains aligned stereo
+float32 WAVs for audible tracks and nonzero shared FX returns, a separate
+24-bit `Reference.wav` with the master chain and `Import.txt`. Add the stems
+and returns once each at unity to recover the pre-master signal. Reference is
+for comparison, not another stem. A conservative 4 GiB limit applies; no ZIP64.
 
 ```json
 {"if_revision":0,"command":{"op":"propose","label":"Glass answer","edits":[
@@ -182,14 +205,39 @@ use `library.fx_graphs` for examples with audio inputs and beat modulation.
 removes the effect graph without touching the instrument. To show the editor
 use `select` with `panel:"grid"` and `grid_fx:true` for the effect, `false`
 for the instrument. `selection.grid_fx` reflects the current switch.
-`sample_start` and `sample_end` are normalized waveform trim points with
-`0 <= start < end <= 1`; import WAV to supply a sampler source.
+`sample_start` and `sample_end` trim only the sound played by the keys,
+with `0 <= start < end <= 1`. They do not edit the audio on the timeline.
+
+`import` on WAV creates a note-free audio clip at `beat` (default 0).
+Pass `track` to layer it without replacing any notes or changing the instrument.
+`clip`, `inspect` and `project` report source IDs and parameters, never raw PCM.
+Use `clip.audio` for partial updates: `{offset,speed,gain,reverse,fade_in,fade_out}`.
+`offset` is the lower bound in **source seconds**, even in reverse. The upper
+bound is `offset + length * 60 / bpm * speed`. `length` stays in beats.
+Fades count playback seconds. Gain is linear 0–2. Varispeed 0.25–4 changes
+duration and pitch together; absent a new length it preserves source bounds.
+Tempo changes keep each region's duration in seconds and its start beat.
+`split`, `clip`, `duplicate_clip` and track moves share PCM. Removing the last
+reference releases that source from the document; Undo restores it. `audio.source`
+can reference another existing media ID in a matching or empty clip. Audio
+regions cannot hold notes; create a second MIDI clip for playing over them.
+The project limit is 9,600,000 frames across sources and embedded sampler patches,
+with up to 96 audio regions overlapping. Recording into the microphone requires
+the musician's explicit Start in the app. `record` records MIDI notes only.
 
 `idea` stages an ordinary named B, without any external service. It requires
 `if_revision`, `kind` (`start` for an empty song, `answer` to respond to a
 clip, `next` to develop a clip or loop into a new section) and supports optional
 `style` (pocket, drive, drift), `seed` (default 0), `clip` (selected clip for
 answer, loop for next). It focuses the result without starting playback.
+
+`chord_palette { clip?, key? }` is read-only. It reports a key guess and its
+basis, chord names, pitches, suggested degrees, `start` and `beats`. Both
+chord tools default to the selected clip. Keys can be `C`, `Bb`, `F#m`, etc.
+`chords { clip?, key?, degrees, feel? }` requires `if_revision`. Pass 1–8
+degrees from 1–7 (e.g. `[1,5,6,4]`) and `hold` (default), `pulse` or `ripple`.
+It stages real notes on a new track as B, with the same A/B, Keep, Discard,
+and undo semantics as any proposal. It does not force agent playback.
 
 `save_patch { track, name, overwrite? }` saves the patch, embedded sample,
 Grid, inserts and reverb/delay sends to `patches/<name>.cadence-patch`;

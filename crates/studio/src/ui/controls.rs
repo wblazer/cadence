@@ -39,6 +39,7 @@ pub fn clip_move(clip: u64, track: Option<u64>, start: Option<f64>, length: Opti
         length,
         name: None,
         muted: None,
+        audio: None,
     }
 }
 
@@ -128,6 +129,8 @@ pub enum Control {
     Bpm,
     Swing,
     Master,
+    ClipGain(u64),
+    Speed(u64),
     Track(u64, Param),
     Patch(u64, Field),
     Mod(u64, usize),
@@ -165,6 +168,8 @@ impl Control {
             Self::Bpm => "Tempo",
             Self::Swing => "Swing",
             Self::Master => "Master",
+            Self::ClipGain(_) => "Gain",
+            Self::Speed(_) => "Speed",
             Self::Track(_, p) => match p {
                 Param::Gain => "Volume",
                 Param::Reverb => "Space",
@@ -196,6 +201,11 @@ impl Control {
             Self::Bpm => p.bpm as f32,
             Self::Swing => p.swing,
             Self::Master => p.master,
+            Self::ClipGain(id) => p.clip(id).and_then(|(_, c)| c.audio).map_or(1., |a| a.gain),
+            Self::Speed(id) => p
+                .clip(id)
+                .and_then(|(_, c)| c.audio)
+                .map_or(1., |a| a.speed as f32),
             Self::Track(id, k) => p.track(id).map_or(0., |t| t.base(k)),
             Self::Patch(id, k) => {
                 let Some(t) = p.track(id) else { return 0. };
@@ -238,7 +248,8 @@ impl Control {
         use Field::*;
         match self {
             Self::Bpm => (30., 300.),
-            Self::Master => (0., 2.),
+            Self::Master | Self::ClipGain(_) => (0., 2.),
+            Self::Speed(_) => (0.25, 4.),
             Self::Track(_, p) => p.range(),
             Self::Patch(_, k) => match k {
                 Attack => (0., 10.),
@@ -264,6 +275,9 @@ impl Control {
     }
 
     pub fn position(self, v: f32) -> f32 {
+        if matches!(self, Self::Speed(_)) {
+            return (v.log2() / 4. + 0.5).clamp(0., 1.);
+        }
         let (lo, hi) = self.bounds();
         let raw = ((v - lo) / (hi - lo)).clamp(0., 1.);
         if self.curved() { raw.sqrt() } else { raw }
@@ -271,6 +285,9 @@ impl Control {
 
     pub fn value(self, t: f32) -> f32 {
         let t = t.clamp(0., 1.);
+        if matches!(self, Self::Speed(_)) {
+            return (t * 4. - 2.).exp2();
+        }
         let (lo, hi) = self.bounds();
         let t = if self.curved() { t * t } else { t };
         let v = lo + (hi - lo) * t;
@@ -288,7 +305,8 @@ impl Control {
         match self {
             Self::Fx(_, _, kind, f) => super::effects::value(kind, f, v),
             Self::Bpm => format!("{} BPM", v.round() as i32),
-            Self::Master | Self::Track(_, Param::Gain) => {
+            Self::Speed(_) => format!("{v:.2}×"),
+            Self::Master | Self::ClipGain(_) | Self::Track(_, Param::Gain) => {
                 if v < 0.0001 {
                     "−∞ dB".into()
                 } else {
@@ -329,6 +347,7 @@ impl Control {
             }
             Self::Bpm => 120.,
             Self::Master => 0.85,
+            Self::ClipGain(_) | Self::Speed(_) => 1.,
             Self::Track(_, Param::Gain) => 0.7,
             Self::Track(_, Param::Pan | Param::Delay) | Self::Mod(_, _) | Self::Swing => 0.,
             Self::Track(_, Param::Reverb) => 0.1,
@@ -347,6 +366,20 @@ impl Control {
             Self::Bpm => Edit::Tempo { bpm: v as f64 },
             Self::Swing => Edit::Swing { amount: v },
             Self::Master => Edit::Master { gain: v },
+            Self::ClipGain(id) => super::audio::edit(
+                id,
+                AudioUpdate {
+                    gain: Some(v),
+                    ..Default::default()
+                },
+            ),
+            Self::Speed(id) => super::audio::edit(
+                id,
+                AudioUpdate {
+                    speed: Some(v.into()),
+                    ..Default::default()
+                },
+            ),
             Self::Track(id, k) => {
                 let mut ch = Channel::default();
                 let mut patch = PatchUpdate::default();
@@ -479,10 +512,10 @@ pub fn scrub(widget: El, control: Control, value: f32) -> El {
             } else {
                 control.value(control.position(d.data) + delta / 145.)
             };
-            if d.phase == Phase::Move || d.clicks >= 2 {
-                if let Some(edit) = control.edit(s.session.project(), value) {
-                    s.trial(&[edit]);
-                }
+            if (d.phase == Phase::Move || d.clicks >= 2)
+                && let Some(edit) = control.edit(s.session.project(), value)
+            {
+                s.trial(&[edit]);
             }
             s.ui.value_tip = Some(format!("{name}   {}", control.format(value)));
         })

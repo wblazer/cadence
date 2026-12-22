@@ -56,6 +56,10 @@ pub struct Server;
 
 #[cfg(not(unix))]
 impl Server {
+    pub fn address(&self) -> Option<&std::path::Path> {
+        None
+    }
+
     pub fn try_recv(&self) -> Option<Call> {
         None
     }

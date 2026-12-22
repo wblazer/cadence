@@ -8,18 +8,30 @@ impl Studio {
     pub fn transport_state(&self) -> Value {
         let status = &self.status;
         json!({
-            "playing":status.playing,"beat":status.beat,"sample_rate":status.sample_rate,
+            "playing":status.playing,"beat":self.song_beat(),"sample_rate":status.sample_rate,
             "device":status.device,"silent":self.silent,"master_peak":status.master,
             "track_peaks":status.tracks,"xruns":self.engine.as_ref().map(|e|e.xruns()),
             "recording":self.recording.is_some(),"held":self.held.len(),
+            "comparison":self.cue.as_ref().map(|c|c.state()),
+            "audio_take":self.input.take.as_ref().map(|take|json!({
+                "phase":take.phase,"beat":take.beat,"audition":take.audition,
+                "seconds":take.audio.as_ref().map_or_else(||take.levels.map_or(0.,|s|s.seconds),|s|s.frames.len() as f64/s.sample_rate as f64)
+            })),
         })
     }
 
     pub fn transport(&mut self, command: Command, author: Author) -> Result<Value> {
+        if self.input.take.is_some() {
+            return Ok(self.transport_state());
+        }
         match command {
             Command::Play => self.play(),
+            Command::Cue { enabled } => self.cue_change(enabled)?,
             Command::Pause | Command::Stop => {
                 self.finish_recording()?;
+                if matches!(command, Command::Stop) {
+                    self.leave_cue();
+                }
                 self.stop(matches!(command, Command::Stop));
             }
             Command::Seek { beat } => {
@@ -28,6 +40,13 @@ impl Studio {
                     (0. ..=self.project().length).contains(&beat),
                     "Seek inside the song"
                 );
+                if self
+                    .cue
+                    .as_ref()
+                    .is_some_and(|c| c.active() && !(c.start..c.end).contains(&beat))
+                {
+                    self.leave_cue();
+                }
                 self.seek(beat);
             }
             Command::Preview {
@@ -234,6 +253,10 @@ impl Studio {
         let clip = self
             .clip()
             .context("Select or draw a clip to record into")?;
+        ensure!(
+            clip.audio.is_none(),
+            "Choose a MIDI clip to record keys, or use Audio input to record a new take"
+        );
         let (clip, beat) = (clip.id, clip.start);
         self.seek(beat);
         self.recording = Some(Recording {

@@ -51,6 +51,7 @@ impl Layout {
         let tabs = if short { 38. } else { 44. };
         let workspace = h - header - take - footer;
         let min_dock = match s.selection.panel {
+            cadence_core::Panel::Notes if s.audio_clip() => tabs + 144.,
             cadence_core::Panel::Mix => tabs + 158.,
             cadence_core::Panel::Sound => tabs + 188.,
             _ => 138.,

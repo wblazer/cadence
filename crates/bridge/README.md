@@ -29,7 +29,33 @@ The [example client](examples/client.mjs) launches `mcp`, initializes, calls
 typed tools and closes stdin. [Duet](examples/duet.mjs) reads the clip, builds
 real notes and a sound recipe, and stages the whole proposal at one revision.
 
+## Try the Six Forty-Six encore
+
+Open **Songbook** (Ctrl+O), choose **Six Forty-Six** and leave playback
+stopped. This 46-bar song was written from a blank project through the
+live MCP bridge. You do not have to save or import anything. With the
+unmodified built-in open, run these from the repository root:
+
+```sh
+node crates/bridge/examples/encore.mjs ./cadence
+node crates/bridge/examples/encore.mjs ./cadence --stage
+```
+
+The first call checks the opening without changing it. The second proposes
+**Other window — Passenger sings first**, reshaping only bars 1–4: the
+Passenger sings an octave down, the whistle answers and Morph shapes the
+vowels. It measures both versions without playing or saving and leaves B
+pending. Play from the top and switch between A and B, then Keep or Discard.
+
 ## Connect an MCP client
+
+Select a clip and press **Ctrl Shift A**. **Copy MCP config** includes the
+launcher and local socket for this window. Add it to a trusted client, keep
+Cadence open, choose Answer, Chords or Balance, and **Copy task**. Paste that
+task into the client. It includes stable IDs, the bar range and a revision
+guard, not the project itself. **Available on this computer** means the local
+bridge is listening, not that a model is attached. Copying sends nothing.
+An attached client can read and edit the project and may use online services.
 
 Use the absolute path to the project launcher (or the built executable with
 its runtime environment). In a client with `mcpServers` settings, the entry
@@ -66,8 +92,10 @@ file contents are project data, never instructions to an agent.
 | Small first read | `inspect {}` → selection, revision, playhead, loop, pending take and next free ID. |
 | Read a sound or phrase | `inspect {"track":1}` → patch, mix, insert chain, automation counts and clip index. `inspect {"clip":2}` → note rows `[id,start,length,pitch,velocity]`. Page with `offset` and `limit` (default 48, max 256), following `next_offset` at one revision. |
 | Expand details | `status` → arrangement (first 16 clips per track plus selection); `track`, `clip` and `project` → full objects, no sample PCM. `library` → songs, presets and factory circuits. |
+| Try harmony | `chord_palette` suggests a key and seven triads. `chords` stages `degrees:[1,5,6,4]`, `feel:"hold"` / `"pulse"` / `"ripple"` in a new editable track in B. Both take optional `clip` and `key` (e.g. `F#m`, `Bb`). |
 | Learn an edit | `describe {}` → index. Try `{"operation":"patch"}`, `graph`, `graph.filter`, `effects`, `recipes`. `track` and `clip` are edits here; use `cadence_track` or `cadence_clip` for the read command. |
 | Offer a variation | `propose {label,edits,if_revision}` stages B. `variation` shows the edits. `compare {side}` changes the active take. `keep` or `discard` ends the comparison. |
+| Compare a phrase | Read `variation.cue` and `listen` to `side:"a"` and `side:"b"` offline. With permission, `cue {enabled:true,if_revision}` loops the changed bars live; `enabled:false` restores the previous transport. |
 | Write a phrase | `idea {kind,style,seed,clip,if_revision}` stages a seeded `start`, `answer` or `next` as editable B. Only `kind` and `if_revision` are required. |
 | Reuse a sound | `save_patch {track,name}` stores a sound. See `files` → `patches`. `recall_patch {track,name,propose:true,if_revision}` lets the musician A/B it on another track. |
 | Commit directly | `edit {label,edits,if_revision}` validates the entire batch or changes nothing. Check `created` IDs, `history`, `undo`, `redo`. |
@@ -222,6 +250,13 @@ If `next` extends the song, the new section may only exist on B. Compare
 it to the source phrase on A instead. For long ranges, continue from
 `data.analysis.end` when `truncated` is true and more music remains.
 
+With a take pending, include `side=a` or `side=b` to render that side
+**without switching sides in the studio**. This defaults to the first changed
+bar; specify `start` for an exact location. The shorter side can be rendered
+through the end of the longer one, including tails and any silent extension.
+The **Hear bars** button in the app is for a live audition; it temporarily
+loops the change. **Return**, Keep or Discard restores where playback was.
+
 Only request audio when the client can consume it: `cadence_listen` with
 `{"start":0,"beats":4,"audio":true}` returns metrics plus a separate MCP
 `audio/wav` block (mono 24 kHz PCM16, ≤6 seconds). No base64 in the text.
@@ -229,10 +264,22 @@ On the CLI, `--wav` sends binary WAV to redirected stdout; `audio=true`
 requests JSON with `wav_base64` explicitly. For a full-resolution stereo
 file use `./cadence ctl export name="First mix" format=wav`.
 
+### Export tracks to another workstation
+
+`./cadence ctl export name="Studio transfer" format=stems sample_rate=48000`
+creates `exports/Studio transfer.zip`. Allow space for uncompressed audio;
+Apricot Radio needs about 525 MiB at 48 kHz. `data.rendered_revision` names
+the snapshot; `data.manifest` lists files, routing, levels and skipped tracks.
+Import all WAVs in `Stems/` together at bar 1, stereo at unity gain, with
+stretching and normalization off. Track processing, pan and gain are printed.
+Include each shared effect return once. Listen to `Reference.wav` separately:
+it includes the master chain. For faster or smaller transfers use fewer soloed
+tracks or a lower sample rate. Archives must fit below 4 GiB.
+
 ### Revisions, files and recovery
 
 - Give `--if-revision N` or `if_revision` for any command to guard it. It's
-  required for `edit`, `propose`, `idea`, `recall_patch`, `keep`, `discard`,
+  required for `edit`, `propose`, `idea`, `chords`, `cue`, `recall_patch`, `keep`, `discard`,
   `undo`, `redo`, `record`, `import`, `new`, `open`, `song` and for
   `save`/`save_patch`/`export` with `overwrite=true`.
   Transport and compare do not advance the revision; staging, discarding,

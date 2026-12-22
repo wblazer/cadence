@@ -4,6 +4,23 @@ use cadence_core::Project;
 use hound::{SampleFormat, WavSpec, WavWriter};
 use std::{path::Path, sync::Arc};
 
+pub(crate) fn frames(project: &Project, sample_rate: u32) -> u64 {
+    let tail = project
+        .tracks
+        .iter()
+        .map(|t| t.patch.release as f64 + 2.0)
+        .fold(4., f64::max);
+    ((project.length * 60. / project.bpm + tail) * sample_rate as f64).round() as u64
+}
+
+pub(crate) fn fade(frames_left: u64, sample_rate: u32) -> f32 {
+    (frames_left as f32 / (sample_rate as f32 * 0.08)).min(1.)
+}
+
+pub(crate) fn pcm24(x: f32) -> i32 {
+    (x * 8388607.).round() as i32
+}
+
 pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()> {
     project.validate()?;
     ensure!(
@@ -11,12 +28,7 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         "WAV sample rate must be 8000–192000 Hz"
     );
     let sr = sample_rate as f64;
-    let tail = project
-        .tracks
-        .iter()
-        .map(|t| t.patch.release as f64 + 2.0)
-        .fold(4., f64::max);
-    let frames = ((project.length * 60. / project.bpm + tail) * sr).round() as u64;
+    let frames = frames(project, sample_rate);
     ensure!(
         frames * 6 + 128 <= u32::MAX as u64,
         "Render exceeds WAV's 4 GiB limit; shorten the song or lower the sample rate"
@@ -33,9 +45,9 @@ pub fn export_wav(project: &Project, path: &Path, sample_rate: u32) -> Result<()
         .with_context(|| format!("Could not create {}", path.display()))?;
     renderer.play();
     for i in 0..frames {
-        let fade = ((frames - i - 1) as f32 / (sample_rate as f32 * 0.08)).min(1.);
+        let fade = fade(frames - i - 1, sample_rate);
         for x in renderer.frame() {
-            writer.write_sample((x * fade * 8388607.).round() as i32)?;
+            writer.write_sample(pcm24(x * fade))?;
         }
     }
     writer.finalize().context("Could not finish the stereo WAV")

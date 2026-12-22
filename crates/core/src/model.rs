@@ -154,12 +154,66 @@ impl From<EffectInput> for Effect {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sample {
     pub name: String,
     pub sample_rate: u32,
     #[serde(with = "pcm", rename = "pcm_f32le")]
     pub frames: Vec<[f32; 2]>,
+}
+
+impl PartialEq for Sample {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+            || (self.sample_rate == other.sample_rate
+                && self.name == other.name
+                && self.frames == other.frames)
+    }
+}
+
+impl Sample {
+    pub fn seconds(&self) -> f64 {
+        self.frames.len() as f64 / self.sample_rate as f64
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Media {
+    pub id: u64,
+    pub sample: Arc<Sample>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioRegion {
+    pub source: u64,
+    pub offset: f64,
+    pub speed: f64,
+    pub gain: f32,
+    pub reverse: bool,
+    pub fade_in: f64,
+    pub fade_out: f64,
+}
+
+impl Default for AudioRegion {
+    fn default() -> Self {
+        Self {
+            source: 0,
+            offset: 0.,
+            speed: 1.,
+            gain: 1.,
+            reverse: false,
+            fade_in: 0.,
+            fade_out: 0.,
+        }
+    }
+}
+
+impl AudioRegion {
+    pub fn end(&self, beats: f64, bpm: f64) -> f64 {
+        self.offset + beats * 60. / bpm * self.speed
+    }
 }
 
 mod pcm {
@@ -181,11 +235,12 @@ mod pcm {
             return Err(D::Error::custom("Sample too large"));
         }
         let bytes = STANDARD.decode(encoded).map_err(D::Error::custom)?;
-        if !bytes.len().is_multiple_of(8) {
+        let (frames, remainder) = bytes.as_chunks::<8>();
+        if !remainder.is_empty() {
             return Err(D::Error::custom("Incomplete stereo frame"));
         }
-        bytes
-            .chunks_exact(8)
+        frames
+            .iter()
             .map(|b| {
                 let left = f32::from_le_bytes(b[0..4].try_into().unwrap());
                 let right = f32::from_le_bytes(b[4..8].try_into().unwrap());
@@ -304,6 +359,8 @@ pub struct Clip {
     pub start: f64,
     pub length: f64,
     pub muted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio: Option<AudioRegion>,
     pub notes: Vec<Note>,
 }
 
@@ -315,6 +372,7 @@ impl Default for Clip {
             start: 0.,
             length: 16.,
             muted: false,
+            audio: None,
             notes: vec![],
         }
     }
@@ -407,6 +465,9 @@ pub struct Project {
     pub swing: f32,
     pub master: f32,
     pub inserts: Vec<Effect>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(skip)]
+    pub media: Vec<Media>,
     pub tracks: Vec<Track>,
 }
 
@@ -424,12 +485,40 @@ impl Default for Project {
             swing: 0.,
             master: 0.85,
             inserts: vec![],
+            media: vec![],
             tracks: vec![],
         }
     }
 }
 
 impl Project {
+    pub fn sample(&self, id: u64) -> Option<&Arc<Sample>> {
+        self.media
+            .iter()
+            .find(|source| source.id == id)
+            .map(|source| &source.sample)
+    }
+
+    pub fn sampler<'a>(&'a self, t: &'a Track) -> Option<&'a Arc<Sample>> {
+        t.patch.sample.as_ref().or_else(|| {
+            let first = t.clips.iter().find_map(|c| c.audio)?;
+            self.sample(first.source)
+        })
+    }
+
+    pub fn sample_frames(&self) -> usize {
+        self.media
+            .iter()
+            .map(|s| s.sample.frames.len())
+            .sum::<usize>()
+            + self
+                .tracks
+                .iter()
+                .filter_map(|t| t.patch.sample.as_ref())
+                .map(|s| s.frames.len())
+                .sum::<usize>()
+    }
+
     pub fn track(&self, id: u64) -> Option<&Track> {
         self.tracks.iter().find(|t| t.id == id)
     }
@@ -452,6 +541,19 @@ impl Project {
                     n.id = id;
                     id += 1;
                 }
+            }
+        }
+        let mut map = std::collections::HashMap::new();
+        for item in &mut self.media {
+            map.insert(item.id, id);
+            item.id = id;
+            id += 1;
+        }
+        for c in self.tracks.iter_mut().flat_map(|t| &mut t.clips) {
+            if let Some(a) = &mut c.audio
+                && let Some(new_id) = map.get(&a.source)
+            {
+                a.source = *new_id;
             }
         }
     }

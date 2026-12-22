@@ -64,6 +64,17 @@ pub enum Format {
     #[default]
     Wav,
     Midi,
+    Stems,
+}
+
+impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Midi => "mid",
+            Self::Stems => "zip",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -82,6 +93,8 @@ pub enum Command {
     Listen {
         start: Option<f64>,
         beats: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        side: Option<Side>,
         #[serde(default)]
         audio: bool,
     },
@@ -142,8 +155,22 @@ pub enum Command {
         seed: u64,
         clip: Option<u64>,
     },
+    ChordPalette {
+        clip: Option<u64>,
+        key: Option<String>,
+    },
+    Chords {
+        clip: Option<u64>,
+        key: Option<String>,
+        degrees: Vec<u8>,
+        #[serde(default)]
+        feel: harmony::Feel,
+    },
     Compare {
         side: Side,
+    },
+    Cue {
+        enabled: bool,
     },
     Keep,
     Discard,
@@ -206,6 +233,8 @@ impl Command {
                 | Self::Edit { .. }
                 | Self::Propose { .. }
                 | Self::Idea { .. }
+                | Self::Chords { .. }
+                | Self::Cue { .. }
                 | Self::Keep
                 | Self::Discard
                 | Self::Undo
@@ -282,6 +311,18 @@ impl From<Note> for NoteInput {
             velocity: n.velocity,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudioUpdate {
+    pub source: Option<u64>,
+    pub offset: Option<f64>,
+    pub speed: Option<f64>,
+    pub gain: Option<f32>,
+    pub reverse: Option<bool>,
+    pub fade_in: Option<f64>,
+    pub fade_out: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -380,6 +421,8 @@ pub enum Edit {
         start: Option<f64>,
         length: Option<f64>,
         muted: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        audio: Option<AudioUpdate>,
     },
     Split {
         clip: u64,

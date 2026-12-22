@@ -1,12 +1,13 @@
 use crate::*;
 use anyhow::{Context, Result, ensure};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_ID: u64 = 9_000_000_000_000_000;
 pub const MAX_NOTES: usize = 65536;
 pub const MAX_CLIPS: usize = 4096;
 pub const MAX_POINTS: usize = 4096;
 pub const MAX_SAMPLE_FRAMES: usize = 9_600_000;
+pub const MAX_AUDIO_VOICES: usize = 96;
 pub const MIN_BEAT: f64 = 1. / 3840.;
 pub const COLOR_COUNT: u8 = 10;
 
@@ -152,6 +153,7 @@ impl Project {
                         .flat_map(|c| std::iter::once(c.id).chain(c.notes.iter().map(|n| n.id))),
                 )
             })
+            .chain(self.media.iter().map(|item| item.id))
             .max()
             .unwrap_or(0)
             .saturating_add(1)
@@ -201,17 +203,30 @@ impl Project {
             ensure!(object_ids.insert(id), "Object ID {id} is already in use");
             Ok(())
         };
-        let mut frames = 0;
+        ensure!(self.media.len() <= MAX_CLIPS, "Too many audio sources");
+        ensure!(
+            self.sample_frames() <= MAX_SAMPLE_FRAMES,
+            "Samples exceed {MAX_SAMPLE_FRAMES} frames"
+        );
+        let mut media = HashMap::new();
+        for source in &self.media {
+            register(source.id)?;
+            let sample = &source.sample;
+            check_name(&sample.name)?;
+            ensure!(
+                (8000..=192000).contains(&sample.sample_rate),
+                "Unsupported audio source rate"
+            );
+            ensure!(!sample.frames.is_empty(), "Empty audio source");
+            media.insert(source.id, sample);
+        }
+        let mut used = HashSet::new();
+        let mut edges = Vec::new();
         for t in &self.tracks {
             register(t.id)?;
             check_name(&t.name)?;
             ensure!(t.color < COLOR_COUNT, "Choose a color between 0 and 9");
             t.patch.validate().with_context(|| t.name.clone())?;
-            frames += t.patch.sample.as_ref().map_or(0, |s| s.frames.len());
-            ensure!(
-                frames <= MAX_SAMPLE_FRAMES,
-                "Samples exceed {MAX_SAMPLE_FRAMES} frames"
-            );
             for p in Param::ALL {
                 p.check(t.base(*p))?;
             }
@@ -247,6 +262,33 @@ impl Project {
                     "Clip “{}” must fit the song",
                     c.name
                 );
+                if let Some(a) = c.audio {
+                    ensure!(
+                        c.notes.is_empty(),
+                        "Draw notes in a separate MIDI clip, not an audio region"
+                    );
+                    let seconds = c.length * 60. / self.bpm;
+                    let sample = media.get(&a.source).context("Unknown audio source")?;
+                    ensure!((0.25..=4.).contains(&a.speed), "Audio speed must be 0.25–4");
+                    ensure!((0. ..=2.).contains(&a.gain), "Audio gain must be 0–2");
+                    ensure!(
+                        a.offset >= 0. && a.end(c.length, self.bpm) <= sample.seconds() + 1e-8,
+                        "Trim must stay inside the source recording"
+                    );
+                    ensure!(
+                        seconds * a.speed * sample.sample_rate as f64 >= 1. - 1e-8,
+                        "Keep at least one frame of the source recording"
+                    );
+                    ensure!(
+                        (0. ..=seconds + 1e-8).contains(&a.fade_in)
+                            && (0. ..=seconds + 1e-8).contains(&a.fade_out),
+                        "Fades must fit within the audio clip"
+                    );
+                    used.insert(a.source);
+                    if !c.muted {
+                        edges.extend([(c.start, 1i32), (c.start + c.length, -1)]);
+                    }
+                }
                 for n in &c.notes {
                     register(n.id)?;
                     ensure!(n.pitch <= 127, "Pitch must be 0–127");
@@ -261,6 +303,18 @@ impl Project {
                         c.length
                     );
                 }
+            }
+        }
+        ensure!(used.len() == media.len(), "Unreferenced audio source");
+        if edges.len() > 2 * MAX_AUDIO_VOICES {
+            edges.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let mut count = 0;
+            for (_, d) in edges {
+                count += d;
+                ensure!(
+                    count <= MAX_AUDIO_VOICES as i32,
+                    "At most {MAX_AUDIO_VOICES} audio regions can overlap"
+                );
             }
         }
         Ok(())

@@ -254,7 +254,7 @@ fn groove(notes: &mut Vec<NoteInput>, style: IdeaStyle, bar: u8, flip: bool) {
 impl Take<'_> {
     pub(super) fn start(&mut self) -> Result<(Span, String)> {
         ensure!(
-            self.project.note_count() == 0,
+            self.project.note_count() == 0 && self.project.media.is_empty(),
             "Start needs an empty song. Try Answer or Next instead."
         );
         let span = Span {
@@ -366,6 +366,7 @@ impl Take<'_> {
                     start: None,
                     length: None,
                     muted: None,
+                    audio: None,
                 });
                 self.edits.push(Edit::AddNotes {
                     clip: t.clips[0].id,

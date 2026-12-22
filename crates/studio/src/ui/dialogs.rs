@@ -1,3 +1,4 @@
+mod agent;
 mod guide;
 mod input;
 mod song;
@@ -38,6 +39,8 @@ pub struct State {
     style: IdeaStyle,
     kind: IdeaKind,
     seed: u64,
+    task: agent::Task,
+    copied: Option<&'static str>,
 }
 
 impl Default for State {
@@ -54,15 +57,19 @@ impl Default for State {
             style: IdeaStyle::Pocket,
             kind: IdeaKind::Start,
             seed: 0,
+            task: agent::Task::Answer,
+            copied: None,
         }
     }
 }
 
 impl Studio {
     pub(super) fn open(&mut self, m: Modal) {
-        if self.ui.dialog.waiting.is_some() {
+        if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }
+        self.ui.focus_tip = None;
+        self.ui.dialog.copied = None;
         self.release_all();
         self.ui.keys.clear();
         self.notice = None;
@@ -86,12 +93,11 @@ impl Studio {
         self.ui.dialog.family = None;
         self.ui.dialog.personal = false;
         if m == Modal::Ideas {
-            self.ui.dialog.kind = if self
-                .project()
-                .tracks
-                .iter()
-                .all(|t| t.clips.iter().all(|c| c.notes.is_empty()))
-            {
+            self.ui.dialog.kind = if self.project().tracks.iter().all(|t| {
+                t.clips
+                    .iter()
+                    .all(|c| c.audio.is_none() && c.notes.is_empty())
+            }) {
                 IdeaKind::Start
             } else if self.clip().is_some_and(|c| !c.notes.is_empty()) {
                 IdeaKind::Answer
@@ -100,6 +106,9 @@ impl Studio {
             };
         }
         self.ui.modal = Some(m);
+        if m == Modal::Chords {
+            super::chords::init(self);
+        }
         if m == Modal::Midi && !self.silent && self.services.is_some() {
             self.refresh_midi();
         }
@@ -117,10 +126,18 @@ impl Studio {
         }
     }
 
-    fn dismiss(&mut self) {
+    pub(super) fn dismiss(&mut self) {
+        if self.input.take.is_some() {
+            self.stop_capture();
+            return;
+        }
         if self.ui.dialog.waiting.is_some() {
             return;
         }
+        if self.ui.modal == Some(Modal::Chords) {
+            super::chords::stop(self);
+        }
+        self.ui.focus_tip = None;
         self.ui.modal = None;
         self.ui.dialog.next = None;
         self.ui.dialog.replace = None;
@@ -162,6 +179,7 @@ impl Studio {
                             start: None,
                             length: None,
                             muted: None,
+                            audio: None,
                         }],
                     );
                 }
@@ -180,13 +198,15 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Songbook => ("Songbook", &BRAND, 610.),
         Modal::Save => ("Save song", &SAVE, 458.),
         Modal::Export => ("Export", &EXPORT, 500.),
-        Modal::Agent => ("Agent connection", &AGENT, 582.),
+        Modal::Agent => ("Agent", &AGENT, 586.),
         Modal::Help => ("Playing Cadence", &HELP, 548.),
         Modal::Presets => ("Choose a sound", &SOUND, 632.),
         Modal::AddTrack => ("Add a track", &PLUS, 632.),
         Modal::Track => ("Track", &MIX, 468.),
+        Modal::Clip if s.audio_clip() => ("Audio clip", &MIC, 502.),
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
         Modal::Ideas => ("Ideas", &MAGIC, 524.),
+        Modal::Chords => ("Chords", &KEYS, 710.),
         Modal::Snap => ("Snap to grid", &ROLL, 460.),
         Modal::SavePatch => ("Save sound", &SAVE, 458.),
         Modal::Unsaved => ("Before you go", &SAVE, 468.),
@@ -195,6 +215,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
         Modal::Input => ("Play & record", &KEYS, 510.),
         Modal::Midi => ("MIDI input", &KEYS, 500.),
+        Modal::Capture => ("Record audio", &MIC, 516.),
         Modal::Pick(p) => (p.title(), &TUNE, p.width()),
     };
     let width = (l.w - 28.).min(ideal_w);
@@ -205,19 +226,21 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w),
         Modal::Replace => song::replace(s, w),
         Modal::Unsaved => song::unsaved(s, w),
-        Modal::Agent => guide::agent(s, w),
+        Modal::Agent => agent::view(s, w),
         Modal::Help => guide::help(w),
         Modal::Presets | Modal::AddTrack => sound::browser(s, m, w),
         Modal::Track => tools::track(s, w),
         Modal::Clip => tools::clip(s, w),
         Modal::Snap => tools::snap(s, w),
         Modal::Ideas => guide::ideas(s, w),
+        Modal::Chords => super::chords::view(s, w),
         Modal::SongSettings => tools::settings(s, w),
         Modal::Input => input::options(s, w),
         Modal::Midi => input::midi(s, w),
+        Modal::Capture => input::capture(s, w),
         Modal::Pick(p) => super::sound::picker(s, p, w),
     };
-    let color = if matches!(m, Modal::Agent | Modal::Ideas) {
+    let color = if matches!(m, Modal::Agent | Modal::Ideas | Modal::Chords) {
         lilac()
     } else {
         accent_for(s)

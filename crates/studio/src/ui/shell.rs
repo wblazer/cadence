@@ -97,7 +97,21 @@ pub fn header(s: &Studio, l: Layout) -> El {
             break;
         }
         let name = if i == 0 { "Undo" } else { "Redo" };
-        let help = entry.map_or_else(|| name.to_owned(), |e| format!("{name} · {}", e.label));
+        let help = if s.session.variation().is_some() {
+            format!("{name} · Keep or discard the current take first")
+        } else {
+            entry.map_or_else(
+                || format!("{name} · No changes"),
+                |e| {
+                    let who = if e.author == Author::Agent {
+                        "Agent"
+                    } else {
+                        "You"
+                    };
+                    format!("{name} · {who} · {}", e.label)
+                },
+            )
+        };
         let enabled = entry.is_some() && s.session.variation().is_none();
         let button = tool(
             name.to_lowercase(),
@@ -117,9 +131,13 @@ pub fn header(s: &Studio, l: Layout) -> El {
     let export_w = if l.compact { 32. } else { 94. };
     end -= export_w;
     let export = if l.compact {
-        tool("export", "Export audio or MIDI", &EXPORT, main(), |s| {
-            s.open(Modal::Export)
-        })
+        tool(
+            "export",
+            "Export WAV, stems or MIDI · Ctrl E",
+            &EXPORT,
+            main(),
+            |s| s.open(Modal::Export),
+        )
     } else {
         titled("export", "Export", &EXPORT, export_w, main(), |s| {
             s.open(Modal::Export)
@@ -339,7 +357,8 @@ pub fn take(s: &Studio, l: Layout) -> El {
         .child(glyph(&MAGIC, 18., lilac()).absolute(edge, (h - 18.) / 2.));
     let x = edge + 26.;
     let controls_w = if l.compact { 285. } else { 370. };
-    let text_w = (l.w - x - controls_w - 12.).max(50.);
+    let cue_w = if l.tiny { 78. } else { 155. };
+    let text_w = (l.w - x - controls_w - cue_w - 22.).max(50.);
     let name = if l.compact {
         v.entry.label.clone()
     } else {
@@ -359,6 +378,37 @@ pub fn take(s: &Studio, l: Layout) -> El {
             .absolute(x, (h - 16.) / 2.),
     );
     let mut x = l.w - controls_w;
+    if let Some(cue) = &s.cue {
+        let active = cue.active();
+        let label = if active {
+            "Return".to_owned()
+        } else if l.tiny {
+            "Hear".to_owned()
+        } else {
+            cue.label()
+        };
+        let tip = if active {
+            "Return to the previous playhead and loop".to_owned()
+        } else {
+            format!(
+                "{} on repeat · A/B stays in time · No project edits",
+                cue.label()
+            )
+        };
+        bar = bar.child(
+            action("cue-variation", &tip, cue_w, 28.)
+                .fill(if active { lilac() } else { lilac().alpha(0.12) })
+                .gap(6.)
+                .child(glyph(
+                    if active { &BACK } else { &REPEAT },
+                    15.,
+                    if active { ink() } else { lilac() },
+                ))
+                .child(txt(label, 12., 610., if active { ink() } else { main() }))
+                .on_press(move |s: &mut Studio| s.act(Command::Cue { enabled: !active }))
+                .absolute(x - cue_w - 12., y),
+        );
+    }
     for side in [Side::A, Side::B] {
         let active = side == v.side;
         let title = match (side, l.compact) {
@@ -415,6 +465,8 @@ pub fn footer(s: &Studio, l: Layout) -> El {
         (tip.clone(), sub())
     } else {
         (match s.selection.panel {
+            Panel::Notes if s.audio_clip() && l.compact=>"Edges trim · Dots fade · Alt-drag to slip · Click to cue",
+            Panel::Notes if s.audio_clip()=>"Drag the edges to trim   ·   Dots shape fades   ·   Alt-drag to slip   ·   Click the waveform to cue",
             Panel::Notes if s.using_steps()=>"Click to toggle · Drag across to paint or erase · Drag up for strength · Shift to select",
             Panel::Notes if l.compact=>"Click to draw · Drag to move · Right-click to erase",
             Panel::Notes=>"Click to draw a note    ·    Drag to move or resize    ·    Right-click to erase    ·    Space to play",

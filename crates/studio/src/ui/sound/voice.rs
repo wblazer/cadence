@@ -57,9 +57,9 @@ fn sampler(t: &Track, sample: &Sample, w: f32, h: f32) -> El {
                 .radius(1.)
                 .absolute((right - 8.).max(0.), 0.),
         )
-        .child(txt(format!("{trimmed:.2} s  ·  C4"), 10.5, 560., sub()).absolute(13., 3.))
+        .child(txt(format!("Keys  ·  {trimmed:.2} s  ·  C4"), 10.5, 560., sub()).absolute(13., 3.))
         .cursor(Cursor::ResizeEw)
-        .help("Drag either edge to trim the sample · Hold the middle to audition")
+        .help("Trim the sound played by the keys, not the audio clip · Hold the middle to audition")
         .on_drag(move |s: &mut Studio, d, tx| {
             tx.instant();
             if d.phase == Phase::Down {
@@ -213,9 +213,9 @@ fn source(s: &Studio, t: &Track, w: f32, h: f32) -> El {
         );
     let pad_h = (h - 130.).max(44.);
     let synth = p.graph.is_none() && p.instrument == Instrument::Synth;
-    let sample = p
-        .sample
-        .as_ref()
+    let sample = s
+        .project()
+        .sampler(t)
         .filter(|_| p.graph.is_none() && p.instrument == Instrument::Sampler);
     let pad = if let Some(sample) = sample {
         sampler(t, sample, usable, pad_h)

@@ -11,6 +11,10 @@ pub struct Readouts {
     pub overview: Live<[f32; 2]>,
     pub piano: Live<[f32; 2]>,
     pub motion: Live<[f32; 2]>,
+    pub audio: Live<[f32; 2]>,
+    pub audio_range: Cell<(f32, f32)>,
+    pub audition: Live<[f32; 2]>,
+    pub audition_width: Cell<f32>,
     pub roll_width: Cell<f32>,
     pub motion_width: Cell<f32>,
     pub meters: [[Live<f32>; 2]; MAX_TRACKS + 1],
@@ -26,6 +30,10 @@ impl Default for Readouts {
             overview: Live::new([0.; 2]),
             piano: Live::new([0.; 2]),
             motion: Live::new([0.; 2]),
+            audio: Live::new([0.; 2]),
+            audio_range: Cell::new((0., 0.)),
+            audition: Live::new([0.; 2]),
+            audition_width: Cell::new(0.),
             roll_width: Cell::new(0.),
             motion_width: Cell::new(0.),
             meters: std::array::from_fn(|_| std::array::from_fn(|_| Live::new(0.))),
@@ -35,9 +43,10 @@ impl Default for Readouts {
 }
 
 pub fn update(s: &mut Studio) {
-    let step = (s.status.beat * 4.).floor() as i64;
+    let song_beat = s.song_beat();
+    let step = (song_beat * 4.).floor() as i64;
     if step != s.ui.live.last_step {
-        s.ui.live.position.set(stamp(s.status.beat));
+        s.ui.live.position.set(stamp(song_beat));
         s.ui.live.last_step = step;
     }
     cursors(s);
@@ -64,7 +73,17 @@ pub fn update(s: &mut Studio) {
 
 pub fn cursors(s: &Studio) {
     let live = &s.ui.live;
-    let beat = s.status.beat;
+    let beat = s.song_beat();
+    if let Some(take) = &s.input.take
+        && take.audition
+        && let Some(sample) = &take.audio
+    {
+        let seconds = s.status.beat * 60. / s.session.project().bpm;
+        let t =
+            (seconds * sample.sample_rate as f64 / sample.frames.len() as f64).clamp(0., 1.) as f32;
+        live.audition
+            .set([(t * live.audition_width.get()).round(), 0.]);
+    }
     let ratio = ((beat - s.ui.start) / s.ui.beats) as f32;
     live.overview.set([
         ((beat / s.project().length) as f32 * live.layout.get().timeline()).round(),
@@ -86,6 +105,16 @@ pub fn cursors(s: &Studio) {
         -20.
     };
     live.piano.set([piano, 0.]);
+    if let Some(clip) = s.clip().filter(|c| c.audio.is_some()) {
+        let (left, right) = live.audio_range.get();
+        let progress = ((beat - clip.start) / clip.length) as f32;
+        let x = if (0. ..1.).contains(&progress) {
+            left + (right - left) * progress
+        } else {
+            -20.
+        };
+        live.audio.set([x.round(), 0.]);
+    }
 }
 
 pub fn cursor(h: f32, offset: &Live<[f32; 2]>, head: bool) -> El {

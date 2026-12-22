@@ -125,11 +125,18 @@ impl Project {
         anyhow::bail!("No clip {id}")
     }
 
-    fn add_clip(&mut self, track: u64, clip: Clip) -> Result<()> {
-        let end = clip.start + clip.length;
+    pub fn extend_to(&mut self, end: f64) {
         if end > self.length + 1e-8 {
+            let whole_song = self.loop_start == 0. && self.loop_end == self.length;
             self.length = (end / 4.).ceil() * 4.;
+            if whole_song {
+                self.loop_end = self.length;
+            }
         }
+    }
+
+    fn add_clip(&mut self, track: u64, clip: Clip) -> Result<()> {
+        self.extend_to(clip.start + clip.length);
         self.track_mut(track)?.clips.push(clip);
         Ok(())
     }
@@ -166,6 +173,15 @@ impl Project {
                 });
             }
         }
+        if !new.media.is_empty() {
+            let used: HashSet<_> = new
+                .tracks
+                .iter()
+                .flat_map(|t| &t.clips)
+                .filter_map(|c| c.audio.map(|a| a.source))
+                .collect();
+            new.media.retain(|source| used.contains(&source.id));
+        }
         new.validate()?;
         Ok(Change {
             project: Arc::new(new),
@@ -180,7 +196,21 @@ impl Project {
         presets: &[(String, Patch)],
     ) -> Result<()> {
         match edit {
-            Edit::Tempo { bpm } => self.bpm = *bpm,
+            Edit::Tempo { bpm } => {
+                ensure!((30. ..=300.).contains(bpm), "Tempo must be 30–300 BPM");
+                let mut end = self.length;
+                for clip in self
+                    .tracks
+                    .iter_mut()
+                    .flat_map(|t| &mut t.clips)
+                    .filter(|c| c.audio.is_some())
+                {
+                    clip.length *= *bpm / self.bpm;
+                    end = end.max(clip.start + clip.length);
+                }
+                self.extend_to(end);
+                self.bpm = *bpm;
+            }
             Edit::Rename { name } => self.name = name.clone(),
             Edit::Length { beats } => {
                 self.length = *beats;
@@ -309,6 +339,7 @@ impl Project {
                         start: *start,
                         length: *length,
                         muted: false,
+                        audio: None,
                         notes: ids.notes(notes)?,
                     },
                 )?;
@@ -337,12 +368,42 @@ impl Project {
                 start,
                 length,
                 muted,
+                audio,
             } => {
                 let (prev, mut c) = self.take_clip(*clip)?;
                 set(&mut c.name, name);
                 set(&mut c.start, start);
                 set(&mut c.muted, muted);
-                if let Some(length) = length {
+                if c.audio.is_some() || audio.is_some() {
+                    let update = audio.unwrap_or_default();
+                    let info = c.audio.get_or_insert_with(AudioRegion::default);
+                    let original = info.end(c.length, self.bpm);
+                    set(&mut info.source, &update.source);
+                    set(&mut info.speed, &update.speed);
+                    set(&mut info.gain, &update.gain);
+                    set(&mut info.reverse, &update.reverse);
+                    ensure!(
+                        (0.25..=4.).contains(&info.speed),
+                        "Audio speed must be 0.25–4"
+                    );
+                    if let Some(length) = length {
+                        c.length = *length;
+                        if info.reverse && update.offset.is_none() {
+                            info.offset = original - c.length * 60. / self.bpm * info.speed;
+                            if info.offset.abs() < 1e-9 {
+                                info.offset = 0.;
+                            }
+                        }
+                    } else if update.speed.is_some() {
+                        c.length = (original - info.offset) / info.speed * self.bpm / 60.;
+                    }
+                    set(&mut info.offset, &update.offset);
+                    let seconds = c.length * 60. / self.bpm;
+                    info.fade_in = update.fade_in.unwrap_or_else(|| info.fade_in.min(seconds));
+                    info.fade_out = update
+                        .fade_out
+                        .unwrap_or_else(|| info.fade_out.min(seconds));
+                } else if let Some(length) = length {
                     c.length = *length;
                     c.notes.retain(|n| n.start + MIN_BEAT <= c.length);
                     for n in &mut c.notes {
@@ -364,9 +425,23 @@ impl Project {
                     length: left.length - split,
                     muted: left.muted,
                     name: left.name.clone(),
+                    audio: left.audio,
                     notes: vec![],
                 };
                 left.length = split;
+                if let (Some(a), Some(b)) = (&mut left.audio, &mut right.audio) {
+                    let left_seconds = left.length * 60. / self.bpm;
+                    let right_seconds = right.length * 60. / self.bpm;
+                    if a.reverse {
+                        a.offset += right_seconds * a.speed;
+                    } else {
+                        b.offset += left_seconds * b.speed;
+                    }
+                    a.fade_in = a.fade_in.min(left_seconds);
+                    a.fade_out = 0.;
+                    b.fade_in = 0.;
+                    b.fade_out = b.fade_out.min(right_seconds);
+                }
                 for mut n in std::mem::take(&mut left.notes) {
                     let end = n.start + n.length;
                     if n.start + MIN_BEAT <= split {
@@ -391,6 +466,10 @@ impl Project {
             }
             Edit::AddNotes { clip, notes } | Edit::ReplaceNotes { clip, notes } => {
                 let c = self.clip_mut(*clip)?;
+                ensure!(
+                    c.audio.is_none(),
+                    "Draw notes in a separate MIDI clip, not an audio region"
+                );
                 if matches!(edit, Edit::ReplaceNotes { .. }) {
                     c.notes.clear();
                 }
@@ -499,6 +578,7 @@ impl Project {
         mut f: impl FnMut(&mut Note, f64) -> Result<()>,
     ) -> Result<()> {
         let c = self.clip_mut(clip)?;
+        ensure!(c.audio.is_none(), "Use a MIDI clip for note edits");
         let selection = notes
             .as_ref()
             .map(|ids| check_selection(c, ids))
@@ -520,6 +600,7 @@ impl Project {
 }
 
 fn check_selection(c: &Clip, notes: &[u64]) -> Result<HashSet<u64>> {
+    ensure!(c.audio.is_none(), "Use a MIDI clip for note edits");
     let ids: HashSet<_> = notes.iter().copied().collect();
     ensure!(ids.len() == notes.len(), "A note ID was repeated");
     ensure!(

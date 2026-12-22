@@ -1,5 +1,6 @@
 use crate::{Engine, dsp::*, export_wav, render::*};
 use cadence_core::*;
+mod regions;
 use std::{
     sync::Arc,
     thread,

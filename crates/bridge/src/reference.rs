@@ -109,7 +109,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"clip":2,"id":81,"start":16}),
         ),
         "clip" => (
-            "Move, resize, mute, or rename a clip by ID. start is in project beats.",
+            "Move, resize, mute, or rename by ID. start and length use project beats. On audio clips, use audio:{offset,speed,gain,reverse,fade_in,fade_out}. offset is the lower source bound in seconds even when reversed; fades are playback seconds. Speed 0.25–4 changes pitch and duration; gain 0–2. Omitted fields stay unchanged. To reuse a source on an empty clip set audio.source to a project media ID. See cadence_clip for duration and sample rate.",
             json!({"clip":2,"start":8,"name":"Refrain"}),
         ),
         "split" => (

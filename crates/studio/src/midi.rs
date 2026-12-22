@@ -265,6 +265,7 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                     start: beat,
                     length,
                     muted: false,
+                    audio: None,
                     notes: part.notes,
                 }],
                 ..Default::default()

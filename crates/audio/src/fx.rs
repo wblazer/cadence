@@ -420,11 +420,13 @@ impl Returns {
         self.reverb.reset();
     }
 
-    pub fn mix(&mut self, out: &mut Frame, delay: Frame, mut reverb: Frame) {
+    pub fn process(&mut self, delay: Frame, mut reverb: Frame) -> [Frame; 2] {
         let echo = self.delay.process(delay, 0.);
         add(&mut reverb, echo, 0.24);
-        add(out, echo, 0.58);
-        add(out, self.reverb.process(reverb, 0.), 0.67);
+        [
+            echo.map(|x| x * 0.58),
+            self.reverb.process(reverb, 0.).map(|x| x * 0.67),
+        ]
     }
 }
 

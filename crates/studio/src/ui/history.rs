@@ -262,12 +262,20 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
     let mut changes = vec![];
     let (Some(a), Some(b)) = (a, b) else {
         if let Some(t) = a.or(b) {
-            changes.push(format!(
-                "{}  ·  {} clips  ·  {} notes",
-                voice_name(t),
-                t.clips.len(),
-                t.clips.iter().map(|c| c.notes.len()).sum::<usize>()
-            ));
+            let sources = t.clips.iter().filter(|c| c.audio.is_some()).count();
+            let notes = t.clips.iter().map(|c| c.notes.len()).sum::<usize>();
+            if sources > 0 {
+                changes.push(format!(
+                    "{}  ·  {sources} audio  ·  {notes} notes",
+                    voice_name(t)
+                ));
+            } else {
+                changes.push(format!(
+                    "{}  ·  {} clips  ·  {notes} notes",
+                    voice_name(t),
+                    t.clips.len()
+                ));
+            }
         }
         return changes;
     };
@@ -351,11 +359,15 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
     let mut clips = vec![];
     for c in &b.clips {
         let Some(&before) = old.get(&c.id) else {
+            let detail = if c.audio.is_some() {
+                "Audio".into()
+            } else {
+                format!("{} notes", c.notes.len())
+            };
             clips.push(format!(
-                "Added “{}” at {}  ·  {} notes",
+                "Added “{}” at {}  ·  {detail}",
                 c.name,
-                stamp(c.start),
-                c.notes.len()
+                stamp(c.start)
             ));
             continue;
         };
@@ -364,6 +376,33 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
         }
         let explanation = if c.name != before.name {
             format!("Renamed from “{}”", before.name)
+        } else if c.audio != before.audio
+            && let Some(a) = c.audio
+        {
+            let old = before.audio.unwrap_or_default();
+            let mut changes = vec![];
+            if old.source != a.source {
+                changes.push(format!("Source {}", a.source));
+            }
+            if old.offset != a.offset {
+                changes.push(format!("In {:.3} s", a.offset));
+            }
+            if old.speed != a.speed {
+                changes.push(format!("Speed {:.2}×", a.speed));
+            }
+            if old.reverse != a.reverse {
+                changes.push(if a.reverse { "Reversed" } else { "Forward" }.into());
+            }
+            if old.gain != a.gain {
+                changes.push(format!("Gain {:.0}%", a.gain * 100.));
+            }
+            if old.fade_in != a.fade_in {
+                changes.push(format!("Fade in {:.3} s", a.fade_in));
+            }
+            if old.fade_out != a.fade_out {
+                changes.push(format!("Fade out {:.3} s", a.fade_out));
+            }
+            changes.join("  ·  ")
         } else if c.start != before.start {
             format!("{} → {}", stamp(before.start), stamp(c.start))
         } else if c.length != before.length {

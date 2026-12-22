@@ -61,7 +61,13 @@ pub fn panel(w: f32, h: f32, color: Color) -> El {
 }
 
 pub fn txt(label: impl Into<String>, size: f32, weight: f32, fg: Color) -> El {
-    text(label.into())
+    let label = label.into();
+    let label = if label.contains(['♯', '♭']) {
+        label.replace('♯', "#").replace('♭', "b")
+    } else {
+        label
+    };
+    text(label)
         .font(TextStyle::new(size, weight).features("'tnum' 1"))
         .color(fg)
         .truncate()
@@ -149,7 +155,7 @@ pub fn pitch_name(n: u8) -> String {
     format!(
         "{}{}",
         [
-            "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"
+            "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
         ][n as usize % 12],
         i32::from(n) / 12 - 1
     )
@@ -194,7 +200,7 @@ pub fn stamp(beat: f64) -> String {
 
 pub fn grid_name(grid: f64) -> String {
     let d = 4. / grid;
-    if d.round() as usize % 3 == 0 && (d - d.round()).abs() < 1e-4 {
+    if (d.round() as usize).is_multiple_of(3) && (d - d.round()).abs() < 1e-4 {
         format!("1/{} T", (d * 2. / 3.).round() as usize)
     } else {
         format!("1/{}", d.round() as usize)

@@ -120,7 +120,13 @@ impl Inspect {
                     lane["points"] = json!(lane["points"].as_array().map(Vec::len));
                 }
             }
-            page.map(|c| json!({"id":c["id"], "name":c["name"], "start":c["start"], "length":c["length"], "muted":c["muted"], "notes":c["notes"].as_array().map(Vec::len)})).collect()
+            page.map(|c| {
+                let mut row = json!({"id":c["id"], "name":c["name"], "start":c["start"], "length":c["length"], "muted":c["muted"], "notes":c["notes"].as_array().map(Vec::len)});
+                if let Some(audio) = c.get("audio") {
+                    row["audio"] = audio.clone();
+                }
+                row
+            }).collect()
         };
         let end = offset + rows.len();
         obj.insert("total".into(), json!(items.len()));

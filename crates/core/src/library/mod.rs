@@ -11,7 +11,15 @@ mod yard;
 pub use patches::presets;
 
 pub fn songs() -> Vec<Project> {
-    vec![radio::song(), porch::song(), yard::song(), moth::song()]
+    let six = serde_json::from_slice(include_bytes!("six-forty-six.cadence"))
+        .expect("Embedded Six Forty-Six project");
+    vec![
+        radio::song(),
+        porch::song(),
+        yard::song(),
+        moth::song(),
+        six,
+    ]
 }
 
 fn songbook_entry(name: &str, bpm: f64, bars: u8, swing: f32, tracks: Vec<Track>) -> Project {

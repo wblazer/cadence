@@ -134,7 +134,7 @@ pub fn picker(s: &Studio, pick: Pick, w: f32) -> El {
                 ));
             }
             for &kind in Instrument::ALL {
-                if kind == Instrument::Sampler && p.sample.is_none() {
+                if kind == Instrument::Sampler && s.project().sampler(track).is_none() {
                     continue;
                 }
                 let active = if layer {

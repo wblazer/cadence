@@ -18,6 +18,8 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl schema                     Full JSON Schema for a request
 
   cadence ctl idea answer clip=42 style=drift seed=73 --if-revision 7
+  cadence ctl chord_palette clip=42 key=Bb
+  cadence ctl chords clip=42 key=Bb 'degrees=[1,5,6,4]' feel=ripple --if-revision 7
   cadence ctl propose --if-revision 7 --label "Pocket" humanize clip=42 timing=0.02 velocity=0.05 seed=5
   cadence ctl variation                  Inspect before accepting
   cadence ctl listen start=0 beats=4     Analyze the active take without playback

@@ -1,4 +1,6 @@
 use super::*;
+use crate::capture::Phase;
+use rune::{Shape, canvas};
 
 pub(super) fn options(s: &Studio, w: f32) -> El {
     let recording = s.recording.is_some();
@@ -24,7 +26,7 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
     let width = (w - 4.) / 10.;
     for black in [false, true] {
         let mut index = 0;
-        for (i, key) in "AWSEDFTGYHUJKOLP".chars().enumerate() {
+        for (i, key) in crate::ui::TYPING_KEYS.chars().enumerate() {
             let semitone = (i % 12) as i16;
             let sharp = matches!(semitone, 1 | 3 | 6 | 8 | 10);
             if !sharp {
@@ -39,15 +41,25 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             } else {
                 (width - 1., 60., (index - 1) as f32 * width)
             };
+            let active = s
+                .selection
+                .track
+                .is_some_and(|track| s.held.contains_key(&(track, pitch)));
             let key = action(format!("input-key-{i}"), &pitch_name(pitch), key_w, key_h)
-                .fill(if sharp { base() } else { main() })
+                .fill(if active {
+                    accent_for(s)
+                } else if sharp {
+                    base()
+                } else {
+                    main()
+                })
                 .radius(3.)
                 .child(
                     txt(
-                        key.to_string(),
+                        key.to_ascii_uppercase().to_string(),
                         11.,
                         650.,
-                        if sharp { main() } else { ink() },
+                        if sharp && !active { main() } else { ink() },
                     )
                     .absolute((key_w - 8.) * 0.5, key_h - 17.),
                 )
@@ -70,7 +82,9 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
                 s.dismiss();s.act(Command::Record{enabled:s.recording.is_none()});
             })))
         .child(divider(w))
-        .child(command_row("midi-picker","MIDI keyboard…",&KEYS,main(),w,|s|s.open(Modal::Midi)).fill(raised()));
+        .child(line_of(w)
+            .child(command_row("midi-picker","MIDI keyboard…",&KEYS,main(),(w-7.)*0.5,|s|s.open(Modal::Midi)).fill(raised()))
+            .child(command_row("audio-picker","Record audio…",&MIC,main(),(w-7.)*0.5,|s|s.open(Modal::Capture)).fill(raised())));
     if let Some(name) = s.midi_input.connected() {
         content = content.child(txt(format!("Connected · {name}"), 12., 570., mint()).w(w));
     }
@@ -103,6 +117,252 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             .child(el().grow(1.))
             .child(primary("inputs-done", "Done", 85., Studio::dismiss)),
     )
+}
+
+fn timecode(seconds: f64) -> String {
+    let tenths = (seconds * 10.).floor() as u32;
+    format!(
+        "{:02}:{:02}.{}",
+        tenths / 600,
+        tenths / 10 % 60,
+        tenths % 10
+    )
+}
+
+fn levels(w: f32, peak: [f32; 2]) -> El {
+    let mut view = panel(w, 78., base()).radius(8.);
+    let mut shape = Shape::new();
+    let width = w - 57.;
+    for (i, value) in peak.into_iter().enumerate() {
+        let y = 12. + i as f32 * 22.;
+        let gain = (1. + value.max(0.001).log10() / 3.).clamp(0., 1.);
+        for j in 0..54 {
+            let t = j as f32 / 54.;
+            let color = if t > 0.94 {
+                red()
+            } else if t > 0.78 {
+                accent()
+            } else {
+                mint()
+            };
+            shape = shape.rounded_rect(
+                [34. + t * width, y, width / 54. - 2., 14.],
+                1.5,
+                color.alpha(if t < gain { 1. } else { 0.13 }),
+            );
+        }
+        view = view.child(txt(if i == 0 { "L" } else { "R" }, 11., 650., sub()).absolute(12., y));
+    }
+    for db in [-60, -48, -36, -24, -12, -6, 0] {
+        let x = 34. + (db + 60) as f32 / 60. * width;
+        view = view.child(label(db.to_string(), 10.5, dim()).absolute(x - 7., 55.));
+    }
+    view.child(canvas(shape).size(w, 78.).absolute(0., 0.).inert())
+}
+
+fn record_button(
+    key: &str,
+    label: &str,
+    icon: &'static Icon,
+    f: impl Fn(&mut Studio) + 'static,
+) -> El {
+    action(key, label, 164., 36.)
+        .gap(8.)
+        .fill(red())
+        .child(glyph(icon, 15., ink()))
+        .child(txt(label, 13., 650., ink()))
+        .on_press(f)
+}
+
+pub(super) fn capture(s: &Studio, w: f32) -> El {
+    let beat = s.input.take.as_ref().map_or(s.status.beat, |t| t.beat);
+    let at = format!(
+        "Bar {} · beat {:.2}",
+        (beat / 4.).floor() as usize + 1,
+        beat % 4. + 1.
+    );
+    let mut content = body(w);
+    let Some(take) = &s.input.take else {
+        let source = if let Some(name) = &s.input.fixture {
+            format!("Test input · {name}")
+        } else {
+            "Default microphone or line input".into()
+        };
+        content = content.child(heading(source))
+            .child(info("Start recording opens the input. You’ll hear no live mic monitoring. Review your take before adding it as a new track.", w))
+            .child(divider(w))
+            .child(line_of(w).child(heading("Start at the playhead")).child(el().grow(1.)).child(txt(at, 13., 620., main())));
+        let mut actions = line_of(w)
+            .child(chip("capture-back", "Back", 76., raised(), main(), |s| {
+                s.open(Modal::Input)
+            }))
+            .child(el().grow(1.));
+        match s.capture_limits() {
+            Ok((seconds, frames)) => {
+                let backing = s.input.backing;
+                let duration = seconds.min(frames as f64 / 48000.);
+                content = content
+                    .child(
+                        line_of(w)
+                            .child(option(
+                                "backing",
+                                if backing {
+                                    "Play along · On"
+                                } else {
+                                    "Play along · Off"
+                                },
+                                134.,
+                                backing,
+                                mint(),
+                                move |s| s.input.backing = !backing,
+                            ))
+                            .child(
+                                txt(
+                                    if backing {
+                                        "Use headphones to avoid bleed"
+                                    } else {
+                                        "Pause the song while recording"
+                                    },
+                                    12.,
+                                    500.,
+                                    sub(),
+                                )
+                                .max_w(w - 145.),
+                            ),
+                    )
+                    .child(info(
+                        format!("Up to {} at 48 kHz · Space to stop", timecode(duration)),
+                        w,
+                    ));
+                actions = actions.child(record_button(
+                    "start-capture",
+                    "Start recording",
+                    &DOT,
+                    Studio::start_capture,
+                ));
+            }
+            Err(e) => content = content.child(info(e.to_string(), w)),
+        }
+        return content.child(actions);
+    };
+    if let Some(sample) = &take.audio {
+        let time = timecode(sample.frames.len() as f64 / sample.sample_rate as f64);
+        let waveform = super::super::arrange::waveform(sample, w - 22., 66., mint(), 0., 1.);
+        let mut wave = panel(w, 82., base()).radius(8.).child(
+            canvas(waveform)
+                .size(w - 22., 66.)
+                .absolute(11., 8.)
+                .inert(),
+        );
+        if take.audition {
+            s.ui.live.audition_width.set(w - 22.);
+            wave = wave.child(
+                rule(11., 5., 2., 72.)
+                    .fill(main())
+                    .live_offset(&s.ui.live.audition),
+            );
+        }
+        content = content
+            .child(
+                line_of(w)
+                    .child(txt(&sample.name, 15., 650., main()))
+                    .child(el().grow(1.))
+                    .child(txt(
+                        format!("{time}  ·  {:.1} kHz", sample.sample_rate as f32 / 1000.),
+                        13.,
+                        550.,
+                        sub(),
+                    )),
+            )
+            .child(wave)
+            .child(heading(format!("Input closed · New track at {at}")));
+        if take
+            .levels
+            .is_some_and(|v| v.failed || v.dropped_frames > 0)
+        {
+            content = content.child(info(
+                "Input interrupted. Review the partial take before adding it.",
+                w,
+            ));
+        } else if take.peak > 0.995 {
+            content = content.child(info("The input reached its limit. Listen for clipping.", w));
+        } else if take.peak < 0.001 {
+            content = content.child(info(
+                "Very quiet take. Check the selected system input if you expected sound.",
+                w,
+            ));
+        }
+        return content.child(
+            line_of(w)
+                .child(
+                    titled(
+                        "audition-take",
+                        if take.audition { "Stop" } else { "Listen" },
+                        if take.audition { &STOP } else { &PLAY },
+                        98.,
+                        main(),
+                        Studio::audition_capture,
+                    )
+                    .fill(raised()),
+                )
+                .child(el().grow(1.))
+                .child(chip(
+                    "discard-take",
+                    "Discard",
+                    88.,
+                    raised(),
+                    red(),
+                    Studio::discard_capture,
+                ))
+                .child(primary(
+                    "use-take",
+                    "Add to song",
+                    128.,
+                    Studio::use_capture,
+                )),
+        );
+    }
+    let phase = match take.phase {
+        Phase::Opening => "Opening input…",
+        Phase::Recording => "Recording",
+        Phase::Finishing => "Finishing take…",
+        Phase::Cancelling => "Closing input…",
+        Phase::Review => "Review",
+    };
+    let time = timecode(take.levels.map_or(0., |v| v.seconds));
+    content = content
+        .child(
+            line_of(w)
+                .child(glyph(&DOT, 15., red()))
+                .child(txt(phase, 14., 650., main()))
+                .child(el().grow(1.))
+                .child(txt(time, 22., 650., main()))
+                .child(label(format!("/ {}", timecode(take.limit)), 12., sub())),
+        )
+        .child(levels(w, take.levels.map_or([0.; 2], |v| v.peak)))
+        .child(heading(format!("{at}  ·  No live monitoring")));
+    let mut actions = line_of(w);
+    if matches!(take.phase, Phase::Opening | Phase::Recording) {
+        actions = actions
+            .child(chip(
+                "cancel-capture",
+                "Discard",
+                88.,
+                raised(),
+                sub(),
+                Studio::discard_capture,
+            ))
+            .child(el().grow(1.));
+        if take.phase == Phase::Recording {
+            actions = actions.child(record_button(
+                "stop-capture",
+                "Stop · Space",
+                &STOP,
+                Studio::stop_capture,
+            ));
+        }
+    }
+    content.child(actions)
 }
 
 pub(super) fn midi(s: &Studio, w: f32) -> El {

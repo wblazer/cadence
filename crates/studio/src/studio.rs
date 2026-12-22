@@ -84,9 +84,11 @@ pub(crate) struct Studio {
     pub session: Session,
     pub selection: Selection,
     pub compare_selection: Option<Selection>,
+    pub cue: Option<crate::cue::Cue>,
     pub ui: ui::Ui,
     pub grid: crate::grid_editor::Editor,
     pub midi_input: crate::midi_input::MidiInput,
+    pub input: crate::capture::Input,
     pub preview: Option<Arc<Project>>,
     pub status: Status,
     pub engine: Option<Engine>,
@@ -104,10 +106,18 @@ pub(crate) struct Studio {
 
 impl Studio {
     pub fn new() -> Self {
-        let song = songs()
-            .first()
-            .cloned()
-            .unwrap_or_else(|| Project::blank("Untitled"));
+        Self::startup(false)
+    }
+
+    pub fn startup(blank: bool) -> Self {
+        let song = if blank {
+            Project::blank("Untitled")
+        } else {
+            songs()
+                .first()
+                .cloned()
+                .unwrap_or_else(|| Project::blank("Untitled"))
+        };
         let selection = Selection::first(&song);
         let ui = ui::Ui::new(&song);
         let session = Session::new(song).expect("Factory project must be valid");
@@ -117,7 +127,9 @@ impl Studio {
             ui,
             grid: Default::default(),
             midi_input: Default::default(),
+            input: Default::default(),
             compare_selection: None,
+            cue: None,
             preview: None,
             status: Status {
                 playing: false,
@@ -197,8 +209,8 @@ impl Studio {
         self.engine = Some(engine);
     }
 
-    pub fn serve() -> Result<()> {
-        let mut studio = Self::new();
+    pub fn serve(blank: bool) -> Result<()> {
+        let mut studio = Self::startup(blank);
         let current = std::thread::current();
         studio.start(true, Arc::new(move || current.unpark()))?;
         if let Some(error) = &studio.bridge_error {
@@ -217,7 +229,7 @@ impl Studio {
     pub fn project(&self) -> &Project {
         self.preview
             .as_deref()
-            .unwrap_or_else(|| self.session.project())
+            .unwrap_or_else(|| self.playback_document())
     }
 
     pub fn track(&self) -> Option<&Track> {
@@ -248,21 +260,24 @@ impl Studio {
     }
 
     pub fn cancel_preview(&mut self) {
-        if self.preview.take().is_some()
-            && let Some(engine) = &mut self.engine
-        {
-            engine.update(self.session.project().clone());
+        if self.preview.take().is_some() {
+            self.update_engine();
         }
     }
 
     pub fn update_engine(&mut self) {
         self.preview = None;
+        let resume = self.sync_cue();
+        let document = self.playback_document().clone();
         if let Some(engine) = &mut self.engine {
-            engine.update(self.session.project().clone());
-            if self.status.beat > self.session.project().length {
+            engine.update(document.clone());
+            if self.status.beat > document.length {
                 engine.seek(0.);
                 self.status.beat = 0.;
             }
+        }
+        if let Some(point) = resume {
+            self.restore_cue(point);
         }
     }
 
@@ -279,10 +294,13 @@ impl Studio {
         } else {
             s.clip = None;
         }
-        if let Some((_, c)) = s.clip.and_then(|id| p.clip(id)) {
-            s.notes.retain(|id| c.notes.iter().any(|n| n.id == *id));
-        } else {
-            s.notes.clear();
+        if !s.notes.is_empty() {
+            if let Some((_, c)) = s.clip.and_then(|id| p.clip(id)) {
+                let live: std::collections::HashSet<_> = c.notes.iter().map(|n| n.id).collect();
+                s.notes.retain(|id| live.contains(id));
+            } else {
+                s.notes.clear();
+            }
         }
         self.ui.normalize(p, s);
     }
@@ -328,11 +346,13 @@ impl Studio {
                 .clip
                 .and_then(|id| p.clip(id))
                 .context("Select a clip first")?;
-            let all: std::collections::HashSet<_> = c.notes.iter().map(|n| n.id).collect();
-            ensure!(
-                notes.iter().all(|n| all.contains(n)),
-                "Some notes are not in this clip"
-            );
+            if !notes.is_empty() {
+                let all: std::collections::HashSet<_> = c.notes.iter().map(|n| n.id).collect();
+                ensure!(
+                    notes.iter().all(|n| all.contains(n)),
+                    "Some notes are not in this clip"
+                );
+            }
             s.notes = notes;
             s.notes.sort_unstable();
             s.notes.dedup();
@@ -374,6 +394,7 @@ impl Studio {
             changed |= status.playing != self.status.playing || status.device != self.status.device;
             self.status = status;
         }
+        changed |= self.pump_capture();
         changed |= self.pump_midi();
         let now = Instant::now();
         if self

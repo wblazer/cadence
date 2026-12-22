@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import wave
+import zipfile
 
 
 exe = str(Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/cadence").resolve())
@@ -29,6 +30,7 @@ def query(op, revision=None, **kwargs):
 
 def test():
     revision, before = query("status")
+    assert before["name"] == "Apricot Radio"
     assert before["transport"]["silent"]
     assert before["selection"]["clip"] == 2
     _, clip = query("clip", clip=2)
@@ -86,6 +88,18 @@ def test():
         assert any(reader.readframes(4800))
     midi = query("export", name="One", format="midi")[1]["path"]
     assert Path(midi).read_bytes().startswith(b"MThd")
+    _, stems = query("export", reopened, name="One", format="stems", sample_rate=48000)
+    assert stems["rendered_revision"] == reopened and Path(stems["path"]).name == "One.zip"
+    with zipfile.ZipFile(stems["path"]) as archive:
+        assert archive.testzip() is None
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest == stems["manifest"]
+        assert archive.read("Reference.wav") == Path(wav).read_bytes()
+        assert manifest["stem_encoding"] == "float32" and manifest["tracks"][0]["id"] == 1
+        for output in manifest["tracks"] + manifest["returns"]:
+            assert archive.getinfo(output["file"]).file_size == manifest["frames"] * 8 + 68
+    assert "One.zip" in query("files")[1]["exports"]
+    print("Verified aligned stems ZIP, CRC, manifest and byte-identical 24-bit master.")
     for path in (midi, wav):
         imported = Path(env["CADENCE_HOME"]) / "imports" / Path(path).name
         imported.write_bytes(Path(path).read_bytes())
@@ -95,16 +109,30 @@ def test():
     print("Verified live playback clock, A/B, undo, stale edits, save/open, WAV and MIDI round trips.")
 
 
-with tempfile.TemporaryDirectory(prefix="cadence-") as scratch:
-    env = {**os.environ, "CADENCE_HOME": scratch, "CADENCE_SOCKET": scratch + "/live.sock"}
-    server = subprocess.Popen([exe, "--serve", "--silent"], env=env)
+def blank():
+    _, state = query("status")
+    assert state["name"] == "Untitled" and state["transport"]["silent"]
+    assert not state["dirty"] and not state["undo"] and not state["redo"]
+    assert len(state["tracks"]) == 1 and state["selection"]["clip"] == 2
+    assert state["next_id"] == 3 and not query("clip", clip=2)[1]["notes"]
+    print("Verified clean --serve --silent --blank startup.")
+
+
+def smoke(check, *args):
+    server = subprocess.Popen([exe, *args], env=env)
     try:
         until = time.monotonic() + 8
         while not Path(env["CADENCE_SOCKET"]).exists():
             if server.poll() is not None or time.monotonic() > until:
                 raise RuntimeError("Silent studio did not start")
             time.sleep(0.02)
-        test()
+        check()
     finally:
         server.terminate()
         server.wait(timeout=5)
+
+
+for check, flags in [(test, ["--serve", "--silent"]), (blank, ["--serve", "--silent", "--blank"])]:
+    with tempfile.TemporaryDirectory(prefix="cadence-") as scratch:
+        env = {**os.environ, "CADENCE_HOME": scratch, "CADENCE_SOCKET": scratch + "/live.sock"}
+        smoke(check, *flags)

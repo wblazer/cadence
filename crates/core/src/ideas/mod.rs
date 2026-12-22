@@ -212,6 +212,10 @@ impl Take<'_> {
             let span = Span::clip(selected);
             if answer {
                 ensure!(
+                    selected.audio.is_none(),
+                    "Choose a MIDI phrase to answer, not an audio clip"
+                );
+                ensure!(
                     !selected.muted && span.audible(self.project, track),
                     "Unmute the call and check solo and gain before answering"
                 );

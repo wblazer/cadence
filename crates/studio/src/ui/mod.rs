@@ -1,6 +1,8 @@
 mod arrange;
+mod audio;
 mod automation;
 mod beats;
+mod chords;
 mod controls;
 mod dialogs;
 mod dock;
@@ -21,6 +23,8 @@ use rune::{App, AppSpec, CloseResponse, Cx, El, Key, KeyEvent, Tx, Waker};
 use std::collections::HashMap;
 use style::*;
 
+const TYPING_KEYS: &str = "awsedftgyhujkolp;";
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Modal {
     Songbook,
@@ -33,6 +37,7 @@ pub enum Modal {
     Track,
     Clip,
     Ideas,
+    Chords,
     Snap,
     SavePatch,
     Unsaved,
@@ -41,6 +46,7 @@ pub enum Modal {
     SongSettings,
     Input,
     Midi,
+    Capture,
     Pick(sound::Pick),
 }
 
@@ -54,6 +60,7 @@ pub struct Ui {
     pub note_start: f64,
     pub note_beats: f64,
     pub beat_editor: beats::Editor,
+    pub chords: chords::State,
     pub drum_steps: bool,
     pub wake: Option<Waker>,
     pub start: f64,
@@ -75,6 +82,7 @@ pub struct Ui {
     pub follow: bool,
     pub row_scroll: f32,
     pub clip_focus: bool,
+    pub audio_focus: bool,
     pub piano_drag: Option<piano::Gesture>,
     pub marquee: Option<[f32; 4]>,
 }
@@ -91,10 +99,15 @@ impl Ui {
             note_start: 0.,
             note_beats: 16.,
             beat_editor: Default::default(),
+            chords: Default::default(),
             drum_steps: true,
             wake: None,
             start: 0.,
-            beats: p.length.min(64.),
+            beats: p.length.min(if p.note_count() == 0 && p.media.is_empty() {
+                16.
+            } else {
+                64.
+            }),
             grid: 0.25,
             octave: 4,
             param: Param::Gain,
@@ -112,6 +125,7 @@ impl Ui {
             follow: true,
             row_scroll: 0.,
             clip_focus: false,
+            audio_focus: false,
             piano_drag: None,
             marquee: None,
         };
@@ -120,6 +134,7 @@ impl Ui {
     }
 
     pub fn focus_clip(&mut self, p: &Project, s: &Selection) {
+        self.audio_focus = false;
         if let Some(i) = p.tracks.iter().position(|t| Some(t.id) == s.track) {
             let visible = self.live.layout.get().visible.max(1);
             if i < self.track_offset {
@@ -170,6 +185,10 @@ pub fn run(args: &[String]) {
     }
     let silent = args.iter().any(|s| s == "--silent");
     let blank = args.iter().any(|s| s == "--blank");
+    let fixture = args
+        .windows(2)
+        .find(|parts| parts[0] == "--input-fixture")
+        .map(|p| p[1].clone());
     let spec = AppSpec {
         min_size: Some((540., 420.)),
         scenes: &[
@@ -213,6 +232,7 @@ pub fn run(args: &[String]) {
             ("patches", |s: &mut Studio| s.open(Modal::Presets)),
             ("add", |s: &mut Studio| s.open(Modal::AddTrack)),
             ("ideas", |s: &mut Studio| s.open(Modal::Ideas)),
+            ("chords", |s: &mut Studio| s.open(Modal::Chords)),
             ("track", |s: &mut Studio| s.open(Modal::Track)),
             ("clip", |s: &mut Studio| s.open(Modal::Clip)),
             ("save", |s: &mut Studio| s.open(Modal::Save)),
@@ -221,6 +241,7 @@ pub fn run(args: &[String]) {
             ("settings", |s: &mut Studio| s.open(Modal::SongSettings)),
             ("inputs", |s: &mut Studio| s.open(Modal::Input)),
             ("midi", |s: &mut Studio| s.open(Modal::Midi)),
+            ("capture", |s: &mut Studio| s.open(Modal::Capture)),
             ("history", |s: &mut Studio| {
                 s.act(Command::Idea {
                     kind: ideas::IdeaKind::Answer,
@@ -236,10 +257,8 @@ pub fn run(args: &[String]) {
         ..AppSpec::new("Cadence", (1280., 800.), Studio::new, view)
     };
     let app = App::new(spec).app_id("dev.cadence.Studio").init(move || {
-        let mut s = Studio::new();
-        if blank {
-            s.act(Command::New { name: None });
-        }
+        let mut s = Studio::startup(blank);
+        s.input.fixture = fixture.clone();
         s
     });
     let handle = app.handle();
@@ -255,11 +274,16 @@ pub fn run(args: &[String]) {
     })
     .on_focus(|s, focused, _| {
         if !focused {
+            chords::stop(s);
             s.release_all();
             s.ui.keys.clear();
         }
     })
     .on_close_request(|s, tx| {
+        if s.input.take.is_some() {
+            s.stop_capture();
+            return CloseResponse::Defer;
+        }
         if !s.session.dirty()
             && s.session.variation().is_none()
             && s.recording.is_none()
@@ -278,8 +302,10 @@ pub fn run(args: &[String]) {
 
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     let mut changed = s.pump();
+    changed |= chords::poll(s);
     if s.ui.follow
         && s.status.playing
+        && !s.input.take.as_ref().is_some_and(|t| t.audition)
         && s.ui.arrange_drag.is_none()
         && s.ui.overview_drag.is_none()
     {
@@ -297,8 +323,25 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
 }
 
 fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.ui.modal == Some(Modal::Chords) {
+        return chords::key(s, k, true);
+    }
+    if let Some(take) = &s.input.take
+        && matches!(&k.key, Key::Text(t) if t==" ")
+    {
+        match take.phase {
+            crate::capture::Phase::Review => s.audition_capture(),
+            crate::capture::Phase::Recording => s.stop_capture(),
+            _ => (),
+        }
+        return true;
+    }
     if s.ui.modal.is_some() {
-        return false;
+        let keyboard = s.ui.modal == Some(Modal::Input)
+            && matches!(&k.key, Key::Text(t) if t.len()==1 && !k.mods.ctrl && !k.mods.cmd && !k.mods.alt && (TYPING_KEYS.contains(&t.to_ascii_lowercase()) || "zxr".contains(&t.to_ascii_lowercase())));
+        if !keyboard {
+            return false;
+        }
     }
     match &k.key {
         Key::Text(t) if t == " " => s.toggle_play(),
@@ -312,6 +355,8 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('e') => s.open(Modal::Export),
         Key::Command('g') => s.enter_grid(k.mods.shift),
         Key::Command('i') => s.open(Modal::Input),
+        Key::Command('k') => s.open(Modal::Chords),
+        Key::Command('a') if k.mods.shift => s.open(Modal::Agent),
         Key::Text(t) if t.eq_ignore_ascii_case("z") && !k.mods.ctrl && !k.mods.cmd => {
             s.set_octave(s.ui.octave - 1)
         }
@@ -335,7 +380,7 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Home => s.act(Command::Seek { beat: 0. }),
         Key::Text(t) if !k.mods.cmd && !k.mods.ctrl && !k.mods.alt && t.len() == 1 => {
             let ch = t.to_ascii_lowercase().chars().next().unwrap();
-            if let Some(i) = "awsedftgyhujkolp".find(ch) {
+            if let Some(i) = TYPING_KEYS.find(ch) {
                 if !s.ui.keys.contains_key(&ch) {
                     let pitch = (((s.ui.octave as i16 + 1) * 12) as usize + i).min(127) as u8;
                     s.ui.keys.insert(ch, pitch);
@@ -353,6 +398,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn key_up(s: &mut Studio, k: &KeyEvent, _: &mut Tx) -> bool {
+    if s.ui.modal == Some(Modal::Chords) {
+        return chords::key(s, k, false);
+    }
     if let Key::Text(t) = &k.key
         && let Some(ch) = t.to_ascii_lowercase().chars().next()
         && let Some(pitch) = s.ui.keys.remove(&ch)
@@ -367,10 +415,14 @@ impl Studio {
     pub fn using_steps(&self) -> bool {
         self.selection.panel == Panel::Notes
             && self.ui.drum_steps
-            && self.clip().is_some()
+            && self.clip().is_some_and(|c| c.audio.is_none())
             && self
                 .track()
                 .is_some_and(|t| t.patch.instrument == Instrument::Kit && t.patch.graph.is_none())
+    }
+
+    pub fn audio_clip(&self) -> bool {
+        self.clip().is_some_and(|c| c.audio.is_some())
     }
 
     pub fn set_octave(&mut self, octave: i8) {

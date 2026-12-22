@@ -228,7 +228,11 @@ impl Studio {
 
     pub(crate) fn split_clip(&mut self) {
         if let Some(clip) = self.selection.clip {
-            let beat = (self.status.beat / self.ui.grid).round() * self.ui.grid;
+            let beat = if self.audio_clip() {
+                self.status.beat
+            } else {
+                (self.status.beat / self.ui.grid).round() * self.ui.grid
+            };
             self.edit(
                 "Split clip",
                 vec![Edit::Split {
@@ -261,11 +265,16 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
             content = content.child(heading("Overlapping clips · choose a layer"));
             for (i, layer) in layers.into_iter().enumerate() {
                 let id = layer.id;
+                let kind = if layer.audio.is_some() {
+                    format!("{:.2} s", layer.length * 60. / s.project().bpm)
+                } else {
+                    format!("{} notes", layer.notes.len())
+                };
                 let title = format!(
-                    "{}   {}  ·  {} notes  ·  Bar {}",
+                    "{}   {}  ·  {}  ·  Bar {}",
                     i + 1,
                     layer.name,
-                    layer.notes.len(),
+                    kind,
                     (layer.start / 4.).floor() as u32 + 1
                 );
                 let on = id == clip;
@@ -339,110 +348,127 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
                                 start: None,
                                 length: None,
                                 muted: Some(!muted),
+                                audio: None,
                             }],
                         );
                     },
                 )),
         )
         .child(divider(w));
-    let note_info = if s.selection.notes.is_empty() {
-        format!("All {} notes", c.notes.len())
-    } else {
-        format!("{} selected notes", s.selection.notes.len())
-    };
-    let mut shift = line_of(w).child(heading(note_info)).child(el().grow(1.));
-    for st in [-12, -1, 1, 12] {
-        shift = shift.child(chip(
-            format!("shift-{st}"),
-            &format!("{st:+}"),
-            46.,
-            raised(),
-            main(),
-            move |s| s.transpose(st),
+    if let Some(a) = c.audio
+        && let Some(sample) = s.project().sample(a.source)
+    {
+        content = content.child(info(
+            format!(
+                "{}  ·  {} Hz  ·  {:.2} s   /   Source {:.3} – {:.3} s",
+                sample.name,
+                sample.sample_rate,
+                c.length * 60. / s.project().bpm,
+                a.offset,
+                a.end(c.length, s.project().bpm)
+            ),
+            w,
         ));
+    } else {
+        let note_info = if s.selection.notes.is_empty() {
+            format!("All {} notes", c.notes.len())
+        } else {
+            format!("{} selected notes", s.selection.notes.len())
+        };
+        let mut shift = line_of(w).child(heading(note_info)).child(el().grow(1.));
+        for st in [-12, -1, 1, 12] {
+            shift = shift.child(chip(
+                format!("shift-{st}"),
+                &format!("{st:+}"),
+                46.,
+                raised(),
+                main(),
+                move |s| s.transpose(st),
+            ));
+        }
+        content = content
+            .child(shift)
+            .child(
+                line_of(w)
+                    .child(command_row(
+                        "tools-quantize",
+                        "Quantize · Q",
+                        &SCAN,
+                        main(),
+                        half,
+                        |s| {
+                            s.dismiss();
+                            s.quantize();
+                        },
+                    ))
+                    .child(command_row(
+                        "tools-humanize",
+                        "Humanize",
+                        &MAGIC,
+                        main(),
+                        half,
+                        move |s| {
+                            let seed = s.session.revision();
+                            s.dismiss();
+                            s.edit(
+                                "Humanize notes",
+                                vec![Edit::Humanize {
+                                    clip,
+                                    notes: s.target_notes(),
+                                    timing: 0.035,
+                                    velocity: 0.065,
+                                    seed: Some(seed),
+                                }],
+                            );
+                        },
+                    )),
+            )
+            .child(
+                line_of(w)
+                    .child(command_row(
+                        "tools-reverse",
+                        "Reverse notes",
+                        &BACK,
+                        main(),
+                        half,
+                        move |s| {
+                            s.dismiss();
+                            s.edit(
+                                "Reverse notes",
+                                vec![Edit::Reverse {
+                                    clip,
+                                    notes: s.target_notes(),
+                                }],
+                            );
+                        },
+                    ))
+                    .child(command_row(
+                        "tools-grid",
+                        &format!("Snap · {}", grid_name(s.ui.grid)),
+                        &ROLL,
+                        main(),
+                        half,
+                        |s| s.open(Modal::Snap),
+                    )),
+            )
+            .child(divider(w));
     }
-    content = content
-        .child(shift)
-        .child(
-            line_of(w)
-                .child(command_row(
-                    "tools-quantize",
-                    "Quantize · Q",
-                    &SCAN,
-                    main(),
-                    half,
-                    |s| {
-                        s.dismiss();
-                        s.quantize();
-                    },
-                ))
-                .child(command_row(
-                    "tools-humanize",
-                    "Humanize",
-                    &MAGIC,
-                    main(),
-                    half,
-                    move |s| {
-                        let seed = s.session.revision();
-                        s.dismiss();
-                        s.edit(
-                            "Humanize notes",
-                            vec![Edit::Humanize {
-                                clip,
-                                notes: s.target_notes(),
-                                timing: 0.035,
-                                velocity: 0.065,
-                                seed: Some(seed),
-                            }],
-                        );
-                    },
-                )),
-        )
-        .child(
-            line_of(w)
-                .child(command_row(
-                    "tools-reverse",
-                    "Reverse notes",
-                    &BACK,
-                    main(),
-                    half,
-                    move |s| {
-                        s.dismiss();
-                        s.edit(
-                            "Reverse notes",
-                            vec![Edit::Reverse {
-                                clip,
-                                notes: s.target_notes(),
-                            }],
-                        );
-                    },
-                ))
-                .child(command_row(
-                    "tools-grid",
-                    &format!("Snap · {}", grid_name(s.ui.grid)),
-                    &ROLL,
-                    main(),
-                    half,
-                    |s| s.open(Modal::Snap),
-                )),
-        )
-        .child(divider(w))
-        .child(
-            line_of(w)
-                .child(command_row(
-                    "tools-delete",
-                    "Remove clip",
-                    &TRASH,
-                    red(),
-                    half,
-                    move |s| {
-                        s.dismiss();
-                        s.edit("Remove clip", vec![Edit::RemoveClip { clip }]);
-                    },
-                ))
-                .child(el().grow(1.))
-                .child(primary("tools-done", "Done", 87., Studio::dismiss)),
-        );
+    content = content.child(
+        line_of(w)
+            .child(command_row(
+                "tools-delete",
+                "Remove clip",
+                &TRASH,
+                red(),
+                half,
+                move |s| {
+                    s.dismiss();
+                    s.edit("Remove clip", vec![Edit::RemoveClip { clip }]);
+                },
+            ))
+            .child(el().grow(1.))
+            .child(primary("tools-done", "Done", 87., Studio::dismiss)),
+    );
     content
 }
 

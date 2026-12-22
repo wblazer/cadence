@@ -73,7 +73,7 @@ pub enum Done {
     PatchSaved(PathBuf),
     PatchLoaded(Box<Sound>, u64, bool),
     BackedUp,
-    Exported(PathBuf),
+    Exported(PathBuf, Option<serde_json::Value>),
     Imported(Project, String, u64),
 }
 
@@ -255,7 +255,7 @@ pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
             projects: list(&projects, &["cadence"])?,
             patches: list(&patches, &["cadence-patch"])?,
             imports: list(&imports, &["wav", "mid", "midi"])?,
-            exports: list(&exports, &["wav", "mid"])?,
+            exports: list(&exports, &["wav", "mid", "zip"])?,
             recovery: recovery.symlink_metadata().is_ok_and(|m| m.is_file()),
         })),
         Job::Open(name) => {
@@ -286,7 +286,10 @@ pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
             let sound = Sound {
                 version: FORMAT_VERSION,
                 name: name.trim_end_matches(".cadence-patch").into(),
-                patch: t.patch.clone(),
+                patch: Patch {
+                    sample: project.sampler(t).cloned(),
+                    ..t.patch.clone()
+                },
                 inserts: t.inserts.clone(),
                 reverb: t.reverb,
                 delay: t.delay,
@@ -318,20 +321,21 @@ pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
             sample_rate,
             overwrite,
         } => {
-            let path = named_file(
-                &exports,
-                &name,
-                if format == Format::Wav { "wav" } else { "mid" },
-            )?;
-            match format {
-                Format::Wav => atomic(&path, overwrite, |f| {
-                    cadence_audio::export_wav(project, f.path(), sample_rate)
-                })?,
-                Format::Midi => {
-                    atomic(&path, overwrite, |f| midi::write(project, f.as_file_mut()))?
+            let path = named_file(&exports, &name, format.extension())?;
+            let mut manifest = None;
+            atomic(&path, overwrite, |f| match format {
+                Format::Wav => cadence_audio::export_wav(project, f.path(), sample_rate),
+                Format::Midi => midi::write(project, f.as_file_mut()),
+                Format::Stems => {
+                    manifest = Some(cadence_audio::export_stems(
+                        project,
+                        f.as_file_mut(),
+                        sample_rate,
+                    )?);
+                    Ok(())
                 }
-            }
-            Ok(Done::Exported(path))
+            })?;
+            Ok(Done::Exported(path, manifest))
         }
         Job::Import {
             name,
@@ -459,8 +463,8 @@ pub fn add_sample(
 ) -> Result<(Project, u64)> {
     let mut song = project.clone();
     let mut id = next_id.max(song.next_id());
-    let seconds = sample.frames.len() as f64 / sample.sample_rate as f64;
-    let span = (seconds * song.bpm / 60.).max(MIN_BEAT);
+    let span = sample.seconds() * song.bpm / 60.;
+    ensure!(span >= MIN_BEAT, "The audio file is too short to play");
     let name: String = sample.name.chars().take(56).collect();
     if track.is_none() {
         song.tracks.push(Track {
@@ -469,41 +473,46 @@ pub fn add_sample(
             color: song.tracks.len() as u8 % COLOR_COUNT,
             gain: 0.8,
             reverb: 0.,
+            patch: Patch {
+                instrument: Instrument::Sampler,
+                tone: 1.,
+                sustain: 1.,
+                attack: 0.,
+                decay: 0.,
+                release: 0.01,
+                fm: 0.,
+                motion: 0.,
+                width: 1.,
+                ..Patch::default()
+            },
             ..Track::default()
         });
         id += 1;
     }
     let t = song.track_mut(track.unwrap_or(id - 1))?;
     let focus = t.id;
-    t.patch = Patch {
-        instrument: Instrument::Sampler,
-        sample: Some(sample),
-        tone: 1.,
-        sustain: 1.,
-        attack: 0.,
-        decay: 0.,
-        release: 0.01,
-        fm: 0.,
-        motion: 0.,
-        width: 1.,
-        ..Patch::default()
-    };
     t.clips.push(Clip {
         id,
         name,
         start: beat,
         length: span,
-        muted: false,
-        notes: vec![Note {
-            id: id + 1,
-            start: 0.,
-            length: span,
-            pitch: 60,
-            velocity: 1.,
-        }],
+        audio: Some(AudioRegion {
+            source: id + 1,
+            ..Default::default()
+        }),
+        ..Clip::default()
     });
     t.clips.sort_by(|a, b| a.start.total_cmp(&b.start));
-    song.length = song.length.max(((beat + span) / 4.).ceil() * 4.);
+    song.media.push(Media { id: id + 1, sample });
+    song.extend_to(beat + span);
+    if project.media.is_empty()
+        && project.note_count() == 0
+        && project.loop_start == 0.
+        && project.loop_end == 16.
+        && beat + span > 16.
+    {
+        song.loop_end = beat + span;
+    }
     song.validate()?;
     Ok((song, focus))
 }

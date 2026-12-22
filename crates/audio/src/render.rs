@@ -7,6 +7,9 @@ use cadence_core::{Instrument, MAX_TRACKS, Param, Project, Track};
 use cadence_grid::{Effect as GridEffect, Program};
 use std::sync::Arc;
 
+mod regions;
+use regions::Regions;
+
 const POLYPHONY: usize = 96;
 const CONTROL_PERIOD: u64 = 32;
 
@@ -215,12 +218,25 @@ impl Strip {
 pub struct Plan {
     project: Arc<Project>,
     score: Score,
+    regions: Regions,
     strips: Vec<Strip>,
     master: Rack,
 }
 
 impl Plan {
-    pub fn new(project: Arc<Project>, sr: f32) -> Self {
+    pub fn new(mut project: Arc<Project>, sr: f32) -> Self {
+        if !project.media.is_empty() {
+            for i in 0..project.tracks.len() {
+                let t = &project.tracks[i];
+                if t.patch.sample.is_none()
+                    && (t.patch.instrument == Instrument::Sampler
+                        || t.patch.layer == Some(Instrument::Sampler))
+                    && let Some(sample) = project.sampler(t).cloned()
+                {
+                    Arc::make_mut(&mut project).tracks[i].patch.sample = Some(sample);
+                }
+            }
+        }
         let bpm = project.bpm as f32;
         let solo = project.tracks.iter().any(|track| track.solo);
         let strips = project
@@ -231,6 +247,7 @@ impl Plan {
             .collect();
         Self {
             score: Score::new(&project),
+            regions: Regions::new(&project, sr),
             master: Rack::new(&project.inserts, sr, bpm),
             strips,
             project,
@@ -417,6 +434,7 @@ impl Renderer {
                 || track.patch.sample_end != new_track.patch.sample_end;
         }
         edge |= incoming.master.inherit(&mut old.master);
+        edge |= incoming.regions.changed(&old.regions);
         std::mem::swap(old, incoming);
         self.controls(false);
         self.voices.retain_mut(|voice| {
@@ -524,6 +542,7 @@ impl Renderer {
 
     fn reposition(&mut self, from: f64, chase: bool) {
         self.next = self.plan.score.cursor(from);
+        self.plan.regions.seek(from);
         self.click.next = from.ceil();
         if !chase {
             return;
@@ -668,6 +687,10 @@ impl Renderer {
     }
 
     pub fn frame(&mut self) -> Frame {
+        self.frame_with_mix(|_, _| {})
+    }
+
+    pub fn frame_with_mix(&mut self, tap: impl FnOnce([Frame; 2], Frame)) -> Frame {
         if !self.playing && self.voices.is_empty() && self.quiet > self.sr as u64 * 3 {
             return SILENCE;
         }
@@ -681,6 +704,9 @@ impl Renderer {
         let mut buses = [SILENCE; MAX_TRACKS];
         let project = &self.plan.project;
         let now = self.beat + self.step * 0.5;
+        if self.playing {
+            self.plan.regions.mix(project, self.beat, now, &mut buses);
+        }
         self.voices.retain_mut(|voice| {
             if now >= voice.hit.off {
                 voice.release();
@@ -703,7 +729,10 @@ impl Renderer {
             add(&mut delay, out, strip.params.delay);
             add(&mut reverb, out, strip.params.reverb);
         }
-        self.returns.mix(&mut main, delay, reverb);
+        let returns = self.returns.process(delay, reverb);
+        add(&mut main, returns[0], 1.);
+        add(&mut main, returns[1], 1.);
+        tap(returns, main);
         main = self.plan.master.process(main, self.fx_beat);
         if !self.offline && project.metronome && self.playing {
             let click = self.click.tick(now, self.sr);

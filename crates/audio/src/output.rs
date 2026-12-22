@@ -98,19 +98,17 @@ impl Callback {
             self.renderer.replace(next);
         }
         let req = *self.requests.read();
+        let transport_changed = req.play_id != self.applied.play_id;
+        if transport_changed && !req.playing {
+            self.renderer.pause();
+        }
         if req.seek_id != self.applied.seek_id {
             self.renderer.seek(req.beat);
-        } else if req.reset_id != self.applied.reset_id
-            && (req.playing || req.play_id == self.applied.play_id)
-        {
+        } else if req.reset_id != self.applied.reset_id && (req.playing || !transport_changed) {
             self.renderer.panic();
         }
-        if req.play_id != self.applied.play_id {
-            if req.playing {
-                self.renderer.play();
-            } else {
-                self.renderer.pause();
-            }
+        if transport_changed && req.playing {
+            self.renderer.play();
         }
         self.applied = req;
         for _ in 0..self.keys.slots() {
@@ -552,6 +550,35 @@ mod tests {
             assert_eq!(stats.count_current, 0);
             assert!(out.iter().all(|x| x.is_finite()));
         }
+    }
+
+    #[test]
+    fn combined_pause_and_seek_restores_an_idle_playhead_past_the_loop() {
+        let mut p = project();
+        p.length = 64.;
+        p.looping = true;
+        p.loop_start = 0.;
+        p.loop_end = 16.;
+        let (mut ui, mut callback) = Callback::pair(Arc::new(p), SILENT_RATE);
+        ui.requests.write(Request {
+            play_id: 1,
+            playing: true,
+            ..Default::default()
+        });
+        let mut out = [0f32; 512];
+        callback.render(&mut out, 2);
+        assert!(ui.status.read().1.playing);
+        ui.requests.write(Request {
+            play_id: 2,
+            playing: false,
+            seek_id: 1,
+            beat: 52.,
+            reset_id: 2,
+        });
+        callback.render(&mut out, 2);
+        let (_, stopped) = ui.status.read();
+        assert!(!stopped.playing);
+        assert_eq!(stopped.beat, 52.);
     }
 
     #[test]

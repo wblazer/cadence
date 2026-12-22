@@ -247,6 +247,11 @@ impl Session {
         for (i, item) in self.past.iter().rev().enumerate() {
             let p = &item.document;
             units += p.note_count() + p.clip_count() * 3;
+            for media in &p.media {
+                if samples.insert(Arc::as_ptr(&media.sample)) {
+                    frames += media.sample.frames.len();
+                }
+            }
             for track in &p.tracks {
                 units += track
                     .automation

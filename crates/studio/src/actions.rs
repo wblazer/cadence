@@ -38,6 +38,7 @@ impl Studio {
                 | Command::Library
                 | Command::Track { .. }
                 | Command::Clip { .. }
+                | Command::ChordPalette { .. }
                 | Command::History
                 | Command::Variation
         );
@@ -66,6 +67,25 @@ impl Studio {
     }
 
     fn run_command(&mut self, command: Command, author: Author) -> Result<Outcome> {
+        if self.input.take.is_some()
+            && !matches!(
+                command,
+                Command::Status
+                    | Command::Project
+                    | Command::Track { .. }
+                    | Command::Clip { .. }
+                    | Command::ChordPalette { .. }
+                    | Command::Library
+                    | Command::History
+                    | Command::Variation
+                    | Command::Files
+                    | Command::Listen { .. }
+            )
+        {
+            bail!(
+                "A musician is recording or reviewing audio. Wait until the take is added or discarded."
+            );
+        }
         if author == Author::Agent
             && self
                 .recording
@@ -86,7 +106,14 @@ impl Studio {
         {
             bail!("A musician is recording. Wait for the take to finish.");
         }
-        if self.preview.is_some() && author == Author::Agent && command.requires_revision() {
+        if self.preview.is_some()
+            && author == Author::Agent
+            && (command.requires_revision()
+                || matches!(
+                    command,
+                    Command::Select { .. } | Command::View { .. } | Command::Compare { .. }
+                ))
+        {
             bail!("A hand edit is in progress. Wait for its release and inspect status.");
         }
         if self.recording.is_some()
@@ -98,18 +125,29 @@ impl Studio {
         let data = match command {
             Command::Status => self.summary(),
             Command::Project => readable_project(self.session.project()),
+            Command::ChordPalette { clip, key } => serde_json::to_value(harmony::palette(
+                self.session.project(),
+                clip.or(self.selection.clip),
+                key.as_deref(),
+            )?)?,
             Command::Track { track } => {
                 let t = self
                     .session
                     .project()
                     .track(track)
                     .context("No such track")?;
-                readable_track(t)
+                readable_track(self.session.project(), t)
             }
             Command::Clip { clip } => {
                 let (t, c) = self.session.project().clip(clip).context("No such clip")?;
                 let mut v = serde_json::to_value(c)?;
                 v["track"] = t.id.into();
+                if let Some(a) = c.audio
+                    && let Some(sample) = self.session.project().sample(a.source)
+                {
+                    v["media"] = sample_info(sample);
+                    v["media"]["id"] = a.source.into();
+                }
                 v
             }
             Command::Library => json!({
@@ -122,19 +160,26 @@ impl Studio {
             Command::Listen {
                 start,
                 beats,
+                side,
                 audio,
             } => {
-                let p = self.session.project();
-                let start = start.unwrap_or_else(|| self.clip().map_or(0., |c| c.start));
+                let pending = self.session.variation();
+                ensure!(
+                    side.is_none() || pending.is_some(),
+                    "No A/B take to listen to"
+                );
+                let length = pending.map_or(self.session.project().length, |v| {
+                    v.change.project.length.max(self.session.original().length)
+                });
+                let start = start
+                    .or_else(|| side.and_then(|_| self.cue.as_ref().map(|c| c.start)))
+                    .unwrap_or_else(|| self.clip().map_or(0., |c| c.start));
                 let beats = beats.unwrap_or(8.);
                 ensure!(
-                    (0. ..p.length).contains(&start) && beats.is_finite() && beats > 0.,
+                    (0. ..length).contains(&start) && beats.is_finite() && beats > 0.,
                     "Use a start inside the song and a positive beat span"
                 );
-                let variation = self
-                    .session
-                    .variation()
-                    .map(|v| (v.side, v.entry.label.clone()));
+                let variation = pending.map(|v| (side.unwrap_or(v.side), v.entry.label.clone()));
                 return Ok(Outcome::Later(Job::Listen {
                     start,
                     beats,
@@ -148,6 +193,7 @@ impl Studio {
             Command::Variation => self.session.variation().map_or(Value::Null, |v| {
                 json!({
                     "entry":v.entry, "side":v.side,"edits":v.edits,"created":v.change.created,
+                    "cue":self.cue.as_ref().map(|c|c.state()),
                 })
             }),
             Command::New { name } => {
@@ -256,12 +302,12 @@ impl Studio {
             }
             Command::Propose { label, edits } => {
                 self.session.propose(&label, author, edits, presets())?;
-                self.compare_selection = Some(self.selection.clone());
+                self.prepare_comparison(None);
                 let created = self.session.variation().unwrap().change.created.clone();
                 self.focus_created(&created);
                 self.normalize_selection();
                 self.update_engine();
-                json!({"label":label,"side":"b","created":created})
+                json!({"label":label,"side":"b","created":created,"cue":self.cue.as_ref().map(|c|c.state())})
             }
             Command::Idea {
                 kind,
@@ -283,28 +329,24 @@ impl Studio {
                     seed,
                     clip,
                 )?;
-                self.session
-                    .propose(&idea.label, author, idea.edits, presets())?;
-                self.compare_selection = Some(self.selection.clone());
-                let created = self.session.variation().unwrap().change.created.clone();
-                self.focus_created(&created);
-                self.ui.beats = self
-                    .ui
-                    .beats
-                    .max(idea.beats)
-                    .min(self.session.project().length);
-                self.ui.start = idea
-                    .start
-                    .min((self.session.project().length - self.ui.beats).max(0.));
-                self.selection.panel = Panel::Notes;
-                self.normalize_selection();
-                self.update_engine();
-                if author == Author::You {
-                    self.seek(idea.start);
-                }
-                self.message(idea.summary.clone());
-                json!({"label":idea.label,"summary":idea.summary,"start":idea.start,"beats":idea.beats,
-                    "side":"b","created":created})
+                self.stage_idea(idea, author)?
+            }
+            Command::Chords {
+                clip,
+                key,
+                degrees,
+                feel,
+            } => {
+                self.no_pending()?;
+                let idea = harmony::plan(
+                    self.session.original(),
+                    self.session.next_id(),
+                    clip.or(self.selection.clip),
+                    key.as_deref(),
+                    &degrees,
+                    feel,
+                )?;
+                self.stage_idea(idea, author)?
             }
             Command::Compare { side } => {
                 let previous = self.session.variation().map(|v| v.side);
@@ -428,6 +470,33 @@ impl Studio {
         Ok(())
     }
 
+    fn stage_idea(&mut self, idea: ideas::Idea, author: Author) -> Result<Value> {
+        self.session
+            .propose(&idea.label, author, idea.edits, presets())?;
+        self.prepare_comparison(Some((idea.start, idea.start + idea.beats)));
+        let created = self.session.variation().unwrap().change.created.clone();
+        self.focus_created(&created);
+        self.ui.beats = self
+            .ui
+            .beats
+            .max(idea.beats)
+            .min(self.session.project().length);
+        self.ui.start = idea
+            .start
+            .min((self.session.project().length - self.ui.beats).max(0.));
+        self.selection.panel = Panel::Notes;
+        self.normalize_selection();
+        self.update_engine();
+        if author == Author::You {
+            self.seek(idea.start);
+        }
+        self.message(idea.summary.clone());
+        Ok(
+            json!({"label":idea.label,"summary":idea.summary,"start":idea.start,"beats":idea.beats,
+            "side":"b","created":created}),
+        )
+    }
+
     fn focus_created(&mut self, created: &Created) {
         if let Some(&clip) = created.clips.first() {
             let _ = self.select(None, Some(clip), None, None);
@@ -475,15 +544,31 @@ impl Studio {
             self.report_error(call, "File service is not running".into());
             return;
         };
-        let snapshot = if matches!(job, Job::Backup) {
-            self.session.original()
-        } else {
-            self.session.project()
+        let snapshot = match &job {
+            Job::Backup => self.session.original().clone(),
+            Job::Listen {
+                variation: Some((side, _)),
+                ..
+            } if self.session.variation().is_some() => {
+                let a = self.session.original();
+                let b = &self.session.variation().unwrap().change.project;
+                let mut projected = match side {
+                    Side::A => a,
+                    Side::B => b,
+                }
+                .clone();
+                let length = a.length.max(b.length);
+                if projected.length < length {
+                    Arc::make_mut(&mut projected).length = length;
+                }
+                projected
+            }
+            _ => self.session.project().clone(),
         };
         let work = Work {
             job,
             revision: self.session.revision(),
-            snapshot: snapshot.clone(),
+            snapshot,
             author,
             call,
         };
@@ -574,7 +659,7 @@ impl Studio {
                     ];
                     if propose {
                         self.session.propose(&label, author, edits, &library)?;
-                        self.compare_selection = Some(self.selection.clone());
+                        self.prepare_comparison(None);
                         self.update_engine();
                     } else {
                         let change = self.session.stage(&edits, &library)?;
@@ -585,10 +670,14 @@ impl Studio {
                     self.message(label);
                     self.summary()
                 }
-                Done::Exported(path) => {
+                Done::Exported(path, manifest) => {
                     self.message(format!("Exported · {}", file_label(&path)));
                     refresh = true;
-                    json!({"path":path,"rendered_revision":revision})
+                    let mut result = json!({"path":path,"rendered_revision":revision});
+                    if let Some(manifest) = manifest {
+                        result["manifest"] = manifest;
+                    }
+                    result
                 }
                 Done::Imported(project, label, track) => {
                     ensure!(
@@ -597,8 +686,14 @@ impl Studio {
                             && self.recording.is_none(),
                         "Song changed during import. Try again."
                     );
+                    let clip = project.track(track).and_then(|t| {
+                        t.clips
+                            .iter()
+                            .find(|c| self.session.project().clip(c.id).is_none())
+                            .map(|c| c.id)
+                    });
                     self.session.commit(&label, author, Arc::new(project))?;
-                    self.select(Some(track), None, None, Some(Panel::Notes))?;
+                    self.select(Some(track), clip, None, Some(Panel::Notes))?;
                     self.changed();
                     self.message(label);
                     self.summary()
@@ -627,7 +722,13 @@ impl Studio {
         let p = self.session.project();
         let tracks: Vec<_> = p.tracks.iter().map(|t| {
             let clips: Vec<_> = t.clips.iter().enumerate().filter(|(i,c)|*i<16 || Some(c.id)==self.selection.clip)
-                .map(|(_,c)|json!({"id":c.id,"name":c.name,"start":c.start,"length":c.length,"notes":c.notes.len(),"muted":c.muted})).collect();
+                .map(|(_,c)| {
+                    let mut v = json!({"id":c.id,"name":c.name,"start":c.start,"length":c.length,"notes":c.notes.len(),"muted":c.muted});
+                    if let Some(a) = c.audio {
+                        v["audio"] = json!(a);
+                    }
+                    v
+                }).collect();
             json!({"id":t.id,"name":t.name,"instrument":t.patch.instrument,"muted":t.muted,"solo":t.solo,
                 "gain":t.gain,"pan":t.pan,"clip_count":t.clips.len(),"clips":clips})
         }).collect();
@@ -656,12 +757,16 @@ fn file_label(path: &std::path::Path) -> String {
         .into_owned()
 }
 
-fn readable_track(t: &Track) -> Value {
+fn sample_info(sample: &Sample) -> Value {
+    json!({"name":sample.name,"sample_rate":sample.sample_rate,"frame_count":sample.frames.len(),"seconds":sample.seconds()})
+}
+
+fn readable_track(project: &Project, t: &Track) -> Value {
     let mut track = t.clone();
-    let sample = track.patch.sample.take();
+    track.patch.sample = None;
     let mut value = json!(track);
-    if let Some(sample) = sample {
-        value["patch"]["sample"] = json!({"name":sample.name,"sample_rate":sample.sample_rate,"frame_count":sample.frames.len()});
+    if let Some(sample) = project.sampler(t) {
+        value["patch"]["sample"] = sample_info(sample);
     }
     value
 }
@@ -669,7 +774,14 @@ fn readable_track(t: &Track) -> Value {
 fn readable_project(project: &Project) -> Value {
     let mut doc = project.clone();
     let tracks = std::mem::take(&mut doc.tracks);
+    let media = std::mem::take(&mut doc.media);
     let mut value = json!(doc);
-    value["tracks"] = tracks.iter().map(readable_track).collect();
+    value["tracks"] = tracks.iter().map(|t| readable_track(project, t)).collect();
+    if !media.is_empty() {
+        value["media"] = media
+            .iter()
+            .map(|m| json!({"id":m.id,"sample":sample_info(&m.sample)}))
+            .collect();
+    }
     value
 }

@@ -108,10 +108,14 @@ fn sample(patch: &Patch, position: f64, stride: f64) -> Option<Frame> {
     let start = (patch.sample_start as f64 * frames.len() as f64).floor() as usize;
     let end = (patch.sample_end as f64 * frames.len() as f64).ceil() as usize;
     let data = frames.get(start..end)?;
-    let i = position as usize;
-    let b = *data.get(i)?;
     let fade_frames = (48. * stride).min(data.len() as f64 * 0.125).max(1.);
     let fade = ((data.len() as f64 - position) / fade_frames).min(1.) as f32;
+    interpolate(data, position, stride, fade)
+}
+
+pub fn interpolate(data: &[Frame], position: f64, stride: f64, fade: f32) -> Option<Frame> {
+    let i = position as usize;
+    let b = *data.get(i)?;
     if stride > 1.04 {
         let radius = (stride * 5.).ceil().clamp(8., 24.) as usize;
         let cutoff = 0.45 / stride as f32;

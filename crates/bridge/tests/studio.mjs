@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { withCadence } from "../examples/client.mjs";
 import { checkIdeas, checkPatches } from "./ideas-and-patches.mjs";
+import { checkChords, checkRegions } from "./chords-and-regions.mjs";
 
 const exe = resolve(process.argv[2] ?? "./cadence");
 const root = mkdtempSync(join(tmpdir(), "cadence-test-"));
@@ -345,8 +346,24 @@ try {
     await call("export", { name: "Spark", format: "midi" });
     const wav = join(home, "exports", "Spark.wav");
     const mid = join(home, "exports", "Spark.mid");
+    const stems = { name: "Spark", format: "stems", sample_rate: 48000 };
+    const transfer = await call("export", stems);
+    assert.equal(transfer.data.path, join(home, "exports", "Spark.zip"));
+    assert.equal(transfer.data.rendered_revision, redo.revision);
+    const { manifest } = transfer.data;
+    assert.equal(manifest.stem_encoding, "float32");
+    assert.equal(manifest.reference_encoding, "pcm24");
+    assert.equal(manifest.sample_rate, 48000);
+    assert.equal(manifest.tracks[0].id, track);
+    assert.equal(manifest.frames, checkAudio(readFileSync(wav)).frames);
+    assert(!JSON.stringify(manifest).includes(home));
+    assert((await call("files")).data.exports.includes("Spark.zip"));
+    await assert.rejects(call("export", stems), /exist/i);
+    await assert.rejects(call("export", { ...stems, overwrite: true }), /if_revision/);
+    await assert.rejects(call("export", { ...stems, overwrite: true, if_revision: proposal.revision }), /stale/i);
     assert.equal(readFileSync(mid).toString("ascii", 0, 4), "MThd");
-    console.log("Export:", { ...checkAudio(readFileSync(wav)), midiBytes: readFileSync(mid).length });
+    console.log("Export:", { ...checkAudio(readFileSync(wav)), midiBytes: readFileSync(mid).length,
+      stems: manifest.tracks.length, returns: manifest.returns.length });
     const last = await call("status");
     await stop();
     await assert.rejects(call("status"), /Launch Cadence/);
@@ -361,6 +378,8 @@ try {
     assert(cli("project").data.tracks.length >= 3);
     assert((await call("files")).data.exports.includes("Spark.wav"));
     console.log("Scoped save, no-clobber, reconnect, reopen and WAV/MIDI import: OK");
+    await checkRegions(call, cli);
+    await checkChords(call, cli);
     await vocabulary(call, index);
     await checkIdeas(call, cli);
     await checkPatches(call, cli);

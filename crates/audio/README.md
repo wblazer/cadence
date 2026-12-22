@@ -11,6 +11,7 @@ The callback, silent clock, `listen` and WAV export all use the same renderer. A
 - A modulation amount of 1 routes the source's full scale to one octave of tune or one unit of the normalized destination. Envelope and velocity are unipolar; LFO and per-note random are bipolar; key is centered at MIDI 60. Amplitude modulates around unity. Width 0 is mono and 1 preserves stereo.
 - Kit is a one-shot synthesizer, not a sample pack. 35/36 kick, 37 rim, 38/40 snare, 39 clap, 41/43/45/47/48/50 tom, 42/44 closed and 46 open hats (mutual choke), 49/52/55/57 crash, 51/53/59 ride, 54/69/70/82 shaker, 56 cowbell. Other pitches play tuned wood. Velocity, tone and morph affect membrane, transient and noise balance or decay.
 - For Sampler, MIDI 60 plays the trimmed source at its original rate. `sample_start` and `sample_end` are normalized. Use `width: 1`, `motion: 0`, `tone: 1`, `sustain: 1` and a short attack for stereo clips. Frequency conversion is independent of the device rate.
+- WAV imports and accepted recordings are independent timeline regions, not long MIDI notes. The renderer mixes them into their track before stereo Grid FX, inserts, automation, gain, pan and sends. Source offset and fades are in seconds. Varispeed changes duration and pitch together; tempo changes leave the physical duration alone. Splits and copies reference the same source frames.
 
 ## Routing
 
@@ -63,6 +64,8 @@ For example, clear the sub range of a pad, cut 3 dB of low-mid buildup at 240 Hz
 Levels are in dBFS, floored at −120. Track peaks/RMS are post-fader, **before** shared returns. `overload_frames` and `pre_limiter_peak_dbfs` expose overload before protection; `clipped_samples` counts full-scale output samples. `stereo` reports left/right RMS, correlation and side energy. `balance` estimates energy percentages below 180 Hz, from 180 Hz to 2.5 kHz and above. With audio requested, `wav` contains a separate low-pass-filtered mono 24 kHz PCM16 preview with brief edge fades. Analysis uses the original stereo, not the preview.
 
 `export_wav` streams one pass of the whole arrangement plus a release tail as signed stereo PCM24. It ignores loop and click, and rejects files beyond the RIFF size limit. A failed output falls back to a silent clock. `Engine::reconnect()` is for an explicit musician action: it reopens the default device and resumes the transport, or returns an error while the silent clock keeps running. `Engine::new(project, true)` never asks for hardware and refuses a reconnect. `Recorder::start` is the only hardware input entry point. It captures to bounded memory with no monitoring; a partial take can be recovered with `finish`. `Recorder::from_fixture` only reads the supplied in-memory signal.
+
+`export_stems` uses the same pass to stream aligned stereo float32 track WAVs and nonzero delay and reverb returns to a stored ZIP, with a separate PCM24 master. Sum the tracks and returns once at unity to recover the pre-master mix. `manifest.json` records routing, source track IDs, measured levels, omissions and frame counts. `stem_bytes_upper_bound` estimates space before rendering. Files must fit below the 4 GiB ZIP limit.
 
 ## Reproduce from the workspace root
 

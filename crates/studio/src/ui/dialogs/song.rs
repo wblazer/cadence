@@ -22,7 +22,7 @@ impl Studio {
     }
 
     pub(in crate::ui) fn drop_file(&mut self, path: PathBuf) {
-        if self.ui.dialog.waiting.is_some() {
+        if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }
         if path
@@ -126,19 +126,13 @@ impl Studio {
         }
         let format = self.ui.dialog.format;
         let (ext, names) = match m {
-            Modal::Save => (".cadence", &self.catalog.projects),
-            Modal::SavePatch => (".cadence-patch", &self.catalog.patches),
-            Modal::Export => (
-                if format == Format::Wav {
-                    ".wav"
-                } else {
-                    ".mid"
-                },
-                &self.catalog.exports,
-            ),
+            Modal::Save => ("cadence", &self.catalog.projects),
+            Modal::SavePatch => ("cadence-patch", &self.catalog.patches),
+            Modal::Export => (format.extension(), &self.catalog.exports),
             _ => return,
         };
-        let stem = name.strip_suffix(ext).unwrap_or(name);
+        let ext = format!(".{ext}");
+        let stem = name.strip_suffix(&ext).unwrap_or(name);
         if stem.is_empty()
             || stem.starts_with('.')
             || stem.ends_with('.')
@@ -204,8 +198,8 @@ impl Studio {
     }
 }
 
-fn album(i: usize) -> El {
-    static COVERS: OnceLock<[Pixels; 4]> = OnceLock::new();
+fn album(i: usize, size: f32) -> El {
+    static COVERS: OnceLock<[Pixels; 5]> = OnceLock::new();
     let covers = COVERS.get_or_init(|| {
         let svg: [&[u8]; 4] = [
             include_bytes!("../../../assets/covers/apricot-radio.svg"),
@@ -213,16 +207,26 @@ fn album(i: usize) -> El {
             include_bytes!("../../../assets/covers/switchyard.svg"),
             include_bytes!("../../../assets/covers/moth-atlas.svg"),
         ];
-        svg.map(|bytes| {
+        let [a, b, c, d] = svg.map(|bytes| {
             let (w, h, pixels) = svg_rgba_with_options(bytes, &SvgRasterOptions::new(138))
                 .expect("Embedded song cover");
             Pixels::from_rgba(w, h, pixels)
-        })
+        });
+        let (w, h, pixels) =
+            rune::image::png_rgba_bytes(include_bytes!("../../../assets/covers/six-forty-six.png"))
+                .expect("Embedded song cover");
+        [a, b, c, d, Pixels::from_rgba(w, h, pixels)]
     });
-    el().size(46., 46.)
+    let Some(cover) = covers.get(i) else {
+        return panel(size, size, lilac().alpha(0.2))
+            .radius(6.)
+            .center()
+            .child(glyph(&BRAND, size * 0.55, lilac()));
+    };
+    el().size(size, size)
         .clip_rounded(6.)
         .radius(6.)
-        .pixels(&covers[i % covers.len()])
+        .pixels(cover)
 }
 
 pub(super) fn songbook(s: &Studio, w: f32) -> El {
@@ -262,30 +266,62 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         )
         .child(divider(w))
         .child(heading("From the studio"));
-    let mut list = col().gap(4.);
+    let compact = s.ui.live.layout.get().h < 620.;
+    let width = if compact { (w - 4.) / 2. } else { w };
+    let mut list = row().w(w).gap(4.).flex_wrap();
     for (i, p) in songs().iter().enumerate() {
         let name = p.name.clone();
-        let label = format!(
-            "{:.0} BPM   ·   {} tracks   ·   {} bars",
-            p.bpm,
-            p.tracks.len(),
-            (p.length / 4.).ceil() as u64
-        );
-        let song = action(format!("song-{i}"), &name, w, 59.)
-            .px(8.)
-            .gap(14.)
-            .child(album(i))
-            .child(
-                col()
-                    .gap(4.)
-                    .w(w - 116.)
-                    .child(txt(&name, 15., 660., main()))
-                    .child(txt(label, 12., 500., sub())),
+        let bars = (p.length / 4.).ceil() as u64;
+        let label = if compact {
+            format!("{:.0} BPM  ·  {bars} bars", p.bpm)
+        } else {
+            format!(
+                "{:.0} BPM   ·   {} tracks   ·   {bars} bars",
+                p.bpm,
+                p.tracks.len()
             )
-            .child(el().grow(1.))
-            .child(glyph(&NEXT, 17., dim()))
-            .on_press(move |s: &mut Studio| s.ask_before(Destination::Song(name.clone())));
-        list = list.child(song);
+        };
+        let seconds = (p.length * 60. / p.bpm).round() as usize;
+        let time = format!("{}:{:02}", seconds / 60, seconds % 60);
+        let mut song = action(
+            format!("song-{i}"),
+            &name,
+            width,
+            if compact { 53. } else { 59. },
+        )
+        .px(if compact { 6. } else { 8. })
+        .gap(if compact { 8. } else { 14. })
+        .child(album(i, if compact { 39. } else { 46. }))
+        .child(
+            col()
+                .gap(4.)
+                .w(if compact { width - 95. } else { 215. })
+                .child(txt(&name, if compact { 13.5 } else { 15. }, 660., main()))
+                .child(txt(label, if compact { 11. } else { 12. }, 500., sub())),
+        )
+        .child(el().grow(1.));
+        if !compact {
+            if i == 4 {
+                song = song.child(glyph(&AGENT, 15., lilac()));
+                if width > 520. {
+                    song = song.child(txt("Agent original", 11., 600., lilac()));
+                }
+            }
+            song = song
+                .child(txt(time, 12., 540., sub()))
+                .child(glyph(&NEXT, 17., dim()));
+        } else if i == 4 {
+            song = song.child(glyph(&AGENT, 15., lilac()));
+        }
+        list = list.child(
+            song.on_press(move |s: &mut Studio| s.ask_before(Destination::Song(name.clone()))),
+        );
+    }
+    if s.ui.live.layout.get().h < 480. && s.catalog.projects.is_empty() && !s.catalog.recovery {
+        return content.child(list).child(divider(w)).child(info(
+            "Saved songs appear here. You can also drop a .cadence file.",
+            w,
+        ));
     }
     content = content
         .child(list)
@@ -370,32 +406,60 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
     };
     let mut form = body(w).child(entry(s, w, "Name"));
     if m == Modal::Export {
-        let wav = s.ui.dialog.format == Format::Wav;
-        form = form.child(
-            line_of(w)
-                .child(option("wav", "WAV", 90., wav, accent(), |s| {
-                    s.ui.dialog.format = Format::Wav
-                }))
-                .child(option("midi", "MIDI", 90., !wav, accent(), |s| {
-                    s.ui.dialog.format = Format::Midi
-                })),
-        );
-        if wav {
+        let format = s.ui.dialog.format;
+        let mut formats = line_of(w);
+        for (kind, title) in [
+            (Format::Wav, "WAV"),
+            (Format::Stems, "Stems ZIP"),
+            (Format::Midi, "MIDI"),
+        ] {
+            formats = formats.child(option(
+                kind.extension(),
+                title,
+                (w - 14.) / 3.,
+                kind == format,
+                accent(),
+                move |s| s.ui.dialog.format = kind,
+            ));
+        }
+        form = form.child(formats);
+        if format != Format::Midi {
             let mut rates = line_of(w);
             for (rate, name) in [(44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz")] {
                 rates = rates.child(option(
                     format!("rate-{rate}"),
                     name,
-                    91.,
+                    (w - 14.) / 3.,
                     s.ui.dialog.rate == rate,
                     accent(),
                     move |s| s.ui.dialog.rate = rate,
                 ));
             }
-            form = form.child(rates).child(info(
-                "Stereo · 24-bit PCM · Complete song with effect tails",
-                w,
-            ));
+            form = form.child(rates);
+            if format == Format::Stems {
+                let bytes = cadence_audio::stem_bytes_upper_bound(s.project(), s.ui.dialog.rate);
+                let size = if bytes >= u32::MAX as u64 {
+                    txt(
+                        "Over the 4 GiB ZIP limit. Lower the rate or shorten the song.",
+                        12.5,
+                        620.,
+                        red(),
+                    )
+                    .w(w)
+                    .wrap()
+                } else {
+                    heading(format!(
+                        "Up to {} MiB · Includes a separate 24-bit master",
+                        bytes.div_ceil(1 << 20)
+                    ))
+                };
+                form = form.child(info("Stereo tracks and shared effects before mastering. Import all 32-bit float WAVs together at bar 1.",w)).child(size);
+            } else {
+                form = form.child(info(
+                    "Stereo · 24-bit PCM · Complete song with effect tails",
+                    w,
+                ));
+            }
         } else {
             form=form.child(info("One MIDI track per instrument. Sound design, samples and effects stay in your Cadence song.",w));
         }

@@ -302,12 +302,30 @@ impl Studio {
                         let target = Some(self.session.project().tracks[to].id);
                         let pos = (start + snap(d.dx as f64 * scale)).max(0.);
                         if trim {
-                            clip_move(
-                                clip,
-                                None,
-                                None,
-                                Some((length + snap(d.dx as f64 * scale)).max(quantum)),
-                            )
+                            let p = self.session.project();
+                            let distance = d.dx as f64 * scale;
+                            let target = if let Some(a) = p.clip(clip).and_then(|(_, c)| c.audio)
+                                && let Some(sample) = p.sample(a.source)
+                            {
+                                let max = if a.reverse {
+                                    a.end(length, p.bpm)
+                                } else {
+                                    sample.seconds()
+                                };
+                                let max = (max - if a.reverse { 0. } else { a.offset }) * p.bpm
+                                    / (60. * a.speed);
+                                let min = MIN_BEAT
+                                    .max(p.bpm / (60. * a.speed * sample.sample_rate as f64));
+                                let to = if d.press_mods.shift {
+                                    snap(length + distance)
+                                } else {
+                                    length + distance
+                                };
+                                to.clamp(min.min(max), max)
+                            } else {
+                                (length + snap(distance)).max(quantum)
+                            };
+                            clip_move(clip, None, None, Some(target))
                         } else if copy {
                             Edit::DuplicateClip {
                                 clip,
@@ -532,7 +550,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .session
                 .variation()
                 .is_some_and(|v| v.side == Side::B && v.entry.tracks.contains(&t.id));
-            let card = clip_card(t, clip, w, l.track_h - 5., chosen, muted, proposed);
+            let card = clip_card(p, t, clip, (w, l.track_h - 5.), chosen, muted, proposed);
             area = area.child(card.absolute(x + 2., y + 2.));
         }
         for (from, to, count) in stacks(t, start, start + span) {
@@ -1000,10 +1018,10 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
 }
 
 fn clip_card(
+    p: &Project,
     t: &Track,
     cx: &Clip,
-    w: f32,
-    h: f32,
+    (w, h): (f32, f32),
     selected: bool,
     track_muted: bool,
     proposed: bool,
@@ -1023,12 +1041,16 @@ fn clip_card(
         .radius(5.)
         .clip_rounded(5.)
         .role("group")
-        .label(format!(
-            "{} · {} notes · {} beats",
-            cx.name,
-            cx.notes.len(),
-            cx.length
-        ))
+        .label(if cx.audio.is_some() {
+            format!("{} · Audio · {:.2} s", cx.name, cx.length * 60. / p.bpm)
+        } else {
+            format!(
+                "{} · {} notes · {} beats",
+                cx.name,
+                cx.notes.len(),
+                cx.length
+            )
+        })
         .border(if selected || proposed { 1.6 } else { 1. }, edge)
         .hover_brightness(1.17)
         .cursor(Cursor::Grab);
@@ -1040,10 +1062,13 @@ fn clip_card(
                 .absolute(7., 2.),
         );
     }
-    if !cx.notes.is_empty() && w > 8. {
-        let plot_w = w - 10.;
+    if (!cx.notes.is_empty() || cx.audio.is_some()) && w > 6. {
+        let inset = if w > 17. { 5. } else { 2. };
+        let plot_w = w - inset * 2.;
         let plot_h = (h - label_h - 4.).max(3.);
-        let shape = if let Some(sample) = &t.patch.sample
+        let shape = if cx.audio.is_some() {
+            super::audio::miniature(p, cx, plot_w, plot_h, fg)
+        } else if let Some(sample) = p.sampler(t)
             && t.patch.instrument == Instrument::Sampler
             && cx.notes.len() == 1
             && cx.notes[0].length > cx.length * 0.6
@@ -1062,7 +1087,7 @@ fn clip_card(
         card = card.child(
             canvas(shape)
                 .size(plot_w, plot_h)
-                .absolute(5., label_h)
+                .absolute(inset, label_h)
                 .inert(),
         );
     }

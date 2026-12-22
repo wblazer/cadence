@@ -119,6 +119,7 @@ fn read_only(op: &str) -> bool {
             | "project"
             | "track"
             | "clip"
+            | "chord_palette"
             | "library"
             | "history"
             | "variation"
@@ -136,6 +137,8 @@ fn revision_required(op: &str) -> bool {
             | "edit"
             | "propose"
             | "idea"
+            | "chords"
+            | "cue"
             | "recall_patch"
             | "keep"
             | "discard"
@@ -151,17 +154,19 @@ fn description(op: &str) -> &'static str {
             "Offline index (omit operation), edit fields + example (patch), command (cadence_track), modular synth (graph, graph.osc), effects or recipes."
         }
         "inspect" => {
-            "Start here. No arguments: selection, transport and revision. Or pass track for sound and clips, or clip for note rows. Page by offset and limit (1–256, default 48)."
+            "Start here. No arguments: selection, transport and revision. Or pass track for sound and clips, or clip for note rows or an audio region with its source metadata. Page by offset and limit (1–256, default 48)."
         }
         "listen" => {
-            "Render the active take offline without playback. Start in beats (default selection), beats default 8. Get levels and balance (max 12s); audio=true adds a WAV block (max 6s)."
+            "Render offline without playback. During A/B pass side=a or b to measure either without switching the musician's side. Start is a project beat (default selection, or changed bars when specifying side). beats defaults to 8. Levels and balance max 12s; audio=true adds a WAV block max 6s."
         }
         "status" => {
             "Arrangement overview: up to 16 clips per track plus selection, revision and pending variation."
         }
         "project" => "Read the complete project. Large; prefer status or a single clip.",
         "track" => "Inspect the sound recipe, mix, automation and clips for one track ID.",
-        "clip" => "Read the exact editable notes and timing of one clip ID.",
+        "clip" => {
+            "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
+        }
         "library" => "Find built-in songs and instrument presets by name.",
         "files" => "List managed projects, patches, imports and exports. Use names, not paths.",
         "history" => "Inspect the shared undo/redo history.",
@@ -177,9 +182,11 @@ fn description(op: &str) -> &'static str {
             "Recall a saved sound on a track. Use propose=true to stage take B; default commits directly as one undo. Clips, gain and pan stay intact."
         }
         "export" => {
-            "Bounce audio (wav) or notes (midi) by name. Overwrite only with approval and if_revision."
+            "Export a stereo mix (wav), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
         }
-        "import" => "Import a studio file by name. Use cadence_files first.",
+        "import" => {
+            "Import WAV as editable audio at a project beat, or MIDI as new tracks. Use cadence_files first. A target track keeps its patch and existing clips."
+        }
         "edit" => {
             "Immediately apply a named atomic batch (one undo). Example edits: [{\"op\":\"tempo\",\"bpm\":108}]. Use cadence_describe for edit fields."
         }
@@ -189,7 +196,16 @@ fn description(op: &str) -> &'static str {
         "idea" => {
             "Stage one editable B take: start an empty song, answer a clip, or develop a next section. Listen with the returned start, beats and new revision. Let the human choose Keep or Discard before staging another."
         }
+        "chord_palette" => {
+            "Suggest a key, seven chords with note spellings, MIDI pitches and a progression for a clip or the selection. Pass key to override, e.g. C, Bb or F#m. No sound or project changes."
+        }
+        "chords" => {
+            "Stage one to eight scale degrees (1–7) as editable notes in a new Chords track in B. Use cadence_chord_palette first. Hold sustains, pulse repeats, ripple rolls. Listen with the returned start and beats; never Keep without permission."
+        }
         "compare" => "Audition the original (a) or proposed variation (b) without seeking.",
+        "cue" => {
+            "Only on explicit request: enabled=true plays the changed bars on a temporary loop for A/B. false returns to the previous playhead, view and playback state. Never alters project loops or history. Prefer listen for offline evaluation."
+        }
         "keep" => "Commit the pending proposal as one undo. Confirm the human wants B first.",
         "discard" => "Drop the pending proposal and return to A.",
         "select" => {
@@ -256,6 +272,17 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
         "schema": fields(&COMMANDS, op,true)?,
     });
     match op {
+        "chord_palette" => {
+            result["examples"] = json!([
+                {"op":"chord_palette"},{"op":"chord_palette","clip":2,"key":"Bb"}
+            ])
+        }
+        "chords" => {
+            result["examples"] = json!([
+                {"op":"chords","clip":2,"key":"C","degrees":[1,5,6,4]},
+                {"op":"chords","key":"F#m","degrees":[1,6,3,7],"feel":"ripple"}
+            ])
+        }
         "idea" => {
             use cadence_core::ideas::{IdeaKind, IdeaStyle};
             result["kinds"] = json!(
@@ -381,6 +408,14 @@ fn tool_input(op: &str) -> Value {
             json!("Pocket: loose sixteenths. Drive: dance pulse. Drift: half-time space.");
         v["properties"]["seed"]["description"] =
             json!("Repeat with the same source and seed to reproduce the idea.");
+    }
+    if matches!(op, "chord_palette" | "chords") {
+        v["properties"]["clip"]["description"] = json!("Phrase ID; defaults to current selection.");
+        v["properties"]["key"]["description"] =
+            json!("Major or minor key, e.g. C, F#m or Bb. Omit to infer from notes.");
+    }
+    if op == "chords" {
+        v["properties"]["degrees"] = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"minItems":1,"maxItems":8,"description":"Scale degrees in order, for example [1,5,6,4]."});
     }
     v
 }
