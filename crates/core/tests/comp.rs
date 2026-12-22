@@ -182,6 +182,84 @@ fn preserve_muted_sources_across_deletion_arrange_form_and_clipboard_collisions(
 }
 
 #[test]
+fn stretched_lead_and_donor_keep_their_own_sources_through_comp_form_and_paste() {
+    let mut session = Session::new(source(true)).unwrap();
+    for (id, sample) in [(2, 10), (3, 11)] {
+        let plan = StretchRequest {
+            clip: Some(id),
+            semitones: 2.,
+            ..Default::default()
+        }
+        .plan(session.project(), None)
+        .unwrap();
+        let rendered = Arc::new((**session.project().sample(sample).unwrap()).clone());
+        plan.stage(&mut session, Author::You, Some(rendered), "Raise")
+            .unwrap();
+        session.keep().unwrap();
+    }
+    let bank = session
+        .project()
+        .apply(&choices(), 30, &[])
+        .unwrap()
+        .project;
+    let lead = bank.clip(2).unwrap().1;
+    let donor = bank.clip(3).unwrap().1.audio.unwrap();
+    let lane = lead.takes.as_ref().unwrap().lane(1).unwrap();
+    assert_eq!(lead.audio.unwrap().original.unwrap().source, 10);
+    assert_eq!(donor.original.unwrap().source, 11);
+    assert_eq!(lane.audio.source, donor.source);
+    assert!(lane.audio.original.is_none());
+    let mut nested = (*bank).clone();
+    Arc::make_mut(nested.clip_mut(2).unwrap().takes.as_mut().unwrap()).lanes[0]
+        .audio
+        .original = donor.original;
+    assert!(nested.validate().is_err());
+
+    let p = bank
+        .apply(
+            &[Edit::RemoveClip { clip: 3 }, Edit::RemoveClip { clip: 4 }],
+            30,
+            &[],
+        )
+        .unwrap()
+        .project;
+    assert!(p.sample(11).is_none());
+    let section = form::Block {
+        start: 2.,
+        beats: 6.,
+        mute: vec![],
+    };
+    let idea = form::plan(&p, 30, &[section.clone(), section]).unwrap();
+    let repeated = p.apply(&idea.edits, 30, &[]).unwrap().project;
+    assert_eq!(repeated.tracks[0].clips.len(), 2);
+    for c in &repeated.tracks[0].clips {
+        assert_eq!(c.audio.unwrap().original.unwrap().source, 10);
+        assert_eq!(c.takes, lead.takes);
+    }
+    let bundle = ClipBundle::capture(&repeated, &[repeated.tracks[0].clips[0].id]).unwrap();
+    let pasted = bundle
+        .paste(&Session::new(source(false)).unwrap(), 0., 1)
+        .unwrap();
+    let copied = pasted.project.clip(pasted.created.clips[0]).unwrap().1;
+    let audio = copied.audio.unwrap();
+    let stack = copied.takes.as_ref().unwrap();
+    for (new, old) in [
+        (audio.source, lead.audio.unwrap().source),
+        (audio.original.unwrap().source, 10),
+        (stack.lane(1).unwrap().audio.source, donor.source),
+        (stack.lane(2).unwrap().audio.source, 12),
+    ] {
+        assert!(Arc::ptr_eq(
+            pasted.project.sample(new).unwrap(),
+            bank.sample(old).unwrap()
+        ));
+    }
+    let mut numbered = (*pasted.project).clone();
+    numbered.number_objects();
+    numbered.validate().unwrap();
+}
+
+#[test]
 fn malformed_lanes_and_dangling_sources_fail_closed() {
     let mut p = (*source(false).apply(&choices(), 20, &[]).unwrap().project).clone();
     for op in [

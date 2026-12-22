@@ -168,6 +168,14 @@ recording, edits and exports; `listen` still renders the timeline, not the jam.
 To propose an arrangement without playing, use `launch_take` as the sole
 edit in `propose`. See [Clip launcher](launcher.md).
 
+For an audio lead, `takes {clip,offset,limit}` pages the current lanes
+and the chosen phrases in absolute project beats. Use `next_offset` until
+null. `comp` edits require `propose` and `if_revision`; pick lane 0 to
+restore the lead. While `status.take_editor` is present, leave the draft
+to the musician. Only the musician can arm or record audio. Print the
+stack before launching, stretching or extracting a melody. See
+[Punch and comp](takes.md).
+
 `propose` stages one named take **B** and switches to it without a document
 commit. `compare` side `a` / `b` swaps the audible and visible snapshot,
 preserving transport. `variation` inspects the edits. `keep` commits B in

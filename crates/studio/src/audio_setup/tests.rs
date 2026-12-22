@@ -131,6 +131,36 @@ fn launcher_and_input_check_cannot_take_over_each_others_audio() {
 }
 
 #[test]
+fn comp_and_audio_setup_cannot_take_over_each_others_session() {
+    let mut studio = crate::takes::tests::editor();
+    studio.start_engine();
+    studio.silent = false;
+    assert!(studio.setup_locked());
+    studio.apply_audio();
+    assert!(!studio.audio.opening());
+    studio.open_launcher();
+    assert!(!studio.launcher.active());
+    assert!(studio.input.editor.is_some());
+    studio.cancel_takes();
+    assert!(!studio.setup_locked());
+    let (tx, rx) = mpsc::channel();
+    studio.audio.opening = Some(Opening {
+        settings: studio.audio.active.clone(),
+        save: false,
+        task: Task {
+            rx,
+            started: Instant::now(),
+        },
+    });
+    studio.open_takes();
+    assert!(studio.input.editor.is_none() && studio.input.take.is_none());
+    tx.send(Err(anyhow::anyhow!("missing device"))).unwrap();
+    studio.pump_audio();
+    studio.open_takes();
+    assert!(studio.input.editor.is_some() && studio.input.take.is_none());
+}
+
+#[test]
 fn note_take_locks_output_and_source() {
     let mut studio = Studio::startup(false);
     studio.start_engine();

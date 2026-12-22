@@ -161,6 +161,7 @@ impl Studio {
     }
 
     fn arm_punch(&mut self) -> Result<()> {
+        self.ensure_audio_ready()?;
         ensure!(
             self.input
                 .take

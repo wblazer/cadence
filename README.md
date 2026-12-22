@@ -162,6 +162,13 @@ Stop, listen and choose **Add to song** or **Set aside**. A WAV remains in
 there up to its last checkpoint. No agent command can start microphone
 capture or connect a hardware MIDI device.
 
+To repair a phrase, select a lead recording and open **Takes** or
+**Ctrl+P → Punch & comp takes**. Mark the phrase and choose **+ Clip**
+to reuse another recording, or **Punch…** to record one or more passes.
+Drag across a take to use it. [Keep the comp](docs/takes.md) as a single
+Undo, then **Print** if you need an ordinary clip for Melody, Stretch or
+the launcher. The editable stack stays on the same track, muted.
+
 In **Audio**, drag the edges to trim or the dots to fade. Alt-drag slips
 inside the source. Click to cue. Reverse and varispeed are nondestructive;
 speed changes pitch and duration together. Changing song tempo preserves
@@ -267,7 +274,9 @@ prepares process-local libraries on NixOS. See [Nix packaging](packaging/nix/REA
 required. If opening the default output fails, the footer offers retry;
 `./cadence --silent` runs the clock, meters and export without speakers.
 
-This is a self-contained studio, not a VST host or a multidevice recorder.
+The [native rack](docs/plugins.md) supports self-contained Linux CLAP and
+VST3 modules, not vendor editors or external plug-in resources. Recording
+uses one input device at a time.
 Other OS ports would need native packaging, device tests and a secure local
 bridge on each platform; Linux is the supported target today.
 
@@ -280,6 +289,7 @@ cargo build --locked -p cadence
 cargo build --locked -p cadence-clap --example calibration
 python3 scripts/live-test.py target/debug/cadence
 node crates/bridge/tests/studio.mjs target/debug/cadence
+node crates/bridge/tests/takes.mjs target/debug/cadence
 ```
 
 `scripts/native-test.py` and `scripts/journeys.py` drive private, silent
