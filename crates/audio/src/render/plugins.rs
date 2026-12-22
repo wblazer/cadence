@@ -125,19 +125,26 @@ fn store_wet(ring: &mut [Frame], start: usize, back: usize, wet: &Frames) {
 
 pub(super) struct Board {
     clock: Box<Clock>,
+    pub(super) latency: usize,
     lanes: Vec<Lane>,
     active: Vec<usize>,
     error: Option<anyhow::Error>,
-    first: Frame,
     armed: bool,
     tail: usize,
     max_tail: usize,
 }
 
 impl Board {
-    pub(super) fn new(project: &Project, rate: f32) -> Option<Box<Self>> {
+    pub(super) fn new(project: &Project, rate: f32, mix: &Mix) -> Option<Box<Self>> {
         let enabled = |t: &Track| !t.muted && t.plugins.iter().any(|s| !s.bypass);
-        if !project.tracks.iter().any(enabled) {
+        let print_latency = project
+            .tracks
+            .iter()
+            .filter(|t| !t.muted)
+            .filter_map(|t| t.print_latency)
+            .map(|seconds| (seconds * f64::from(rate)).round() as usize)
+            .max();
+        if print_latency.is_none() && !project.tracks.iter().any(enabled) {
             return None;
         }
         let active: Vec<_> = project
@@ -146,7 +153,10 @@ impl Board {
             .enumerate()
             .filter_map(|(i, t)| enabled(t).then_some(i))
             .collect();
-        let cap = ALIGNMENT_BUDGET / (size_of::<Frame>() * project.tracks.len() + 12);
+        let count = (0..project.tracks.len())
+            .filter(|&i| !mix.parked(i))
+            .count();
+        let cap = ALIGNMENT_BUDGET / (size_of::<Frame>() * count + 12);
         let limit = (rate as usize).min(cap / BLOCK * BLOCK);
         let mut lanes: Vec<_> = project
             .tracks
@@ -161,13 +171,17 @@ impl Board {
         let max_latency = active
             .iter()
             .filter_map(|&i| lanes[i].route.as_ref()?.latency)
+            .chain(print_latency)
             .max()
             .unwrap_or(0);
-        let delay = DELAY + max_latency.next_multiple_of(BLOCK);
-        for lane in &mut lanes {
-            lane.delay = vec![SILENCE; delay];
+        let delay = DELAY + max_latency.min(limit).next_multiple_of(BLOCK);
+        for (i, lane) in lanes.iter_mut().enumerate() {
+            if !mix.parked(i) {
+                lane.delay = vec![SILENCE; delay];
+            }
         }
         Some(Box::new(Self {
+            latency: max_latency,
             lanes,
             active,
             clock: Box::new(Clock {
@@ -178,11 +192,14 @@ impl Board {
                 clicks: vec![0.; delay],
             }),
             error: None,
-            first: SILENCE,
             armed: false,
             tail: 0,
             max_tail: rate as usize * 16,
         }))
+    }
+
+    pub(super) fn excess_alignment(&self) -> bool {
+        self.latency > self.clock.beats.len() - DELAY
     }
 
     pub(super) fn reset(&mut self) {
@@ -271,6 +288,9 @@ impl Board {
             return route.instrument;
         }
         if route.held.len() == POLYPHONY {
+            if route.offline.is_some() {
+                route.overflow = true;
+            }
             route.off(0, time);
         }
         let token = route.next;
@@ -363,9 +383,6 @@ impl Board {
                 let fade = (self.max_tail - self.tail) as f32 / BLOCK as f32;
                 *bus = bus.map(|x| x * fade);
             }
-            if i == 0 {
-                self.first = *bus;
-            }
             lane.delay[*phase] = input;
             lane.filled = (lane.filled + 1).min(delay);
             let Some(route) = &mut lane.route else {
@@ -438,60 +455,15 @@ impl Board {
 }
 
 pub fn print_plugins(project: &Project, track: u64, rate: u32) -> Result<cadence_core::Sample> {
-    project.validate()?;
-    ensure!((8000..=192000).contains(&rate), "Unsupported print rate");
-    let mut copy = project.clone();
-    copy.tracks.retain(|t| t.id == track);
-    copy.midi = Default::default();
-    copy.reconcile_sources(project);
-    copy.require_audio()?;
-    let source = copy.tracks.first_mut().context("Select a track to print")?;
-    ensure!(
-        source.plugins.iter().any(|s| !s.bypass),
-        "Turn on at least one plug-in to print"
-    );
-    source.muted = false;
-    source.routing = Default::default();
-    let name = format!(
-        "{} · Print",
-        source.name.chars().take(54).collect::<String>()
-    );
-    let count = (project.seconds_at(project.length) * rate as f64).ceil() as usize;
-    ensure!(
-        project.sample_frames().saturating_add(count) <= cadence_core::MAX_SAMPLE_FRAMES,
-        "Not enough embedded audio space. Export aligned stems instead."
-    );
-    let mut result = cadence_core::Sample {
-        disk: None,
-        name,
-        sample_rate: rate,
-        frames: Vec::with_capacity(count),
-    };
-    let mut render = Renderer::new(Plan::new(Arc::new(copy), rate as f32), rate as f32, true);
-    render.plan.check_bounce()?;
-    render.play();
-    render.prime_plugins()?;
-    let mut high = 0f32;
-    for i in 0..count {
-        if i.is_multiple_of(8192) {
-            render.check_media()?;
-            render.check_plugins()?;
-        }
-        render.frame();
-        let tap = render
-            .plan
-            .plugins
-            .as_ref()
-            .context("No active CLAP device")?
-            .first;
-        high = high.max(peak(tap));
-        ensure!(high <= 4., "Lower CLAP output before printing");
-        result.frames.push(tap);
-    }
-    render.check_media()?;
-    render.check_plugins()?;
-    ensure!(high > 1e-6, "No sound to print. Add notes or audio first.");
-    Ok(result)
+    super::print::print_track(
+        project,
+        track,
+        rate,
+        &std::env::temp_dir(),
+        super::print::PrintSpan::Plugins,
+        |_| Ok(()),
+    )
+    .map(|print| Arc::unwrap_or_clone(print.sample))
 }
 
 impl Plan {

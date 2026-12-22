@@ -7,6 +7,7 @@ mod grid_editor;
 mod midi;
 mod midi_input;
 mod plugins;
+mod printing;
 mod storage;
 mod stretch;
 mod studio;

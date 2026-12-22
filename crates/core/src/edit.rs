@@ -287,6 +287,9 @@ impl Project {
                 let removed = self.tracks.remove(index);
                 for t in &mut self.tracks {
                     t.routing.disconnect(&removed);
+                    if t.print_source == Some(*track) {
+                        t.print_source = None;
+                    }
                 }
                 self.midi.remove_track(*track);
             }
@@ -313,6 +316,7 @@ impl Project {
                 let mut t = self.tracks[index].clone();
                 t.name = format!("{} copy", t.name.chars().take(59).collect::<String>());
                 t.id = ids.track(*id)?;
+                t.print_source = None;
                 t.color = t.color.wrapping_add(1) % COLOR_COUNT;
                 for c in &mut t.clips {
                     ids.copy_clip(c, None)?;
@@ -493,6 +497,7 @@ impl Project {
                     let original = info.offset + original_seconds * info.speed;
                     if update.source.is_some_and(|id| id != info.source) {
                         info.original = update.original;
+                        info.print_end = update.print_end;
                     }
                     set(&mut info.source, &update.source);
                     set(&mut info.speed, &update.speed);

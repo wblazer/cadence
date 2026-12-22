@@ -251,6 +251,29 @@ impl Reader {
         !pending
     }
 
+    fn page_data(&mut self, sample: &Arc<Sample>, key: Key) -> &[Frame] {
+        if let Some(i) = self.page(sample, key)
+            && !self.slots[i].pending
+        {
+            return &self.slots[i].data;
+        }
+        self.underruns += 1;
+        &[]
+    }
+
+    pub fn aligned(&mut self, sample: &Arc<Sample>, at: usize, gain: f32) -> Option<Frame> {
+        let frame = if let Some(disk) = &sample.disk {
+            let key = Key {
+                token: disk.token()?,
+                page: at / PAGE,
+            };
+            self.page_data(sample, key).get(at - key.start())?
+        } else {
+            sample.frames.get(at)?
+        };
+        Some(frame.map(|s| s * gain))
+    }
+
     #[inline]
     pub fn interpolate(
         &mut self,
@@ -272,22 +295,14 @@ impl Reader {
             token,
             page: at / PAGE,
         };
-        let Some(i) = self.page(sample, key) else {
-            self.underruns += 1;
-            return Some(SILENCE);
-        };
-        let s = &self.slots[i];
-        if s.pending {
-            self.underruns += 1;
-            return Some(SILENCE);
-        }
-        if s.data.is_empty() {
+        let data = self.page_data(sample, key);
+        if data.is_empty() {
             return Some(SILENCE);
         }
         let start = key.start();
         let lo = range.start.max(start);
-        let hi = range.end.min(start + s.data.len());
+        let hi = range.end.min(start + data.len());
         let local = position - (lo - range.start) as f64;
-        interpolate(&s.data[lo - start..hi - start], local, stride, fade)
+        interpolate(&data[lo - start..hi - start], local, stride, fade)
     }
 }

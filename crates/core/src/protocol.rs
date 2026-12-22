@@ -112,6 +112,16 @@ pub enum Command {
     PrintPlugins {
         track: u64,
     },
+    PrintTrack {
+        track: u64,
+    },
+    CancelPrint {
+        job: u64,
+    },
+    ReturnToSource {
+        track: u64,
+        source: u64,
+    },
     Extensions {
         #[serde(default)]
         refresh: bool,
@@ -303,6 +313,9 @@ impl Command {
                 | Self::Recover { .. }
                 | Self::Import { .. }
                 | Self::PrintPlugins { .. }
+                | Self::PrintTrack { .. }
+                | Self::CancelPrint { .. }
+                | Self::ReturnToSource { .. }
                 | Self::RecallPatch { .. }
                 | Self::SavePatch {
                     overwrite: true,
@@ -401,6 +414,8 @@ impl From<Note> for NoteInput {
 #[serde(deny_unknown_fields)]
 pub struct AudioUpdate {
     #[serde(skip)]
+    pub print_end: Option<u32>,
+    #[serde(skip)]
     pub original: Option<crate::StretchSource>,
     pub source: Option<u64>,
     pub offset: Option<f64>,
@@ -417,6 +432,7 @@ impl AudioUpdate {
     pub fn from_region(region: AudioRegion) -> Self {
         Self {
             original: region.original,
+            print_end: region.print_end,
             source: Some(region.source),
             offset: Some(region.offset),
             speed: Some(region.speed),

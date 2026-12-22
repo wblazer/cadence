@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 mod mix;
 pub(crate) mod plugins;
+pub(crate) mod print;
 mod regions;
 mod time;
 use mix::Mix;
@@ -45,6 +46,9 @@ impl Score {
     fn new(project: &Project, mix: &Mix) -> Self {
         let mut events = Vec::with_capacity(project.note_count());
         for (i, track) in project.tracks.iter().enumerate() {
+            if mix.parked(i) {
+                continue;
+            }
             for (index, clip) in track.clips.iter().enumerate().filter(|(_, c)| !c.muted) {
                 for note in &clip.notes {
                     if note.velocity <= 0. {
@@ -306,7 +310,13 @@ impl Plan {
             .tracks
             .iter()
             .enumerate()
-            .map(|(i, t)| Strip::new(t, sr, bpm, mix.enabled(i, t, solo)))
+            .map(|(i, t)| {
+                if mix.parked(i) {
+                    Strip::new(&Track::default(), sr, bpm, false)
+                } else {
+                    Strip::new(t, sr, bpm, mix.enabled(i, t, solo))
+                }
+            })
             .collect();
         let mut by_id: Vec<_> = project
             .tracks
@@ -316,12 +326,14 @@ impl Plan {
             .collect();
         by_id.sort_unstable();
         let score = Score::new(&project, &mix);
+        let regions = Regions::new(&project, sr, &score, &mix);
+        let plugins = plugins::Board::new(&project, sr, &mix);
         Self {
             voice_pool: score.voice_pool(),
             mix,
             by_id,
-            plugins: plugins::Board::new(&project, sr),
-            regions: Regions::new(&project, sr, &score),
+            plugins,
+            regions,
             score,
             master: Rack::new(&project.inserts, sr, bpm),
             strips,
@@ -343,6 +355,15 @@ impl Plan {
     pub fn voice_warning(&self) -> Option<&'static str> {
         if self.mix.invalid {
             return Some("Invalid mixer routing. Check outputs, sends and sidechains.");
+        }
+        if self
+            .plugins
+            .as_ref()
+            .is_some_and(|board| board.excess_alignment())
+        {
+            return Some(
+                "Printed rack timing exceeds the mix alignment budget. Lower the sample rate or mute the print.",
+            );
         }
         (self.score.polyphony > VOICE_LIMIT).then_some(
             "Too many notes at once for the synth voice pool. Thin the chord or solo fewer parts.",
@@ -586,6 +607,7 @@ impl Renderer {
 
     fn asleep(&self) -> bool {
         !self.playing
+            && !self.plan.regions.ringing()
             && self.voices.is_empty()
             && self.quiet > self.sr as u64 * 3
             && self.plan.plugins.as_ref().is_none_or(|b| !b.held())
@@ -622,6 +644,10 @@ impl Renderer {
                 edge = true;
                 continue;
             };
+            if incoming.mix.parked(j) {
+                edge = true;
+                continue;
+            }
             incoming.mix.activate(j);
             edge |= incoming.mix.inherit(j, &old.mix, i);
             let new_track = &incoming.project.tracks[j];
@@ -729,6 +755,7 @@ impl Renderer {
 
     pub fn panic(&mut self) {
         self.declick();
+        self.plan.regions.stop_tail();
         self.voices.clear();
         if let Some(board) = &mut self.plan.plugins {
             board.reset();
@@ -824,6 +851,9 @@ impl Renderer {
     }
 
     fn strike(&mut self, hit: Trigger) {
+        if self.plan.mix.parked(hit.track) {
+            return;
+        }
         self.plan.mix.activate(hit.track);
         if self.plan.plugins.as_mut().is_some_and(|b| b.strike(hit)) {
             self.quiet = 0;
@@ -940,6 +970,8 @@ impl Renderer {
                 }
             }
             if !looping {
+                let position = self.time.as_ref().map_or(self.beat, |time| time.seconds);
+                self.plan.regions.start_tail(position);
                 self.playing = false;
                 self.beat = end;
                 return;
@@ -979,6 +1011,10 @@ impl Renderer {
     }
 
     pub fn frame_with_mix(&mut self, tap: impl FnOnce([Frame; 2], Frame)) -> Frame {
+        self.render_frame::<false>(tap)
+    }
+
+    fn render_frame<const PRINT: bool>(&mut self, tap: impl FnOnce([Frame; 2], Frame)) -> Frame {
         if self.plan.mix.invalid || self.asleep() {
             return SILENCE;
         }
@@ -1017,6 +1053,8 @@ impl Renderer {
             self.plan
                 .regions
                 .mix(project, position, until, &mut self.reader, buses);
+        } else {
+            self.plan.regions.mix_tail(project, &mut self.reader, buses);
         }
         self.voices.retain_mut(|voice| {
             if now >= voice.hit.off {
@@ -1044,32 +1082,37 @@ impl Renderer {
             Some(board) => board.process(buses, project, self.fx_beat, self.playing, click),
             None => (self.fx_beat, click),
         };
-        let (mut main, delay, reverb) = buses.process(
-            &mut self.plan.strips,
-            mix_beat,
-            self.smooth,
-            self.meter_decay,
-        );
-        let returns = self.returns.process(delay, reverb);
-        add(&mut main, returns[0], 1.);
-        add(&mut main, returns[1], 1.);
-        tap(returns, main);
-        main = self.plan.master.process(main, mix_beat);
-        if click != 0. {
-            add(&mut main, [click; 2], 1.);
-        }
-        self.gain = mix(self.gain, project.master, self.smooth);
-        main = main.map(|x| x * self.gain);
-        self.guard_input_peak = peak(main);
-        let mut out = self.guard.process(main);
-        if self.fade < 1. {
-            self.fade = (self.fade + 1. / (0.003 * self.sr)).min(1.);
-            out = blend(self.edge, out, self.fade);
-        }
-        self.last = out;
-        for (peak, x) in self.meter.iter_mut().zip(out) {
-            *peak = clean(x.abs().max(*peak * self.meter_decay));
-        }
+        let out = if PRINT {
+            buses.take_print()
+        } else {
+            let (mut main, delay, reverb) = buses.process(
+                &mut self.plan.strips,
+                mix_beat,
+                self.smooth,
+                self.meter_decay,
+            );
+            let returns = self.returns.process(delay, reverb);
+            add(&mut main, returns[0], 1.);
+            add(&mut main, returns[1], 1.);
+            tap(returns, main);
+            main = self.plan.master.process(main, mix_beat);
+            if click != 0. {
+                add(&mut main, [click; 2], 1.);
+            }
+            self.gain = mix(self.gain, project.master, self.smooth);
+            main = main.map(|x| x * self.gain);
+            self.guard_input_peak = peak(main);
+            let mut out = self.guard.process(main);
+            if self.fade < 1. {
+                self.fade = (self.fade + 1. / (0.003 * self.sr)).min(1.);
+                out = blend(self.edge, out, self.fade);
+            }
+            self.last = out;
+            for (peak, x) in self.meter.iter_mut().zip(out) {
+                *peak = clean(x.abs().max(*peak * self.meter_decay));
+            }
+            out
+        };
         if self.playing {
             if let Some(time) = &mut self.time {
                 self.beat = time.advance(project);

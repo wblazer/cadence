@@ -143,6 +143,9 @@ fn revision_required(op: &str) -> bool {
             | "recover"
             | "import"
             | "print_plugins"
+            | "print_track"
+            | "cancel_print"
+            | "return_to_source"
             | "edit"
             | "propose"
             | "run_extension"
@@ -188,7 +191,14 @@ fn description(op: &str) -> &'static str {
             "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
         }
         "print_plugins" => {
-            "Print one track through its CLAP rack to an editable audio track and mute the source, as one undo. Includes the song span before Grid and internal effects, retains the live mixer. Inspect first."
+            "Compatibility: wait for a native rack print of the exact song span, without release after song end. Prefer print_track. Mutes the original; one Undo."
+        }
+        "print_track" => {
+            "Ask first. Print one committed source track as editable stereo audio and mute the original. Includes notes, instrument Grid, regions and active native rack over the full song plus export release. FX Grid, mix and routing stay live. Returns a job; check status.print until ready, cancelled or failed. One Undo. No receiving buses."
+        }
+        "cancel_print" => "Cancel your active print job by ID from status.print. No song change.",
+        "return_to_source" => {
+            "Ask first. Mute a print (track), switch back to its current muted original (source = print_source) and move its solo and duck keys back. Keeps both tracks and their separate edits. One Undo."
         }
         "plugins" => {
             "List musician-approved CLAP plug-ins and live track health. Pass an approved id for parameter IDs, names, defaults, ranges and stepping. Page by offset/limit (1–256). Use plugin_rack edits; no path, discovery or trust operations."

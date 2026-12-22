@@ -280,11 +280,15 @@ fn rail(track: &Track, selected: Option<usize>, w: f32, h: f32) -> El {
         )
         .child(list);
     if track.plugins.iter().any(|d| !d.bypass) {
-        let id = track.id;
         rail = rail.child(
-            titled("plug-print", "Print audio", &EXPORT, w, mint(), move |s| {
-                s.act(Command::PrintPlugins { track: id });
-            })
+            titled(
+                "plug-print",
+                "Print audio",
+                &EXPORT,
+                w,
+                mint(),
+                Studio::open_print,
+            )
             .fill(mint().alpha(0.09))
             .help("Render to an editable audio track and mute this source · one undo"),
         );

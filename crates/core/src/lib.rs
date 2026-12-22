@@ -8,6 +8,7 @@ mod media;
 mod midi;
 mod model;
 mod plugins;
+mod print;
 mod protocol;
 mod resources;
 mod routing;

@@ -2,7 +2,6 @@ use crate::Studio;
 use anyhow::{Context, Result, ensure};
 use cadence_core::*;
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 impl Studio {
     pub(crate) fn check_plugin_edits(&self, edits: &[Edit], author: Author) -> Result<()> {
@@ -86,58 +85,6 @@ impl Studio {
             json!({"offset":offset,"total":shelf.len(),"devices":devices,"tracks":tracks,"sample_rate":rate}),
         )
     }
-}
-
-pub fn print(project: &Project, track: u64, next: u64, rate: u32) -> Result<Project> {
-    let index = project
-        .tracks
-        .iter()
-        .position(|t| t.id == track)
-        .context("Select a track to print")?;
-    let sample = Arc::new(cadence_audio::print_plugins(project, track, rate)?);
-    let mut result = project.clone();
-    let mut target = result.tracks[index].clone();
-    result.tracks[index].muted = true;
-    result.tracks[index].solo = false;
-    for t in &mut result.tracks {
-        if let Some(duck) = &mut t.routing.duck
-            && duck.source == track
-        {
-            duck.source = next;
-        }
-    }
-    target.id = next;
-    target.muted = false;
-    target.name = sample.name.clone();
-    target.plugins.clear();
-    target.sample_source = None;
-    target.patch = Patch {
-        fx_graph: target.patch.fx_graph,
-        fx_wet: target.patch.fx_wet,
-        tone: target.patch.tone,
-        resonance: target.patch.resonance,
-        width: target.patch.width,
-        morph: target.patch.morph,
-        motion: target.patch.motion,
-        ..Patch::default()
-    };
-    target.clips = vec![Clip {
-        id: next + 1,
-        length: project.length,
-        name: sample.name.clone(),
-        audio: Some(AudioRegion {
-            source: next + 2,
-            ..AudioRegion::default()
-        }),
-        ..Clip::default()
-    }];
-    result.media.push(Media {
-        id: next + 2,
-        sample,
-    });
-    result.tracks.insert(index + 1, target);
-    result.validate()?;
-    Ok(result)
 }
 
 #[cfg(test)]

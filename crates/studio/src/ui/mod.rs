@@ -63,6 +63,7 @@ pub enum Modal {
     Presets,
     AddTrack,
     Track,
+    Print,
     Routing,
     Clip,
     Phrases,
@@ -134,6 +135,7 @@ impl Ui {
             Some(
                 Modal::Find
                     | Modal::Track
+                    | Modal::Print
                     | Modal::Midi
                     | Modal::Roll
                     | Modal::Routing

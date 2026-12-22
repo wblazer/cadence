@@ -5,6 +5,7 @@ mod find;
 mod guide;
 mod input;
 mod midi;
+mod print;
 mod song;
 mod sound;
 mod sources;
@@ -184,6 +185,11 @@ impl Studio {
         {
             let _ = self.cancel_stretch(job, Author::You);
         }
+        if self.ui.modal == Some(Modal::Print)
+            && let Some((job, _, Author::You)) = self.printing.progress()
+        {
+            let _ = self.cancel_print(job, Author::You);
+        }
         if self.ui.modal == Some(Modal::Import) {
             self.close_sources();
         }
@@ -255,6 +261,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Presets => ("Choose a sound", &SOUND, 632.),
         Modal::AddTrack => ("Add a track", &PLUS, 632.),
         Modal::Track => ("Track", &MIX, 468.),
+        Modal::Print => (print::title(s), &SOUND, 492.),
         Modal::Routing => ("Mixer routing", &MOTION, 658.),
         Modal::Clip if s.audio_clip() => ("Audio clip", &MIC, 502.),
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
@@ -295,6 +302,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Help => guide::help(w),
         Modal::Presets | Modal::AddTrack => sound::browser(s, m, w),
         Modal::Track => tools::track(s, w),
+        Modal::Print => print::view(s, w),
         Modal::Routing => super::mixer::routing::view(s, w, l.h - 108.),
         Modal::Clip => tools::clip(s, w),
         Modal::Phrases => super::phrases::menu(s, w),

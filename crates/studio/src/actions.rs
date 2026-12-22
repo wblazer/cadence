@@ -16,6 +16,7 @@ mod tests;
 enum Outcome {
     Ready(Value),
     Later(Job),
+    WaitForPrint,
 }
 
 impl Studio {
@@ -60,6 +61,7 @@ impl Studio {
     fn execute(&mut self, command: Command, author: Author, call: Option<Call>) {
         match self.run_command(command, author) {
             Ok(Outcome::Later(job)) => self.schedule(job, author, call),
+            Ok(Outcome::WaitForPrint) => self.printing.reply = call,
             Ok(Outcome::Ready(data)) => {
                 if let Some(call) = call {
                     call.respond(Response::success(self.session.revision(), data));
@@ -159,6 +161,7 @@ impl Studio {
                         "muted":t.muted, "solo":t.solo, "gain":t.gain, "pan":t.pan,
                         "output":t.routing.output, "send_count":t.routing.sends.len(),
                         "duck_source": t.routing.duck.map(|d| d.source),
+                        "print_source": t.print_source,
                         "clip_count":t.clips.len(), "peak":self.status.tracks.get(index),
                     })).collect();
                 let end = offset + rows.len();
@@ -199,11 +202,18 @@ impl Studio {
             Command::Plugins { id, offset, limit } => self.plugin_catalog(id, offset, limit)?,
             Command::PrintPlugins { track } => {
                 self.no_pending()?;
-                return Ok(Outcome::Later(Job::PrintPlugins {
-                    track,
-                    next_id: self.session.next_id(),
-                    rate: self.status.sample_rate,
-                }));
+                self.start_print(track, cadence_audio::PrintSpan::Plugins, author)?;
+                return Ok(Outcome::WaitForPrint);
+            }
+            Command::PrintTrack { track } => {
+                self.no_pending()?;
+                self.start_print(track, cadence_audio::PrintSpan::Track, author)?
+            }
+            Command::CancelPrint { job } => self.cancel_print(job, author)?,
+            Command::ReturnToSource { track, source } => {
+                self.no_pending()?;
+                self.return_to_source(track, source, author)?;
+                return Ok(Outcome::WaitForPrint);
             }
             Command::Library => json!({
                 "songs":songs().iter().map(|p|json!({"name":p.name,"bpm":p.bpm,"tracks":p.tracks.len(),"beats":p.length})).collect::<Vec<_>>(),
@@ -1060,6 +1070,7 @@ impl Studio {
             "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing() || self.midi_input.performing(),
             "melody_busy":self.melody_busy,
             "stretch":self.stretch.status(self.session.revision()),
+            "print":self.printing.status(self.session.revision()),
             "transport":self.transport_state(),
             "view":self.view_state(),
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),

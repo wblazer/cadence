@@ -154,6 +154,26 @@ impl MixGraph {
     }
 }
 
+fn rank(nodes: &mut [MixNode], degree: &mut [usize]) -> Result<Vec<usize>> {
+    let n = nodes.len();
+    let mut order: Vec<_> = (0..n).filter(|&i| degree[i] == 0).collect();
+    for rank in 0..n {
+        let Some(&i) = order.get(rank) else {
+            anyhow::bail!(
+                "This route would create feedback. Check outputs, sends and sidechain keys."
+            );
+        };
+        nodes[i].rank = rank;
+        for feed in &nodes[i].feeds {
+            degree[feed.to] -= 1;
+            if degree[feed.to] == 0 {
+                order.push(feed.to);
+            }
+        }
+    }
+    Ok(order)
+}
+
 impl Project {
     pub(crate) fn add_bus(
         &mut self,
@@ -297,20 +317,17 @@ impl Project {
             }
         }
 
-        let mut order: Vec<_> = (0..n).filter(|&i| degree[i] == 0).collect();
-        for rank in 0..n {
-            let Some(&i) = order.get(rank) else {
-                anyhow::bail!(
-                    "This route would create feedback. Check outputs, sends and sidechain keys."
-                );
-            };
-            nodes[i].rank = rank;
-            for feed in &nodes[i].feeds {
-                degree[feed.to] -= 1;
-                if degree[feed.to] == 0 {
-                    order.push(feed.to);
+        let mut order = rank(&mut nodes, &mut degree)?;
+        let sources = self.print_sources();
+        if !sources.is_empty() {
+            let parked: Vec<_> = tracks.iter().map(|t| t.parked(&sources)).collect();
+            for (i, node) in nodes.iter_mut().enumerate() {
+                node.feeds.retain(|feed| !parked[i] && !parked[feed.to]);
+                for feed in &node.feeds {
+                    degree[feed.to] += 1;
                 }
             }
+            order = rank(&mut nodes, &mut degree)?;
         }
 
         let solo = tracks.iter().any(|t| t.solo);

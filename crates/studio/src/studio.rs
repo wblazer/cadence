@@ -117,6 +117,7 @@ pub(crate) struct Studio {
     pub busy: usize,
     pub melody_busy: bool,
     pub stretch: crate::stretch::State,
+    pub printing: crate::printing::State,
     pub notice: Option<(String, Instant, bool)>,
     pub silent: bool,
     pub bridge_error: Option<String>,
@@ -170,6 +171,7 @@ impl Studio {
             busy: 0,
             melody_busy: false,
             stretch: Default::default(),
+            printing: Default::default(),
             saved: None,
             opened_at: 0,
             notice: None,
@@ -458,6 +460,8 @@ impl Studio {
         self.selection = s;
         self.stretch
             .selected(self.selection.track, self.selection.clip);
+        self.printing
+            .selected(self.selection.track, self.selection.clip);
         self.normalize_selection();
         Ok(())
     }
@@ -472,7 +476,7 @@ impl Studio {
         {
             return Some(Duration::from_millis(16));
         }
-        if self.stretch.active() {
+        if self.stretch.active() || self.printing.active() {
             return Some(Duration::from_millis(60));
         }
         if self.watching_plugins() {
@@ -521,6 +525,7 @@ impl Studio {
         changed |= self.pump_midi();
         changed |= self.pump_output();
         changed |= self.pump_stretch();
+        changed |= self.pump_print();
         let now = Instant::now();
         if self
             .notice

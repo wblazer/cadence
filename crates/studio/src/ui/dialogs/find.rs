@@ -30,6 +30,16 @@ struct Action {
     target: Target,
 }
 
+impl Action {
+    fn label(&self, s: &Studio) -> &'static str {
+        if matches!(self.target, Target::Open(Modal::Print)) {
+            print::title(s)
+        } else {
+            self.name
+        }
+    }
+}
+
 const fn item(
     name: &'static str,
     shortcut: &'static str,
@@ -88,6 +98,13 @@ const ACTIONS: &[Action] = &[
         "mixer routing group parallel return duck key compressor",
         &MIX,
         Target::Run(Studio::open_routing),
+    ),
+    item(
+        "Print track to audio",
+        "",
+        "print track audio render in place freeze flatten bounce instrument grid plugins rack return to source unfreeze",
+        &SOUND,
+        Target::Open(Modal::Print),
     ),
     item(
         "Track effects",
@@ -470,7 +487,7 @@ fn matches(s: &Studio) -> Vec<Hit> {
         {
             continue;
         }
-        let label = item.name.to_lowercase();
+        let label = item.label(s).to_lowercase();
         if terms.iter().all(|q| label.contains(q)) {
             hits.push(Hit::Command(item));
         } else if terms
@@ -670,7 +687,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                 accent(),
             ),
             Hit::Command(action) => (
-                action.name.to_owned(),
+                action.label(s).to_owned(),
                 action.shortcut.to_owned(),
                 action.icon,
                 sub(),
