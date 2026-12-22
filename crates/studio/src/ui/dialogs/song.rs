@@ -27,6 +27,13 @@ impl Studio {
         }
         if path
             .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cadenza"))
+        {
+            self.review_extension(path);
+            return;
+        }
+        if path
+            .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("cadence"))
         {
             self.ask_before(Destination::Drop(path));

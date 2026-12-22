@@ -223,6 +223,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Clip if s.audio_clip() => ("Audio clip", &MIC, 502.),
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
         Modal::Ideas => ("Ideas", &MAGIC, 524.),
+        Modal::Extensions if s.extensions.draft.is_some() => ("Tool workshop", &EXTENSIONS, 816.),
         Modal::Extensions => ("Extensions", &EXTENSIONS, 752.),
         Modal::Chords => ("Chords", &KEYS, 710.),
         Modal::Form => ("Form", &FORM, 822.),
@@ -292,8 +293,8 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     if browser {
         head = head.child(sound::search(s, m, (w - 240.).clamp(144., 218.)));
     }
-    if m == Modal::Extensions && !s.extensions.details {
-        head = head.child(extensions::search(s, (w - 240.).clamp(144., 218.)));
+    if m == Modal::Extensions {
+        head = head.child(extensions::header(s, w));
     }
     let head = head.child(tool(
         "dialog-close",

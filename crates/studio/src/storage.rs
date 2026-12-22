@@ -273,12 +273,7 @@ fn load(path: &Path) -> Result<Project> {
 
 pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project>) -> Result<Done> {
     if let Job::Extension(task) = job {
-        return Ok(Done::Extension(task.run(project, || {
-            let path = root.join("extensions");
-            directory(root)?;
-            directory(&path)?;
-            Ok(cadence_extensions::Catalog::refresh(&path))
-        })));
+        return Ok(Done::Extension(task.run(project, &root.join("extensions"))));
     }
     if let Job::Melody {
         clip,

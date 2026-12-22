@@ -23,7 +23,13 @@ for i in count {
 }
 ```
 
-**Try it.** Select some notes (or a whole phrase), open Extensions. Save in the folder shown there, Refresh, choose Afterglow, change Interval, try as B. Hear the cue and compare A/B. Discard to revise the code or settings. Keep makes a single normal undo step. Only install files you have read. One script per file; rename into place for atomic updates. Remove the file and Refresh to uninstall.
+**Try it.** Select a phrase or a few notes. Drop the file onto Cadence, or use **Ctrl+P → Extensions → Add tools** and paste the source. **Ctrl+Enter** in the source checks edits; checking is compilation, not a dry run. Review the origin, ID, source and possible writes, then **Add & reload**. This selects the new tool, without changing the song or running it. Esc cancels a review.
+
+Change Interval and choose **Try as B** (or Ctrl+Enter from the tool search). Hear the cue and compare A/B. Discard to revise the code or settings. Keep makes a single normal undo step. A saved song needs no installed tool.
+
+**Make it yours.** Start with a template in Add tools, or set a tool’s controls, then **Source → Make a copy** to keep those values as the new defaults. The copy gets its own ID. Edit the name or a line, check it, then add it. Try changing `+ .5` to `+ .75` above. An error with a line number takes you to that line.
+
+**Updates.** Drop a revised file or edit a local tool under **Source**. Matching ID and identical source? **Use installed**. Different source? Review both versions’ possible writes before **Back up & update**, or make a separate copy instead. **Source → Previous** opens the last backup for review; confirm the update to restore it. The ID is not proof of authorship. Inspect the source and trust the sender before adding. To uninstall, remove the file from the folder shown in Add tools, then **Refresh**.
 
 ## Author loop for agents
 
@@ -31,7 +37,7 @@ Use `cadence_describe {"operation":"cadenza"}` for this reference. Tool names ma
 
 1. `cadence_inspect {}`: check the project, selection, pending variation, revision. Ask before changing the selection. Empty notes selection means the whole clip.
 2. `cadence_extensions {"refresh":true}`: scan the managed extensions folder, list valid tools, control keys, origin, load diagnostics and catalog generation. First list also scans. `cadence_extension {"id":"cadence.glass-trail"}` reads exact source, control ranges, full selection and generation. No file path argument.
-3. `cadence_check_extension {"source":"...","params":{"shift":5},"seed":9}`: dry-run your inline file on the selection before installing. Checks the projected song, without opening a take. If you've been asked to install, write the file locally in the extensions subfolder of CADENCE_HOME (Linux default `$XDG_DATA_HOME/cadence-studio/extensions`, or `~/.local/share/cadence-studio/extensions`). No MCP install, arbitrary read or shell tool exists. Refresh, read by ID and verify source before staging.
+3. `cadence_check_extension {"source":"...","params":{"shift":5},"seed":9}`: dry-run your inline file on the selection. Checks the projected song without opening a take. Hand the musician the `.cadenza` file or source for review. No MCP install, arbitrary read or shell tool exists. After they add it, read by ID and verify the exact installed source and current generation before staging. Never assume that a draft was installed unchanged.
 4. `cadence_run_extension {"id":"jam.afterglow","if_revision":123,"generation":2,"clip":42,"notes":[],"params":{"shift":5},"seed":9}`. Substitute the actual generation, revision, selected clip and exact selected note IDs from the latest read. The call stages B only. Never replay on a stale selection or generation: inspect and reconcile first. A refresh invalidates old generations, even at the same publisher version.
 5. Check `cadence_variation`, `cadence_clip` and `cadence_listen` with side a and b. Ask before taking over playback, keeping or discarding. After a discard you can revise, refresh and try again.
 
