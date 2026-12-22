@@ -1,6 +1,7 @@
 use crate::{Automation, Clip, Effect, EffectKind, Note, Param, Patch, Point, Project, Track};
 
 mod circuits;
+mod collection;
 mod moth;
 mod patches;
 mod porch;

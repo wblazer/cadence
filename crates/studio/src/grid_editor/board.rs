@@ -553,6 +553,10 @@ fn jack_view(
             }
         })
         .on_drag(move |s: &mut Studio, d, _| {
+            if !valid_drag(s, d) {
+                s.grid.cancel_wire();
+                return;
+            }
             let point = [x - 9. + d.x, y - 9. + d.y];
             match d.phase {
                 Phase::Down => {}
@@ -561,7 +565,6 @@ fn jack_view(
                     s.grid.tail = Some(point);
                 }
                 Phase::Move => {}
-                Phase::Up if d.cancelled() => s.grid.open(Dock::Board),
                 Phase::Up if s.grid.tail.is_none() && d.dx.abs() + d.dy.abs() <= 4. => {
                     pick_jack(s, jack)
                 }

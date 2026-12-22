@@ -41,19 +41,35 @@ impl Block {
         from < self.end() - EPS && to > self.start + EPS
     }
 
-    fn events(&self, t: &Track, c: &Clip, swing: f32, rises: &[f64]) -> (usize, usize) {
+    fn events(
+        &self,
+        t: &Track,
+        c: &Clip,
+        swing: f32,
+        rises: &[(f64, f64)],
+        entrance: &mut f64,
+    ) -> (usize, usize) {
         let end = c.start + c.length;
         if c.muted || !self.overlaps(c.start, end) {
             return (0, 0);
         }
-        let audible = |from: f64, to: f64| {
+        let mut audible = |from: f64, to: f64| {
             let lo = from.max(self.start);
             let hi = to.min(self.end());
-            t.value_at(Param::Gain, lo) > 0.
-                || t.value_at(Param::Gain, hi) > 0.
-                || rises
-                    .get(rises.partition_point(|&at| at <= lo))
-                    .is_some_and(|&at| at < hi)
+            let at = if t.value_at(Param::Gain, lo) > 0. {
+                lo
+            } else {
+                let i = rises.partition_point(|&(_, end)| end <= lo);
+                let Some(&(start, _)) = rises.get(i) else {
+                    return false;
+                };
+                if start >= hi {
+                    return false;
+                }
+                start.max(lo)
+            };
+            *entrance = entrance.min(at);
+            true
         };
         if let Some(a) = c.audio {
             return (0, usize::from(a.gain > 0. && audible(c.start, end)));
@@ -84,15 +100,14 @@ impl Block {
                 .automation
                 .iter()
                 .filter(|line| line.param == Param::Gain)
-                .flat_map(|line| line.points.iter())
-                .filter(|p| p.value > 0.)
-                .map(|p| p.beat)
+                .flat_map(|line| line.points.windows(2))
+                .filter(|p| p[0].value == 0. && p[1].value > 0.)
+                .map(|p| (p[0].beat, p[1].beat))
                 .collect();
-            let mut active = false;
+            let mut entrance = f64::INFINITY;
             for c in &t.clips {
-                let (notes, regions) = self.events(t, c, project.swing, &rises);
+                let (notes, regions) = self.events(t, c, project.swing, &rises, &mut entrance);
                 if notes + regions > 0 {
-                    active = true;
                     if section.name.is_empty() {
                         section.name.clone_from(&c.name);
                     }
@@ -100,8 +115,9 @@ impl Block {
                     section.regions += regions;
                 }
             }
-            if active {
+            if entrance.is_finite() {
                 section.layers.push(t.id);
+                section.entrances.push(entrance);
             }
         }
         if section.layers.is_empty() {
@@ -117,6 +133,18 @@ pub struct Section {
     pub layers: Vec<u64>,
     pub notes: usize,
     pub regions: usize,
+    #[serde(skip)]
+    entrances: Vec<f64>,
+}
+
+impl Section {
+    fn opening(&self) -> impl Iterator<Item = u64> {
+        let first = self.entrances.iter().copied().fold(f64::INFINITY, f64::min);
+        self.layers
+            .iter()
+            .zip(&self.entrances)
+            .filter_map(move |(&id, &at)| (at <= first + 1. / 16.).then_some(id))
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -331,12 +359,10 @@ impl Chart {
                 })
                 .unwrap()
                 .track;
-            let bed = active
-                .iter()
-                .copied()
-                .find(|id| *id != lead && !rhythm(*id))
-                .or_else(|| active.iter().copied().find(|id| *id != lead))
-                .unwrap_or(lead);
+            let bed = self.sections[source]
+                .opening()
+                .min_by_key(|&id| (id == lead, rhythm(id)))
+                .unwrap();
             let has_rhythm =
                 active.iter().any(|&id| rhythm(id)) && active.iter().any(|&id| !rhythm(id));
             for &id in active {

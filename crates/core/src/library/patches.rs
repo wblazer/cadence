@@ -44,6 +44,7 @@ pub fn presets() -> Vec<(String, Patch)> {
     ]
     .into_iter()
     .map(|(name, patch)| (name.into(), patch))
+    .chain(super::collection::presets())
     .collect()
 }
 

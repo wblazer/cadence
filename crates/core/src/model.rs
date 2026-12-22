@@ -509,12 +509,14 @@ impl Track {
         }
     }
 
-    pub fn value_at(&self, param: Param, beat: f64) -> f32 {
-        let Some(curve) = self
-            .automation
+    pub fn curve(&self, param: Param) -> Option<&Automation> {
+        self.automation
             .iter()
             .find(|c| c.param == param && !c.points.is_empty())
-        else {
+    }
+
+    pub fn value_at(&self, param: Param, beat: f64) -> f32 {
+        let Some(curve) = self.curve(param) else {
             return self.base(param);
         };
         let i = curve.points.partition_point(|p| p.beat <= beat);

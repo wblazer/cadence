@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { withCadence } from "../examples/client.mjs";
-import { checkIdeas, checkPatches } from "./ideas-and-patches.mjs";
+import { checkBank, checkIdeas, checkPatches } from "./ideas-and-patches.mjs";
 import { checkChords, checkRegions } from "./chords-and-regions.mjs";
 import { checkMelody } from "./melody.mjs";
 import { checkForm } from "./form.mjs";
@@ -407,6 +407,7 @@ try {
     await checkForm(call, cli);
     await vocabulary(call, index);
     await checkIdeas(call, cli);
+    await checkBank(call, cli);
     await checkPatches(call, cli);
     assert.deepEqual([...covered].sort(), names.sort());
     console.log(`Every advertised tool (${covered.size}) returned a successful result`);

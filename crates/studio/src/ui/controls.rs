@@ -162,6 +162,46 @@ pub enum EffectField {
 }
 
 impl Control {
+    pub fn automated(self, p: &Project) -> bool {
+        matches!(self, Self::Track(id, param) if p.track(id).and_then(|t| t.curve(param)).is_some())
+    }
+
+    pub fn display(self, s: &Studio, color: Color) -> (f32, Color, bool) {
+        if let Self::Track(id, param) = self
+            && let Some(track) = s.project().track(id)
+            && track.curve(param).is_some()
+        {
+            (track.value_at(param, s.song_beat()), lilac(), true)
+        } else {
+            (self.read(s.project()), color, false)
+        }
+    }
+
+    pub fn automation_link(self, widget: El) -> El {
+        let Self::Track(id, param) = self else {
+            return widget;
+        };
+        let label = format!(
+            "{} follows automation · Click to edit the curve",
+            self.name()
+        );
+        widget
+            .role("button")
+            .label(label.clone())
+            .help(label)
+            .cursor(Cursor::Pointer)
+            .focusable(true)
+            .focus_ring(1.5, -1., lilac())
+            .hover(lilac().alpha(0.08))
+            .on_press(move |s: &mut Studio| {
+                if s.select(Some(id), None, None, Some(Panel::Automation))
+                    .is_ok()
+                {
+                    s.ui.param = param;
+                }
+            })
+    }
+
     pub fn name(self) -> &'static str {
         use Field::*;
         match self {
@@ -541,7 +581,7 @@ pub fn knob(
     w: f32,
     show_value: bool,
 ) -> El {
-    let val = control.read(s.project());
+    let (val, color, automated) = control.display(s, color);
     let fraction = control.position(val);
     let r = d * 0.5;
     let first = std::f32::consts::PI * 0.74;
@@ -572,7 +612,17 @@ pub fn knob(
         .radius(5.)
         .hover(main().alpha(0.04))
         .child(face)
-        .child(label(control.name(), 11.5, sub()));
+        .child(label(
+            control.name(),
+            11.5,
+            if automated { lilac() } else { sub() },
+        ));
+    if automated {
+        if show_value {
+            dial = dial.child(txt("Auto", 11., 620., lilac()));
+        }
+        return control.automation_link(dial);
+    }
     if show_value {
         dial = dial.child(txt(control.format(val), 11., 600., main()));
     }

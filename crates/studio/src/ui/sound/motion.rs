@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 fn lfo(s: &Studio, t: &Track, w: f32, h: f32) -> El {
     let color = lane(t.color);
     let rate = t.patch.lfo_rate;
-    let amp = t.patch.motion;
+    let amp = t.value_at(Param::Motion, s.song_beat());
     let id = t.id;
     let u = w - 22.;
     let v = h - 74.;

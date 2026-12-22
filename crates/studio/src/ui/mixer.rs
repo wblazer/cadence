@@ -7,7 +7,54 @@ use super::{
 };
 use crate::Studio;
 use cadence_core::*;
-use rune::{Color, Cursor, El, Phase, ScrollSpec, col, el, row};
+use rune::{Color, Cursor, El, Live, Phase, ScrollSpec, col, el, row};
+use std::cell::Cell;
+
+pub struct Motion {
+    size: Cell<(f32, f32)>,
+    cap: Live<[f32; 2]>,
+    gain: Live<f32>,
+    pan: Live<[f32; 2]>,
+    sends: [Live<f32>; 2],
+}
+
+impl Default for Motion {
+    fn default() -> Self {
+        Self {
+            size: Cell::new((0., 0.)),
+            cap: Live::new([0.; 2]),
+            gain: Live::new(0.),
+            pan: Live::new([0.; 2]),
+            sends: std::array::from_fn(|_| Live::new(0.)),
+        }
+    }
+}
+
+impl Motion {
+    pub fn set(&self, track: &Track, beat: f64) {
+        let (pan_w, rail_h) = self.size.get();
+        for curve in &track.automation {
+            let value = || track.value_at(curve.param, beat);
+            match curve.param {
+                Param::Gain => {
+                    let fraction = position(value());
+                    self.gain.set(fraction);
+                    self.cap.set([0., (1. - fraction) * rail_h]);
+                }
+                Param::Pan => {
+                    self.pan.set([pan_w * (1. + value()) * 0.5, 0.]);
+                }
+                Param::Reverb => {
+                    self.sends[0].set(value());
+                }
+                Param::Delay => {
+                    self.sends[1].set(value());
+                }
+                _ => (),
+            }
+        }
+    }
+}
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let master_w = (w * 0.115).round().clamp(102., 145.);
@@ -75,7 +122,7 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
     };
     let level = id.map_or(Control::Master, |id| Control::Track(id, Param::Gain));
     let amp = level.read(s.project());
-    let gain_drawn = track.is_some_and(|t| t.automation.iter().any(|a| a.param == Param::Gain));
+    let gain_drawn = level.automated(s.project());
     let mut strip = panel(w, h, bg)
         .key(format!("strip-{i}"))
         .clip_rounded(0.)
@@ -150,18 +197,37 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
         }
     }
     let show_sends = h >= 243.;
+    let y = if show_sends { 89. } else { 54. };
+    let height = (buttons_y - 25. - y).max(36.);
     if let Some(t) = track {
+        let motion = &s.ui.live.strips[i];
         let pan = Control::Track(t.id, Param::Pan);
         let pan_w = w - 23.;
-        let x = pan_w * (1. + t.pan) * 0.5;
+        motion.size.set((pan_w, height - 18.));
+        motion.set(t, s.song_beat());
         let bar = el()
             .key(format!("strip-pan-{i}"))
             .size(pan_w + 10., 23.)
             .child(panel(pan_w, 3., base()).radius(2.).absolute(5., 14.))
-            .child(panel(1., 9., dim()).absolute(pan_w * 0.5 + 5., 11.))
-            .child(panel(6., 10., color).radius(2.).absolute(x + 2., 10.))
-            .child(txt(pan.format(t.pan), 10., 550., sub()).absolute(pan_w * 0.5 - 11., -2.));
-        strip = strip.child(scrub(bar, pan, t.pan).absolute(6., 32.));
+            .child(panel(1., 9., dim()).absolute(pan_w * 0.5 + 5., 11.));
+        let bar = if pan.automated(s.project()) {
+            pan.automation_link(
+                bar.child(
+                    panel(6., 10., lilac())
+                        .radius(2.)
+                        .absolute(2., 10.)
+                        .live_offset(&motion.pan),
+                )
+                .child(txt("Auto", 10., 620., lilac()).absolute(pan_w * 0.5 - 8., -2.)),
+            )
+        } else {
+            let x = pan_w * (1. + t.pan) * 0.5;
+            let bar = bar
+                .child(panel(6., 10., color).radius(2.).absolute(x + 2., 10.))
+                .child(txt(pan.format(t.pan), 10., 550., sub()).absolute(pan_w * 0.5 - 11., -2.));
+            scrub(bar, pan, t.pan)
+        };
+        strip = strip.child(bar.absolute(6., 32.));
         if show_sends {
             let size = (w - 18.) * 0.5;
             for (k, p, v, label) in [
@@ -174,11 +240,25 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
                     .size(size, 23.)
                     .fill(base().alpha(0.53))
                     .radius(4.)
-                    .center()
-                    .child(panel(size * v, 2., color).radius(1.).absolute(0., 21.))
-                    .child(txt(label, 10.5, 550., if v > 0. { main() } else { dim() }));
-                strip =
-                    strip.child(scrub(send, ctrl, v).absolute(6. + k as f32 * (size + 5.), 58.));
+                    .center();
+                let send = if ctrl.automated(s.project()) {
+                    ctrl.automation_link(
+                        send.child(
+                            panel(size, 2., lilac())
+                                .radius(1.)
+                                .absolute(0., 21.)
+                                .origin(0., 0.)
+                                .live_w_frac(&motion.sends[k]),
+                        )
+                        .child(txt(label, 10.5, 640., lilac())),
+                    )
+                } else {
+                    let send = send
+                        .child(panel(size * v, 2., color).radius(1.).absolute(0., 21.))
+                        .child(txt(label, 10.5, 550., if v > 0. { main() } else { dim() }));
+                    scrub(send, ctrl, v)
+                };
+                strip = strip.child(send.absolute(6. + k as f32 * (size + 5.), 58.));
             }
         }
     } else {
@@ -188,8 +268,6 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
             strip = strip.child(txt("Stereo out", 11., 540., sub()).absolute((w - 55.) / 2., 62.));
         }
     }
-    let y = if show_sends { 89. } else { 54. };
-    let height = (buttons_y - 25. - y).max(36.);
     let fader = fader(
         s,
         i,
@@ -211,7 +289,16 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
         w - 12.,
         21.,
     )
-    .child(txt(level.format(amp), 11.5, 620., value));
+    .child(txt(
+        if gain_drawn {
+            "Auto".into()
+        } else {
+            level.format(amp)
+        },
+        11.5,
+        620.,
+        value,
+    ));
     readout = readout.on_press(move |s: &mut Studio| {
         if gain_drawn {
             let _ = s.select(id, None, None, Some(Panel::Automation));
@@ -232,6 +319,15 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
     let x = (w * 0.39).round();
     let rail_h = h - 18.;
     let y = 9. + (1. - position(amp)) * rail_h;
+    let automated = control.automated(s.project());
+    let rail = if automated {
+        panel(2., rail_h + 2., lilac().alpha(0.6))
+            .pin(Some(x - 1.), None, None, Some(7.))
+            .origin(0., 1.)
+            .live_h_frac(&s.ui.live.strips[i].gain)
+    } else {
+        panel(2., (h - y - 7.).max(1.), color.alpha(0.50)).absolute(x - 1., y)
+    };
     let mut body = el()
         .key(format!("gain-strip-{i}"))
         .size(w, h)
@@ -240,7 +336,7 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
                 .radius(3.)
                 .absolute(x - 3., 6.),
         )
-        .child(panel(2., (h - y - 7.).max(1.), color.alpha(0.50)).absolute(x - 1., y));
+        .child(rail);
     for (db, num) in [
         (6, "+6"),
         (0, "0"),
@@ -264,11 +360,18 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
         .gradient(c(0x686872), c(0x38383f))
         .border(1., c(0x101014))
         .shadow(2., 4., Color::BLACK.alpha(0.38))
-        .child(panel(28., 2., color).absolute(2., 8.));
+        .child(panel(28., 2., if automated { lilac() } else { color }).absolute(2., 8.));
     let meter = live::stereo(s, i, rail_h + 4., if master { 7. } else { 5. }, color);
-    body = body
-        .child(meter.absolute(x + 22., 7.))
-        .child(cap.absolute(x - 16., y - 9.));
+    body = body.child(meter.absolute(x + 22., 7.));
+    if automated {
+        return control.automation_link(
+            body.child(
+                cap.absolute(x - 16., 0.)
+                    .live_offset(&s.ui.live.strips[i].cap),
+            ),
+        );
+    }
+    body = body.child(cap.absolute(x - 16., y - 9.));
     slider(body, control, amp)
         .cursor(Cursor::ResizeNs)
         .help("Drag to set volume · Shift for fine changes · Double-click for unity")

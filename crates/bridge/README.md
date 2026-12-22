@@ -57,6 +57,16 @@ guard, not the project itself. **Available on this computer** means the local
 bridge is listening, not that a model is attached. Copying sends nothing.
 An attached client can read and edit the project and may use online services.
 
+**OpenCode** uses a different config format. Choose **Copy OpenCode** for
+one line of JSON under `mcp.servers.studio`, with an absolute command
+array and `environment.CADENCE_SOCKET`. It includes `skills.paths` only
+when the launcher has the bundled `skills/cadence/SKILL.md` alongside it.
+It never takes a skill from the current working directory. Copying does
+not edit settings or start OpenCode. See [the one-session Bash
+recipe](../../skills/cadence/START.md#one-opencode-session). A connected
+adapter can still point at the wrong socket: check `studio_cadence_inspect`
+with `{}` against the selected song and clip before editing.
+
 Use the absolute path to the project launcher (or the built executable with
 its runtime environment). In a client with `mcpServers` settings, the entry
 looks like this; substitute your actual path. No API key or network listener.
@@ -233,6 +243,13 @@ includes every graph unit. `ctl -` accepts a complete JSON request from stdin.
 Both `{"op":"status"}` and `{"command":{"op":"status"}}` work.
 
 ### Shape and share a sound
+
+`./cadence ctl library` or `cadence_library` lists all 64 factory sounds.
+`presets[].instrument` is the family. `grid_nodes` identifies modular
+instruments; `fx_grid` names a paired stereo effect. Try a `preset` edit
+by name in B (for example, **Key Relay** or **Brocade**), then inspect
+`track` to read the whole editable patch. Listen on two sustained notes
+rather than judging a rhythmic patch from one short hit.
 
 `./cadence ctl describe effects --pretty` works offline. It lists each
 processor's defaults and what `amount`, `tone` and `time` actually control.

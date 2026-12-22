@@ -54,6 +54,46 @@ export async function checkIdeas(call, cli) {
   console.log("Ideas: Start repeatable across MCP/CLI, Keep/Undo, Answer, Next and stale refusal OK");
 }
 
+export async function checkBank(call, cli) {
+  const initial = await call("inspect");
+  const blank = await call("new", { name: "Clock hands", if_revision: initial.revision });
+  const { track, clip } = blank.data.selection;
+  const library = (await call("library")).data;
+  const { presets } = library;
+  assert.deepEqual(presets, cli("library").data.presets);
+  assert.equal(new Set(presets.map(p => p.name.toLowerCase())).size, presets.length);
+  assert.equal(presets[0].name, "Linen Tines");
+  assert.equal(presets[36].name, "Sea Spray");
+  const curio = presets.slice(37, 64);
+  assert.equal(curio[0].name, "Thumb Harp");
+  assert.equal(curio.at(-1).name, "Key Relay");
+  assert.equal(curio.length, 27);
+  assert.equal(curio.filter(p => p.fx_grid).length, 7);
+  const notes = [57, 64].map((pitch, i) => ({ pitch, start: i / 2, length: 3.5, velocity: 0.78 }));
+  let { revision } = await call("edit", {
+    if_revision: blank.revision, edits: [{ op: "add_notes", clip, notes }],
+  });
+  const original = cli("project").data;
+  for (const { name, instrument, grid_nodes, fx_grid } of curio) {
+    const take = await call("propose", {
+      label: name, if_revision: revision, edits: [{ op: "preset", name: name.toLowerCase(), track }],
+    });
+    const { patch, clips } = (await call("track", { track })).data;
+    assert.deepEqual(clips, original.tracks[0].clips);
+    assert.equal(patch.instrument, instrument);
+    assert.equal(patch.graph.name, name);
+    assert.equal(patch.graph.nodes.length, grid_nodes);
+    assert.equal(patch.fx_graph?.name, fx_grid);
+    const { analysis } = (await call("listen", {
+      side: "b", beats: 1.5, if_revision: take.revision,
+    })).data;
+    assert(!analysis.silent && !analysis.clipped_samples, name);
+    ({ revision } = await call("discard", { if_revision: take.revision }));
+  }
+  assert.deepEqual(cli("project").data, original);
+  console.log("Curio: 27 audible Grid proposals, seven paired stereo effects, unchanged score, CLI and MCP agree through Key Relay");
+}
+
 export async function checkPatches(call, cli) {
   const initial = await call("inspect");
   const blank = await call("new", { name: "Patch lab", if_revision: initial.revision });

@@ -355,17 +355,11 @@ fn slider(node: Node, index: usize, p: &Parameter<'_>, w: f32) -> El {
         .radius(5.)
         .hover(c(TEXT).alpha(0.04))
         .on_drag(move |s: &mut Studio, d, _| {
-            let live = (s.selection.track, s.session.revision());
-            if d.phase == Phase::Down {
-                s.grid.gesture = Some(live);
-            }
-            if d.cancelled() || s.grid.gesture != Some(live) {
-                s.grid.gesture = None;
+            if !valid_drag(s, d) {
                 s.cancel_preview();
                 return;
             }
             if d.phase == Phase::Up {
-                s.grid.gesture = None;
                 s.end_trial(&format!("Set {name}"), d);
                 return;
             }
@@ -945,11 +939,11 @@ fn palette(after: Id, full: bool, effect: bool) -> El {
                 match patch::add(graph, after, unit) {
                     Ok((graph, id)) => {
                         s.grid.select(id);
-                        if !splice {
+                        set_graph(s, Some(graph), &format!("Add {name}"));
+                        if !splice && current(s).is_some_and(|g| g.node(id).is_some()) {
                             s.grid.open(Dock::Board);
                             s.grid.wire = Some(Jack::Send(id));
                         }
-                        set_graph(s, Some(graph), &format!("Add {name}"));
                     }
                     Err(e) => s.error(e.to_string()),
                 }

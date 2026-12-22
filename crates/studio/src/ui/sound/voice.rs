@@ -108,13 +108,15 @@ fn sampler(t: &Track, sample: &Sample, w: f32, h: f32) -> El {
         })
 }
 
-fn timbre_pad(t: &Track, w: f32, h: f32) -> El {
+fn timbre_pad(t: &Track, beat: f64, w: f32, h: f32) -> El {
     let p = &t.patch;
     let color = lane(t.color);
     let id = t.id;
-    let x = p.morph * w;
-    let y = (1. - p.tone) * h;
-    panel(w, h, base().mix(color, 0.02))
+    let morph_auto = t.curve(Param::Morph).is_some();
+    let tone_auto = t.curve(Param::Tone).is_some();
+    let x = t.value_at(Param::Morph, beat) * w;
+    let y = (1. - t.value_at(Param::Tone, beat)) * h;
+    let pad = panel(w, h, base().mix(color, 0.02))
         .key("timbre-pad")
         .radius(6.)
         .clip_rounded(6.)
@@ -131,30 +133,48 @@ fn timbre_pad(t: &Track, w: f32, h: f32) -> El {
                 .radius(5.)
                 .absolute(x - 4.5, y - 4.5),
         )
-        .cursor(Cursor::Pointer)
-        .help("Drag left to right for morph · Up and down for tone")
-        .on_drag(move |s: &mut Studio, d, tx| {
-            tx.instant();
-            if d.phase == Phase::Up {
-                s.end_trial("Shape timbre", d);
-                return;
+        .cursor(Cursor::Pointer);
+    if morph_auto && tone_auto {
+        return Control::Track(id, Param::Morph).automation_link(
+            pad.child(txt("Auto · Morph & Tone", 11., 600., lilac()).absolute(8., 5.)),
+        );
+    }
+    pad.help(if morph_auto {
+        "Drag up and down for tone · Morph follows automation"
+    } else if tone_auto {
+        "Drag left and right for morph · Tone follows automation"
+    } else {
+        "Drag left to right for morph · Up and down for tone"
+    })
+    .on_drag(move |s: &mut Studio, d, tx| {
+        tx.instant();
+        if d.phase == Phase::Up {
+            s.end_trial("Shape timbre", d);
+            return;
+        }
+        let morph = (d.x / d.w).clamp(0., 1.);
+        let tone = (1. - d.y / d.h).clamp(0., 1.);
+        s.trial(&[Edit::Patch {
+            track: id,
+            patch: PatchUpdate {
+                morph: (!morph_auto).then_some(morph),
+                tone: (!tone_auto).then_some(tone),
+                ..Default::default()
+            },
+        }]);
+        let value = |v: f32, auto: bool| {
+            if auto {
+                "Auto".into()
+            } else {
+                format!("{:.0}%", v * 100.)
             }
-            let morph = (d.x / d.w).clamp(0., 1.);
-            let tone = (1. - d.y / d.h).clamp(0., 1.);
-            s.trial(&[Edit::Patch {
-                track: id,
-                patch: PatchUpdate {
-                    morph: Some(morph),
-                    tone: Some(tone),
-                    ..Default::default()
-                },
-            }]);
-            s.ui.value_tip = Some(format!(
-                "Morph  {:.0}%   ·   Tone  {:.0}%",
-                morph * 100.,
-                tone * 100.
-            ));
-        })
+        };
+        s.ui.value_tip = Some(format!(
+            "Morph  {}   ·   Tone  {}",
+            value(morph, morph_auto),
+            value(tone, tone_auto)
+        ));
+    })
 }
 
 fn oscillators(t: &Track, w: f32, h: f32) -> El {
@@ -231,7 +251,7 @@ fn source(s: &Studio, t: &Track, w: f32, h: f32) -> El {
     } else if synth {
         oscillators(t, usable, pad_h)
     } else {
-        timbre_pad(t, usable, pad_h)
+        timbre_pad(t, s.song_beat(), usable, pad_h)
     };
     let mut dials = vec![];
     if sample.is_some() {

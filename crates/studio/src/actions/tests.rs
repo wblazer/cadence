@@ -22,6 +22,50 @@ fn with_phrase() -> Studio {
     s
 }
 
+#[test]
+fn hand_controls_own_the_transport_but_leave_inspection_and_release_available() {
+    let mut s = Studio::startup(true);
+    s.seek(5.875);
+    s.install_preview(s.session.project().clone());
+    s.play();
+    for command in [
+        Command::Pause,
+        Command::Stop,
+        Command::Seek { beat: 0. },
+        Command::Play,
+        Command::Save {
+            name: Some("Copy".into()),
+            overwrite: false,
+        },
+        Command::NoteOn {
+            track: 1,
+            pitch: 60,
+            velocity: None,
+        },
+    ] {
+        let Err(error) = s.run_command(command, Author::Agent) else {
+            panic!()
+        };
+        assert!(error.to_string().contains("hand edit"));
+    }
+    for command in [
+        Command::Status,
+        Command::Project,
+        Command::Panic,
+        Command::NoteOff {
+            track: 1,
+            pitch: 60,
+        },
+    ] {
+        assert!(s.run_command(command, Author::Agent).is_ok());
+    }
+    assert!(s.status.playing && s.preview.is_some());
+    assert_eq!(s.status.beat, 5.875);
+    s.cancel_preview();
+    assert!(s.run_command(Command::Pause, Author::Agent).is_ok());
+    assert!(!s.status.playing);
+}
+
 fn rendered(s: &mut Studio, clip: Option<u64>) -> Completion {
     let Outcome::Later(job) = s
         .run_command(Command::Melody { clip, snap: false }, Author::Agent)

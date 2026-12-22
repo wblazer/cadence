@@ -43,10 +43,22 @@ written through the agent bridge. The built-ins are never overwritten.
   are ordinary notes: switch to the piano roll for fine timing. Open
   **Chords** with **Ctrl+K**, play a progression and try it as take B.
   **Ideas** also makes editable local variations, without a model or network.
+- Click the sound name, then type a name or family. Hold an icon to listen
+  without changing your track. If only one sound matches, **Enter** loads
+  it. **Grid** filters the list to patches with editable signal routing.
 - Try **Sound → Modulation** to make velocity open the filter. **Ctrl+G**
   opens the instrument Grid; **Ctrl+Shift+G** opens the stereo FX Grid.
   Try a patch, drag cables, bypass an insert or automate a parameter.
   [Audio and routing](crates/audio/README.md) describes the signal path.
+- In **Mixer**, drag a fader to change volume. Lilac controls follow your
+  automation. Click one to edit its curve, or **Clear line** to return
+  that parameter to manual control.
+
+**Try Key Relay.** From a blank track, click the sound name, type `relay`
+and press Enter. Hold **A + G** together. The keys pulse at different
+speeds. Move **Motion** and listen to both clocks change. In the browser,
+type `grid fx` to find the seven instruments with paired stereo effects.
+Try **Brocade** with a long chord, then open its **FX Grid**.
 
 ## Turn a loop into a song
 
@@ -97,9 +109,12 @@ also play a recording from keys; right-click a clip → **Use this on keys**.
 
 ## Bring an agent
 
-Open **Agent** (**Ctrl+Shift+A**) on a selected phrase. **Copy MCP config**
-targets this window's local socket; **Copy task** includes the selected
-IDs, musical range and revision. Copying a task does not connect a model.
+Open **Agent** (**Ctrl+Shift+A**) on a selected phrase. **Copy OpenCode**
+gives you one line of JSON for `mcp.servers.studio`, with the bundled
+skill when present. For clients using `mcpServers`, choose **Copy MCP
+config** instead. Both target this window's local socket. Neither writes
+settings or starts a client. **Copy task** includes the selected IDs,
+musical range and revision. Copying a task does not connect a model.
 See [START](skills/cadence/START.md) for client setup and the optional
 musician skill. Only connect a trusted client: it can read, play, edit and
 save the session. A remote model chosen by the client may receive song

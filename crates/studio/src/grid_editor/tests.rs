@@ -68,6 +68,51 @@ fn cable_drag_and_two_taps_commit_only_legal_connections() {
 }
 
 #[test]
+fn a_cable_cannot_jump_tracks_or_survive_a_change_to_its_source() {
+    let mut rt = editor();
+    let a = rt.state.selection.track.unwrap();
+    let b = rt
+        .state
+        .project()
+        .tracks
+        .iter()
+        .find(|t| t.id != a)
+        .unwrap()
+        .id;
+    rt.update(move |s, _| {
+        s.select(Some(b), None, None, None).unwrap();
+        s.set_graph(Some(Graph::default()), "Second voice");
+        s.select(Some(a), None, None, None).unwrap();
+    });
+    rt.frame(0.02);
+    let rev = rt.state.session.revision();
+    let (x, y) = rt.find("grid.jack.out.7").unwrap();
+    let (u, v) = rt.find("grid.jack.in.8.phase").unwrap();
+    rt.pointer_down(x, y);
+    rt.frame(0.02);
+    assert!(rt.state.hand_editing());
+    rt.pointer_move(u, v);
+    rt.frame(0.02);
+    rt.update(move |s, _| s.select(Some(b), None, None, None).unwrap());
+    rt.pointer_up(u, v);
+    rt.frame(0.02);
+    assert!(!rt.state.hand_editing());
+    assert_eq!(rt.state.session.revision(), rev);
+    assert_eq!(current(&rt.state), Some(&Graph::default()));
+    rt.click("grid.jack.out.7");
+    rt.frame(0.02);
+    assert!(!rt.state.hand_editing());
+    assert_eq!(rt.state.grid.wire, Some(Jack::Send(7)));
+    rt.update(move |s, _| s.select(Some(a), None, None, None).unwrap());
+    rt.click("grid.jack.in.8.phase");
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.revision(), rev);
+    assert_eq!(current(&rt.state), Some(&Graph::default()));
+    rt.update(|s, _| s.act(Command::Undo));
+    assert!(rt.state.grid.wire.is_none());
+}
+
+#[test]
 fn parameter_gesture_is_one_undoable_change() {
     let mut rt = editor();
     let rev = rt.state.session.revision();

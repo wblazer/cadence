@@ -35,7 +35,7 @@ pub struct State {
     replace: Option<(Modal, String)>,
     format: Format,
     rate: u32,
-    family: Option<Instrument>,
+    family: sound::Family,
     personal: bool,
     style: IdeaStyle,
     kind: IdeaKind,
@@ -54,7 +54,7 @@ impl Default for State {
             replace: None,
             format: Format::Wav,
             rate: 48000,
-            family: None,
+            family: sound::Family::All,
             personal: false,
             style: IdeaStyle::Pocket,
             kind: IdeaKind::Start,
@@ -94,7 +94,7 @@ impl Studio {
         self.ui.dialog.input = TextEdit::new(text);
         self.ui.dialog.input.set_selection(0, len);
         self.ui.dialog.replace = None;
-        self.ui.dialog.family = None;
+        self.ui.dialog.family = sound::Family::All;
         self.ui.dialog.personal = false;
         self.ui.dialog.snap_melody = false;
         if m == Modal::Ideas {
@@ -263,25 +263,31 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     } else {
         accent_for(s)
     };
-    let head = row()
+    let mut head = row()
         .w(w)
         .h(56.)
         .center_y()
         .gap(10.)
         .child(glyph(icon, 21., color))
         .child(txt(title, 18., 680., main()))
-        .child(el().grow(1.))
-        .child(tool(
-            "dialog-close",
-            "Close · Esc",
-            &CLOSE,
-            sub(),
-            Studio::dismiss,
-        ));
+        .child(el().grow(1.));
+    let browser = matches!(m, Modal::Presets | Modal::AddTrack);
+    if browser {
+        head = head.child(sound::search(s, m, (w - 240.).clamp(144., 218.)));
+    }
+    let head = head.child(tool(
+        "dialog-close",
+        "Close · Esc",
+        &CLOSE,
+        sub(),
+        Studio::dismiss,
+    ));
+    let max_h = (l.h - 108.).max(144.);
+    let max_h = if browser { max_h.min(802.) } else { max_h };
     let mut scroll = col()
         .key(format!("dialog-scroll-{m:?}"))
         .w(w + 12.)
-        .max_h((l.h - 108.).max(144.))
+        .max_h(max_h)
         .scroll(ScrollSpec::default())
         .gap(10.)
         .child(content);
@@ -302,10 +308,12 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         .modal(true, Studio::dismiss)
         .child(head)
         .child(scroll);
-    panel(l.w, l.h, c(0x07070b).alpha(0.65))
-        .key("veil")
-        .center()
-        .child(card)
+    let veil = panel(l.w, l.h, c(0x07070b).alpha(0.65)).key("veil");
+    if browser {
+        veil.child(card.absolute((l.w - width) * 0.5, (l.h - max_h - 74.) * 0.5))
+    } else {
+        veil.center().child(card)
+    }
 }
 
 fn body(w: f32) -> El {

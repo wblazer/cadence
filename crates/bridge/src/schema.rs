@@ -171,7 +171,9 @@ fn description(op: &str) -> &'static str {
         "clip" => {
             "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
         }
-        "library" => "Find built-in songs and instrument presets by name.",
+        "library" => {
+            "Find songs, instrument presets by name/family, Grid node counts, paired FX names and editable starter graphs."
+        }
         "files" => {
             "List managed projects, recovery_slots (newest first), patches, imports and exports. Use names, not paths."
         }

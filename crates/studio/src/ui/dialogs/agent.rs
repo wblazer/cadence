@@ -36,6 +36,27 @@ fn connection(path: &Path, socket: Option<&Path>) -> (String, String) {
     (serde_json::to_string_pretty(&config).unwrap(), command)
 }
 
+fn bundled_skill(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    let dir = path.parent()?.canonicalize().ok()?.join("skills/cadence");
+    let manifest = dir.join("SKILL.md");
+    (manifest.is_file() && manifest.canonicalize().ok()? == manifest).then_some(dir)
+}
+
+fn opencode(path: &Path, socket: Option<&Path>) -> String {
+    let mut server = json!({"type":"local","command":[path,"mcp"]});
+    if let Some(socket) = socket {
+        server["environment"] = json!({"CADENCE_SOCKET":socket});
+    }
+    let mut config = json!({"mcp":{"servers":{"studio":server}}});
+    if let Some(skill) = bundled_skill(path) {
+        config["skills"] = json!({"paths":[skill]});
+    }
+    config.to_string()
+}
+
 fn bars(c: &Clip) -> String {
     let first = (c.start / 4.).floor() as usize + 1;
     let last = ((c.start + c.length - 1e-9) / 4.).ceil() as usize;
@@ -122,11 +143,21 @@ fn copy(s: &Studio, key: &'static str, title: &str, value: String, w: f32) -> El
     } else {
         main()
     };
-    action(key, title, w, 33.)
-        .gap(6.)
-        .fill(if primary { lilac() } else { raised() })
-        .child(glyph(if copied { &CHECK } else { &DUP }, 15., color))
-        .child(txt(if copied { "Copied" } else { title }, 12., 620., color))
+    let compact = !primary && s.ui.live.layout.get().w < 586.;
+    let mut button =
+        action(key, title, w, 33.)
+            .gap(6.)
+            .fill(if primary { lilac() } else { raised() });
+    if !compact {
+        button = button.child(glyph(if copied { &CHECK } else { &DUP }, 15., color));
+    }
+    button
+        .child(txt(
+            if copied { "Copied" } else { title },
+            if compact { 11.5 } else { 12. },
+            620.,
+            color,
+        ))
         .on_press(move |s: &mut Studio, tx: &mut Tx| {
             tx.copy(value.clone());
             s.ui.dialog.copied = Some(key);
@@ -136,8 +167,6 @@ fn copy(s: &Studio, key: &'static str, title: &str, value: String, w: f32) -> El
 
 pub(super) fn view(s: &Studio, w: f32) -> El {
     let server = s.services.as_ref().and_then(|v| v.server.as_ref());
-    let path = launcher(std::env::current_exe().unwrap_or_else(|_| "cadence".into()));
-    let (config, command) = connection(&path, server.and_then(|v| v.address()));
     let color = if s.bridge_error.is_some() {
         red()
     } else if server.is_some() {
@@ -155,8 +184,11 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
     let height = s.ui.live.layout.get().h;
     let short = height < 630.;
     let tiny = height < 505.;
+    let mini = height < 398.;
     let mut content = body(w)
-        .gap(if tiny {
+        .gap(if mini {
+            4.
+        } else if tiny {
             6.
         } else if short {
             9.
@@ -182,7 +214,26 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
             .child(txt(error,12.,510.,sub()).w(w).wrap_anywhere())
             .child(titled("agent-local","Try local Ideas",&MAGIC,149.,lilac(),|s|s.open(Modal::Ideas)));
     }
-    content = content.child(info("No built-in model. Copying sends nothing. A connected client can read, play and edit this song, and may use its own online services.",w));
+    let socket = server.and_then(|v| v.address());
+    let Some(path) = std::env::current_exe()
+        .ok()
+        .map(launcher)
+        .filter(|p| p.is_absolute() && p.to_str().is_some())
+    else {
+        return content.child(info("Can't resolve this installation’s launcher path.", w));
+    };
+    if socket.is_some_and(|p| p.to_str().is_none()) {
+        return content.child(info(
+            "The socket path cannot be represented in a client config.",
+            w,
+        ));
+    }
+    let (config, command) = connection(&path, socket);
+    content = content.child(info(if mini {
+        "No built-in model. Clients may edit your song and send it online."
+    } else {
+        "No built-in model. Copying sends nothing. A connected client can read, play and edit this song, and may use its own online services."
+    },w));
     let (selection, mut range) = match (s.track(), s.clip()) {
         (Some(t), Some(c)) => (
             format!("{}   /   {}", t.name, c.name),
@@ -196,9 +247,21 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
     }
     let range_w = (range.chars().count() as f32 * 6.5).min(w * 0.62);
     let mut card = col()
-        .gap(if tiny { 7. } else { 10. })
+        .gap(if mini {
+            5.
+        } else if tiny {
+            7.
+        } else {
+            10.
+        })
         .w(w)
-        .padding(if tiny { 10. } else { 13. })
+        .padding(if mini {
+            8.
+        } else if tiny {
+            10.
+        } else {
+            13.
+        })
         .radius(9.)
         .fill(base())
         .child(
@@ -252,15 +315,16 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
             .child(el().grow(1.))
             .child(label(summary,11.5,sub())));
     content = content.child(card);
-    if tiny {
+    if tiny && !mini {
         content = content.child(info(
             "Copy the config to a trusted MCP client, then paste your task.",
             w,
         ));
-    } else {
+    } else if !tiny {
         content=content.child(heading("Connect a trusted client"))
-            .child(info("Paste the config into your client’s MCP settings. Leave Cadence open, then paste the task into your agent.",w));
+            .child(info("Copy the config for your client. Keep Cadence open, then paste the task into your agent.",w));
     }
+    let available = w - 21.;
     content = content.child(
         line_of(w)
             .child(copy(
@@ -268,14 +332,21 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
                 "mcp-config",
                 "Copy MCP config",
                 config,
-                (w - 14.) * 0.37,
+                available * 0.267,
             ))
+            .child(copy(
+                s,
+                "opencode-config",
+                "Copy OpenCode",
+                opencode(&path, socket),
+                available * 0.26,
+            ).help("Copy OpenCode JSON for this window, including the bundled skill when available"))
             .child(copy(
                 s,
                 "agent-command",
                 "Copy command",
                 format!("{command} mcp"),
-                (w - 14.) * 0.35,
+                available * 0.275,
             ))
             .child(
                 copy(
@@ -283,7 +354,7 @@ pub(super) fn view(s: &Studio, w: f32) -> El {
                     "terminal-code",
                     "Inspect",
                     format!("{command} ctl inspect"),
-                    (w - 14.) * 0.28,
+                    available * 0.198,
                 )
                 .help("Copy a read-only terminal command to verify the live selection"),
             ),
@@ -351,5 +422,38 @@ mod tests {
             command,
             "CADENCE_SOCKET='/run/me/a song.sock' '/app/it'\\''s music/cadence'"
         );
+    }
+
+    #[test]
+    fn opencode_uses_the_absolute_launcher_socket_and_only_its_bundled_skill() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Will's Music");
+        let skill = root.join("skills/cadence");
+        let manifest = skill.join("SKILL.md");
+        let exe = root.join("cadence");
+        let socket = root.join("this window's.sock");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let read = || {
+            let text = opencode(&exe, Some(&socket));
+            assert_eq!(text.lines().count(), 1);
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        };
+        let mut expected = json!({"mcp":{"servers":{"studio":{
+            "type":"local","command":[exe,"mcp"],"environment":{"CADENCE_SOCKET":socket}
+        }}}});
+        assert_eq!(read(), expected);
+        std::fs::write(&manifest, "Local skill").unwrap();
+        expected["skills"] = json!({"paths":[skill.canonicalize().unwrap()]});
+        assert_eq!(read(), expected);
+        assert_eq!(bundled_skill(Path::new("cadence")), None);
+        #[cfg(unix)]
+        {
+            let other = tmp.path().join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("cadence"), "").unwrap();
+            std::os::unix::fs::symlink(root.join("skills"), other.join("skills")).unwrap();
+            assert_eq!(bundled_skill(&other.join("cadence")), None);
+        }
     }
 }

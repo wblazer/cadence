@@ -286,6 +286,7 @@ impl Studio {
 
     pub fn update_engine(&mut self) {
         self.preview = None;
+        self.grid.cancel_wire();
         let resume = self.sync_cue();
         let document = self.playback_document().clone();
         if let Some(engine) = &mut self.engine {
@@ -301,7 +302,10 @@ impl Studio {
 
     pub fn hand_editing(&self) -> bool {
         self.preview.is_some()
+            || self.grid.editing()
+            || self.ui.value_tip.is_some()
             || self.ui.arrange_drag.is_some()
+            || self.ui.overview_drag.is_some()
             || self.ui.piano_drag.is_some()
             || self.ui.auto_drag.is_some()
             || self.ui.beat_editor.editing()
@@ -402,6 +406,9 @@ impl Studio {
         if s.clip != self.selection.clip {
             self.ui.clip_focus = false;
             self.ui.focus_clip(p, &s);
+        }
+        if s.track != self.selection.track || s.panel != self.selection.panel {
+            self.grid.cancel_wire();
         }
         self.selection = s;
         self.normalize_selection();

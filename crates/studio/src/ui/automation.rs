@@ -20,10 +20,7 @@ pub struct Gesture {
 }
 
 fn points(t: &Track, param: Param) -> &[Point] {
-    t.automation
-        .iter()
-        .find(|a| a.param == param)
-        .map_or(&[], |a| a.points.as_slice())
+    t.curve(param).map_or(&[], |a| a.points.as_slice())
 }
 
 impl Canvas {

@@ -328,6 +328,89 @@ fn tape(reverse: bool) -> Project {
 }
 
 #[test]
+fn intro_keeps_the_call_when_the_first_audio_track_only_answers() {
+    let mut p = tape(false);
+    p.bpm = 100.;
+    let mut keys = p.tracks[0].clone();
+    keys.name = "Keys".into();
+    keys.clips.truncate(1);
+    keys.clips[0].notes[0].start = 0.;
+    let hum = &mut p.tracks[0];
+    hum.name = "Guide hum".into();
+    hum.clips.remove(0);
+    let c = &mut hum.clips[0];
+    c.start = 0.;
+    c.length = 8.;
+    c.muted = true;
+    c.audio.as_mut().unwrap().speed = 1.;
+    hum.clips.push(Clip {
+        start: 8.,
+        muted: false,
+        ..hum.clips[0].clone()
+    });
+    p.tracks.push(keys);
+    p.number_objects();
+    p.validate().unwrap();
+    let map = chart(&p, None).unwrap();
+    let hum = p.tracks[0].id;
+    let keys = p.tracks[1].id;
+    assert_eq!(map.original, [b(0., 16.)]);
+    assert_eq!(map.sections[0].layers, [hum, keys]);
+    assert_eq!(map.suggested[0].mute, [hum]);
+    let song = arrange(&p, &map.suggested);
+    assert_eq!(b(0., 8.).section(&song).layers, [keys]);
+    let explicit = arrange(
+        &p,
+        &[Block {
+            mute: vec![keys],
+            ..b(0., 16.)
+        }],
+    );
+    assert!(b(0., 8.).section(&explicit).layers.is_empty());
+    assert_eq!(b(8., 8.).section(&explicit).layers, [hum]);
+}
+
+#[test]
+fn intro_respects_rests_zero_velocity_and_automated_gain() {
+    let mut p = held();
+    p.tracks[0].automation.clear();
+    p.tracks[0].clips[0].notes[0].start = 0.;
+    let mut call = p.tracks[0].clone();
+    call.clips[0].notes[0].start = 1.375;
+    call.clips[0].notes[0].length = 8.;
+    p.tracks.push(call);
+    p.number_objects();
+    p.tracks[0].clips[0].notes[0].velocity = 0.;
+    let map = chart(&p, None).unwrap();
+    assert_eq!(map.suggested[0].mute, [p.tracks[0].id]);
+    p.tracks[0].clips[0].notes[0].velocity = 0.9;
+    p.tracks[0].automation = vec![Automation {
+        param: Param::Gain,
+        points: vec![
+            Point {
+                beat: 0.,
+                value: 0.,
+            },
+            Point {
+                beat: 4.,
+                value: 0.,
+            },
+            Point {
+                beat: 8.,
+                value: 1.,
+            },
+        ],
+    }];
+    let map = chart(&p, None).unwrap();
+    assert_eq!(map.suggested[0].mute, [p.tracks[0].id]);
+    let a = arrange(&p, &map.suggested);
+    assert!(b(0., 1.375).section(&a).layers.is_empty());
+    assert_eq!(b(1.375, 1.).section(&a).layers, [p.tracks[1].id]);
+    p.tracks[0].automation[0].points.remove(1);
+    assert_eq!(chart(&p, None).unwrap().suggested[0].mute, [p.tracks[1].id]);
+}
+
+#[test]
 fn audio_regions_share_pcm_through_speed_reverse_and_overlapping_fades() {
     for reverse in [false, true] {
         let p = tape(reverse);

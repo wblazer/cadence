@@ -544,6 +544,150 @@ def clipboard(d):
     print("Audio clipboard: cut last reference, paste across tempo/track, Undo, safe fallback and Redo: OK")
 
 
+def bank(d):
+    d.launch("--blank")
+    original = d.query("project")
+    presets = d.query("library")["presets"]
+    assert len(presets) >= 64 and presets[63]["name"] == "Key Relay"
+    assert sum("fx_grid" in p for p in presets[37:64]) == 7
+    rev = d.revision
+    d.click(102, 546)
+    d.click(408, 133)
+    d.shot("sound-browser")
+    d.x("type", "--delay", 30, "FX")
+    d.shot("paired-fx")
+    d.key("ctrl+a")
+    d.x("type", "--delay", 30, "relay KEY")
+    d.shot("find-relay")
+    d.x("mousemove", "--window", d.window, 361, 239, "mousedown", 1)
+    preview = d.wait(lambda s: s["dragging"] and s["transport"]["held"] == 1
+                     and max(s["transport"]["master_peak"]) > 0.002)
+    d.x("mouseup", 1)
+    d.wait(lambda s: not s["dragging"] and not s["transport"]["held"])
+    assert d.query("project") == original and d.revision == rev
+    d.key("Return")
+    d.wait(lambda s: s["undo"] and s["undo"]["label"] == "Load Key Relay")
+    patch = d.query("track", track=1)["patch"]
+    assert patch["graph"]["name"] == "Key Relay"
+    assert len(patch["graph"]["nodes"]) == presets[63]["grid_nodes"]
+    d.x("keydown", "a", "keydown", "g")
+    d.wait(lambda s: s["transport"]["held"] == 2 and max(s["transport"]["master_peak"]) > 0.005)
+    d.shot("relay-playing")
+    d.x("keyup", "a", "keyup", "g")
+    d.click(157, 484)
+    d.click(1135, 530)
+    d.x("type", "--delay", 27, "Relay keeper")
+    d.key("Return")
+    d.wait(lambda _: (Path(d.env["CADENCE_HOME"]) / "patches" / "Relay keeper.cadence-patch").exists())
+    d.key("Escape", "ctrl+z")
+    d.wait(lambda s: not s["undo"])
+    assert d.query("project") == original
+    d.click(88, 531)
+    d.click(483, 90)
+    d.shot("personal-shelf")
+    d.click(873, 142)
+    d.wait(lambda s: s["variation"] and s["variation"]["side"] == "b")
+    assert d.query("track", track=1)["patch"] == patch
+    d.query("keep", d.revision)
+    d.key("ctrl+z")
+    d.wait(lambda s: not s["undo"])
+    assert d.query("project") == original
+    d.query("select", track=1, panel="notes")
+    d.click(102, 546)
+    d.resize(480, 360)
+    d.x("type", "--delay", 30, "Key Relay")
+    d.shot("find-relay-small")
+    d.key("Return")
+    d.wait(lambda s: s["undo"] and s["undo"]["label"] == "Load Key Relay")
+    assert d.query("track", track=1)["patch"] == patch
+    d.resize(1280, 800)
+    d.key("ctrl+g")
+    d.shot("relay-grid")
+    print(f"Sound browser: {len(presets)} voices, Grid + FX search, held Key Relay {preview['transport']['master_peak']}, "
+          "personal A/B, Keep, Undo, 480×360: OK")
+
+
+def console(d):
+    d.launch()
+    original = d.query("project")
+
+    def change(action, *args):
+        rev = d.revision
+        action(*args)
+        d.wait(lambda s: d.revision == rev + 1 and not s["dragging"])
+        return d.query("track", track=1)
+
+    def panel(name):
+        d.wait(lambda s: s["selection"]["panel"] == name)
+
+    def levels():
+        return d.query("listen", start=0, beats=4)["analysis"]["rms_dbfs"]
+
+    d.click(238, 488)
+    panel("mix")
+    assert change(d.click, 96, 745)["solo"]
+    before = levels()
+    assert change(d.click, 74, 745)["muted"] and levels() == -120
+    change(d.key, "ctrl+z")
+    assert change(d.drag, 45, 632, 45, 661)["gain"] < 0.5 and levels() < before - 6
+    assert change(d.drag, 52, 557, 87, 557)["pan"] > 0.3
+    assert change(d.drag, 25, 576, 25, 526)["reverb"] > 0.5
+    rev = d.revision
+    d.click(84, 580)
+    panel("automation")
+    assert d.revision == rev
+    assert not change(d.click, 1048, 487)["automation"]
+    d.click(234, 487)
+    panel("mix")
+    assert change(d.drag, 84, 580, 84, 523)["delay"] > 0.5
+    d.click(29, 746)
+    panel("sound")
+    assert change(d.click, 1193, 568)["inserts"][0]["bypass"]
+    assert change(d.drag, 769, 655, 769, 604)["inserts"][0]["amount"] > 0.6
+    assert change(d.drag, 393, 634, 590, 700)["inserts"][0]["tone"] > 0.7
+    d.click(168, 747)
+    assert change(d.click, 499, 229)["inserts"][1]["kind"] == "drive"
+    assert change(d.click, 1130, 568)["inserts"][0]["kind"] == "drive"
+    d.click(316, 529)
+    assert len(change(d.click, 1193, 568)["patch"]["mods"]) == 3
+    assert change(d.drag, 1112, 686, 1112, 628)["patch"]["mods"][2]["amount"] > 0.8
+    d.key("ctrl+g")
+    panel("grid")
+    assert change(d.click, 1211, 89)["patch"]["graph"]["right"] == 8
+    assert change(d.drag, 839, 343, 907, 436)["patch"]["graph"]["right"] == 7
+    d.key("ctrl+shift+g")
+    d.wait(lambda s: s["selection"]["grid_fx"])
+    assert change(d.click, 1211, 89)["patch"]["fx_graph"]["right"] == 5
+    assert change(d.drag, 617, 345, 687, 437)["patch"]["fx_graph"]["right"] == 4
+    assert change(d.drag, 1040, 311, 1199, 311)["patch"]["fx_graph"]["nodes"][3]["unit"]["hz"] > 2000
+    assert change(d.click, 907, 90)["patch"]["fx_wet"] == 0
+    while d.status()["undo"]:
+        d.query("undo", d.revision)
+    assert d.query("project") == original
+
+    d.query("select", track=1, panel="automation")
+    d.click(60, 557)
+    for x, y in [(263, 683), (362, 590), (487, 730)]:
+        change(d.click, x, y)
+    auto = change(d.drag, 362, 590, 394, 626)["automation"]
+    points = next(a["points"] for a in auto if a["param"] == "gain")
+    assert [p["beat"] for p in points] == [2.75, 10.75, 16.25]
+    d.shot("volume-curve")
+    auto = change(d.click, 394, 626, 3)["automation"]
+    assert len(next(a["points"] for a in auto if a["param"] == "gain")) == 2
+    d.click(234, 487)
+    panel("mix")
+    rev = d.revision
+    d.key("space")
+    d.wait(lambda s: s["transport"]["playing"] and max(s["transport"]["master_peak"]) > 0.01)
+    d.shot("mix-follows")
+    d.key("space")
+    d.click(44, 620)
+    panel("automation")
+    assert d.revision == rev and d.query("track", track=1)["automation"] == auto
+    print("Mixer, audible solo/mute/fader, sends, inserts, modulation, both Grids, hand curves and automated controls: OK")
+
+
 def melody(d):
     source = Path(__file__).resolve().parents[1] / "examples" / "Pocket Finch.wav"
     home = Path(d.env["CADENCE_HOME"])
@@ -653,13 +797,23 @@ def agent(d):
                  f"selected note IDs {ids}", f"revision {rev}", "if_revision", "Don’t start playback"]:
         assert text in task, task
     print(task)
-    config = json.loads(copied(d, 475, 545))["mcpServers"]["cadence"]
-    command = copied(d, 664, 545)
-    inspect = copied(d, 820, 545)
+    config = json.loads(copied(d, 433, 538))["mcpServers"]["cadence"]
+    raw = copied(d, 580, 538)
+    assert len(raw.splitlines()) == 1
+    opencode = json.loads(raw)
+    studio = opencode["mcp"]["servers"]["studio"]
+    command = copied(d, 726, 538)
+    inspect = copied(d, 858, 538)
     exe = Path(d.exe)
     launcher = exe.parents[2] / "cadence" if exe.parent.parent.name == "target" else exe
     private = d.env["CADENCE_SOCKET"]
     assert config == {"command": str(launcher), "args": ["mcp"], "env": {"CADENCE_SOCKET": private}}
+    assert studio == {"type": "local", "command": [str(launcher), "mcp"], "environment": config["env"]}
+    skill = launcher.parent / "skills" / "cadence"
+    if (skill / "SKILL.md").is_file():
+        assert opencode["skills"] == {"paths": [str(skill)]}
+    else:
+        assert "skills" not in opencode
     binding = [f"CADENCE_SOCKET={private}", str(launcher)]
     assert shlex.split(command) == binding + ["mcp"]
     assert shlex.split(inspect) == binding + ["ctl", "inspect"]
@@ -680,7 +834,9 @@ def agent(d):
             {"id": 2, "method": "tools/call", "params": {"name": "cadence_" + tool, "arguments": kwargs}},
         ]
         wire = "".join(json.dumps({"jsonrpc": "2.0", **p}) + "\n" for p in packets)
-        if use_config:
+        if use_config == "opencode":
+            out = invoke(studio["command"], wire, studio["environment"])
+        elif use_config:
             out = invoke([config["command"], *config["args"]], wire, config["env"])
         else:
             out = invoke(["/bin/sh", "-c", command], wire)
@@ -692,10 +848,10 @@ def agent(d):
 
     current = json.loads(invoke(["/bin/sh", "-c", inspect]))
     assert current["revision"] == rev and current["data"]["selection"]["notes"] == ids
-    for config_launch in [False, True]:
+    for config_launch in [False, True, "opencode"]:
         inspected = mcp("inspect", use_config=config_launch)
         assert inspected["revision"] == rev and inspected["data"]["selection"] == current["data"]["selection"]
-    print("Copied command, config and Inspect reached the private selection from a clean system PATH and HOME")
+    print("Copied command, MCP, OpenCode and Inspect reached the private selection from a clean system PATH and HOME")
     d.key("Escape")
     preview = mcp("listen", start=32, beats=16, if_revision=rev)["data"]["analysis"]
     track = current["data"]["next_id"]
@@ -841,7 +997,7 @@ def main():
     parser = argparse.ArgumentParser(description="Private, silent X11 musician journeys")
     parser.add_argument("binary", type=Path, nargs="?", default=Path("target/debug/cadence"))
     parser.add_argument("--output", type=Path, default=Path("target/journeys"))
-    cases = [capture, region, chords, form, first_keys, keys, edit, clipboard, melody, agent, recovery]
+    cases = [capture, region, chords, form, first_keys, keys, edit, clipboard, bank, console, melody, agent, recovery]
     parser.add_argument("--case", choices=[f.__name__ for f in cases])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)

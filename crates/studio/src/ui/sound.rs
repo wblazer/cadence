@@ -251,7 +251,7 @@ fn selector(key: impl Into<String>, name: &str, w: f32, pick: Pick, fg: Color) -
 }
 
 fn value_bar(s: &Studio, key: &str, control: Control, color: Color, w: f32) -> El {
-    let v = control.read(s.project());
+    let (v, color, automated) = control.display(s, color);
     let pos = control.position(v);
     let (left, width) = if control.bounds().0 < 0. {
         (pos.min(0.5), (pos - 0.5).abs())
@@ -270,9 +270,15 @@ fn value_bar(s: &Studio, key: &str, control: Control, color: Color, w: f32) -> E
         .child(panel(w * width, 29., color.alpha(0.15)).absolute(w * left, 0.))
         .child(panel(2., 29., color.alpha(0.72)).absolute((w * pos - 1.).clamp(0., w - 2.), 0.))
         .child(label(control.name(), 11.5, sub()))
-        .child(el().grow(1.))
-        .child(txt(control.format(v), 11.5, 630., main()));
-    scrub(bar, control, v)
+        .child(el().grow(1.));
+    if automated {
+        return control.automation_link(bar.child(txt("Auto", 11.5, 630., color)));
+    }
+    scrub(
+        bar.child(txt(control.format(v), 11.5, 630., main())),
+        control,
+        v,
+    )
 }
 
 fn dial_row(s: &Studio, w: f32, controls: &[Control], prefix: &str, d: f32) -> El {

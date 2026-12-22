@@ -18,6 +18,7 @@ pub struct Readouts {
     pub roll_width: Cell<f32>,
     pub motion_width: Cell<f32>,
     pub meters: [[Live<f32>; 2]; MAX_TRACKS + 1],
+    pub strips: [super::mixer::Motion; MAX_TRACKS],
     pub last_step: i64,
 }
 
@@ -37,6 +38,7 @@ impl Default for Readouts {
             roll_width: Cell::new(0.),
             motion_width: Cell::new(0.),
             meters: std::array::from_fn(|_| std::array::from_fn(|_| Live::new(0.))),
+            strips: std::array::from_fn(|_| super::mixer::Motion::default()),
             last_step: -1,
         }
     }
@@ -50,6 +52,11 @@ pub fn update(s: &mut Studio) {
         s.ui.live.last_step = step;
     }
     cursors(s);
+    if s.selection.panel == cadence_core::Panel::Mix {
+        for (track, motion) in s.project().tracks.iter().zip(&s.ui.live.strips) {
+            motion.set(track, song_beat);
+        }
+    }
     let mut hot = false;
     for (i, m) in s.ui.live.meters.iter().enumerate() {
         let peak = if i == MAX_TRACKS {

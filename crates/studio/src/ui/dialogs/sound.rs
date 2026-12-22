@@ -1,6 +1,104 @@
 use super::*;
 use rune::Phase;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Family {
+    All,
+    Grid,
+    Voice(Instrument),
+}
+
+fn type_label(patch: &Patch) -> String {
+    let name = patch.instrument.name();
+    if patch.graph.is_some() && patch.fx_graph.is_some() {
+        format!("{name} · Grid + FX")
+    } else if patch.graph.is_some() {
+        format!("{name} · Grid")
+    } else if patch.fx_graph.is_some() {
+        format!("{name} · FX Grid")
+    } else {
+        name.into()
+    }
+}
+
+fn contains_words(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    query.split_whitespace().all(|word| name.contains(word))
+}
+
+fn matching(state: &State) -> Vec<usize> {
+    let query = state.input.text.trim().to_lowercase();
+    presets()
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, p))| match state.family {
+            Family::All => true,
+            Family::Grid => p.graph.is_some() || p.fx_graph.is_some(),
+            Family::Voice(kind) => p.instrument == kind,
+        })
+        .filter(|(_, (name, p))| {
+            query.is_empty()
+                || contains_words(
+                    &format!(
+                        "{name} {} {}",
+                        type_label(p),
+                        p.fx_graph.as_ref().map_or("", |fx| &fx.name)
+                    ),
+                    &query,
+                )
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn filter(s: &Studio, family: Family) -> El {
+    let (name, width, color) = match family {
+        Family::All => ("All", 42., main()),
+        Family::Grid => ("Grid", 48., lilac()),
+        Family::Voice(kind) => (
+            kind.name(),
+            21. + kind.name().len() as f32 * 7.,
+            accent_for(s),
+        ),
+    };
+    let selected = s.ui.dialog.family == family;
+    action(format!("family-{name}"), name, width, 28.)
+        .fill(if selected {
+            color.alpha(0.17)
+        } else {
+            raised()
+        })
+        .child(txt(name, 12., 600., if selected { color } else { main() }))
+        .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            s.ui.dialog.family = family;
+            tx.focus("sound-search", false);
+        })
+}
+
+pub(super) fn search(s: &Studio, m: Modal, w: f32) -> El {
+    text_input(&s.ui.dialog.input, TextStyle::new(13., 520.))
+        .key("sound-search")
+        .label("Find a sound by name or family")
+        .placeholder("Find a sound", sub())
+        .single_line()
+        .autofocus()
+        .color(main())
+        .fill(base())
+        .border(1., line())
+        .radius(7.)
+        .focus_ring(1.5, 0., accent_for(s))
+        .padding(8.)
+        .size(w, 31.)
+        .on_edit(|s: &mut Studio| &mut s.ui.dialog.input)
+        .on_submit(move |s: &mut Studio, _| {
+            if !s.ui.dialog.personal
+                && let [i] = matching(&s.ui.dialog)[..]
+            {
+                s.choose_preset(i, m == Modal::AddTrack || s.track().is_none());
+            }
+        })
+}
+
 fn preset_edits(s: &Studio, index: usize, add: bool) -> (u64, Vec<Edit>) {
     let (name, patch) = &presets()[index];
     let mut edits = vec![];
@@ -102,6 +200,9 @@ fn preset(s: &Studio, i: usize, w: f32, add: bool) -> El {
             } else if d.phase == Phase::Up {
                 s.key_up(pitch);
                 s.cancel_preview();
+                if !d.cancelled() {
+                    tx.focus("sound-search", false);
+                }
             }
         });
     let choose = action(format!("preset-{i}"), name, w - 42., 42.)
@@ -111,8 +212,8 @@ fn preset(s: &Studio, i: usize, w: f32, add: bool) -> El {
             col()
                 .w(w - 73.)
                 .gap(2.)
-                .child(txt(name, 13., 620., if active { color } else { main() }))
-                .child(label(instrument.name(), 11., sub())),
+                .child(txt(name, 13., 620., if active { color } else { main() }).max_w(w - 73.))
+                .child(label(type_label(p), 11., sub())),
         )
         .child(glyph(
             if active {
@@ -186,8 +287,14 @@ pub(super) fn browser(s: &Studio, m: Modal, w: f32) -> El {
                 w,
             ));
         }
+        let query = state.input.text.trim().to_lowercase();
+        let mut found = false;
         for (i, file) in s.catalog.patches.iter().enumerate() {
             let name = file.trim_end_matches(".cadence-patch").to_owned();
+            if !contains_words(&name, &query) {
+                continue;
+            }
+            found = true;
             let recall = name.clone();
             let compare = name.clone();
             content = content.child(
@@ -224,31 +331,35 @@ pub(super) fn browser(s: &Studio, m: Modal, w: f32) -> El {
                     )),
             );
         }
+        if !found && !s.catalog.patches.is_empty() {
+            content = content.child(info("No saved sounds match. Try a shorter name.", w));
+        }
         return content.child(copy_path("sound-path", root(s).join("patches"), w));
     }
-    let mut filters = row().w(w).gap(5.).flex_wrap().child(option(
-        "family-all",
-        "All",
-        42.,
-        state.family.is_none(),
-        main(),
-        |s| s.ui.dialog.family = None,
-    ));
+    let mut filters = row()
+        .w(w)
+        .gap(5.)
+        .flex_wrap()
+        .child(filter(s, Family::All))
+        .child(filter(s, Family::Grid));
     for &kind in Instrument::ALL {
         if !presets().iter().any(|(_, p)| p.instrument == kind) {
             continue;
         }
-        filters = filters.child(option(
-            format!("family-{kind:?}"),
-            kind.name(),
-            21. + kind.name().len() as f32 * 7.,
-            state.family == Some(kind),
-            accent_for(s),
-            move |s| s.ui.dialog.family = Some(kind),
-        ));
+        filters = filters.child(filter(s, Family::Voice(kind)));
+    }
+    let filtered = matching(state);
+    if filtered.is_empty() {
+        return content
+            .child(filters)
+            .child(info("No matching sounds. Try All or a shorter name.", w));
     }
     content = content.child(filters).child(info(
-        if add {
+        if filtered.len() == 1 && add {
+            "Hold the icon to listen. Press Enter to add this track."
+        } else if filtered.len() == 1 {
+            "Hold the icon to listen. Press Enter to use this sound."
+        } else if add {
             "Hold an icon to listen. Pick a sound to add a track with an empty four-bar clip."
         } else {
             "Hold an icon to listen. Pick a sound to use it on this track."
@@ -258,12 +369,6 @@ pub(super) fn browser(s: &Studio, m: Modal, w: f32) -> El {
     let mut list = col().gap(3.);
     let columns = if w < 520. { 2 } else { 3 };
     let width = (w - 10. * (columns - 1) as f32) / columns as f32;
-    let filtered: Vec<_> = presets()
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, p))| state.family.is_none_or(|kind| kind == p.instrument))
-        .map(|(i, _)| i)
-        .collect();
     for chunk in filtered.chunks(columns) {
         let mut line = row().gap(10.).h(45.);
         for &i in chunk {

@@ -71,22 +71,21 @@ impl Studio {
     }
 
     fn run_command(&mut self, command: Command, author: Author) -> Result<Outcome> {
-        if self.input.take.is_some()
-            && !matches!(
-                command,
-                Command::Status
-                    | Command::Project
-                    | Command::Track { .. }
-                    | Command::Clip { .. }
-                    | Command::ChordPalette { .. }
-                    | Command::FormChart { .. }
-                    | Command::Library
-                    | Command::History
-                    | Command::Variation
-                    | Command::Files
-                    | Command::Listen { .. }
-            )
-        {
+        let observing = matches!(
+            command,
+            Command::Status
+                | Command::Project
+                | Command::Track { .. }
+                | Command::Clip { .. }
+                | Command::ChordPalette { .. }
+                | Command::FormChart { .. }
+                | Command::Library
+                | Command::History
+                | Command::Variation
+                | Command::Files
+                | Command::Listen { .. }
+        );
+        if self.input.take.is_some() && !observing {
             bail!(
                 "A musician is recording or reviewing audio. Wait until the take is added or discarded."
             );
@@ -113,11 +112,8 @@ impl Studio {
         }
         if self.hand_editing()
             && author == Author::Agent
-            && (command.requires_revision()
-                || matches!(
-                    command,
-                    Command::Select { .. } | Command::View { .. } | Command::Compare { .. }
-                ))
+            && !observing
+            && !matches!(command, Command::Panic | Command::NoteOff { .. })
         {
             bail!("A hand edit is in progress. Wait for its release and inspect status.");
         }
@@ -160,7 +156,16 @@ impl Studio {
             }
             Command::Library => json!({
                 "songs":songs().iter().map(|p|json!({"name":p.name,"bpm":p.bpm,"tracks":p.tracks.len(),"beats":p.length})).collect::<Vec<_>>(),
-                "presets":presets().iter().map(|(name,p)|json!({"name":name,"instrument":p.instrument})).collect::<Vec<_>>(),
+                "presets":presets().iter().map(|(name,p)| {
+                    let mut item = json!({"name":name,"instrument":p.instrument});
+                    if let Some(graph) = &p.graph {
+                        item["grid_nodes"] = graph.nodes.len().into();
+                    }
+                    if let Some(fx) = &p.fx_graph {
+                        item["fx_grid"] = json!(fx.name);
+                    }
+                    item
+                }).collect::<Vec<_>>(),
                 "graphs":cadence_grid::presets().into_iter().map(|(name,g)|json!({"name":name,"graph":g})).collect::<Vec<_>>(),
                 "fx_graphs":cadence_grid::effect_presets().into_iter().map(|(name,g)|json!({"name":name,"graph":g})).collect::<Vec<_>>(),
             }),
@@ -618,6 +623,7 @@ impl Studio {
         self.stop(true);
         self.selection = Selection::first(self.session.project());
         self.ui = crate::ui::Ui::new(self.session.project());
+        self.grid = Default::default();
         self.normalize_selection();
         self.update_engine();
         self.autosave = None;

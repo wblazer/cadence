@@ -53,6 +53,15 @@ impl Editor {
         self.effect
     }
 
+    pub fn editing(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    pub fn cancel_wire(&mut self) {
+        self.wire = None;
+        self.tail = None;
+    }
+
     pub fn show_effect(&mut self, effect: bool) {
         if self.effect != effect {
             *self = Self {
@@ -71,8 +80,7 @@ impl Editor {
 
     fn open(&mut self, dock: Dock) {
         self.dock = dock;
-        self.wire = None;
-        self.tail = None;
+        self.cancel_wire();
     }
 
     fn selected(&self, graph: &Graph) -> Node {
@@ -106,6 +114,18 @@ impl Editor {
             }
         }
     }
+}
+
+fn valid_drag(s: &mut Studio, d: &rune::Drag) -> bool {
+    let target = (s.selection.track, s.session.revision());
+    if d.phase == rune::Phase::Down {
+        s.grid.gesture = Some(target);
+    }
+    let valid = !d.cancelled() && s.grid.gesture == Some(target);
+    if !valid || d.phase == rune::Phase::Up {
+        s.grid.gesture = None;
+    }
+    valid
 }
 
 fn factory(effect: bool) -> &'static [(String, Graph)] {
@@ -409,15 +429,9 @@ fn wet_control(s: &Studio, width: f32) -> El {
                 ),
         )
         .on_drag(move |s: &mut Studio, d, _| {
-            let live = (s.selection.track, s.session.revision());
-            if d.phase == rune::Phase::Down {
-                s.grid.gesture = Some(live);
-            }
-            if s.grid.gesture != Some(live) || d.cancelled() || !s.grid.effect || in_take(s) {
-                s.grid.gesture = None;
+            if !valid_drag(s, d) || !s.grid.effect || in_take(s) {
                 s.cancel_preview();
             } else if d.phase == rune::Phase::Up {
-                s.grid.gesture = None;
                 s.end_trial("Set Grid FX wet level", d);
             } else {
                 set_wet(

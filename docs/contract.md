@@ -101,10 +101,19 @@ Start with `ctl inspect` or `cadence_inspect` for a small first read. Use
 transport, revision), then `clip`, `track`, `project`, `library`, `files`,
 `history`, `variation` for detail. `track`, `clip`, `note` fields refer to
 object IDs, not indices. `project`/`track` omit PCM frames. `library` lists
-available song and preset names. `files` lists managed project/import/export
+available songs and presets. `presets[]` includes `name`, `instrument`,
+`grid_nodes` for modular voices and `fx_grid` for paired stereo effects.
+Load a preset by name in an edit or proposal; `track` returns the resulting
+editable graphs. `files` lists managed project/import/export
 locations; use simple names only, never paths. WAV + MIDI import, WAV, stems ZIP or MIDI
 export, default 48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
 `$XDG_DATA_HOME/cadence-studio` (`~/.local/share/cadence-studio` on Linux).
+
+When `inspect` or `status` reports `dragging: true`, the musician owns the
+controls. This includes a held fader, a cable drag and a temporary audition.
+Reads and offline `listen` still work, as do safety releases (`note_off`
+and `panic`). Wait for release and recheck the selection and revision before
+changing the transport, saving, exporting or editing.
 
 `files.recovery_slots` is newest first; each entry has a 1-based `slot`,
 `modified` (Unix milliseconds) and, when readable, `name`. On request, `recover {slot}` restores that
@@ -223,7 +232,10 @@ Up to 8 `mods` per patch (`source`, `target`, signed `amount` -1..1).
 `inserts` replaces up to 6 processors in order, omitting track for master.
 Each effect has `kind`, `bypass`, `mix`, `amount`, `tone`, `time`.
 `automate` replaces a parameter's linearly interpolated curve with sorted
-`{beat,value}` points in project time; an empty list removes it. Swing 0..1
+`{beat,value}` points in project time; an empty list removes it. A curve
+overrides that parameter's base value, including before the first and after
+the last point. To change an automated sound, edit the curve rather than
+the underlying `track` or `patch` field. Swing 0..1
 delays odd sixteenths by at most 0.15 beats. Tempo 30..300 BPM. Track colors
 0..9. Max 32 tracks, 16,384 beats. Notes fit their clip; an empty target set
 is not a wildcard. Omitting `notes` on transpose, quantize, reverse, velocity
