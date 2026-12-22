@@ -232,12 +232,8 @@ fn thumb(p: &Project, t: &Track, block: &Block, color: Color, w: f32, h: f32) ->
                     let secs = (time - c.start).max(0.) * 60. / p.bpm;
                     let left = c.length * 60. / p.bpm - secs;
                     let source = a.offset + if a.reverse { left } else { secs } * a.speed;
-                    if let Some([l, r]) = sample
-                        .frames
-                        .get((source * f64::from(sample.sample_rate)) as usize)
-                    {
-                        peak = peak.max(l.abs().max(r.abs()) * a.gain_at(secs, left));
-                    }
+                    let at = (source * f64::from(sample.sample_rate)) as usize;
+                    peak = peak.max(sample.peaks(at..at + 1).height() * a.gain_at(secs, left));
                 }
                 let height = (h * peak.sqrt()).clamp(1., h);
                 shape = shape.rect([x, (h - height) * 0.5, (hi - x).min(1.25), height], color);

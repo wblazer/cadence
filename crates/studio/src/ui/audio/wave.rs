@@ -42,6 +42,15 @@ struct Cache {
 impl Cache {
     fn new(sample: &Arc<Sample>) -> Self {
         let mut all = Peak::default();
+        if sample.disk.is_some() {
+            let peak = sample.peaks(0..sample.frame_count());
+            return Self {
+                sample: Arc::downgrade(sample),
+                blocks: vec![],
+                large: vec![],
+                scale: (0.91 / peak.height().max(0.00001)).clamp(0.25, 4.),
+            };
+        }
         let blocks: Vec<_> = sample
             .frames
             .chunks(BLOCK)
@@ -73,11 +82,15 @@ impl Cache {
     }
 
     fn read(&self, sample: &Sample, a: f64, b: f64) -> Peak {
-        let len = sample.frames.len();
+        let len = sample.frame_count();
         let mut i = ((a.min(b) * len as f64).floor() as usize).min(len - 1);
         let end = ((a.max(b) * len as f64).ceil() as usize)
             .min(len)
             .max(i + 1);
+        if sample.disk.is_some() {
+            let p = sample.peaks(i..end);
+            return Peak { lo: p.lo, hi: p.hi };
+        }
         let mut peak = Peak::default();
         while i < end {
             if i.is_multiple_of(BLOCK * BLOCK) && i + BLOCK * BLOCK <= end {

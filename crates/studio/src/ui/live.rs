@@ -86,8 +86,7 @@ pub fn cursors(s: &Studio) {
         && let Some(sample) = &take.audio
     {
         let seconds = s.status.beat * 60. / s.session.project().bpm;
-        let t =
-            (seconds * sample.sample_rate as f64 / sample.frames.len() as f64).clamp(0., 1.) as f32;
+        let t = (seconds / sample.seconds()).clamp(0., 1.) as f32;
         live.audition
             .set([(t * live.audition_width.get()).round(), 0.]);
     }

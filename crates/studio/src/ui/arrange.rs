@@ -1265,18 +1265,22 @@ fn miniature(c: &Clip, take: &[NoteInput], w: f32, h: f32, color: Color) -> Shap
 pub fn waveform(sample: &Sample, w: f32, h: f32, color: Color, start: f32, end: f32) -> Shape {
     let mut shape = Shape::new();
     let n = (w / 2.).floor().clamp(2., 1024.) as usize;
-    let len = sample.frames.len();
+    let len = sample.frame_count();
     for i in 0..n {
         let at = |j: usize| ((start + (end - start) * j as f32 / n as f32) * len as f32) as usize;
         let a = at(i).min(len);
         let b = at(i + 1).min(len).max(a);
-        let peak = sample.frames[a..b]
-            .iter()
-            .step_by((b - a).div_ceil(32).max(1))
-            .map(|f| f[0].abs().max(f[1].abs()))
-            .fold(0f32, f32::max)
-            .sqrt()
-            .min(1.);
+        let peak = if sample.disk.is_some() {
+            sample.peaks(a..b).height()
+        } else {
+            sample.frames[a..b]
+                .iter()
+                .step_by((b - a).div_ceil(32).max(1))
+                .map(|f| f[0].abs().max(f[1].abs()))
+                .fold(0f32, f32::max)
+        }
+        .sqrt()
+        .min(1.);
         let height = (h * peak).max(1.);
         shape = shape.rect(
             [

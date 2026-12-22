@@ -46,46 +46,56 @@ pub struct Input {
 fn record(
     fixture: Option<String>,
     name: String,
-    seconds: f64,
-    frames: usize,
+    (seconds, frames): (f64, usize),
+    embed: usize,
     finish: mpsc::Receiver<bool>,
-    reports: &mpsc::Sender<Report>,
+    reports: &mpsc::SyncSender<Report>,
     wake: &Waker,
 ) -> Result<Option<Arc<Sample>>> {
-    let recorder = if let Some(fixture) = fixture {
+    let mut recorder = if let Some(fixture) = fixture {
         let sample = storage::input_fixture(&fixture)?;
         ensure!(
-            sample.frames.len() <= frames
-                && sample.frames.len() as f64 <= seconds * sample.sample_rate as f64,
+            sample.frame_count() <= frames && sample.seconds() <= seconds,
             "Test input exceeds the remaining recording time"
         );
         Recorder::from_fixture(sample)?
     } else {
-        Recorder::prepare(seconds, frames)?
+        Recorder::prepare_stream(seconds, frames)?
     };
     if !matches!(finish.try_recv(), Err(mpsc::TryRecvError::Empty)) {
         return Ok(None);
     }
+    let mut writer = storage::take_writer(&name, recorder.sample_rate())?;
     recorder.begin()?;
     loop {
+        recorder
+            .drain(&mut writer)
+            .context("Write interrupted · Check Imports for the last complete audio")?;
         let status = recorder.status();
-        if reports
-            .send(Report::Levels(status, recorder.limit_seconds()))
-            .is_err()
-        {
-            return Ok(None);
+        if matches!(
+            reports.try_send(Report::Levels(status, recorder.limit_seconds())),
+            Err(mpsc::TrySendError::Disconnected(_))
+        ) {
+            break;
         }
         wake();
         if status.failed || status.full {
             break;
         }
         match finish.recv_timeout(Duration::from_millis(42)) {
-            Ok(true) => break,
-            Ok(false) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(mpsc::RecvTimeoutError::Timeout) => (),
         }
     }
-    recorder.finish(name).map(Some)
+    let duration = recorder.limit_seconds();
+    let status = recorder
+        .stop_into(&mut writer)
+        .context("Check Imports for the last complete audio")?;
+    let audio = writer
+        .finish(name, embed)
+        .context("Check Imports for the last complete audio")?;
+    let _ = reports.send(Report::Levels(status, duration));
+    Ok(Some(audio))
 }
 
 impl Studio {
@@ -117,8 +127,8 @@ impl Studio {
             self.session.next_id() <= MAX_ID - 2,
             "The song has run out of object IDs"
         );
-        let frames = MAX_SAMPLE_FRAMES.saturating_sub(project.sample_frames());
-        let seconds = ((MAX_BEATS - self.status.beat) * 60. / project.bpm).min(180.);
+        let frames = WAV_FRAMES;
+        let seconds = (MAX_BEATS - self.status.beat) * 60. / project.bpm;
         ensure!(
             seconds >= 0.1 && frames >= 800,
             "Not enough room for a recording at this position"
@@ -139,6 +149,7 @@ impl Studio {
         );
         ensure!(self.busy == 0, "Wait for file operations to finish");
         let (seconds, frames) = self.capture_limits()?;
+        let embed = MAX_SAMPLE_FRAMES.saturating_sub(self.session.project().sample_frames());
         let wake = self
             .services
             .as_ref()
@@ -147,7 +158,7 @@ impl Studio {
             .clone();
         let fixture = self.input.fixture.clone();
         let (finish, commands) = mpsc::channel();
-        let (send, reports) = mpsc::channel();
+        let (send, reports) = mpsc::sync_channel(3);
         let number = self
             .session
             .project()
@@ -163,7 +174,15 @@ impl Studio {
         std::thread::Builder::new()
             .name("cadence-capture".into())
             .spawn(move || {
-                let result = record(fixture, name, seconds, frames, commands, &send, &wake);
+                let result = record(
+                    fixture,
+                    name,
+                    (seconds, frames),
+                    embed,
+                    commands,
+                    &send,
+                    &wake,
+                );
                 let _ = send.send(Report::Finished(result));
                 wake();
             })?;
@@ -198,7 +217,7 @@ impl Studio {
             }
             Phase::Review => {
                 self.end_audition();
-                self.error("Add this take to the song or discard it before closing.");
+                self.error("Add this take to the song or set it aside before closing.");
             }
             _ => (),
         }
@@ -254,9 +273,7 @@ impl Studio {
                     let cancelled = take.phase == Phase::Cancelling;
                     self.stop(false);
                     self.seek(at);
-                    if cancelled {
-                        self.input.take = None;
-                    } else if let Ok(Some(audio)) = result {
+                    if !cancelled && let Ok(Some(audio)) = result {
                         let take = self.input.take.as_mut().unwrap();
                         take.phase = Phase::Review;
                         take.audio = Some(audio);
@@ -264,6 +281,8 @@ impl Studio {
                         self.input.take = None;
                         if let Err(e) = result {
                             self.error(format!("Recording stopped · {e:#}"));
+                        } else if matches!(result, Ok(Some(_))) {
+                            self.message("Take set aside · Find its WAV in Imports");
                         }
                     }
                     break;

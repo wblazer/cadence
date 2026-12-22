@@ -754,21 +754,32 @@ impl Studio {
                         "Song changed while opening. Try again."
                     );
                     self.replace(project, "Open session", author, name)?;
+                    let missing = self.project().sources().find(|s| s.missing()).map(|s| s.name.clone());
+                    if let Some(name) = missing {
+                        self.error(format!("Missing audio · {name} · Drop its WAV or open Import to relink"));
+                    }
                     self.summary()
                 }
                 Done::Saved(path, saved) => {
+                    let sidecar = snapshot.sources().any(|s| s.disk.is_some())
+                        .then(|| crate::storage::media_folder(&path));
                     if revision >= self.opened_at {
                         self.session.mark_saved(snapshot);
                         self.saved = Some(saved);
                     }
-                    self.message(format!("Saved · {}", file_label(&path)));
+                    self.message(if sidecar.is_some() {
+                        format!("Saved with media · Move {} and its .media folder together", file_label(&path))
+                    } else {
+                        format!("Saved · {}", file_label(&path))
+                    });
                     refresh = true;
-                    json!({"path":path,"saved_revision":revision})
+                    json!({"path":path,"saved_revision":revision,"media_folder":sidecar})
                 }
-                Done::PatchSaved(path) => {
-                    self.message(format!("Saved sound · {}", file_label(&path)));
+                Done::PatchSaved(path, sidecar) => {
+                    let suffix = if sidecar.is_some() { " + .media folder" } else { "" };
+                    self.message(format!("Saved sound · {}{suffix}", file_label(&path)));
                     refresh = true;
-                    json!({"path":path,"saved_revision":revision})
+                    json!({"path":path,"saved_revision":revision,"media_folder":sidecar})
                 }
                 Done::PatchLoaded(sound, track, propose) => {
                     ensure!(
@@ -820,6 +831,18 @@ impl Studio {
                         result["manifest"] = manifest;
                     }
                     result
+                }
+                Done::Relinked(project, count) => {
+                    ensure!(can_stage, "Song changed during relink. Try again.");
+                    self.session.commit("Relink audio", author, Arc::new(project))?;
+                    self.changed();
+                    let left = self.project().sources().filter(|s| s.missing()).count();
+                    self.message(if left == 0 {
+                        "Audio restored · Save As to collect a complete copy".to_owned()
+                    } else {
+                        format!("Relinked {count} · {left} missing")
+                    });
+                    self.summary()
                 }
                 Done::Imported(project, label, track) => {
                     ensure!(
@@ -892,6 +915,17 @@ impl Studio {
         if self.ui.editing_dialog() {
             status["editing_dialog"] = true.into();
         }
+        let missing: Vec<_> = p
+            .sources()
+            .filter(|s| s.missing())
+            .map(|s| sample_info(s))
+            .collect();
+        if !missing.is_empty() {
+            status["missing_media"] = missing.into();
+            status["relink"] = json!(
+                "Import a matching original WAV for each missing source, then save under a new name."
+            );
+        }
         status
     }
 }
@@ -904,7 +938,11 @@ fn file_label(path: &std::path::Path) -> String {
 }
 
 fn sample_info(sample: &Sample) -> Value {
-    json!({"name":sample.name,"sample_rate":sample.sample_rate,"frame_count":sample.frames.len(),"seconds":sample.seconds()})
+    let mut info = json!({"name":sample.name,"sample_rate":sample.sample_rate,"frame_count":sample.frame_count(),"seconds":sample.seconds()});
+    if let Some(disk) = &sample.disk {
+        info["disk"] = json!({"file":disk.filename(),"bytes":disk.bytes(),"online":disk.online()});
+    }
+    info
 }
 
 fn readable_track(project: &Project, t: &Track) -> Value {

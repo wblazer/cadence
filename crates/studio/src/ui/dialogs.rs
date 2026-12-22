@@ -224,6 +224,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::SavePatch => ("Save sound", &SAVE, 458.),
         Modal::Unsaved => ("Before you go", &SAVE, 468.),
         Modal::Replace => ("Replace this file?", &SAVE, 468.),
+        Modal::Import if s.project().sources().any(|s| s.missing()) => {
+            ("Relink audio", &OPEN, 556.)
+        }
         Modal::Import => ("Import audio or MIDI", &OPEN, 556.),
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
         Modal::Input => ("Play & record", &KEYS, 510.),

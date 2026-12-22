@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 impl Studio {
     pub fn transport_state(&self) -> Value {
         let status = &self.status;
+        let (late, errors) = self.engine.as_ref().map_or((0, 0), |e| e.media_status());
         json!({
             "playing":status.playing,"beat":self.song_beat(),"sample_rate":status.sample_rate,
             "device":status.device,"silent":self.silent,"master_peak":status.master,
             "track_peaks":status.tracks,"xruns":self.engine.as_ref().map(|e|e.xruns()),
+            "media_late_frames":late,"media_read_errors":errors,
             "recording":self.recording.is_some(),"held":self.held.len(),
             "note_take":self.recording.as_ref().map(|t|json!({
                 "clip":t.clip,"track":t.track,"notes":t.notes.len(),"grid":t.grid,
@@ -20,7 +22,9 @@ impl Studio {
             "comparison":self.cue.as_ref().map(|c|c.state()),
             "audio_take":self.input.take.as_ref().map(|take|json!({
                 "phase":take.phase,"beat":take.beat,"audition":take.audition,
-                "seconds":take.audio.as_ref().map_or_else(||take.levels.map_or(0.,|s|s.seconds),|s|s.frames.len() as f64/s.sample_rate as f64)
+                "interrupted":take.levels.is_some_and(|s|s.failed),
+                "dropped_frames":take.levels.map_or(0,|s|s.dropped_frames),
+                "seconds":take.audio.as_ref().map_or_else(||take.levels.map_or(0.,|s|s.seconds),|s|s.seconds())
             })),
         })
     }

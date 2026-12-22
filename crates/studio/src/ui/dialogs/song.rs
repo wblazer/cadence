@@ -384,12 +384,67 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
 }
 
 pub(super) fn imports(s: &Studio, w: f32) -> El {
-    let mut content=body(w)
-        .child(info("Drop a WAV or MIDI file anywhere on the editor, or copy it into this folder and refresh the list.",w))
-        .child(copy_path("import-path",root(s).join("imports"),w))
-        .child(line_of(w).child(heading(format!("Add at {} · New tracks",stamp(s.status.beat))))
-            .child(el().grow(1.)).child(chip("refresh","Refresh",78.,raised(),main(),|s|s.act(Command::Files))));
+    let mut content = body(w);
+    let missing: Vec<_> = s.project().sources().filter(|s| s.missing()).collect();
+    let relink = !missing.is_empty();
+    if relink {
+        let folder = s
+            .saved
+            .as_ref()
+            .map_or("The song’s .media folder".to_owned(), |saved| {
+                format!("{}.cadence.media", saved.name)
+            });
+        content=content.child(txt(format!("{} missing or damaged",missing.len()),14.,660.,red()))
+            .child(info("Drop the original WAV or choose it below. Only an exact audio match reconnects the clips. Save As to collect a fresh copy.",w))
+            .child(heading(folder).max_w(w));
+        for source in missing {
+            let disk = source.disk.as_ref().unwrap();
+            content = content.child(
+                col()
+                    .w(w)
+                    .gap(3.)
+                    .px(10.)
+                    .py(8.)
+                    .fill(raised())
+                    .radius(7.)
+                    .child(
+                        txt(
+                            format!(
+                                "{}  ·  {}  ·  {} Hz",
+                                source.name,
+                                clock((source.seconds() * 10.) as u64),
+                                source.sample_rate
+                            ),
+                            12.5,
+                            630.,
+                            main(),
+                        )
+                        .max_w(w - 20.),
+                    )
+                    .child(txt(disk.filename(), 11.5, 490., sub()).max_w(w - 20.)),
+            );
+        }
+    } else {
+        content=content.child(info("Drop a WAV or MIDI file, or choose one below. Your recordings stay here as WAVs. Long files stream from disk.",w));
+    }
+    content = content
+        .child(copy_path("import-path", root(s).join("imports"), w))
+        .child(
+            line_of(w)
+                .child(heading(if relink {
+                    "Choose a matching WAV".into()
+                } else {
+                    format!("Add at {} · New tracks", stamp(s.status.beat))
+                }))
+                .child(el().grow(1.))
+                .child(chip("refresh", "Refresh", 78., raised(), main(), |s| {
+                    s.act(Command::Files)
+                })),
+        );
     for (i, name) in s.catalog.imports.iter().enumerate() {
+        if relink && !name.to_lowercase().ends_with(".wav") {
+            continue;
+        }
         let target = name.clone();
         let icon = if name.to_lowercase().ends_with(".wav") {
             &SOUND
@@ -510,7 +565,31 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32, short: bool) -> El {
             form = form.child(heading(label).max_w(w));
         }
     } else if m == Modal::SavePatch {
-        form=form.child(info("Saves the instrument, sample, modulation, inserts and sends. Notes, automation and channel balance stay in the song.",w));
+        let disk = s
+            .track()
+            .and_then(|t| s.project().sampler(t))
+            .is_some_and(|s| s.disk.is_some());
+        form=form.child(info(if disk {"This sound streams audio. Keep the .cadence-patch file and its .media folder together."}else{"Saves the instrument, sample, modulation, inserts and sends. Notes, automation and channel balance stay in the song."},w));
+    } else if s.project().sources().any(|sample| sample.missing()) {
+        form = form.child(
+            txt(
+                "Some audio is offline. Open Import to relink the missing WAVs before saving.",
+                12.5,
+                620.,
+                red(),
+            )
+            .w(w)
+            .wrap(),
+        );
+    } else if s.project().sources().any(|sample| sample.disk.is_some()) {
+        let size: u64 = s
+            .project()
+            .sources()
+            .filter_map(|s| s.disk.as_ref())
+            .map(|d| d.bytes())
+            .sum();
+        form=form.child(heading(format!("Collected audio  ·  {} MiB",size.div_ceil(1<<20))))
+            .child(info("Keep two items together when moving or sharing: the .cadence song and its matching .cadence.media folder. Save As collects a new copy.",w));
     } else {
         form = form.child(info(
             "A self-contained .cadence session, including samples and your sound settings.",

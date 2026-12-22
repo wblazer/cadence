@@ -36,8 +36,7 @@ fn sampler(t: &Track, sample: &Sample, w: f32, h: f32) -> El {
     let right = p.sample_end * w;
     let color = lane(t.color);
     let id = t.id;
-    let trimmed =
-        sample.frames.len() as f32 / sample.sample_rate as f32 * (p.sample_end - p.sample_start);
+    let trimmed = sample.seconds() as f32 * (p.sample_end - p.sample_start);
     panel(w, h, base())
         .key("sample-window")
         .radius(5.)

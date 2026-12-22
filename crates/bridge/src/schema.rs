@@ -185,9 +185,11 @@ fn description(op: &str) -> &'static str {
         "recover" => {
             "Restore a local autosave by slot from cadence_files, replacing the active song. Ask first. Undoable; no save target."
         }
-        "save" => "Save a project by name. Overwrite only with explicit approval and if_revision.",
+        "save" => {
+            "Save by name. Keep path and media_folder (if present) together. Overwrite only with explicit approval and if_revision."
+        }
         "save_patch" => {
-            "Save a track's instrument, inserts and sends by local name. Overwrite only with explicit approval and if_revision."
+            "Save a track's instrument, inserts and sends by local name. Keep any media_folder with it. Overwrite only with explicit approval and if_revision."
         }
         "recall_patch" => {
             "Recall a saved sound on a track. Use propose=true to stage take B; default commits directly as one undo. Clips, gain and pan stay intact."
@@ -196,7 +198,7 @@ fn description(op: &str) -> &'static str {
             "Export a stereo mix (wav), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
         }
         "import" => {
-            "Import WAV as editable audio at a project beat, or MIDI as new tracks. Use cadence_files first. A target track keeps its patch and existing clips."
+            "Import WAV as editable audio at a beat, or MIDI as new tracks. A target track keeps its patch and clips. If status lists missing_media, WAV import only relinks matching recordings. Use cadence_files first."
         }
         "edit" => {
             "Immediately apply a named atomic batch (one undo). Example edits: [{\"op\":\"tempo\",\"bpm\":108}]. Use cadence_describe for edit fields."

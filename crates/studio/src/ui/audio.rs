@@ -526,6 +526,23 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let Some(sample) = p.sample(r.source.source) else {
         return el();
     };
+    if sample.missing() {
+        return panel(w, h, surface()).center().child(
+            row()
+                .gap(14.)
+                .center_y()
+                .child(
+                    txt(format!("Missing audio · {}", sample.name), 13., 620., red())
+                        .max_w((w - 175.).max(1.)),
+                )
+                .child(
+                    titled("relink-audio", "Relink WAV", &OPEN, 130., ink(), |s| {
+                        s.open(Modal::Import)
+                    })
+                    .fill(accent()),
+                ),
+        );
+    }
     let color = accent_for(s);
     let focus = s.ui.audio_focus;
     let id = r.id;
@@ -574,7 +591,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             time(r.source.fade_out)
         );
         let msg = format!(
-            "Stereo   ·   {}   ·   {}",
+            "{}   ·   {}   ·   {}",
+            if sample.disk.is_some() {
+                "Disk · Stereo"
+            } else {
+                "Stereo"
+            },
             sample.name,
             time(sample.seconds())
         );
