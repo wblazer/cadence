@@ -692,14 +692,17 @@ fn inspect(s: &Studio, graph: &Graph, mut node: Node, w: f32) -> El {
             );
         }
         pane = pane
-            .child(section(&format!("Locked to {:.0} BPM", s.project().bpm)))
+            .child(section(&format!(
+                "Locked to {:.0} BPM",
+                s.project().bpm_at(s.song_beat())
+            )))
             .child(buttons)
             .child(slider(copy, 0, &fields[0], w))
             .child(slider(copy, 1, &fields[1], w));
     } else if matches!(copy.unit, Unit::Lfo { .. } | Unit::Steps { .. }) {
         pane = pane
             .child(slider(copy, 0, &fields[0], w))
-            .child(tempo(id, s.project().bpm as f32));
+            .child(tempo(id, s.project().bpm_at(s.song_beat()) as f32));
         if let Unit::Steps { .. } = copy.unit {
             let mut bank = row().gap(4.);
             for (i, p) in fields.iter().enumerate().skip(1) {
@@ -1089,7 +1092,7 @@ fn twists() -> El {
             format!("Try {name}"),
             move |s| {
                 let Some(graph) = current(s) else { return };
-                match kind.apply(graph, s.project().bpm as f32) {
+                match kind.apply(graph, s.project().bpm_at(s.song_beat()) as f32) {
                     Ok(g) => propose(s, g, format!("Grid · {name}")),
                     Err(e) => s.error(e.to_string()),
                 }

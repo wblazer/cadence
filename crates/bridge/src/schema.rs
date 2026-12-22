@@ -118,6 +118,7 @@ fn read_only(op: &str) -> bool {
             | "status"
             | "tracks"
             | "project"
+            | "conductor"
             | "track"
             | "clip"
             | "chord_palette"
@@ -175,6 +176,9 @@ fn description(op: &str) -> &'static str {
             "Page channels in arrangement order with stable IDs, zero-based index, clip counts, levels and mix. Pass offset and limit (1–256, default 48); pass next_offset with the same if_revision until null."
         }
         "project" => "Read the complete project. Large; prefer status or a single clip.",
+        "conductor" => {
+            "Page the tempo and meter maps; convert a project beat (quarter note), seconds, sample or 1-based bar. Omit position for playhead. Rate defaults to engine Hz. Offset and limit (1–256) apply to both arrays. Measure index is zero-based. Use edits tempo, tempo_point, meter, remove_tempo, remove_meter, time_map."
+        }
         "track" => "Inspect the sound recipe, mix, automation and clips for one track ID.",
         "clip" => {
             "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
@@ -326,6 +330,9 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
         "extension" => result["examples"] = json!([{"op":"extension","id":"cadence.glass-trail"}]),
         "run_extension" => {
             result["examples"] = json!([{"op":"run_extension","id":"cadence.glass-trail","generation":1,"clip":42,"notes":[],"params":{"taps":2},"seed":3}])
+        }
+        "conductor" => {
+            result["examples"] = json!([{"op":"conductor","bar":5},{"op":"conductor","sample":96000,"sample_rate":48000}]);
         }
         "form_chart" => {
             result["examples"] = json!([{"op":"form_chart"},{"op":"form_chart","bars":4}])
@@ -488,7 +495,7 @@ fn tool_input(op: &str) -> Value {
         v["properties"]["degrees"] = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"minItems":1,"maxItems":8,"description":"Scale degrees in order, for example [1,5,6,4]."});
     }
     if op == "form_chart" {
-        v["properties"]["bars"] = json!({"type":"integer","minimum":1,"maximum":4096,"description":"Bars per source section (up to 64 sections). Omit for automatic."});
+        v["properties"]["bars"] = json!({"type":"integer","minimum":1,"maximum":u16::MAX,"description":"Bars per source section (up to 64 sections). Omit for automatic."});
     }
     if op == "form" {
         v["properties"]["order"] = json!({

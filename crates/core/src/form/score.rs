@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AudioUpdate, Edit, MAX_CLIPS, MAX_EDITS, MAX_ID, MAX_NOTES, MAX_POINTS, MIN_BEAT, NoteInput,
-    Point, ideas::Idea,
+    AudioUpdate, Conductor, Edit, MAX_CLIPS, MAX_EDITS, MAX_ID, MAX_NOTES, MAX_POINTS, MIN_BEAT,
+    MeterPoint, NoteInput, Point, TempoPoint, ideas::Idea,
 };
 
 pub fn plan(project: &Project, next_id: u64, order: &[Block]) -> Result<Idea> {
@@ -59,6 +59,15 @@ pub fn plan(project: &Project, next_id: u64, order: &[Block]) -> Result<Idea> {
         fresh: 0,
     };
     let timeline = runs(order, None);
+    let (bpm, map) = timing(project, order)?;
+    let clock = Project {
+        bpm,
+        conductor: map.clone(),
+        ..Default::default()
+    };
+    if bpm != project.bpm || map != project.conductor {
+        score.edits.push(Edit::TimeMap { bpm, map });
+    }
     for track in &project.tracks {
         score.track(track, &runs(order, Some(track.id)), &timeline)?;
         if timeline.len() != 1 || timeline[0].from != 0. || (length - project.length).abs() > EPS {
@@ -99,13 +108,18 @@ pub fn plan(project: &Project, next_id: u64, order: &[Block]) -> Result<Idea> {
         "The song has run out of object IDs."
     );
     let count = order.len();
-    let bars = (length / 4.).round() as usize;
-    let units = if (length - 4. * bars as f64).abs() < EPS {
+    let bars = clock.bars_until(length);
+    let units = if (length - clock.bar_start(bars)).abs() < EPS {
         format!("{bars} bar{}", if bars == 1 { "" } else { "s" })
     } else {
         format!("{length:.2} beats")
     };
-    let start = (first.unwrap_or(length) - 4.).max(0.);
+    let changed = first.unwrap_or(length);
+    let start = if clock.conductor.meters().is_empty() {
+        (changed - 4.).max(0.)
+    } else {
+        clock.bar_start(clock.measure(changed).index.saturating_sub(1))
+    };
     Ok(Idea {
         label: format!(
             "Form · {units} · {count} section{}",
@@ -155,6 +169,78 @@ fn runs(order: &[Block], track: Option<u64>) -> Vec<Run> {
         start = end;
     }
     out
+}
+
+pub fn timing(p: &Project, order: &[Block]) -> Result<(f64, Conductor)> {
+    if p.conductor.is_empty() {
+        return Ok((p.bpm, p.conductor.clone()));
+    }
+    let runs = runs(order, None);
+    ensure!(!runs.is_empty(), "Choose a section");
+    if runs.len() == 1 && runs[0].from == 0. && runs[0].to == p.length {
+        return Ok((p.bpm, p.conductor.clone()));
+    }
+    let mut tempos = vec![];
+    let mut meters = vec![];
+    let initial = p.bpm_at(runs[0].from);
+    let mut prior = initial;
+    let points = p.conductor.tempos();
+    let signatures = p.conductor.meters();
+    for (i, r) in runs.iter().enumerate() {
+        let bpm = p.bpm_at(r.from);
+        if i != 0 && prior != bpm {
+            tempos.push(TempoPoint {
+                beat: r.start,
+                bpm,
+                ramp: false,
+            });
+        }
+        prior = bpm;
+        let first = points.partition_point(|v| v.beat <= r.from);
+        for &point in &points[first..] {
+            if point.beat >= r.to {
+                if point.ramp {
+                    prior = p.bpm_at(r.to);
+                    let jump = runs
+                        .get(i + 1)
+                        .is_some_and(|next| p.bpm_at(next.from) != prior);
+                    let beat = if jump { r.end.next_down() } else { r.end };
+                    tempos.push(TempoPoint {
+                        beat,
+                        bpm: prior,
+                        ramp: true,
+                    });
+                }
+                break;
+            }
+            prior = point.bpm;
+            tempos.push(TempoPoint {
+                beat: r.start + (point.beat - r.from),
+                ..point
+            });
+        }
+        if !signatures.is_empty() {
+            let m = p.measure(r.from);
+            if i != 0 || m.numerator != 4 || m.denominator != 4 {
+                meters.push(MeterPoint {
+                    beat: r.start,
+                    numerator: m.numerator,
+                    denominator: m.denominator,
+                });
+            }
+            let first = signatures.partition_point(|v| v.beat <= r.from);
+            for &sig in &signatures[first..] {
+                if sig.beat >= r.to {
+                    break;
+                }
+                meters.push(MeterPoint {
+                    beat: r.start + (sig.beat - r.from),
+                    ..sig
+                });
+            }
+        }
+    }
+    Ok((initial, Conductor::new(tempos, meters)?))
 }
 
 fn automation(t: &Track, param: Param, points: &[Point], runs: &[Run]) -> Result<Vec<Point>> {
@@ -257,15 +343,15 @@ impl Score<'_> {
                 }
                 let audio = if !keep && let Some(mut a) = clip.audio {
                     if !whole {
-                        let sec = 60. / self.p.bpm;
                         a = a.slice(
-                            (from - clip.start) * sec,
-                            (to - clip.start) * sec,
-                            clip.length * sec,
+                            self.p.seconds_between(clip.start, from),
+                            self.p.seconds_between(clip.start, to),
+                            self.p.duration(clip.start, clip.length),
                         );
                         let rate = self.p.sample(a.source).unwrap().sample_rate;
                         ensure!(
-                            length * sec * a.speed * f64::from(rate) >= 1. - 1e-8,
+                            self.p.seconds_between(from, to) * a.speed * f64::from(rate)
+                                >= 1. - 1e-8,
                             "A cut leaves less than one frame in “{}”.",
                             clip.name
                         );

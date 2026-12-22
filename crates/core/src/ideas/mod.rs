@@ -135,10 +135,12 @@ impl Span {
         }
     }
 
-    fn label(self) -> String {
-        if self.start % 4. == 0. && self.end % 4. == 0. {
-            let first = self.start as usize / 4 + 1;
-            let last = self.end as usize / 4;
+    fn label(self, project: &Project) -> String {
+        let origin = project.measure(self.start);
+        let end = project.measure(self.end);
+        if self.start == origin.start && self.end == end.start {
+            let first = origin.index + 1;
+            let last = end.index;
             if first == last {
                 format!("Bar {first}")
             } else {
@@ -244,8 +246,8 @@ impl Take<'_> {
             }
         }
         ensure!(last > first, "No audible notes here. Try another phrase.");
-        let first_bar = ((first - full.start) / 4.).floor() * 4. + full.start;
-        let after_last = ((last - full.start) / 4.).ceil() * 4. + full.start;
+        let first_bar = self.project.measure(first).start.max(full.start);
+        let after_last = self.project.bar_start(self.project.bars_until(last));
         let end = after_last.min(full.end);
         let start = first_bar.min(end - 0.25);
         Ok(if answer {

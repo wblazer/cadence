@@ -61,6 +61,10 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             "Remove this meter change. Before the first change, 4/4 applies.",
             json!({"beat":8}),
         ),
+        "time_map" => (
+            "Replace the whole map in one edit. Set opening bpm, ordered unique tempos after 0, and ordered unique meters at or after 0. Beats are quarter notes. ramp=true arrives by linear BPM from the previous tempo. Empty arrays reset to constant tempo and 4/4.",
+            json!({"bpm":96,"map":{"tempos":[{"beat":12,"bpm":132,"ramp":true}],"meters":[{"beat":0,"numerator":3,"denominator":4}]}}),
+        ),
         "rename" => (
             "Rename the project, 1–64 printable characters.",
             json!({"name":"Late Checkout"}),

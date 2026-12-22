@@ -233,6 +233,7 @@ impl Project {
     ) -> Result<()> {
         match edit {
             Edit::Tempo { .. }
+            | Edit::TimeMap { .. }
             | Edit::TempoPoint { .. }
             | Edit::RemoveTempo { .. }
             | Edit::Meter { .. }

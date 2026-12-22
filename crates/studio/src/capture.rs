@@ -118,7 +118,9 @@ impl Studio {
             "The song has run out of object IDs"
         );
         let frames = MAX_SAMPLE_FRAMES.saturating_sub(project.sample_frames());
-        let seconds = ((MAX_BEATS - self.status.beat) * 60. / project.bpm).min(180.);
+        let seconds = project
+            .seconds_between(self.status.beat, MAX_BEATS)
+            .min(180.);
         ensure!(
             seconds >= 0.1 && frames >= 800,
             "Not enough room for a recording at this position"

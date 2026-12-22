@@ -262,7 +262,7 @@ impl Take<'_> {
             end: 16.,
         };
         let blank = self.project.tracks == Project::blank("Untitled").tracks;
-        let fresh = blank || self.project.tracks.is_empty();
+        let fresh = (blank || self.project.tracks.is_empty()) && self.project.conductor.is_empty();
         let (tempo, swing, changes) = match self.style {
             Pocket => (98., 0.32, [[DM, G, F, C], [DM, EM, AM, F], [AM, G, F, DM]]),
             Drive => (126., 0., [[AM, F, C, G], [C, F, AM, G], [AM, DM, EM, G]]),
@@ -381,7 +381,7 @@ impl Take<'_> {
             span,
             format!(
                 "{} · {bpm} BPM · {} · 4 parts",
-                span.label(),
+                span.label(self.project),
                 symbols.join(" → ")
             ),
         ))

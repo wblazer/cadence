@@ -546,7 +546,7 @@ pub fn add_sample(
 ) -> Result<(Project, u64)> {
     let mut song = project.clone();
     let mut id = next_id.max(song.next_id());
-    let span = sample.seconds() * song.bpm / 60.;
+    let span = song.beat_span(beat, sample.seconds());
     ensure!(span >= MIN_BEAT, "The audio file is too short to play");
     let name: String = sample.name.chars().take(56).collect();
     if track.is_none() {

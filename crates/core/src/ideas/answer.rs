@@ -206,7 +206,7 @@ impl Take<'_> {
             span,
             format!(
                 "{} · {preset} answers “{}” {placement}",
-                span.label(),
+                span.label(self.project),
                 selected.name
             ),
         ))

@@ -358,14 +358,14 @@ impl Project {
     }
 
     pub(crate) fn edit_conductor(&mut self, edit: &Edit) -> Result<()> {
+        match edit {
+            Edit::TimeMap { bpm, map } => return self.set_conductor(*bpm, map.clone()),
+            Edit::Tempo { bpm } => return self.set_conductor(*bpm, self.conductor.clone()),
+            _ => {}
+        }
         let mut tempos = self.conductor.tempos.to_vec();
         let mut meters = self.conductor.meters.to_vec();
-        let mut initial = self.bpm;
         match *edit {
-            Edit::Tempo { bpm } => {
-                ensure!((30. ..=300.).contains(&bpm), "Tempo must be 30–300 BPM");
-                initial = bpm;
-            }
             Edit::TempoPoint {
                 beat,
                 bpm,
@@ -402,7 +402,11 @@ impl Project {
             }
             _ => unreachable!(),
         }
-        let map = Conductor::new(tempos, meters)?;
+        self.set_conductor(self.bpm, Conductor::new(tempos, meters)?)
+    }
+
+    fn set_conductor(&mut self, initial: f64, map: Conductor) -> Result<()> {
+        ensure!((30. ..=300.).contains(&initial), "Tempo must be 30–300 BPM");
         let mut end = self.length;
         if initial != self.bpm || map.tempos != self.conductor.tempos {
             let old = Clock {

@@ -9,6 +9,7 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl inspect                    Current selection, transport, revision
   cadence ctl status                     Arrangement and IDs
   cadence ctl tracks offset=0 limit=48   Page through channels and meters
+  cadence ctl conductor bar=5            Tempo, meter, beats, seconds and samples
   cadence ctl inspect track=1            Sound, mix and clip index (no notes)
   cadence ctl clip clip=42               Read one phrase; use a real clip ID
   cadence ctl describe                   Commands and batch edit vocabulary
@@ -38,6 +39,7 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl keep --if-revision 8        Commit as one undo (or use discard)
 
   cadence ctl edit --if-revision 9 --label "Break" '[{"op":"tempo","bpm":108}]'
+  cadence ctl propose --if-revision 9 --label "Lift" '[{"op":"tempo_point","beat":16,"bpm":137,"ramp":true},{"op":"meter","beat":16,"numerator":7,"denominator":8}]'
   cadence ctl save_patch track=1 name=Starlight
   cadence ctl recall_patch track=2 name=Starlight propose=true --if-revision 10
   cadence ctl '{"command":{"op":"status"}}'

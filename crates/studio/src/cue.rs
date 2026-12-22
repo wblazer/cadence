@@ -18,11 +18,45 @@ pub struct ReturnPoint {
 pub struct Cue {
     pub start: f64,
     pub end: f64,
+    pub(crate) bars: (usize, usize),
     pub melody: Option<Value>,
     pub tentative: HashSet<u64>,
     resume: Option<ReturnPoint>,
     playback: Option<Arc<Project>>,
     padded: Option<Arc<Project>>,
+}
+
+fn conductor_phrase(a: &Project, b: &Project) -> Option<(f64, f64)> {
+    if a.conductor == b.conductor {
+        return None;
+    }
+    let tempos = a.conductor.tempos();
+    let meters = a.conductor.meters();
+    let new_tempos = b.conductor.tempos();
+    let new_meters = b.conductor.meters();
+    let ti = tempos
+        .iter()
+        .zip(new_tempos)
+        .take_while(|(x, y)| x == y)
+        .count();
+    let mi = meters
+        .iter()
+        .zip(new_meters)
+        .take_while(|(x, y)| x == y)
+        .count();
+    let at = [tempos.get(ti), new_tempos.get(ti)]
+        .into_iter()
+        .flatten()
+        .map(|v| v.beat)
+        .chain(
+            [meters.get(mi), new_meters.get(mi)]
+                .into_iter()
+                .flatten()
+                .map(|v| v.beat),
+        )
+        .reduce(f64::min)?;
+    let index = b.measure(at).index;
+    Some((b.bar_start(index.saturating_sub(1)), b.bar_start(index + 2)))
 }
 
 fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
@@ -97,13 +131,16 @@ impl Cue {
     fn new(a: &Project, take: &Variation, selected: Option<u64>, span: Option<(f64, f64)>) -> Self {
         let b = &take.change.project;
         let (start, end) = span
+            .or_else(|| conductor_phrase(a, b))
             .or_else(|| changed_phrases(a, take))
             .or_else(|| sound_phrase(a, take, selected))
             .unwrap_or((a.loop_start, a.loop_end));
-        let start = (start / 4.).floor() * 4.;
+        let bar = b.measure(start);
+        let start = bar.start;
         let longest = a.length.max(b.length);
-        let end = (((end - 1e-9) / 4.).ceil() * 4.)
-            .min(start + 32.)
+        let end = b
+            .bar_start(b.bars_until((end - 1e-9).max(0.)))
+            .min(b.bar_start(bar.index + 8))
             .min(longest);
         let start = start.min((end - 0.0625).max(0.));
         let padded = (a.length != b.length).then(|| {
@@ -122,6 +159,7 @@ impl Cue {
         Self {
             start,
             end,
+            bars: (b.measure(start).index + 1, b.bars_until(end)),
             melody: None,
             tentative: HashSet::new(),
             resume: None,
@@ -161,8 +199,7 @@ impl Cue {
     }
 
     pub fn label(&self) -> String {
-        let first = (self.start / 4.).floor() as usize + 1;
-        let last = (self.end / 4.).ceil() as usize;
+        let (first, last) = self.bars;
         if first == last {
             format!("Hear bar {first}")
         } else {
@@ -265,6 +302,49 @@ impl Studio {
 mod tests {
     use super::*;
     use cadence_core::{Command, Edit, Side};
+
+    #[test]
+    fn conductor_cue_previews_the_change_in_context_and_preserves_the_beat_across_sides() {
+        let mut s = Studio::startup(true);
+        s.seek(46.5);
+        let opening = s.project().bpm;
+        s.act(Command::Propose {
+            label: "Lift".into(),
+            edits: vec![
+                Edit::TempoPoint {
+                    beat: 16.,
+                    bpm: 147.5,
+                    ramp: Some(true),
+                    from: None,
+                },
+                Edit::Meter {
+                    beat: 16.,
+                    numerator: 7,
+                    denominator: 8,
+                    from: None,
+                },
+            ],
+        });
+        let cue = s.cue.as_ref().unwrap();
+        assert_eq!(cue.label(), "Hear bars 4–6");
+        assert_eq!((cue.start, cue.end), (12., 23.));
+        s.cue_change(true).unwrap();
+        assert!(s.status.playing);
+        assert_eq!(s.status.beat, 12.);
+        s.seek(17.5);
+        for (side, bpm, stamp) in [(Side::A, opening, "05.2.3"), (Side::B, 147.5, "05.4.1")] {
+            s.act(Command::Compare { side });
+            assert_eq!(s.transport_state()["bpm"], bpm);
+            assert_eq!(s.transport_state()["position"], stamp);
+            assert_eq!(s.status.beat, 17.5);
+            assert_eq!((s.timeline().loop_start, s.timeline().loop_end), (12., 23.));
+        }
+        s.act(Command::Keep);
+        assert_eq!(s.status.beat, 46.5);
+        assert!(!s.status.playing);
+        s.act(Command::Undo);
+        assert!(s.project().conductor.is_empty());
+    }
 
     fn variation() -> Studio {
         let mut s = Studio::startup(true);

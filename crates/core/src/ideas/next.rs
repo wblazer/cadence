@@ -129,8 +129,8 @@ impl Take<'_> {
             to,
             format!(
                 "{} → {} · {title} · {parts} part{}",
-                from.label(),
-                to.label(),
+                from.label(self.project),
+                to.label(self.project),
                 if parts == 1 { "" } else { "s" }
             ),
         ))

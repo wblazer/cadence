@@ -50,6 +50,28 @@ fn steps_and_bidirectional_ramps_invert_at_and_around_boundaries() {
 }
 
 #[test]
+fn automatic_form_handles_many_short_bars() {
+    let mut p = library::songs().remove(0);
+    p.length = MAX_BEATS;
+    p.conductor = Conductor::new(
+        vec![],
+        vec![MeterPoint {
+            beat: 0.,
+            numerator: 1,
+            denominator: 128,
+        }],
+    )
+    .unwrap();
+    let chart = form::chart(&p, None).unwrap();
+    assert_eq!(chart.bars, 8192);
+    assert!(chart.original.len() <= form::MAX_BLOCKS);
+    assert_eq!(
+        chart.original.iter().map(|b| b.beats).sum::<f64>(),
+        p.length
+    );
+}
+
+#[test]
 fn meter_starts_a_measure_even_after_a_pickup() {
     let p = apply(
         &Project::default(),
@@ -122,4 +144,38 @@ fn legacy_format_atomic_edits_cache_round_trip_and_undo() {
     .unwrap()
     .project;
     assert_eq!(serde_json::to_string(&reset).unwrap(), legacy);
+}
+
+#[test]
+fn form_cuts_keep_clock_durations_even_where_a_ramp_jumps_to_a_new_section() {
+    let p = apply(&Project::blank("Cuts"),json!([
+        {"op":"time_map","bpm":108,"map":{
+            "tempos":[{"beat":12,"bpm":156,"ramp":true},{"beat":16,"bpm":89}],
+            "meters":[{"beat":0,"numerator":3,"denominator":4},{"beat":12,"numerator":5,"denominator":8}]
+        }},
+        {"op":"add_notes","clip":2,"notes":[{"pitch":60,"start":1,"length":10}]}
+    ])).unwrap().project;
+    let chart = form::chart(&p, Some(1)).unwrap();
+    assert_eq!(chart.original[0].beats, 3.);
+    assert_eq!(chart.original[4].beats, 2.5);
+    let order: Vec<_> = [2, 0, 4, 1]
+        .into_iter()
+        .map(|i| chart.original[i].clone())
+        .collect();
+    let idea = form::plan(&p, p.next_id(), &order).unwrap();
+    let q = p.apply(&idea.edits, p.next_id(), &[]).unwrap().project;
+    let mut at = 0.;
+    for block in order {
+        close(q.bpm_at(at), p.bpm_at(block.start));
+        close(
+            q.duration(at, block.beats),
+            p.duration(block.start, block.beats),
+        );
+        assert_eq!(q.measure(at).numerator, p.measure(block.start).numerator);
+        at += block.beats;
+    }
+    let saved = serde_json::to_string(&q).unwrap();
+    let reopened: Project = serde_json::from_str(&saved).unwrap();
+    reopened.validate().unwrap();
+    close(reopened.seconds_at(at), q.seconds_at(at));
 }

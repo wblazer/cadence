@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 mod score;
-pub use score::plan;
+pub use score::{plan, timing};
 #[cfg(test)]
 mod tests;
 
@@ -264,7 +264,10 @@ pub fn chart(project: &Project, bars: Option<u16>) -> Result<Chart> {
     } else {
         (0., last)
     };
-    let min = (project.length / (4. * MAX_BLOCKS as f64)).ceil() as u16;
+    let min = project
+        .bars_until(project.length)
+        .div_ceil(MAX_BLOCKS)
+        .min(u16::MAX as usize) as u16;
     let span = last - first;
     let short = span <= 32. + EPS;
     let auto = if span <= 4. + EPS || span <= 8. + EPS && project.tracks.len() == 1 {
@@ -278,15 +281,23 @@ pub fn chart(project: &Project, bars: Option<u16>) -> Result<Chart> {
     };
     let bars = bars.unwrap_or(auto.max(min));
     ensure!(
-        (min..=4096).contains(&bars),
-        "Choose {min}–4096 bars per section (up to {MAX_BLOCKS} sections)."
+        bars >= min,
+        "Choose at least {min} bars per section (up to {MAX_BLOCKS} sections)."
     );
     let mut original = Vec::new();
     let mut start = 0.;
-    let step = f64::from(bars) * 4.;
     let trim = automatic && short && last >= 0.25;
     while start < project.length {
-        let mut end = if start < first { first } else { start + step };
+        let mut end = if start < first {
+            first
+        } else {
+            let bar = project.measure(start);
+            let at = project.bar_start(bar.index + bars as usize);
+            at + (start - bar.start).min(project.measure(at).end - at)
+        };
+        if end - start < 0.0625 {
+            end = project.measure(start + 0.0625).end;
+        }
         if trim && start < last && end > last - 0.25 {
             end = last;
         }

@@ -321,7 +321,7 @@ impl Studio {
         if let Some(key) = self.held.get_mut(&(voice.track, voice.pitch)) {
             if self.recording.is_some() {
                 let lag = key.down.saturating_duration_since(voice.down).as_secs_f64();
-                key.start_beat -= lag * self.session.project().bpm / 60.;
+                key.start_beat = self.session.project().beat_after(key.start_beat, -lag);
             }
             key.down = voice.down;
             self.midi_input.voices.push(voice);

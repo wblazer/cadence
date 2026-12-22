@@ -86,6 +86,15 @@ pub enum Command {
         limit: Option<usize>,
     },
     Project,
+    Conductor {
+        beat: Option<f64>,
+        seconds: Option<f64>,
+        sample: Option<u64>,
+        sample_rate: Option<u32>,
+        bar: Option<usize>,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    },
     Track {
         track: u64,
     },
@@ -420,6 +429,10 @@ pub enum Edit {
     },
     RemoveMeter {
         beat: f64,
+    },
+    TimeMap {
+        bpm: f64,
+        map: Conductor,
     },
     Rename {
         name: String,

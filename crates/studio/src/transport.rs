@@ -6,10 +6,68 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 impl Studio {
+    pub(crate) fn conductor_info(&self, command: Command) -> Result<Value> {
+        let Command::Conductor {
+            beat,
+            seconds,
+            sample,
+            bar,
+            sample_rate,
+            offset,
+            limit,
+        } = command
+        else {
+            unreachable!()
+        };
+        let p = self.session.project();
+        let rate = sample_rate.unwrap_or(if self.status.sample_rate == 0 {
+            48000
+        } else {
+            self.status.sample_rate
+        });
+        ensure!(
+            (8000..=192000).contains(&rate),
+            "Use a sample rate of 8000–192000 Hz"
+        );
+        let at = match (beat, seconds, sample, bar) {
+            (None, None, None, None) => self.song_beat(),
+            (Some(at), None, None, None) => at,
+            (None, Some(t), None, None) => p.beat_at(t),
+            (None, None, Some(frame), None) => p.beat_at_sample(frame, rate),
+            (None, None, None, Some(n)) => {
+                p.bar_start(n.checked_sub(1).context("Bar numbers start at 1")?)
+            }
+            _ => bail!("Specify only one of beat, seconds, sample or bar"),
+        };
+        ensure!(
+            (0. ..=MAX_BEATS).contains(&at),
+            "Position must be within project bounds"
+        );
+        let offset = offset.unwrap_or(0);
+        let limit = limit.unwrap_or(64);
+        ensure!((1..=256).contains(&limit), "Use a limit of 1–256");
+        let tempos = p.conductor.tempos();
+        let meters = p.conductor.meters();
+        let end = offset.saturating_add(limit);
+        let measure = p.measure(at);
+        Ok(json!({
+            "beat":at,"bpm":p.bpm_at(at),"seconds":p.seconds_at(at),"sample":p.sample_at(at,rate),
+            "sample_rate":rate,"bar":measure.index+1,"measure":measure,"position":p.stamp(at),
+            "opening_bpm":p.bpm,"duration":p.seconds_at(p.length),"bars":p.bars_until(p.length),
+            "tempos":&tempos[offset.min(tempos.len())..end.min(tempos.len())],
+            "meters":&meters[offset.min(meters.len())..end.min(meters.len())],
+            "next_offset":(end < tempos.len().max(meters.len())).then_some(end)
+        }))
+    }
+
     pub fn transport_state(&self) -> Value {
         let status = &self.status;
+        let p = self.timeline();
+        let beat = self.song_beat();
         json!({
             "playing":status.playing,"beat":self.song_beat(),"sample_rate":status.sample_rate,
+            "seconds":p.seconds_at(beat),"bpm":p.bpm_at(beat),"measure":p.measure(beat),
+            "position":p.stamp(beat),"sample":p.sample_at(beat,status.sample_rate),
             "device":status.device,"silent":self.silent,"master_peak":status.master,
             "track_peaks":status.tracks,"xruns":self.engine.as_ref().map(|e|e.xruns()),
             "recording":self.recording.is_some(),"held":self.held.len(),
@@ -226,11 +284,10 @@ impl Studio {
             && let Some((_, clip)) = self.session.project().clip(take.clip)
         {
             let at = (key.start_beat - clip.start).rem_euclid(clip.length);
-            let played = released_at
+            let elapsed = released_at
                 .saturating_duration_since(key.down)
-                .as_secs_f64()
-                * self.session.project().bpm
-                / 60.;
+                .as_secs_f64();
+            let played = self.session.project().beat_span(clip.start + at, elapsed);
             let (start, length) = if let Some(grid) = take.grid {
                 let start = (at / grid).round() * grid;
                 (

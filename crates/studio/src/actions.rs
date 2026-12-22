@@ -41,6 +41,7 @@ impl Studio {
             Command::Status
                 | Command::Tracks { .. }
                 | Command::Project
+                | Command::Conductor { .. }
                 | Command::Library
                 | Command::Extension { .. }
                 | Command::CheckExtension { .. }
@@ -81,6 +82,7 @@ impl Studio {
             Command::Status
                 | Command::Tracks { .. }
                 | Command::Project
+                | Command::Conductor { .. }
                 | Command::Track { .. }
                 | Command::Clip { .. }
                 | Command::ChordPalette { .. }
@@ -161,6 +163,7 @@ impl Studio {
                     "next_offset":(end < total).then_some(end),"next_id":self.session.next_id().max(project.next_id())})
             }
             Command::Project => readable_project(self.session.project()),
+            command @ Command::Conductor { .. } => self.conductor_info(command)?,
             Command::FormChart { bars } => {
                 serde_json::to_value(form::chart(self.session.project(), bars)?)?
             }
@@ -683,9 +686,10 @@ impl Studio {
 
     pub(crate) fn focus_form_at(&mut self, beat: f64) {
         let preferred = self.compare_selection.as_ref().and_then(|s| s.track);
+        let measure = self.session.project().measure(beat);
         let bar = form::Block {
-            start: (beat / 4.).floor() * 4.,
-            beats: 4.,
+            start: measure.start,
+            beats: measure.end - measure.start,
             mute: vec![],
         };
         let target = bar
@@ -962,6 +966,8 @@ impl Studio {
         selection["clips"] = json!(self.clip_ids());
         let mut status = json!({
             "name":p.name, "bpm":p.bpm, "length":p.length, "swing":p.swing,"looping":p.looping,
+            "seconds":p.seconds_at(p.length),"bars":p.bars_until(p.length),
+            "tempo_changes":p.conductor.tempos().len(),"meter_changes":p.conductor.meters().len(),
             "loop_start":p.loop_start,"loop_end":p.loop_end,"master":p.master,"metronome":p.metronome,
             "next_id":self.session.next_id().max(p.next_id()), "tracks":tracks,
             "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing(),
