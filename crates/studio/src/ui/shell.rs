@@ -58,7 +58,7 @@ pub fn header(s: &Studio, l: Layout) -> El {
     );
     let mut undo_x = title_x + title_w + 3.;
     if l.w >= 720. {
-        let (button, width) = if l.w >= 1320. {
+        let (button, width) = if l.w >= 1400. {
             (
                 titled(
                     "new-blank",
@@ -70,7 +70,7 @@ pub fn header(s: &Studio, l: Layout) -> El {
                 ),
                 98.,
             )
-        } else if l.w >= 930. {
+        } else if l.w >= 1320. {
             (
                 titled("new-blank", "New", &PLUS, 66., sub(), Studio::new_blank)
                     .help("New blank song · Ctrl N"),
@@ -90,6 +90,19 @@ pub fn header(s: &Studio, l: Layout) -> El {
         };
         body = body.child(button.absolute(undo_x, (h - 32.) * 0.5));
         undo_x += width + 5.;
+    }
+    if l.w >= 520. {
+        body = body.child(
+            tool(
+                "find",
+                "Find commands, tracks, clips or bars · Ctrl P",
+                &SEARCH,
+                main(),
+                |s| s.open(Modal::Find),
+            )
+            .absolute(undo_x, (h - 32.) * 0.5),
+        );
+        undo_x += 34.;
     }
     let show_redo = l.w >= 750.;
     for (i, (g, cmd, entry)) in [
@@ -134,9 +147,10 @@ pub fn header(s: &Studio, l: Layout) -> El {
     }
     let left_end = undo_x + if show_redo { 64. } else { 32. };
     let mut end = l.w - edge;
-    let export_w = if l.compact { 32. } else { 94. };
+    let compact_export = l.w < 1040.;
+    let export_w = if compact_export { 32. } else { 94. };
     end -= export_w;
-    let export = if l.compact {
+    let export = if compact_export {
         tool(
             "export",
             "Export WAV, stems or MIDI · Ctrl E",
@@ -169,7 +183,7 @@ pub fn header(s: &Studio, l: Layout) -> El {
         };
         body = body.child(agent.absolute(end, (h - 32.) * 0.5));
     }
-    if end - left_end >= 461. {
+    if end - left_end >= 476. {
         end -= 154.;
         body = body.child(master(s).absolute(end + 3., (h - 40.) * 0.5));
     }
@@ -234,8 +248,8 @@ fn master(s: &Studio) -> El {
 
 fn transport(s: &Studio, space: f32) -> (El, f32) {
     let p = s.project();
-    let large = space >= 391.;
-    let full = space >= 430.;
+    let large = space >= 397.;
+    let full = space >= 432.;
     let size = if large { 40. } else { 34. };
     let mut cluster = row().h_full().center_y().gap(3.);
     let mut width = 0.;
@@ -294,7 +308,7 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         }),
         32.,
     );
-    if space >= 310. {
+    if space >= 313. {
         add(
             action(
                 "record-options",
@@ -346,16 +360,16 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
             32.,
         );
     }
-    if space >= 315. {
+    if space >= 322. {
         add(
-            el().size(if large { 15. } else { 7. }, 24.)
+            el().size(if large { 8. } else { 6. }, 24.)
                 .center()
                 .child(panel(1., 22., line())),
-            if large { 15. } else { 7. },
+            if large { 8. } else { 6. },
         );
     }
-    let pos_w = if large { 80. } else { 61. };
-    if space >= 273. {
+    let pos_w = if large { 74. } else { 61. };
+    if space >= 291. {
         let readout = txt("01.1.1", if large { 18. } else { 15. }, 620., main())
             .key("clock")
             .w(pos_w - 7.)
@@ -390,6 +404,12 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         .child(bpm)
         .child(txt("BPM", 10.5, 600., sub()));
     add(scrub(tempo, Control::Bpm, p.bpm as f32), tempo_w);
+    add(
+        action("tempo-options", "Tempo & song settings", 18., 32.)
+            .child(glyph(&CHEVRON, 14., sub()))
+            .on_press(|s: &mut Studio| s.open(Modal::SongSettings)),
+        18.,
+    );
     (cluster, width - 3.)
 }
 

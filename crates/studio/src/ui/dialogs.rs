@@ -1,4 +1,5 @@
 mod agent;
+mod find;
 mod guide;
 mod input;
 mod song;
@@ -30,6 +31,7 @@ enum Destination {
 
 pub struct State {
     input: TextEdit,
+    search: find::Selection,
     next: Option<Destination>,
     waiting: Option<u64>,
     replace: Option<(Modal, String)>,
@@ -49,6 +51,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             input: TextEdit::new(""),
+            search: Default::default(),
             next: None,
             waiting: None,
             replace: None,
@@ -92,6 +95,7 @@ impl Studio {
         .unwrap_or_default();
         let len = text.len();
         self.ui.dialog.input = TextEdit::new(text);
+        self.ui.dialog.search = Default::default();
         self.ui.dialog.input.set_selection(0, len);
         self.ui.dialog.replace = None;
         self.ui.dialog.family = sound::Family::All;
@@ -206,6 +210,7 @@ impl Studio {
 
 pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     let (title, icon, ideal_w) = match m {
+        Modal::Find => ("Find in Cadence", &SEARCH, 576.),
         Modal::Songbook => ("Songbook", &BRAND, 610.),
         Modal::Save => ("Save song", &SAVE, 458.),
         Modal::Export => ("Export", &EXPORT, 500.),
@@ -234,6 +239,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     let width = (l.w - 28.).min(ideal_w);
     let w = width - 40.;
     let content = match m {
+        Modal::Find => find::view(s, w, l.h),
         Modal::Songbook => song::songbook(s, w),
         Modal::Import => song::imports(s, w),
         Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w, l.h < 420.),
@@ -271,6 +277,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         .child(glyph(icon, 21., color))
         .child(txt(title, 18., 680., main()))
         .child(el().grow(1.));
+    if m == Modal::Find {
+        head = head.child(label("Ctrl P", 12., dim()));
+    }
     let browser = matches!(m, Modal::Presets | Modal::AddTrack);
     if browser {
         head = head.child(sound::search(s, m, (w - 240.).clamp(144., 218.)));
@@ -309,7 +318,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         .child(head)
         .child(scroll);
     let veil = panel(l.w, l.h, c(0x07070b).alpha(0.65)).key("veil");
-    if browser {
+    if m == Modal::Find {
+        veil.child(card.absolute((l.w - width) * 0.5, ((l.h - 307.) * 0.16).clamp(8., 116.)))
+    } else if browser {
         veil.child(card.absolute((l.w - width) * 0.5, (l.h - max_h - 74.) * 0.5))
     } else {
         veil.center().child(card)

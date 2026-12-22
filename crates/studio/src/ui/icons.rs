@@ -31,6 +31,7 @@ solid! {
 }
 
 stroke! {
+    SEARCH:"M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6",
     FORM:"M3 4h5v16H3ZM11 4h5v10h-5ZM19 4h2v16h-2ZM11 17h5v3h-5Z",
     UNDO:"M9 5 3 11l6 6M3 11h11q7 0 7 7v1",
     REDO:"m15 5 6 6-6 6M21 11H10q-7 0-7 7v1",

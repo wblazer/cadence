@@ -41,6 +41,12 @@ to change volume; the stereo **Peak** bars are read-only.
 **Ctrl+O** opens Songbook; try *Six Forty-Six*, a complete piece
 written through the agent bridge. The built-ins are never overwritten.
 
+**Ctrl+P** or the magnifying glass finds commands, tracks, clips and
+positions. Type `mixer`, a track name, or a clip name and use Up/Down and
+Enter. A clip result frames that clip in the timeline. Type `31.3.2` to
+move the playhead to bar 31, pulse 3, subdivision 2. Numbering starts at
+1; each pulse has four subdivisions. Esc closes without choosing.
+
 ## Make something from silence
 
 - **Ctrl+N** or `./cadence --blank` opens a four-bar phrase. Hold **A D G**

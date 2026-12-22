@@ -51,6 +51,7 @@ impl PlayingKey {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Modal {
+    Find,
     Songbook,
     Save,
     Export,
@@ -120,7 +121,8 @@ impl Ui {
         matches!(
             self.modal,
             Some(
-                Modal::Track
+                Modal::Find
+                    | Modal::Track
                     | Modal::Clip
                     | Modal::SongSettings
                     | Modal::Pick(_)
@@ -279,6 +281,7 @@ pub fn run(args: &[String]) {
                 s.notice = None;
             }),
             ("agent", |s: &mut Studio| s.open(Modal::Agent)),
+            ("find", |s: &mut Studio| s.open(Modal::Find)),
             ("songbook", |s: &mut Studio| s.open(Modal::Songbook)),
             ("patches", |s: &mut Studio| s.open(Modal::Presets)),
             ("add", |s: &mut Studio| s.open(Modal::AddTrack)),
@@ -429,6 +432,7 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('s') if k.mods.shift => s.open(Modal::Save),
         Key::Command('s') => s.save(),
         Key::Command('o') => s.open(Modal::Songbook),
+        Key::Command('p') => s.open(Modal::Find),
         Key::Command('e') => s.open(Modal::Export),
         Key::Command('g') => s.enter_grid(k.mods.shift),
         Key::Command('i') => s.open(Modal::Input),

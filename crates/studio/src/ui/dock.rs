@@ -71,6 +71,23 @@ fn tab(panel: Panel) -> (&'static Icon, &'static str, f32) {
     }
 }
 
+impl Studio {
+    pub(in crate::ui) fn show_panel(&mut self, p: Panel) {
+        self.selection.panel = p;
+        if p == Panel::History {
+            self.ui.history_pick = None;
+        }
+        if p == Panel::Automation
+            && let Some(t) = self.track()
+            && !t.automation.iter().any(|a| a.param == self.ui.param)
+            && let Some(line) = t.automation.first()
+        {
+            self.ui.param = line.param;
+        }
+        self.ui.clip_focus = false;
+    }
+}
+
 fn toolbar(s: &Studio, l: Layout) -> El {
     let h = l.tabs;
     let mut t = panel(l.w, h, c(0x202025))
@@ -103,20 +120,7 @@ fn toolbar(s: &Studio, l: Layout) -> El {
         let mut tab = action(format!("panel-{p:?}"), name, width, 30.)
             .gap(7.)
             .child(glyph(g, 16., if active { accent() } else { color }))
-            .on_press(move |s: &mut Studio| {
-                s.selection.panel = p;
-                if p == Panel::History {
-                    s.ui.history_pick = None;
-                }
-                if p == Panel::Automation
-                    && let Some(t) = s.track()
-                    && !t.automation.iter().any(|a| a.param == s.ui.param)
-                    && let Some(line) = t.automation.first()
-                {
-                    s.ui.param = line.param;
-                }
-                s.ui.clip_focus = false;
-            });
+            .on_press(move |s: &mut Studio| s.show_panel(p));
         if !icon_only {
             tab = tab.child(txt(name, 12.5, if active { 640. } else { 510. }, color));
         }

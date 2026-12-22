@@ -1,0 +1,545 @@
+use super::*;
+use rune::Key;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy)]
+enum Target {
+    Open(Modal),
+    Panel(Panel),
+    Run(fn(&mut Studio)),
+}
+
+#[derive(Clone, Copy)]
+enum Hit {
+    Command(&'static Action),
+    Track(u64),
+    Clip(u64),
+    Beat(f64),
+}
+
+struct Action {
+    name: &'static str,
+    shortcut: &'static str,
+    keywords: &'static str,
+    icon: &'static Icon,
+    target: Target,
+}
+
+const fn item(
+    name: &'static str,
+    shortcut: &'static str,
+    keywords: &'static str,
+    icon: &'static Icon,
+    target: Target,
+) -> Action {
+    Action {
+        name,
+        shortcut,
+        keywords,
+        icon,
+        target,
+    }
+}
+
+const ACTIONS: &[Action] = &[
+    item(
+        "Add a track",
+        "",
+        "new instrument",
+        &PLUS,
+        Target::Open(Modal::AddTrack),
+    ),
+    item(
+        "Choose a sound",
+        "",
+        "preset instrument library",
+        &SOUND,
+        Target::Open(Modal::Presets),
+    ),
+    item(
+        "Import audio or MIDI",
+        "",
+        "wav sample file",
+        &OPEN,
+        Target::Open(Modal::Import),
+    ),
+    item(
+        "Play & record",
+        "Ctrl I",
+        "audio input microphone midi keyboard capture",
+        &MIC,
+        Target::Open(Modal::Input),
+    ),
+    item(
+        "Mixer",
+        "",
+        "master volume gain pan levels sends",
+        &MIX,
+        Target::Panel(Panel::Mix),
+    ),
+    item(
+        "Track effects",
+        "",
+        "insert fx reverb delay",
+        &TUNE,
+        Target::Run(|s| s.show_effects(s.selection.track)),
+    ),
+    item(
+        "Song settings",
+        "",
+        "tempo bpm swing length master click metronome",
+        &TUNE,
+        Target::Open(Modal::SongSettings),
+    ),
+    item(
+        "Fit song / restore zoom",
+        "0",
+        "arrangement timeline",
+        &FIT,
+        Target::Run(Studio::toggle_fit),
+    ),
+    item(
+        "Follow playhead",
+        "\\",
+        "return scroll",
+        &HEAD,
+        Target::Run(Studio::toggle_follow),
+    ),
+    item(
+        "Show selected clip",
+        "",
+        "focus zoom selection",
+        &FIT,
+        Target::Run(|s| {
+            if let Some(id) = s.selection.clip {
+                activate(s, Hit::Clip(id));
+            }
+        }),
+    ),
+    item(
+        "Track settings",
+        "",
+        "rename color order move remove delete",
+        &MIX,
+        Target::Open(Modal::Track),
+    ),
+    item(
+        "Clip tools",
+        "",
+        "transpose split reverse notes",
+        &NOTES,
+        Target::Open(Modal::Clip),
+    ),
+    item(
+        "Snap to grid",
+        "",
+        "quantize division timing",
+        &ROLL,
+        Target::Open(Modal::Snap),
+    ),
+    item(
+        "Clip editor",
+        "",
+        "piano roll drum steps notes waveform audio",
+        &NOTES,
+        Target::Panel(Panel::Notes),
+    ),
+    item(
+        "Sound editor",
+        "",
+        "voice instrument synth modulation",
+        &SOUND,
+        Target::Panel(Panel::Sound),
+    ),
+    item(
+        "Master effects",
+        "",
+        "fx insert mastering",
+        &TUNE,
+        Target::Run(|s| s.show_effects(None)),
+    ),
+    item(
+        "Automation",
+        "",
+        "envelope curve lane",
+        &MOTION,
+        Target::Panel(Panel::Automation),
+    ),
+    item(
+        "Instrument Grid",
+        "Ctrl G",
+        "modular patch synth",
+        &GRID,
+        Target::Run(|s| s.enter_grid(false)),
+    ),
+    item(
+        "Effect Grid",
+        "Ctrl Shift G",
+        "modular patch fx",
+        &GRID,
+        Target::Run(|s| s.enter_grid(true)),
+    ),
+    item(
+        "Chords",
+        "Ctrl K",
+        "harmony progression",
+        &KEYS,
+        Target::Open(Modal::Chords),
+    ),
+    item(
+        "Form",
+        "Ctrl F",
+        "arrange sections repeat",
+        &FORM,
+        Target::Open(Modal::Form),
+    ),
+    item(
+        "Ideas",
+        "",
+        "variation take",
+        &MAGIC,
+        Target::Open(Modal::Ideas),
+    ),
+    item(
+        "Melody",
+        "Ctrl M",
+        "pitch audio to midi notes",
+        &NOTES,
+        Target::Open(Modal::Melody),
+    ),
+    item(
+        "MIDI input",
+        "",
+        "controller device",
+        &KEYS,
+        Target::Open(Modal::Midi),
+    ),
+    item(
+        "Agent",
+        "Ctrl Shift A",
+        "connection mcp opencode",
+        &AGENT,
+        Target::Open(Modal::Agent),
+    ),
+    item(
+        "History",
+        "",
+        "undo redo compare versions",
+        &HISTORY,
+        Target::Panel(Panel::History),
+    ),
+    item(
+        "Open songbook",
+        "Ctrl O",
+        "files recovery projects",
+        &OPEN,
+        Target::Open(Modal::Songbook),
+    ),
+    item(
+        "New blank song",
+        "Ctrl N",
+        "project",
+        &PLUS,
+        Target::Run(Studio::new_blank),
+    ),
+    item(
+        "Save song as",
+        "Ctrl Shift S",
+        "copy file project",
+        &SAVE,
+        Target::Open(Modal::Save),
+    ),
+    item(
+        "Save sound",
+        "",
+        "preset patch",
+        &SAVE,
+        Target::Open(Modal::SavePatch),
+    ),
+    item(
+        "Export",
+        "Ctrl E",
+        "render bounce wav stems midi",
+        &EXPORT,
+        Target::Open(Modal::Export),
+    ),
+    item(
+        "Stop stuck notes",
+        "",
+        "panic all notes off silence",
+        &STOP,
+        Target::Run(|s| s.act(Command::Panic)),
+    ),
+    item(
+        "Help & shortcuts",
+        "?",
+        "keyboard commands",
+        &HELP,
+        Target::Open(Modal::Help),
+    ),
+];
+
+fn position(p: &Project, query: &str) -> Option<f64> {
+    let mut parts = query.strip_prefix("bar ").unwrap_or(query).split('.');
+    let bar = parts.next()?.parse::<usize>().ok()?.checked_sub(1)?;
+    if bar >= p.bars_until(p.length) {
+        return None;
+    }
+    let pulse = parts
+        .next()
+        .unwrap_or("1")
+        .parse::<u8>()
+        .ok()?
+        .checked_sub(1)?;
+    let step = parts
+        .next()
+        .unwrap_or("1")
+        .parse::<u8>()
+        .ok()?
+        .checked_sub(1)?;
+    if step >= 4 || parts.next().is_some() {
+        return None;
+    }
+    let measure = p.measure(p.bar_start(bar));
+    let beat = measure.start + (f64::from(pulse) + f64::from(step) / 4.) * measure.pulse();
+    (beat < measure.end.min(p.length)).then_some(beat)
+}
+
+fn matches(s: &Studio) -> Vec<Hit> {
+    let query = s.ui.dialog.input.text.trim().to_lowercase();
+    let mut hits = Vec::new();
+    let p = s.project();
+    if !query.is_empty()
+        && let Some(beat) = position(p, &query)
+    {
+        hits.push(Hit::Beat(beat));
+    }
+    let terms: Vec<_> = query.split_whitespace().collect();
+    let mut related = Vec::new();
+    for item in ACTIONS {
+        if matches!(item.target, Target::Open(Modal::Melody)) && !s.audio_clip() {
+            continue;
+        }
+        let label = item.name.to_lowercase();
+        if terms.iter().all(|q| label.contains(q)) {
+            hits.push(Hit::Command(item));
+        } else if terms
+            .iter()
+            .all(|q| label.contains(q) || item.keywords.contains(q))
+        {
+            related.push(Hit::Command(item));
+        }
+    }
+    if !terms.is_empty() {
+        for t in &p.tracks {
+            let track = t.name.to_lowercase();
+            if terms.iter().all(|q| *q == "track" || track.contains(q)) {
+                hits.push(Hit::Track(t.id));
+            }
+            for clip in &t.clips {
+                let name = clip.name.to_lowercase();
+                if terms
+                    .iter()
+                    .all(|q| *q == "clip" || name.contains(q) || track.contains(q))
+                {
+                    hits.push(Hit::Clip(clip.id));
+                }
+            }
+        }
+    }
+    hits.extend(related);
+    hits
+}
+
+fn activate(s: &mut Studio, target: Hit) {
+    s.dismiss();
+    match target {
+        Hit::Command(action) => match action.target {
+            Target::Open(m) => s.open(m),
+            Target::Panel(p) => s.show_panel(p),
+            Target::Run(f) => f(s),
+        },
+        Hit::Track(id) => {
+            if s.select(Some(id), None, None, Some(Panel::Notes)).is_ok() {
+                s.ui.focus_clip(s.session.project(), &s.selection);
+            }
+        }
+        Hit::Clip(id) => {
+            if s.select(None, Some(id), Some(Vec::new()), Some(Panel::Notes))
+                .is_ok()
+            {
+                s.ui.focus_clip(s.session.project(), &s.selection);
+                if let Some(clip) = s.clip() {
+                    let (start, span) = (clip.start, clip.length);
+                    let length = s.timeline().length;
+                    s.ui.beats = (span * 1.25).clamp(0.25, length);
+                    s.ui.start = (start - span * 0.125).clamp(0., length - s.ui.beats);
+                    s.ui.follow = false;
+                    s.ui.clip_focus = true;
+                }
+            }
+        }
+        Hit::Beat(beat) => {
+            s.act(Command::Seek { beat });
+            if s.selection.panel == Panel::Grid {
+                s.show_panel(Panel::Notes);
+            }
+            s.follow_playhead();
+        }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+pub(super) struct Selection {
+    revision: u64,
+    index: usize,
+    first: usize,
+    wheel: f32,
+}
+
+fn selection(s: &Studio) -> Selection {
+    let d = &s.ui.dialog;
+    let revision = d.input.content_revision();
+    if d.search.revision == revision {
+        d.search
+    } else {
+        Selection {
+            revision,
+            ..Default::default()
+        }
+    }
+}
+
+fn move_by(s: &mut Studio, delta: isize, len: usize, rows: usize) {
+    let mut pick = selection(s);
+    pick.index = pick
+        .index
+        .saturating_add_signed(delta)
+        .min(len.saturating_sub(1));
+    pick.first = pick
+        .first
+        .clamp((pick.index + 1).saturating_sub(rows), pick.index);
+    s.ui.dialog.search = pick;
+}
+
+pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
+    let results = matches(s);
+    let len = results.len();
+    let rows = ((h - 235.) / 40.).floor().clamp(3., 10.) as usize;
+    let pick = selection(s);
+    let selected = pick.index.min(len.saturating_sub(1));
+    let first = pick.first.clamp(
+        (selected + 1).saturating_sub(rows),
+        len.saturating_sub(rows),
+    );
+    let input = text_input(&s.ui.dialog.input, TextStyle::new(15., 520.))
+        .key("find-input")
+        .label("Find a command, track, clip or bar position")
+        .placeholder("Command, track, clip or bar.pulse…", dim())
+        .single_line()
+        .autofocus()
+        .color(main())
+        .fill(base())
+        .radius(7.)
+        .focus_ring(1.5, 0., accent())
+        .padding(11.)
+        .size(w, 41.)
+        .on_edit(|s: &mut Studio| &mut s.ui.dialog.input)
+        .on_key_preview(move |s: &mut Studio, k, _| {
+            let delta = match k.key {
+                Key::Down => 1,
+                Key::Up => -1,
+                Key::PageDown => rows as isize,
+                Key::PageUp => -(rows as isize),
+                _ => return false,
+            };
+            move_by(s, delta, len, rows);
+            true
+        })
+        .on_submit(|s: &mut Studio, _| {
+            if let Some(&result) = matches(s).get(selection(s).index) {
+                activate(s, result);
+            }
+        });
+    let mut list = col().w(w).gap(2.).on_wheel(move |s: &mut Studio, e, tx| {
+        tx.instant();
+        let mut pick = selection(s);
+        pick.wheel -= e.ticks.unwrap_or(e.dy / 40.);
+        let steps = pick.wheel.trunc() as isize;
+        pick.wheel -= steps as f32;
+        if steps != 0 && len > 0 {
+            pick.first = first
+                .saturating_add_signed(steps)
+                .min(len.saturating_sub(rows));
+            pick.index = selected.saturating_add_signed(steps).min(len - 1);
+        }
+        s.ui.dialog.search = pick;
+        true
+    });
+    for (i, &result) in results.iter().enumerate().skip(first).take(rows) {
+        let p = s.project();
+        let (name, detail, icon, color) = match result {
+            Hit::Track(id) => {
+                let Some(t) = p.track(id) else { continue };
+                (t.name.clone(), "Track".to_owned(), &MIX, lane(t.color))
+            }
+            Hit::Clip(id) => {
+                let Some((t, clip)) = p.clip(id) else {
+                    continue;
+                };
+                (
+                    clip.name.clone(),
+                    format!("{} · {}", t.name, p.stamp(clip.start)),
+                    &NOTES,
+                    lane(t.color),
+                )
+            }
+            Hit::Beat(beat) => (
+                format!("Go to {}", p.stamp(beat)),
+                "Playhead".to_owned(),
+                &HEAD,
+                accent(),
+            ),
+            Hit::Command(action) => (
+                action.name.to_owned(),
+                action.shortcut.to_owned(),
+                action.icon,
+                sub(),
+            ),
+        };
+        let active = i == selected;
+        let fg = if active { main() } else { sub() };
+        list = list.child(
+            action(format!("find-{i}"), &name, w, 38.)
+                .fill(if active {
+                    accent().alpha(0.13)
+                } else {
+                    clear()
+                })
+                .px(11.)
+                .gap(10.)
+                .child(glyph(icon, 16., if active { accent() } else { color }))
+                .child(txt(name, 13.5, 600., fg).max_w(w * 0.56))
+                .child(el().grow(1.))
+                .child(label(detail, 11.5, sub()).max_w(w * 0.28))
+                .on_press(move |s: &mut Studio| activate(s, result)),
+        );
+    }
+    if len == 0 {
+        return body(w).child(input).child(info(
+            "No matches. Try a track name, “Mixer” or a bar like 3.2.",
+            w,
+        ));
+    }
+    let guide = line_of(w)
+        .child(label(
+            "↑ ↓  Browse    ·    Enter  Open    ·    Esc  Close",
+            11.5,
+            sub(),
+        ))
+        .child(el().grow(1.))
+        .child(label(format!("{} / {len}", selected + 1), 11.5, dim()));
+    body(w).child(input).child(list).child(guide)
+}

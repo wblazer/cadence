@@ -24,6 +24,10 @@ pub(super) fn help(w: f32) -> El {
             "Navigate the song",
             &[
                 (
+                    "Ctrl P",
+                    "Find a command, track or clip, or type a bar.pulse position",
+                ),
+                (
                     "Wheel",
                     "Over clips: pan time. Over headers: scroll tracks.",
                 ),
