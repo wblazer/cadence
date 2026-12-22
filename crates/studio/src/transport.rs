@@ -65,6 +65,16 @@ impl Studio {
         let p = self.timeline();
         let beat = self.song_beat();
         let (late, errors) = self.engine.as_ref().map_or((0, 0), |e| e.media_status());
+        let note_take = self.recording.as_ref().map(|t| {
+            let mut info = json!({
+                "clip":t.clip,"track":t.track,"notes":t.notes.len(),"grid":t.grid,
+                "start":t.backing.loop_start,"beats":t.backing.loop_end-t.backing.loop_start,
+            });
+            if !t.performance.is_empty() {
+                info["performance_points"] = t.performance.len().into();
+            }
+            info
+        });
         json!({
             "playing":status.playing,"beat":self.song_beat(),"sample_rate":status.sample_rate,
             "seconds":p.seconds_at(beat),"bpm":p.bpm_at(beat),"measure":p.measure(beat),
@@ -74,11 +84,7 @@ impl Studio {
             "media_late_frames":late,"media_read_errors":errors,
             "recording":self.recording.is_some(),"held":self.held.len(),
             "midi":self.midi_status(),
-            "note_take":self.recording.as_ref().map(|t|json!({
-                "clip":t.clip,"track":t.track,"notes":t.notes.len(),"grid":t.grid,
-                "performance_points": t.performance.len(),
-                "start":t.backing.loop_start,"beats":t.backing.loop_end-t.backing.loop_start,
-            })),
+            "note_take":note_take,
             "comparison":self.cue.as_ref().map(|c|c.state()),
             "audio_take":self.input.take.as_ref().map(|take|json!({
                 "phase":take.phase,"beat":take.beat,"audition":take.audition,

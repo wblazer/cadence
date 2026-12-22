@@ -176,6 +176,20 @@ fn song_switch_panic_and_stale_port_cannot_reuse_authority() {
 }
 
 #[test]
+fn recording_status_reports_gestures_only_once_they_exist() {
+    let mut s = instrument();
+    let (mut keys, _) = keyboard(&mut s);
+    s.act(Command::Record { enabled: true });
+    let blank = s.transport_state();
+    assert!(blank["note_take"].is_object());
+    assert!(blank["note_take"].get("performance_points").is_none());
+    keys.receive(&[0xe0, 0, 96], Instant::now() + Duration::from_millis(50));
+    s.status.beat = 1.;
+    s.pump();
+    assert_eq!(s.transport_state()["note_take"]["performance_points"], 1);
+}
+
+#[test]
 fn a_controller_only_pass_is_channel_filtered_and_undoable() {
     let mut s = instrument();
     let (mut keys, _) = keyboard(&mut s);
