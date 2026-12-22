@@ -22,6 +22,8 @@ run `./result/bin/cadence-studio ctl status`
 or choose **Agent → Copy MCP config** for a trusted client. The copied
 `libexec` path is intentional. Keep the build link or a profile reference
 while using it, and copy the config again after an upgrade.
+**Agent → Copy OpenCode** also points to the bundled skill next to that
+executable. See `./result/libexec/skills/cadence/START.md` for setup.
 
 For declarative use, add `cadence.packages.x86_64-linux.default` to your
 package list, where `cadence` is this flake input. The package includes the

@@ -61,6 +61,9 @@ rustPlatform.buildRustPackage {
     fileset = lib.fileset.unions [
       ../Cargo.toml
       ../Cargo.lock
+      ../skills/cadence/SKILL.md
+      ../skills/cadence/START.md
+      ../skills/cadence/references/five-past.md
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml" || file.hasExt "rs") ../crates)
       (lib.fileset.fileFilter (file: file.hasExt "cadence") ../crates/core/src/library)
       (lib.fileset.fileFilter (file: file.hasExt "png" || file.hasExt "svg") ../crates/studio/assets)
@@ -88,6 +91,7 @@ rustPlatform.buildRustPackage {
   postInstall = ''
     mkdir -p "$out/libexec" "$out/share/applications"
     mv "$out/bin/cadence" "$out/libexec/cadence-studio"
+    cp -r skills "$out/libexec/"
     makeBinaryWrapper "$out/libexec/cadence-studio" "$out/bin/cadence-studio" \
       --prefix LD_LIBRARY_PATH : "${libraries}" \
       --set-default FONTCONFIG_FILE "${fonts}" \
@@ -116,6 +120,9 @@ rustPlatform.buildRustPackage {
   installCheckPhase = ''
     runHook preInstallCheck
     desktop-file-validate "$out/share/applications/${appId}.desktop"
+    for file in SKILL.md START.md references/five-past.md; do
+      cmp "skills/cadence/$file" "$out/libexec/skills/cadence/$file"
+    done
     "$out/bin/cadence-studio" --help
     "$out/libexec/cadence-studio" mcp </dev/null
     runHook postInstallCheck

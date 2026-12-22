@@ -82,6 +82,18 @@ def notices(packages, dest):
     (dest / "Third-party.txt").write_text("\n\n".join(parts) + "\n")
 
 
+def stage_skill(src, stage):
+    src = src.resolve()
+    for name in ["SKILL.md", "START.md", "references/five-past.md"]:
+        relative = Path("skills/cadence") / name
+        source = src / relative
+        if not source.is_file() or source.resolve() != source:
+            raise ValueError(f"Expected a regular file in bundled skill: {relative}")
+        dest = stage / relative
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+
+
 def build(args, scratch):
     src = unpack(args.source, scratch)
     os.chdir(src)
@@ -117,6 +129,7 @@ def build(args, scratch):
     for name in ["LICENSE", "LICENSE.txt", "LICENSE.md", "NOTICE", "NOTICE.md"]:
         if Path(name).is_file():
             shutil.copyfile(name, stage / name)
+    stage_skill(src, stage)
     notices(meta["packages"], stage / "Notices")
     info = (f"Cadence {version} · {args.label} · {TARGET}\n"
             f"GLIBC symbols through {glibc} · ELF dependencies: {', '.join(needed)}\n"

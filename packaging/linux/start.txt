@@ -30,5 +30,7 @@ Optional controls
   For a trusted MCP client use the absolute path to the executable as
   its command, with ["mcp"] as arguments. It can read, hear and change
   your open project. Reconfigure the path if you move the app.
+  For OpenCode, see skills/cadence/START.md. Agent → Copy OpenCode
+  includes the local skill beside this executable. Nothing is installed.
 
 Build
