@@ -61,11 +61,38 @@ fn lossless_flac_is_identical_to_the_24_bit_wav_down_to_a_one_frame_tail() {
 fn stack_rejects_excessive_overlap_before_decoding_any_sources() {
     let dir = tempfile::tempdir().unwrap();
     let empty = Project::default();
-    let sources = (0..=MAX_AUDIO_VOICES)
+    let sources = (0..=MAX_CLIPS)
         .map(|_| Source::Managed("missing.flac".into()))
         .collect();
     let err = stack(dir.path(), &empty, sources, 0., 1).err().unwrap();
-    assert!(err.to_string().contains("overlap"));
+    assert!(err.to_string().contains("clip limit"));
+}
+
+#[test]
+fn a_wide_managed_stack_stays_aligned_and_undoable_across_save_and_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("imports")).unwrap();
+    fs::write(root.join("imports/Reed.flac"), fixture("flac")).unwrap();
+    let mut session = Session::new(Project::default()).unwrap();
+    let sources = (0..128)
+        .map(|_| Source::Managed("Reed.flac".into()))
+        .collect();
+    let Done::Imported(song, label, _) = stack(root, session.project(), sources, 2., 1).unwrap()
+    else {
+        panic!()
+    };
+    session
+        .commit(&label, Author::Agent, Arc::new(song))
+        .unwrap();
+    let path = root.join("Chorus.cadence");
+    save(session.project(), &path, false).unwrap();
+    let opened = load(&path).unwrap();
+    assert_eq!(opened.tracks.len(), 128);
+    assert!(opened.tracks.iter().all(|t| t.clips[0].start == 2.));
+    assert_eq!(&opened, session.project().as_ref());
+    session.undo().unwrap();
+    assert!(session.project().tracks.is_empty());
 }
 
 #[test]

@@ -58,8 +58,14 @@ of identical samples from randomized voices. Fragments shorter than a valid
 note, region or source frame at the cut are omitted.
 
 Normal song limits apply to the result. If the loops expand past them, shorten
-the end in review. At most 96 audio tracks can play or reserve queued regions
-at once; if there isn't room, the whole gesture is declined. The jam ends at
+the end in review. Embedded clips don't need disk reservations. For file-backed
+clips, Cadence reserves the rolling and loop reads, including cues and
+incoming replacements. A cold scene waits for its opening pages **before**
+it is scheduled; existing parts keep playing. Now means the first ready
+block, and a grid cue uses the next boundary when ready. Cue early to hit
+a particular bar. If the scene needs more disk buffers, can't be read or
+is still cold after half a second of output, the whole gesture is declined.
+Stop or cancel some file-backed parts and try again. The jam ends at
 the song format's maximum beat. A pending A/B, recording or hand edit must
 finish before opening the launcher.
 
@@ -81,8 +87,10 @@ cadence ctl launcher
 Substitute the observed revision, generation and IDs. Each successful action
 returns the new generation. Poll the read-only tool for the actual playing
 and queued beats after `awaiting_audio` clears. A rise in `declined_moves`
-means a batch exceeded the simultaneous audio track limit and none of its
-changes took effect. `fire` accepts one clip ID per
+means a batch was declined and none of its changes took effect. Check
+`last_decline` for the reason. `audio_cache_bytes` describes the prepared
+region page budget, not resident memory; `audio_track_limit` is null.
+`fire` accepts one clip ID per
 track; `replace:true` stops other tracks. Both `fire` and `scene` accept
 `once:true`. Use `grid` to change the default or pass `grid` with a cue.
 `stop` and `cancel` take an optional track ID; omit it for all. `snapshot`

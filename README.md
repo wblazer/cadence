@@ -266,8 +266,9 @@ values for isolation.
   stems in one Undo. [Audio and media](docs/media.md) covers formats and
   relinking. MIDI imports notes and performance data into new tracks;
   importing at zero in a blank song also adopts tempo and meter changes.
-  Projects support changing meters and 30–300 BPM, up to 4,096 clips, 65,536 notes
-  with up to 96 overlapping audio regions. Each source must fit in a
+  Projects support changing meters and 30–300 BPM, up to 4,096 clips and
+  65,536 notes. Audio overlap uses [disk buffer demand](docs/media.md#large-sessions),
+  not a fixed track or region count. Each source must fit in a
   4 GiB stereo float WAV (over three hours at 48 kHz) and the arrangement.
   JSON and MIDI input files are limited to 160 MiB. Each WAV must fit
   below 4 GiB. [Stems ZIP](docs/export.md#large-stem-transfers) switches

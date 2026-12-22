@@ -52,6 +52,7 @@ pub struct Jam {
     log: HashMap<u64, Vec<Step>>,
     entries: usize,
     declined: usize,
+    last_decline: Option<&'static str>,
 }
 
 impl State {
@@ -82,7 +83,8 @@ impl State {
             "active":true,"generation":self.generation,"owner":j.author,"grid":j.grid,
             "phase":j.phase(),"finish_beat":j.end,"return_beat":j.back,
             "awaiting_audio":!j.stopped && j.control.pending(),"events":j.entries,
-            "declined_moves":j.declined,"audio_track_limit":MAX_AUDIO_VOICES,
+            "declined_moves":j.declined,"last_decline":j.last_decline,
+            "audio_track_limit":null,"audio_cache_bytes":j.control.audio_cache_bytes,
             "scenes":j.board.scenes.len(),"tracks":j.board.rows.len()
         })
     }
@@ -314,6 +316,7 @@ impl Studio {
             log: HashMap::new(),
             entries: 0,
             declined: 0,
+            last_decline: None,
         });
         self.ui.launch = Default::default();
         self.ui.meter_active = false;
@@ -404,6 +407,7 @@ impl Studio {
                     j.end = None;
                     j.entries = 0;
                     j.declined = 0;
+                    j.last_decline = None;
                 }
                 LaunchAction::Take { end } => {
                     ensure!(j.stopped, "Finish the performance before making take B");
@@ -478,12 +482,13 @@ impl Studio {
             return true;
         }
         let mut changed = false;
-        let mut refused = false;
+        let mut refused = None;
         while let Some(receipt) = j.control.receipt() {
             changed = true;
-            if receipt.refused {
+            if let Some(reason) = receipt.decline {
                 j.declined += 1;
-                refused = true;
+                refused = Some(reason);
+                j.last_decline = refused;
             } else {
                 j.receipt(self.session.project(), receipt);
             }
@@ -505,8 +510,8 @@ impl Studio {
             j.stopped = true;
             changed = true;
         }
-        if refused {
-            self.error(format!("Scene not launched · Stop a track first (up to {MAX_AUDIO_VOICES} audio tracks live or queued)."));
+        if let Some(reason) = refused {
+            self.error(reason);
         }
         changed
     }

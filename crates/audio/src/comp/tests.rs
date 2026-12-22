@@ -182,6 +182,33 @@ fn ramps_click_free_seams_live_print_master_and_split_agree() {
 }
 
 #[test]
+fn a_disk_take_on_a_resident_lead_is_buffered_and_not_a_launchable_pad() {
+    let mut p = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    assert_eq!(p.stream_demand().pages, 0);
+    let expected = render(&p, false, 48000);
+    let take = &mut p.media[1];
+    let mut out = MediaWriter::new(temp.path(), take.sample.sample_rate).unwrap();
+    out.write(&take.sample.frames).unwrap();
+    take.sample = out.finish("Disk pass".into(), 0).unwrap();
+    p.validate().unwrap();
+    assert_eq!(p.stream_demand().pages, STREAM_ROLLING);
+    assert_eq!(render(&p, false, 48000), expected);
+    let mut plan = Plan::new(Plan::launcher_backing(&p), 48000.);
+    let mut ctl = plan.enable_launcher(&p, 48000.);
+    assert!(
+        ctl.queue(
+            &[crate::LaunchMove::Fire {
+                clip: 2,
+                once: false
+            }],
+            LaunchGrid::Now
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn disk_pass_matches_inline_and_live_seek_wrap_and_replace_do_not_allocate() {
     let mut p = fixture();
     let sr = 48000;

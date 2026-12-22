@@ -96,7 +96,7 @@ impl Comp {
         let picks = &self.stack.picks;
         let mut ready = true;
         let first = picks.partition_point(|pick| pick.to < lo);
-        for pick in picks[first..].iter().take(cadence_core::MAX_AUDIO_VOICES) {
+        for pick in &picks[first..] {
             if pick.from > hi {
                 break;
             }
@@ -168,7 +168,10 @@ pub fn print_comp(root: &Path, p: &Project, id: u64, name: String) -> Result<Arc
     ensure!(c.takes.is_some(), "Choose a clip with takes");
     let comp = Comp::new(p, c, &ids, sr);
     p.require_audio()?;
-    let mut reader = Reader::new(true);
+    let mut reader = Reader::new(
+        true,
+        crate::stream::Cache::new(2 * cadence_core::STREAM_ROLLING),
+    );
     let mut writer = MediaWriter::new(root, rate)?;
     let mut block = [[0.; 2]; 2048];
     for start in (0..count).step_by(block.len()) {

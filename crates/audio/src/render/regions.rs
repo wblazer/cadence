@@ -4,11 +4,14 @@ use crate::stream::Reader;
 use cadence_core::{AudioRegion, Project};
 use std::collections::HashMap;
 
+#[cfg(test)]
+mod scale;
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Span {
     track: usize,
     comp: Option<usize>,
-    media: usize,
+    pub(super) media: usize,
     start: f64,
     end: f64,
     origin: f64,
@@ -26,10 +29,11 @@ impl Span {
         project: &Project,
         track: usize,
         clip: &cadence_core::Clip,
+        by_id: &HashMap<u64, usize>,
         sr: f32,
     ) -> Option<Self> {
         let source = clip.audio?;
-        let media = project.media.iter().position(|m| m.id == source.source)?;
+        let media = *by_id.get(&source.source)?;
         let sample = &project.media[media].sample;
         let rate = f64::from(sample.sample_rate);
         let playback_rate = rate * source.speed;
@@ -119,6 +123,14 @@ impl Span {
         ready
     }
 
+    pub(super) fn ready(&self, project: &Project, reader: &mut Reader) -> Result<bool, ()> {
+        reader.ready(
+            &project.media[self.media].sample,
+            self.lo + self.position(0.) as usize,
+            self.source.reverse,
+        )
+    }
+
     fn follows(&self, prior: &Self) -> bool {
         if self.track != prior.track
             || self.media != prior.media
@@ -179,8 +191,31 @@ pub(super) struct Regions {
     keys: Vec<(usize, usize)>,
 }
 
+fn simultaneous(spans: &[Span], sr: f32) -> usize {
+    let mut ends: Vec<_> = spans
+        .iter()
+        .map(|s| {
+            if s.continues {
+                s.end + 1. / (sr as f64 * s.seconds_per_beat)
+            } else {
+                s.end
+            }
+        })
+        .collect();
+    ends.sort_unstable_by(f64::total_cmp);
+    let mut peak = 0;
+    let mut ended = 0;
+    for (i, span) in spans.iter().enumerate() {
+        while ended < i && ends[ended] <= span.start {
+            ended += 1;
+        }
+        peak = peak.max(i + 1 - ended);
+    }
+    peak
+}
+
 impl Regions {
-    pub fn new(project: &Project, sr: f32, score: &super::Score) -> Self {
+    pub fn new(project: &Project, sr: f32, score: &super::Score, ahead: f64) -> Self {
         let mut spans = Vec::new();
         let mut comps = Vec::new();
         let fixed = project.conductor.tempos().is_empty();
@@ -193,6 +228,12 @@ impl Regions {
         };
         let loop_start = position(project.loop_start);
         let loop_end = position(project.loop_end);
+        let loop_ahead = loop_start
+            + if fixed {
+                ahead * project.bpm / 60.
+            } else {
+                ahead
+            };
         if !project.media.is_empty() {
             let by_id: HashMap<_, _> = project
                 .media
@@ -289,11 +330,16 @@ impl Regions {
             loop_entry: spans
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| project.looping && s.start <= loop_start && s.end > loop_start)
+                .filter(|(_, s)| {
+                    project.looping
+                        && s.start <= loop_ahead
+                        && s.start < loop_end
+                        && s.end > loop_start
+                })
                 .map(|(i, _)| i)
                 .collect(),
             streaming: project.sources().any(|s| s.disk.is_some()),
-            active: Vec::with_capacity(spans.len()),
+            active: Vec::with_capacity(simultaneous(&spans, sr)),
             comps,
             spans,
             next: 0,
@@ -336,7 +382,13 @@ impl Regions {
             project.looping && beat < self.loop_end && beat + ahead >= self.loop_end;
         if approaching_loop {
             for &i in &self.loop_entry {
-                self.spans[i].prime(project, self.loop_start, reader, &self.comps);
+                let span = &self.spans[i];
+                span.prime(
+                    project,
+                    self.loop_start.max(span.start),
+                    reader,
+                    &self.comps,
+                );
             }
             for &(track, at) in &self.loop_keys {
                 if let Some(sample) = &project.tracks[track].patch.sample {
@@ -345,17 +397,11 @@ impl Regions {
             }
             self.preload_keys(project, reader);
         }
-        for span in self.spans[self.next..]
-            .iter()
-            .take(cadence_core::MAX_AUDIO_VOICES)
-        {
+        for span in &self.spans[self.next..] {
             if span.start > beat + ahead || (approaching_loop && span.start >= self.loop_end) {
                 break;
             }
-            let primed = span.prime(project, span.start, reader, &self.comps);
-            if span.start <= beat + ahead / 32. {
-                ready &= primed;
-            }
+            ready &= span.prime(project, span.start, reader, &self.comps);
         }
         ready
     }
@@ -368,12 +414,8 @@ impl Regions {
         reader: &mut Reader,
         buses: &mut Mix,
     ) {
-        while self.next < self.spans.len() && self.spans[self.next].start <= until {
-            self.active.push(self.next);
-            self.next += 1;
-        }
-        self.active.retain(|&i| {
-            let span = self.spans[i];
+        let mut sound = |i: usize| {
+            let span = &self.spans[i];
             if (if span.continues { beat } else { until }) >= span.end {
                 return false;
             }
@@ -382,6 +424,13 @@ impl Regions {
             }
             span.sound(project, beat, reader, buses, &self.comps);
             true
-        });
+        };
+        self.active.retain(|&i| sound(i));
+        while self.next < self.spans.len() && self.spans[self.next].start <= until {
+            if sound(self.next) {
+                self.active.push(self.next);
+            }
+            self.next += 1;
+        }
     }
 }
