@@ -40,6 +40,7 @@ impl Roll {
         let active = s.ui.roll.controller;
         let color = accent_for(s);
         let w = self.w;
+        let tiny = w < 540.;
         let (labels, widths) = if w >= 930. {
             (
                 [
@@ -67,13 +68,19 @@ impl Roll {
         } else {
             (
                 ["Vel", "Bend", "Mod", "Expr", "Bright", "Press"],
-                [36., 46., 42., 43., 50., 46.],
+                if tiny {
+                    [32., 42., 37., 38., 47., 43.]
+                } else {
+                    [36., 46., 42., 43., 50., 46.]
+                },
             )
         };
-        let mut x = self.keys.min(if w < 690. { 41. } else { 52. });
-        let mut bar = panel(w, BAR, surface())
-            .clip_rounded(0.)
-            .child(txt("MIDI", 10.5, 700., dim()).absolute((x - 26.) * 0.5, 7.));
+        let mut x = 4.;
+        let mut bar = panel(w, BAR, surface()).clip_rounded(0.);
+        if !tiny {
+            x = self.keys.min(if w < 690. { 41. } else { 52. });
+            bar = bar.child(txt("MIDI", 10.5, 700., dim()).absolute((x - 26.) * 0.5, 7.));
+        }
         for (i, lane) in std::iter::once(None)
             .chain(CONTROLLERS.map(Some))
             .enumerate()

@@ -18,7 +18,8 @@ pub fn header(s: &Studio, l: Layout) -> El {
         .child(rule(0., h - 1., l.w, 1.));
     let wide = l.w >= 1200.;
     let left = if wide { 122. } else { 36. };
-    let mut brand = action("brand", "Open songbook", left, 36.)
+    let songbook = "Songbook · Open, import, launch clips, Audio, MIDI & Help";
+    let mut brand = action("brand", songbook, left, 36.)
         .gap(8.)
         .child(glyph(&BRAND, 27., accent()))
         .on_press(|s: &mut Studio| s.open(Modal::Songbook));
@@ -54,17 +55,12 @@ pub fn header(s: &Studio, l: Layout) -> El {
         title.child(txt(name, if l.tiny { 12. } else { 14. }, 620., main()).max_w(title_w - 26.));
     let tip = filename.map(|name| format!("Songbook · {name} · {}", s.project().name));
     body = body.child(
-        action(
-            "songbook",
-            tip.as_deref().unwrap_or("Songbook · New, open or import"),
-            title_w,
-            39.,
-        )
-        .gap(5.)
-        .child(title)
-        .child(glyph(&CHEVRON, 13., sub()))
-        .on_press(|s: &mut Studio| s.open(Modal::Songbook))
-        .absolute(title_x, (h - 39.) * 0.5),
+        action("songbook", tip.as_deref().unwrap_or(songbook), title_w, 39.)
+            .gap(5.)
+            .child(title)
+            .child(glyph(&CHEVRON, 13., sub()))
+            .on_press(|s: &mut Studio| s.open(Modal::Songbook))
+            .absolute(title_x, (h - 39.) * 0.5),
     );
     let mut undo_x = title_x + title_w + 3.;
     if l.w >= 720. {

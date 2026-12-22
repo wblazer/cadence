@@ -32,6 +32,32 @@ fn open(s: Studio, size: (f32, f32)) -> Runtime<Studio> {
 }
 
 #[test]
+fn small_tile_keeps_the_midi_tools_separate_from_pressure_and_clear() {
+    for w in [480., 539., 540., 690.] {
+        let mut rt = open(studio(), (w, 360.));
+        let revision = rt.state.session.revision();
+        rt.click("midi-lane-5");
+        assert_eq!(rt.state.ui.roll.controller, Some(Controller::Pressure));
+        let mut last = rt.find("midi-lane-5").unwrap().0;
+        for button in [
+            "curve-Draw",
+            "curve-Line",
+            "curve-Point",
+            "curve-Erase",
+            "curve-snap",
+            "curve-clear",
+        ] {
+            let (x, _) = rt.find(button).unwrap();
+            assert!(x - last >= 34. && x < w - 10., "{button} at {x} in {w}");
+            last = x;
+        }
+        rt.click("midi-lane-0");
+        assert_eq!(rt.state.ui.roll.controller, None);
+        assert_eq!(rt.state.session.revision(), revision);
+    }
+}
+
+#[test]
 #[ignore = "native curve preview and frame timing"]
 fn dense_drag() {
     for n in [637, 12288, 81920] {
