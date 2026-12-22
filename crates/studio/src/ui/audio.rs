@@ -302,7 +302,6 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
             &MORE,
             (|s: &mut Studio| s.open(Modal::Clip)) as fn(&mut Studio),
         ),
-        ("takes", "Punch & comp takes", &MIC, Studio::open_takes),
         (
             "duplicate",
             "Duplicate audio · Ctrl D",
@@ -317,13 +316,18 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
                 s.act(Command::Play);
             }
         }),
+        ("takes", "Punch & comp takes", &MIC, Studio::open_takes),
     ] {
-        if end - x < 35. {
+        let available = end - x;
+        if available < 34. {
             break;
         }
-        let size = if key == "takes" && end - x > 184. {
+        if key == "cue" && available < 68. {
+            continue;
+        }
+        let size = if key == "takes" && available >= 79. {
             77.
-        } else if key == "split" && end - x > 150. {
+        } else if key == "split" && available >= 74. + 34. + 79. {
             72.
         } else {
             32.
@@ -338,7 +342,11 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
                 format!("audio-{key}"),
                 label,
                 icon,
-                if key == "cue" { accent() } else { main() },
+                match key {
+                    "cue" => accent(),
+                    "takes" => mint(),
+                    _ => main(),
+                },
                 f,
             )
         };
