@@ -8,6 +8,8 @@ use cadence_core::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) mod extensions;
+
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +41,8 @@ impl Studio {
             Command::Status
                 | Command::Project
                 | Command::Library
+                | Command::Extension { .. }
+                | Command::CheckExtension { .. }
                 | Command::Track { .. }
                 | Command::Clip { .. }
                 | Command::ChordPalette { .. }
@@ -80,6 +84,9 @@ impl Studio {
                 | Command::ChordPalette { .. }
                 | Command::FormChart { .. }
                 | Command::Library
+                | Command::Extensions { .. }
+                | Command::Extension { .. }
+                | Command::CheckExtension { .. }
                 | Command::History
                 | Command::Variation
                 | Command::Files
@@ -127,6 +134,12 @@ impl Studio {
         }
         let data = match command {
             Command::Status => self.summary(),
+            Command::Extensions { .. }
+            | Command::Extension { .. }
+            | Command::RunExtension { .. }
+            | Command::CheckExtension { .. } => {
+                return self.extension_command(command, author);
+            }
             Command::Project => readable_project(self.session.project()),
             Command::FormChart { bars } => {
                 serde_json::to_value(form::chart(self.session.project(), bars)?)?
@@ -684,6 +697,7 @@ impl Studio {
             _ => self.session.project().clone(),
         };
         let melody = matches!(job, Job::Melody { .. });
+        let extension = matches!(job, Job::Extension(_));
         let work = Work {
             job,
             revision: self.session.revision(),
@@ -695,6 +709,7 @@ impl Studio {
             Ok(()) => {
                 self.busy += 1;
                 self.melody_busy |= melody;
+                self.extensions.busy |= extension;
             }
             Err(
                 std::sync::mpsc::TrySendError::Full(w)
@@ -722,6 +737,7 @@ impl Studio {
                 && self.recording.is_none()
                 && self.input.take.is_none();
             let data = match done {
+                Done::Extension(answer) => self.finish_extension(answer, author, can_stage, revision)?,
                 Done::Melody { result, selection } => {
                     self.melody_busy = false;
                     if author == Author::You && self.ui.modal != Some(crate::ui::Modal::Melody) {

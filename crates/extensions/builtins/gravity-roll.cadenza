@@ -1,0 +1,29 @@
+@api 1
+@id cadence.gravity-roll
+@version 1.0.0
+@name Gravity Roll
+@about Split each note into an accelerating roll, or pull it into slow motion. Follow the original velocity with a rising or falling pitch arc.
+@target notes
+@knob hits 2 16 1 5 | Hits
+@choice curve 0 | Gravity | Speed up | Slow down | Even
+@knob bend -12 12 1 0 | Pitch arc | st
+@knob tail 5 100 1 58 | End level | %
+@knob gate 15 100 1 78 | Gate | %
+
+for i in count {
+    let n = min(hits, floor(sqrt(beats(i) * gate / (tick * 100))));
+    if n >= 2 {
+        for j in n {
+            let a = j / n;
+            let b = (j + 1) / n;
+            let from = pick(curve, 2 * a - a * a, a * a, a);
+            let to = pick(curve, 2 * b - b * b, b * b, b);
+            let t = time(i) + beats(i) * from;
+            let d = max(tick, (to - from) * beats(i) * gate / 100);
+            let v = velocity(i) * lerp(1, tail / 100, j / (n - 1));
+            let p = clamp(pitch(i) + round(bend * j / (n - 1)), 0, 127);
+            if j == 0 { set(i, t, d, p, v); }
+            else { add(t, d, p, v); }
+        }
+    }
+}

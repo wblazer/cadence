@@ -87,6 +87,13 @@ const ACTIONS: &[Action] = &[
         Target::Run(|s| s.show_effects(s.selection.track)),
     ),
     item(
+        "Extensions",
+        "",
+        "script cadenza tools add refresh custom notes midi",
+        &EXTENSIONS,
+        Target::Run(Studio::open_extensions),
+    ),
+    item(
         "Song settings",
         "",
         "tempo bpm swing length master click metronome",

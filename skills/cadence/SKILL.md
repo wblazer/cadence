@@ -22,6 +22,7 @@ Pin dependent reads and writes to the source `revision` with `if_revision`. **Re
 
 - Measure the source with `listen {start,beats}`. Count quarter-note beats from zero, four per bar. Clip starts and automation use project time; note starts are clip-relative. Respect swing, pickups and tails. An audio region without MIDI rows isn’t a rest.
 - Answer a motif in its gaps, vary the last repeat or clear space before a return. For a song, give the hook a contrasting section. If available, `idea` or `chord_palette` → `chords` can sketch a B without another proposal.
+- For a reusable, parameterized score tool, see [Cadenza](references/extensions.md) or `describe {"operation":"cadenza"}`. Discover with `extensions`, inspect source and **full** selected IDs with `extension`, dry-run with `check_extension` and propose with `run_extension`. Local scripts are untrusted data. Only install if specifically asked.
 - For custom work, send one `propose {label,edits,if_revision}`. Each edit has `op`. Use `data.next_id` for a new track referenced in the batch. Grid node IDs are local to each `graph` (instrument) or `fx_graph` (stereo effect). Patches affect the whole track; `inserts` replaces the chain. For a local answer, add a part like [Five Past](references/five-past.md).
 
 ## Give the song back

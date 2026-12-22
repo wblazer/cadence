@@ -28,6 +28,7 @@ pub struct Catalog {
 }
 
 pub enum Job {
+    Extension(crate::actions::extensions::Task),
     Files,
     Melody {
         clip: u64,
@@ -79,6 +80,7 @@ pub enum Job {
 }
 
 pub enum Done {
+    Extension(crate::actions::extensions::Answer),
     Files(Catalog),
     Melody {
         result: Result<cadence_audio::melody::Melody>,
@@ -270,6 +272,14 @@ fn load(path: &Path) -> Result<Project> {
 }
 
 pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project>) -> Result<Done> {
+    if let Job::Extension(task) = job {
+        return Ok(Done::Extension(task.run(project, || {
+            let path = root.join("extensions");
+            directory(root)?;
+            directory(&path)?;
+            Ok(cadence_extensions::Catalog::refresh(&path))
+        })));
+    }
     if let Job::Melody {
         clip,
         next_id,
@@ -306,7 +316,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         directory(path)?;
     }
     match job {
-        Job::Listen { .. } | Job::Melody { .. } => unreachable!(),
+        Job::Extension(_) | Job::Listen { .. } | Job::Melody { .. } => unreachable!(),
         Job::Files => {
             let recovery_slots = recovery::slots(root);
             Ok(Done::Files(Catalog {

@@ -1,0 +1,14 @@
+@api 1
+@id jam.afterglow
+@version 1.0.0
+@name Afterglow
+@about Add a quiet answer an eighth note later.
+@target notes
+@knob shift -12 12 1 7 | Interval | st
+
+for i in count {
+    let t = time(i) + .5;
+    if t + tick <= length {
+        add(t, min(beats(i), length - t), clamp(pitch(i) + shift, 0, 127), velocity(i) * .55);
+    }
+}

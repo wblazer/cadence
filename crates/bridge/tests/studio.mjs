@@ -12,6 +12,7 @@ import { checkBank, checkIdeas, checkPatches } from "./ideas-and-patches.mjs";
 import { checkChords, checkRegions } from "./chords-and-regions.mjs";
 import { checkMelody } from "./melody.mjs";
 import { checkForm } from "./form.mjs";
+import { checkExtensions } from "./extensions.mjs";
 
 const exe = resolve(process.argv[2] ?? "./cadence");
 const root = mkdtempSync(join(tmpdir(), "cadence-test-"));
@@ -125,6 +126,9 @@ async function vocabulary(call, index) {
   const edits = [
     { op: "tempo", bpm: 108 }, { op: "rename", name: "Overpass" },
     { op: "length", beats: 48 }, { op: "loop", start: 0, end: 32, enabled: true },
+    { op: "tempo_point", beat: 16, bpm: 144, ramp: true },
+    { op: "meter", beat: 8, numerator: 7, denominator: 8 },
+    { op: "remove_tempo", beat: 16 }, { op: "remove_meter", beat: 8 },
     { op: "swing", amount: 0.2 }, { op: "metronome", enabled: false }, { op: "master", gain: 0.78 },
     { op: "add_track", id: track, name: "Lift", instrument: "keys" },
     { op: "preset", track, name: library.presets[0].name },
@@ -409,6 +413,7 @@ try {
     await checkIdeas(call, cli);
     await checkBank(call, cli);
     await checkPatches(call, cli);
+    await checkExtensions(call, cli, home);
     assert.deepEqual([...covered].sort(), names.sort());
     console.log(`Every advertised tool (${covered.size}) returned a successful result`);
   }, env);

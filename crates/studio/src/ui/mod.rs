@@ -62,6 +62,7 @@ pub enum Modal {
     Track,
     Clip,
     Ideas,
+    Extensions,
     Chords,
     Form,
     Melody,
@@ -129,6 +130,7 @@ impl Ui {
                     | Modal::Presets
                     | Modal::AddTrack
                     | Modal::Ideas
+                    | Modal::Extensions
                     | Modal::Import
                     | Modal::SavePatch
                     | Modal::Save

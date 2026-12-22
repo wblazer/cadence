@@ -516,6 +516,14 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
                 },
             ))
             .child(el().grow(1.))
+            .child(titled(
+                "tools-extensions",
+                "Extensions",
+                &GRID,
+                119.,
+                lilac(),
+                Studio::open_extensions,
+            ))
             .child(primary("tools-done", "Done", 87., Studio::dismiss)),
     );
     content

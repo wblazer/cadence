@@ -89,6 +89,30 @@ pub enum Command {
         clip: u64,
     },
     Library,
+    Extensions {
+        #[serde(default)]
+        refresh: bool,
+    },
+    Extension {
+        id: String,
+    },
+    CheckExtension {
+        source: String,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, f64>,
+        #[serde(default)]
+        seed: u32,
+    },
+    RunExtension {
+        id: String,
+        generation: u64,
+        clip: u64,
+        notes: Vec<u64>,
+        #[serde(default)]
+        params: std::collections::BTreeMap<String, f64>,
+        #[serde(default)]
+        seed: u32,
+    },
     Files,
     Listen {
         start: Option<f64>,
@@ -248,6 +272,7 @@ impl Command {
                 }
                 | Self::Edit { .. }
                 | Self::Propose { .. }
+                | Self::RunExtension { .. }
                 | Self::Idea { .. }
                 | Self::Chords { .. }
                 | Self::Form { .. }

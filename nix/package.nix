@@ -64,8 +64,10 @@ rustPlatform.buildRustPackage {
       ../skills/cadence/SKILL.md
       ../skills/cadence/START.md
       ../skills/cadence/references/five-past.md
+      ../skills/cadence/references/extensions.md
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml" || file.hasExt "rs") ../crates)
       (lib.fileset.fileFilter (file: file.hasExt "cadence") ../crates/core/src/library)
+      (lib.fileset.fileFilter (file: file.hasExt "cadenza") ../crates/extensions)
       (lib.fileset.fileFilter (file: file.hasExt "png" || file.hasExt "svg") ../crates/studio/assets)
     ];
   };
@@ -120,7 +122,7 @@ rustPlatform.buildRustPackage {
   installCheckPhase = ''
     runHook preInstallCheck
     desktop-file-validate "$out/share/applications/${appId}.desktop"
-    for file in SKILL.md START.md references/five-past.md; do
+    for file in SKILL.md START.md references/five-past.md references/extensions.md; do
       cmp "skills/cadence/$file" "$out/libexec/skills/cadence/$file"
     done
     "$out/bin/cadence-studio" --help

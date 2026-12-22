@@ -47,6 +47,12 @@ Enter. A clip result frames that clip in the timeline. Type `31.3.2` to
 move the playhead to bar 31, pulse 3, subdivision 2. Numbering starts at
 1; each pulse has four subdivisions. Esc closes without choosing.
 
+Select a clip and click **Extensions** in the footer, right-click the clip,
+or use **Ctrl+P → Extensions**. Audition a Cadenza script as take B.
+**Discard** leaves the original untouched. **Keep** makes one undoable
+edit. See [the author guide](skills/cadence/references/extensions.md) for
+the managed folder, Refresh, script controls and live agent tools.
+
 ## Make something from silence
 
 - **Ctrl+N** or `./cadence --blank` opens a four-bar phrase. Hold **A D G**

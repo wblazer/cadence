@@ -605,10 +605,25 @@ pub fn footer(s: &Studio, l: Layout) -> El {
         }.into(),sub())
     };
     let status_w = if l.compact { 143. } else { 249. };
+    let extensions_w = if l.compact { 30. } else { 98. };
+    let mut extensions = action(
+        "extensions",
+        "Extensions · Try Cadenza tools on a clip",
+        extensions_w,
+        h - 2.,
+    )
+    .gap(6.)
+    .child(glyph(&EXTENSIONS, 15., lilac()))
+    .on_press(Studio::open_extensions);
+    if !l.compact {
+        extensions = extensions.child(label("Extensions", 11.5, sub()));
+    }
+    let tools_x = l.w - status_w - extensions_w;
+    foot = foot.child(extensions.absolute(tools_x, 1.));
     foot = foot.child(
         label(message, 11.5, color)
             .key("status-message")
-            .w(l.w - status_w - 22.)
+            .w(tools_x - 22.)
             .absolute(14., y)
             .on_press(|s: &mut Studio| {
                 if s.missing_output()
