@@ -433,6 +433,11 @@ impl Engine {
         self.session.borrow().remote.voice_warning
     }
 
+    pub fn duck_reduction_db(&self, index: usize) -> f32 {
+        let gain = self.session.borrow().remote.peaks.duck_gain(index);
+        (-20. * gain.log10()).max(0.)
+    }
+
     pub fn status(&self) -> Status {
         let mut session = self.session.borrow_mut();
         let mut status = session.status();

@@ -138,6 +138,7 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         render.frame();
     }
     let mut tracks = vec![Levels::default(); project.tracks.len()];
+    let mut gains = vec![1f32; project.tracks.len()];
     let mut bands = Bands::default();
     let low = Coeffs::new(LOW, SQRT_2 as f32, RATE as f32);
     let high = Coeffs::new(HIGH, SQRT_2 as f32, RATE as f32);
@@ -157,6 +158,9 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         before = before.max(render.guard_input_peak);
         for (i, signal) in render.active_frames() {
             tracks[i].add(signal);
+            if project.tracks[i].routing.duck.is_some() {
+                gains[i] = gains[i].min(render.duck_gain(i));
+            }
         }
         if let Some(samples) = &mut mono {
             samples.push((frame[0] + frame[1]) * 0.5);
@@ -166,11 +170,17 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         .tracks
         .iter()
         .zip(tracks)
-        .map(|(track, level)| {
-            json!({
+        .zip(gains)
+        .map(|((track, level), gain)| {
+            let mut detail = json!({
                 "id": track.id, "name": track.name,
                 "peak_dbfs": db(level.peak as f64), "rms_dbfs": db(level.rms(count)),
-            })
+            });
+            if let Some(duck) = track.routing.duck {
+                detail["duck_source"] = duck.source.into();
+                detail["max_reduction_db"] = (-db(f64::from(gain))).max(0.).into();
+            }
+            detail
         })
         .collect();
     let [left, right] = master.sum;

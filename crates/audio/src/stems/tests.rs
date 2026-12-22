@@ -7,6 +7,8 @@ use hound::WavReader;
 use std::{collections::BTreeMap, fs, io::Write};
 use tempfile::NamedTempFile;
 
+mod routing;
+
 fn bounce(p: &Project, sr: u32) -> (Value, Vec<u8>) {
     let mut file = NamedTempFile::new().unwrap();
     let manifest = export_stems(p, file.as_file_mut(), sr).unwrap();

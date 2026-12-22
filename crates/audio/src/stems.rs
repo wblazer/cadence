@@ -4,7 +4,7 @@ use crate::{
     wav,
 };
 use anyhow::{Result, ensure};
-use cadence_core::{Project, Track};
+use cadence_core::{MixGraph, Project, Track};
 use hound::{SampleFormat, WavSpec};
 use serde_json::{Value, json};
 use std::{fs::File, sync::Arc};
@@ -18,14 +18,17 @@ mod tests;
 const BLOCK: u64 = 8192;
 const BLOCK_BYTES: usize = 16 * 1024 * 1024;
 const METADATA_BUDGET: u64 = 128 * 1024;
-const ROUTING: &str = "Tracks include automation, FX, gain and pan. Sum tracks and shared returns once at unity for the pre-master mix. Reference.wav includes the master chain; listen to it separately.";
+const ROUTING: &str = "Only channels feeding Master directly are printed, including buses and parallel returns. Bus members and sidechains are already applied. Sum tracks and shared returns once at unity for the pre-master mix. Reference.wav includes the master chain; listen to it separately.";
 
-fn excluded(track: &Track, solo: bool) -> Option<&'static str> {
+fn excluded(track: &Track, node: &cadence_core::MixNode) -> Option<&'static str> {
     if track.muted {
         Some("muted")
-    } else if solo && !track.solo {
+    } else if track.routing.output.is_some() {
+        Some("routed_to_bus")
+    } else if !node.main {
         Some("not_soloed")
-    } else if track.patch.fx_graph.is_none()
+    } else if !node.receives
+        && track.patch.fx_graph.is_none()
         && !track
             .clips
             .iter()
@@ -38,11 +41,18 @@ fn excluded(track: &Track, solo: bool) -> Option<&'static str> {
 }
 
 pub fn stem_bytes_upper_bound(project: &Project, sample_rate: u32) -> u64 {
-    let solo = project.tracks.iter().any(|t| t.solo);
+    let Ok(graph) = project.mix_graph() else {
+        return u64::MAX;
+    };
+    estimate_bytes(project, &graph, sample_rate)
+}
+
+fn estimate_bytes(project: &Project, graph: &MixGraph, sample_rate: u32) -> u64 {
     let tracks = project
         .tracks
         .iter()
-        .filter(|t| excluded(t, solo).is_none())
+        .zip(&graph.nodes)
+        .filter(|(t, node)| excluded(t, node).is_none())
         .count();
     let bytes_per_frame = 8 * (tracks as u64 + 2) + 6;
     wav::frames(project, sample_rate)
@@ -164,8 +174,8 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         (8_000..=192_000).contains(&sample_rate),
         "Stem sample rate must be 8000–192000 Hz"
     );
-    let solo = project.tracks.iter().any(|t| t.solo);
-    let estimate = stem_bytes_upper_bound(project, sample_rate);
+    let graph = project.mix_graph()?;
+    let estimate = estimate_bytes(project, &graph, sample_rate);
     ensure!(
         estimate < u32::MAX as u64,
         "Stems may need {:.2} GiB, above the 4 GiB ZIP limit. Lower the sample rate, shorten the song or solo fewer tracks.",
@@ -178,7 +188,7 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            excluded(t, solo)
+            excluded(t, &graph.nodes[i])
                 .is_none()
                 .then(|| Wave::new(track_path(i, &t.name, digits)))
         })
@@ -189,7 +199,11 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         .filter_map(|(i, wave)| Some((i, wave.as_mut()?)))
         .collect();
     ensure!(
-        !writers.is_empty(),
+        !writers.is_empty()
+            || graph.nodes.iter().enumerate().any(|(i, node)| {
+                let t = &project.tracks[i];
+                node.shared && (t.reverb > 0. || t.delay > 0. || !t.automation.is_empty())
+            }),
         "No audio in the stems. Add clips, unmute a track or check Solo."
     );
     let block = (BLOCK_BYTES / 8 / (writers.len() + 3)).clamp(1, BLOCK as usize);
@@ -253,12 +267,13 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         } else {
             omitted.push(json!({
                 "id":t.id, "name":t.name, "number":i+1,
-                "reason":excluded(t, solo).unwrap_or("silent")
+                "reason":excluded(t, &graph.nodes[i]).unwrap_or("silent"),
+                "output": t.routing.output
             }));
         }
     }
     ensure!(
-        !tracks.is_empty(),
+        !tracks.is_empty() || returns.iter().any(|w| w.member.is_some()),
         "No audio in the stems. Check clips, track levels, Mute and Solo."
     );
     let returns: Vec<_> = ["Delay", "Reverb"]
@@ -291,7 +306,9 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
          2. Import every WAV in Stems/ together at bar 1, one stereo track\n\
             per file. Keep faders at 0 dB and balance centered.\n\
          3. Keep Reference.wav muted. Track effects, automation, gain and pan\n\
-            are printed. Include the shared FX files once, not extra sends.\n\n\
+            are printed. Include the shared FX files once, not extra sends.\n\
+            Bus members and sidechains are printed into each final channel.\n\
+            Do not add individual parts on top of their buses.\n\n\
          This gives you the mix before mastering. The 32-bit float files keep\n\
          peaks above 0 dBFS intact. Lower the bus if your meters run hot.\n\n\
          Tracks: {} · Shared FX: {} · Omitted tracks: {}\n\
