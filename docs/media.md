@@ -2,8 +2,9 @@
 
 ## Record and edit
 
-**Ctrl+I → Record audio → Start recording** is the action that opens the
-input. It does not monitor the microphone. Choose headphones for Play along.
+**Ctrl+I → Record audio → Start recording** opens the input for a take.
+**[Audio setup](audio-setup.md) → Check level** opens it for metering only.
+Neither monitors the microphone. Choose headphones for Play along.
 Space stops; listen to the take, then choose **Add to song** or **Set aside**.
 Either way the recording remains in **Songbook → Import**. No agent command
 starts the microphone; `record` is for notes only.
@@ -19,7 +20,8 @@ timeline can end earlier.
 
 ## Browse without changing your song
 
-Click the song title → **Import**. **Choose files…** opens the system picker
+Use **Ctrl+P → Browse samples** or click the song title → **Import**.
+**Choose files…** opens the system picker
 (the desktop portal on Linux). Select any number of local files, or drop
 them into Import. No library setup, folder scans or copies into `imports/`.
 **Chosen** remembers those paths only for this session. **Clear list** forgets
@@ -73,7 +75,7 @@ adjacent pixels. Actual playback and trimming are not quantized to these bins.
   song and verify the new copy before manually retiring earlier folders.
 - A missing, damaged or mismatched source is marked offline. Other tracks
   can still play. Save and audio export require every source. Open
-  **Import** to see expected WAV names. Drop the matching original WAV or
+  **Import** to see expected WAV names. Drop the matching original audio or
   the collected WAV, or choose it from Imports; reconnecting matching
   clips is one undoable action. Repeat for each missing source and Save As.
   Alternatively restore the matching folder and reopen. Never edit the

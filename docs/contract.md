@@ -51,7 +51,8 @@ pub fn export_wav(project: &Project, path: &std::path::Path, sample_rate: u32) -
 Render project start to project length plus musical tail, ignoring looping.
 Studio will call export on a background worker with a fresh temporary path.
 `Engine` should be usable in a UI thread and needn't implement Send.
-`Project.media` stores one stereo source for each imported WAV or recording.
+`Project.media` stores stereo sources for audio regions, either embedded
+or backed by managed WAVs. Several regions can share a source.
 Clips with `audio` bypass the instrument and swing, but still run through
 the track's stereo graph, inserts, mix and sends. `Instrument::Sampler`
 uses `patch.sample`, a track's `sample_source` or its first audio source for keyboard notes
@@ -106,9 +107,16 @@ available songs and presets. `presets[]` includes `name`, `instrument`,
 `grid_nodes` for modular voices and `fx_grid` for paired stereo effects.
 Load a preset by name in an edit or proposal; `track` returns the resulting
 editable graphs. `files` lists managed project/import/export
-locations; use simple names only, never paths. WAV + MIDI import, WAV, stems ZIP or MIDI
-export, default 48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
+locations; use simple names only, never paths. Import WAV, FLAC, MP3, PCM AIFF,
+Ogg Vorbis or MIDI. Export WAV, FLAC, stems ZIP or MIDI; audio defaults to
+48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
 `$XDG_DATA_HOME/cadence-studio` (`~/.local/share/cadence-studio` on Linux).
+
+`status.transport.audio_io` is read-only. It reports the selected routes,
+requested buffers, actual stream formats when available and input state.
+It never opens the mic. **Ctrl+I → Audio setup → Check level** opens the
+selected input briefly for metering only, without monitoring or recording.
+See [Audio setup](audio-setup.md).
 
 When `inspect` or `status` reports `dragging: true` or `editing_dialog: true`,
 the musician owns the controls. This includes a held fader, a cable drag,
@@ -311,15 +319,19 @@ with `0 <= start < end <= 1`. They do not edit the audio on the timeline.
 For a sampler instrument or layer, `patch.sample_source` sets the keys to an
 `audio.source` ID from the same track, replacing any embedded patch sample.
 Read `track.patch.sample.id` for the active media ID. Moving clips or importing
-an earlier WAV does not silently change the keyboard sound. A sampled source
+an earlier audio clip does not silently change the keyboard sound. A sampled source
 still played by MIDI notes is retained even if its last audio clip is deleted.
 
-`import` on WAV creates a note-free audio clip at `beat` (default 0).
+`import` on one audio file creates a note-free clip at `beat` (default 0).
 Pass `track` to layer it without replacing any notes or changing the instrument.
+Alternatively, `sampler:true` creates a sampler track with a blank note clip,
+or `alongside:["Bass.flac","Keys.wav"]` places the named file and its companions
+on separate new tracks at the same beat in one edit. Use `files.imports` names.
 `clip`, `inspect` and `project` report source IDs and parameters, never raw PCM.
 Use `clip.audio` for partial updates: `{offset,speed,gain,reverse,fade_in,fade_out}`.
 `offset` is the lower bound in **source seconds**, even in reverse. The upper
-bound is `offset + length * 60 / bpm * speed`. `length` stays in beats.
+bound is `offset + duration(start, length) * speed`. `length` stays in beats;
+`duration` is elapsed seconds across the tempo map, including ramps.
 Fades count playback seconds. Gain is linear 0–2. Varispeed 0.25–4 changes
 duration and pitch together; absent a new length it preserves source bounds.
 Splits inside fades retain the in-progress level. Optional `fade_in_range`
@@ -334,8 +346,9 @@ The 9,600,000-frame budget is for **embedded** PCM only. Longer sources use
 managed stereo WAVs, not file paths in JSON. `project.media[].sample.disk`
 in agent output includes `file`, `bytes` and `online`. `save` and `save_patch`
 report `media_folder` (null for self-contained files). If status reports
-`missing_media`, WAV `import` relinks matching audio rather than adding a
-track; save a new copy after the last match. See [storage](media.md).
+`missing_media`, import one matching original or collected WAV at a time.
+Relink checks sample rate, frame count and decoded PCM checksum; it does not
+add a track. Save a new copy after the last match. See [storage](media.md).
 Up to 96 audio regions may overlap. Recording into the microphone requires
 the musician's explicit Start in the app. `record` records keys and expression only.
 

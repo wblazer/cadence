@@ -10,7 +10,7 @@ pub(super) fn help(w: f32) -> El {
                 ("A S D F G H J K", "Play the white keys"),
                 ("W E T Y U", "Play the black keys"),
                 ("R", "Record into the pinned or selected clip"),
-                ("Ctrl I", "MIDI routing, Learn, output and audio recording"),
+                ("Ctrl I", "MIDI & Learn, Audio setup or Record audio"),
                 ("Shift L", "Toggle loop"),
                 ("Clock", "Click to jump to a bar, pulse or subdivision"),
                 ("Arrow beside BPM", "Edit tempo changes, ramps and meters"),
@@ -151,7 +151,18 @@ pub(super) fn help(w: f32) -> El {
                 ("Ctrl N / Ctrl O", "New blank / open Songbook"),
                 ("Ctrl S / Ctrl Shift S", "Save / save as"),
                 ("Ctrl E", "Export WAV, FLAC, stems or MIDI"),
-                ("Drop a file", "Import audio, MIDI or .cadence"),
+                (
+                    "Ctrl P → Browse",
+                    "Preview samples or stack stems at the playhead",
+                ),
+                (
+                    "Drop a file",
+                    "Open a .cadence song or import audio or MIDI",
+                ),
+                (
+                    "Drop a .cadenza",
+                    "Review the source, add the tool, then try it as B",
+                ),
             ][..],
         ),
     ] {
