@@ -885,7 +885,8 @@ impl Studio {
             "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing(),
             "melody_busy":self.melody_busy,
             "transport":self.transport_state(),
-            "view":{"start":self.ui.start,"beats":self.ui.beats,"grid":self.ui.grid,"record_snap":self.ui.record_snap,"param":self.ui.param,"octave":self.ui.octave},
+            "view":{"start":self.ui.start,"beats":self.ui.beats,"grid":self.ui.grid,"record_snap":self.ui.record_snap,"param":self.ui.param,"octave":self.ui.octave,
+                "follow":self.ui.follow,"track_offset":self.ui.live.layout.get().offset(self),"visible_tracks":self.ui.live.layout.get().visible},
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),
             "variation":self.session.variation().map(|v|json!({"label":v.entry.label,"side":v.side,"author":v.entry.author})),
         });

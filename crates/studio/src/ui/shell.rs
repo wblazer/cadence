@@ -1,6 +1,6 @@
 use super::{
     Modal,
-    controls::{Control, scrub},
+    controls::{Control, scrub, slider},
     icons::*,
     layout::Layout,
     live,
@@ -8,7 +8,7 @@ use super::{
 };
 use crate::Studio;
 use cadence_core::*;
-use rune::{El, col, el, row};
+use rune::{Cursor, El, Phase, col, el, row};
 
 pub fn header(s: &Studio, l: Layout) -> El {
     let h = l.header;
@@ -58,7 +58,7 @@ pub fn header(s: &Studio, l: Layout) -> El {
     );
     let mut undo_x = title_x + title_w + 3.;
     if l.w >= 720. {
-        let (button, width) = if l.w >= 930. {
+        let (button, width) = if l.w >= 1320. {
             (
                 titled(
                     "new-blank",
@@ -69,6 +69,12 @@ pub fn header(s: &Studio, l: Layout) -> El {
                     Studio::new_blank,
                 ),
                 98.,
+            )
+        } else if l.w >= 930. {
+            (
+                titled("new-blank", "New", &PLUS, 66., sub(), Studio::new_blank)
+                    .help("New blank song · Ctrl N"),
+                66.,
             )
         } else {
             (
@@ -163,24 +169,67 @@ pub fn header(s: &Studio, l: Layout) -> El {
         };
         body = body.child(agent.absolute(end, (h - 32.) * 0.5));
     }
-    if l.w >= 1120. {
-        end -= 93.;
-        body = body.child(
-            scrub(
-                el().key("master-meter")
-                    .size(80., 32.)
-                    .center()
-                    .child(live::horizontal(s, MAX_TRACKS, 74., mint())),
-                Control::Master,
-                s.project().master,
-            )
-            .absolute(end, (h - 32.) * 0.5),
-        );
+    if end - left_end >= 461. {
+        end -= 154.;
+        body = body.child(master(s).absolute(end + 3., (h - 40.) * 0.5));
     }
     let space = end - left_end;
     let (transport, width) = transport(s, space);
     let x = ((l.w - width) * 0.5).clamp(left_end, (end - width).max(left_end));
     body.child(transport.absolute(x.round(), 0.))
+}
+
+fn master(s: &Studio) -> El {
+    let control = Control::Master;
+    let gain = s.project().master;
+    let readout = control.format(gain);
+    let width = 104.;
+    let span = width - 16.;
+    let pos = control.position(gain) * span;
+    let fader = panel(width, 40., base())
+        .key("master-volume")
+        .radius(7.)
+        .hover(main().alpha(0.055))
+        .cursor(Cursor::ResizeEw)
+        .child(txt("Master", 11., 560., sub()).absolute(7., 4.))
+        .child(txt(&readout, 11., 650., main()).pin(None, Some(6.), Some(4.), None))
+        .child(panel(span, 3., line()).radius(1.5).absolute(8., 27.))
+        .child(panel(pos, 3., accent()).radius(1.5).absolute(8., 27.))
+        .child(panel(1., 7., sub()).absolute(8. + span * control.position(1.), 25.))
+        .child(panel(6., 12., main()).radius(2.).absolute(5. + pos, 22.));
+    let fader = slider(fader, control, gain)
+        .label("Master volume")
+        .help(format!("Master volume · {readout} · Drag left / right · Shift for precision · Double-click for 0 dB"))
+        .on_drag(move |s: &mut Studio, d, tx| {
+            tx.instant();
+            if d.phase == Phase::Up {
+                s.end_trial("Master volume", d);
+                return;
+            }
+            if d.phase == Phase::Down {
+                d.data = control.position(s.project().master);
+                if d.clicks > 1 {
+                    d.data = control.position(control.reset());
+                } else if d.y > 19. && !d.press_mods.shift && (d.x - 8. - pos).abs() > 5. {
+                    d.data = ((d.x - 8.) / span).clamp(0., 1.);
+                }
+            }
+            let speed = if d.press_mods.shift { 0.1 } else { 1. };
+            let value = control.value(d.data + d.dx / span * speed);
+            if (value - s.project().master).abs() > 1e-6 {
+                s.trial(&[Edit::Master { gain: value }]);
+            }
+            s.ui.value_tip = Some(format!("Master volume   {}", control.format(value)));
+        });
+    let peak = col()
+        .key("master-meter")
+        .size(38., 40.)
+        .center()
+        .gap(5.)
+        .help("Stereo output peaks · Adjust Master to the left")
+        .child(label("Peak", 10.5, dim()))
+        .child(live::horizontal(s, MAX_TRACKS, 36., mint()));
+    row().size(148., 40.).gap(6.).child(fader).child(peak)
 }
 
 fn transport(s: &Studio, space: f32) -> (El, f32) {
@@ -196,15 +245,14 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
     };
     if large {
         add(
-            tool("home", "Go to start · Home", &HOME, sub(), |s| {
-                s.act(Command::Seek { beat: 0. })
-            }),
+            tool("home", "Go to start · Home", &HOME, sub(), Studio::go_home),
             32.,
         );
     }
     add(
         tool("stop", "Stop and rewind", &STOP, main(), |s| {
-            s.act(Command::Stop)
+            s.act(Command::Stop);
+            s.follow_playhead();
         }),
         32.,
     );
@@ -320,7 +368,7 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
                 34.,
             )
             .child(readout)
-            .on_press(|s: &mut Studio| s.act(Command::Seek { beat: 0. })),
+            .on_press(Studio::go_home),
             pos_w,
         );
     }
@@ -508,6 +556,13 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             "No output device · Click to retry. Offline export is available.".into(),
             accent(),
         )
+    } else if s.ui.navigation.hovered && s.ui.modal.is_none() {
+        let hint = if l.compact {
+            "Middle-drag to pan · Ctrl + wheel to zoom · 0 to fit"
+        } else {
+            "Wheel over clips to pan time · Over headers to scroll tracks · Middle-drag to pan both · Ctrl + wheel to zoom"
+        };
+        (hint.into(), sub())
     } else if let Some(tip) = &s.ui.focus_tip {
         (tip.clone(), sub())
     } else {

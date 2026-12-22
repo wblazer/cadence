@@ -53,7 +53,7 @@ impl Layout {
         let min_dock = match s.selection.panel {
             cadence_core::Panel::Notes if s.audio_clip() => tabs + 144.,
             cadence_core::Panel::Mix => tabs + 158.,
-            cadence_core::Panel::Sound => tabs + 188.,
+            cadence_core::Panel::Sound => tabs + 237.,
             _ => 138.,
         };
         let top_h = (workspace * s.ui.split)

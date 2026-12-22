@@ -307,10 +307,11 @@ impl Control {
     fn curved(self) -> bool {
         matches!(
             self,
-            Self::Patch(
-                _,
-                Field::Attack | Field::Decay | Field::Release | Field::Lfo
-            )
+            Self::Master
+                | Self::Patch(
+                    _,
+                    Field::Attack | Field::Decay | Field::Release | Field::Lfo
+                )
         )
     }
 
@@ -374,7 +375,7 @@ impl Control {
         }
     }
 
-    fn reset(self) -> f32 {
+    pub(super) fn reset(self) -> f32 {
         match self {
             Self::Fx(_, _, kind, f) => {
                 let fx = Effect::new(kind);
@@ -386,7 +387,7 @@ impl Control {
                 }
             }
             Self::Bpm => 120.,
-            Self::Master => 0.85,
+            Self::Master => 1.,
             Self::ClipGain(_) | Self::Speed(_) => 1.,
             Self::Track(_, Param::Gain) => 0.7,
             Self::Track(_, Param::Pan | Param::Delay) | Self::Mod(_, _) | Self::Swing => 0.,
@@ -529,7 +530,7 @@ pub fn scrub(widget: El, control: Control, value: f32) -> El {
     let name = control.name();
     slider(widget, control, value)
         .help(format!(
-            "{} · {}   Drag up / down · Double-click to reset",
+            "{} · {}   Drag up / down · Shift for fine control · Double-click to reset",
             name,
             control.format(value)
         ))
@@ -606,25 +607,28 @@ pub fn knob(
         .child(canvas(ring).size(d, d).absolute(0., 0.));
     let mut dial = col()
         .key(key.to_owned())
-        .w(w)
+        .w(w.min((d + 12.).max(60.)))
         .gap(3.)
         .items_center()
-        .radius(5.)
-        .hover(main().alpha(0.04))
+        .radius(9.)
+        .hover(main().alpha(0.065))
         .child(face)
         .child(label(
             control.name(),
             11.5,
             if automated { lilac() } else { sub() },
         ));
-    if automated {
-        if show_value {
-            dial = dial.child(txt("Auto", 11., 620., lilac()));
-        }
-        return control.automation_link(dial);
-    }
     if show_value {
-        dial = dial.child(txt(control.format(val), 11., 600., main()));
+        dial = dial.child(if automated {
+            txt("Auto", 11., 620., lilac())
+        } else {
+            txt(control.format(val), 11., 600., main())
+        });
     }
-    scrub(dial, control, val)
+    let target = if automated {
+        control.automation_link(dial)
+    } else {
+        scrub(dial, control, val)
+    };
+    col().w(w).items_center().child(target)
 }

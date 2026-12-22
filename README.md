@@ -27,8 +27,18 @@ If the mix breaks up, launch normally with `./cadence`.
 beginning. Click a clip to see its notes, drag a velocity stem to change
 its feel, or press **M** on a track strip to hear what it contributes by
 taking it out. Drag the ruler to loop a passage. The small overview below
-the tracks shows where you are in the whole song. Ctrl+wheel zooms at the
-pointer. **Ctrl+O** opens Songbook; try *Six Forty-Six*, a complete piece
+the tracks shows where you are in the whole song.
+
+**Middle-drag** anywhere in the arrangement to grab and pan, even over
+clips. Wheel over clips to move through time, over headers to scroll tracks.
+Two-finger scroll pans both axes. Shift+wheel pans time from either area;
+Ctrl+wheel or pinch zooms at the pointer. **[ / ]** page through the song,
+**− / +** zoom, and **0** fits the song or restores the previous view.
+Moving the view through time turns off playhead follow; click **Follow**
+or press **\\** to bring the playhead back. Drag the **Master** slider
+to change volume; the stereo **Peak** bars are read-only.
+
+**Ctrl+O** opens Songbook; try *Six Forty-Six*, a complete piece
 written through the agent bridge. The built-ins are never overwritten.
 
 ## Make something from silence

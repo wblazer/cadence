@@ -443,7 +443,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         1
     };
     let width = (w - 5. - (count - 1) as f32 * 10.) / count as f32;
-    let height = h.clamp(187., 310.);
+    let height = h.clamp(172., 310.);
     let mut body = col()
         .key("voice-rack")
         .size(w, h)

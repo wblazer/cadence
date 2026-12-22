@@ -1,4 +1,4 @@
-use super::{Modal, controls::clip_move, icons::*, layout::Layout, live, style::*};
+use super::{Modal, controls::clip_move, icons::*, layout::Layout, live, navigation, style::*};
 use crate::Studio;
 use cadence_core::*;
 use rune::{Color, Cursor, Drag, El, Phase, Shape, canvas, el, row};
@@ -80,44 +80,6 @@ pub enum Overview {
 }
 
 impl Studio {
-    pub fn zoom(&mut self, factor: f64, anchor: f64) {
-        self.ui.follow = false;
-        let length = self.timeline().length;
-        let beats = (self.ui.beats * factor).clamp(4f64.min(length), length);
-        self.ui.start =
-            (self.ui.start + (self.ui.beats - beats) * anchor).clamp(0., length - beats);
-        self.ui.beats = beats;
-    }
-
-    pub fn fit(&mut self) {
-        self.ui.start = 0.;
-        self.ui.beats = self.timeline().length;
-        self.ui.follow = true;
-    }
-
-    pub fn follow_playhead(&mut self) -> bool {
-        let beat = self.status.beat;
-        let span = self.ui.beats;
-        if beat >= self.ui.start && beat < self.ui.start + span {
-            return false;
-        }
-        let page = (beat / span).floor() * span;
-        let start = page.min((self.timeline().length - span).max(0.));
-        let changed = self.ui.start != start;
-        self.ui.start = start;
-        changed
-    }
-
-    fn toggle_fit(&mut self) {
-        if self.ui.beats >= self.timeline().length - 1e-6 {
-            self.ui.beats = self.timeline().length.min(64.);
-            self.ui.start = 0.;
-            self.follow_playhead();
-        } else {
-            self.fit();
-        }
-    }
-
     fn overview(&mut self, d: &Drag) {
         let length = self.timeline().length;
         let x = d.w * (self.ui.start / length) as f32;
@@ -217,16 +179,12 @@ impl Studio {
         }
     }
 
-    pub fn scroll_rows(&mut self, amount: f32, l: Layout) {
-        self.ui.row_scroll += amount;
-        if self.ui.row_scroll.abs() >= 16. {
-            let n = (self.ui.row_scroll / 32.).round() as isize;
-            self.ui.track_offset = l
-                .offset(self)
-                .saturating_add_signed(n)
-                .min(self.project().tracks.len().saturating_sub(l.visible));
-            self.ui.row_scroll = 0.;
-        }
+    fn select_lane(&mut self, id: u64, panel: Option<Panel>) {
+        let start = self.ui.start;
+        let _ = self.select(Some(id), None, None, panel);
+        self.ui.start = start;
+        self.selection.notes.clear();
+        self.ui.clip_focus = false;
     }
 
     fn arrange_drag(&mut self, d: &Drag, l: Layout) {
@@ -267,9 +225,7 @@ impl Studio {
                 } else {
                     let at = (beat / quantum).floor() * quantum;
                     self.ui.arrange_drag = Some(Gesture::Draw { track, at });
-                    let _ = self.select(Some(track), None, None, None);
-                    self.selection.notes.clear();
-                    self.ui.clip_focus = false;
+                    self.select_lane(track, None);
                 }
             }
             Phase::Move => {
@@ -432,27 +388,8 @@ pub fn view(s: &Studio, l: Layout) -> El {
     let p = s.timeline();
     let h = l.dock_y - l.top();
     let timeline = l.timeline();
-    let mut arrange = panel(l.w, h, base())
-        .key("arrangement")
-        .clip_rounded(0.)
-        .on_wheel(move |s: &mut Studio, e, tx| {
-            tx.instant();
-            if e.mods.cmd || e.mods.ctrl {
-                s.zoom(
-                    if e.dy > 0. { 0.8 } else { 1.25 },
-                    ((e.x - l.rail) / timeline).clamp(0., 1.) as f64,
-                );
-            } else if e.mods.shift || e.dx.abs() > e.dy.abs() {
-                s.ui.follow = false;
-                let delta = if e.mods.shift { e.dy } else { e.dx };
-                s.ui.start = (s.ui.start - delta as f64 * s.ui.beats / timeline as f64)
-                    .clamp(0., (s.timeline().length - s.ui.beats).max(0.));
-            } else {
-                s.scroll_rows(-e.dy, l);
-            }
-            true
-        });
-    arrange = arrange
+    let frame = panel(l.w, h, base()).key("arrangement").clip_rounded(0.);
+    let mut arrange = navigation::arrangement(frame, l)
         .child(rail_header(s, l).absolute(0., 0.))
         .child(ruler(s, l).absolute(l.rail, 0.));
     let offset = l.offset(s);
@@ -460,7 +397,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
     let mut area = panel(timeline, l.tracks_h, c(0x16161a))
         .key("clips")
         .role("group")
-        .label("Arrangement · Drag empty space to draw a clip")
+        .label("Arrangement · Drag to draw · Middle-drag to pan · Ctrl + wheel to zoom")
         .clip_rounded(0.)
         .cursor(Cursor::Crosshair)
         .on_drag(move |s: &mut Studio, d, tx| {
@@ -762,16 +699,10 @@ fn navigator(s: &Studio, l: Layout) -> El {
     let first = (s.ui.start / 4.).floor() as u32 + 1;
     let last = ((s.ui.start + s.ui.beats) / 4.).ceil() as u32;
     let bars = (p.length / 4.).ceil() as u32;
-    let title = format!("{first}–{last}/{bars}");
-    let size = if l.tiny {
-        20.
-    } else if l.compact {
-        22.
-    } else {
-        25.
-    };
-    let mut rail = row().size(l.rail, h).center_y().px(4.);
-    let form_w = if l.compact { size } else { 59. };
+    let fitted = s.ui.beats >= p.length - 1e-6;
+    let size = if l.tiny { 22. } else { 25. };
+    let mut rail = row().size(l.rail, h).center_y().px(4.).gap(2.);
+    let form_w = if l.compact { size } else { 52. };
     let mut form = action(
         "form",
         "Form · Hear, repeat and rearrange sections · Ctrl F",
@@ -785,34 +716,46 @@ fn navigator(s: &Studio, l: Layout) -> El {
         form = form.child(txt("Form", 11.5, 620., lilac()));
     }
     rail = rail.child(form);
-    let range_w = l.rail - 3. * size - form_w - 9.;
+    let range_w = if l.tiny { 35. } else { 41. };
+    let follow_w = l.rail - 2. * size - form_w - range_w - 16.;
+    let fit = if fitted { "Restore zoom" } else { "Fit song" };
     rail = rail.child(
         action(
             "range-fit",
-            "Show the whole song · Double-click the overview to return",
+            &format!("{fit} · 0   |   Bars {first}–{last} of {bars}"),
             range_w,
-            h - 2.,
+            h - 4.,
         )
-        .child(txt(title, if l.tiny { 10. } else { 11. }, 550., sub()).max_w(range_w))
+        .fill(if fitted { raised() } else { clear() })
+        .child(txt(if fitted { "Back" } else { "Fit" }, 11.5, 600., main()))
         .on_press(Studio::toggle_fit),
     );
-    rail = rail.child(
-        action("follow", "Follow the playhead as it moves", size, h - 2.)
-            .child(glyph(&FIT, 14., if s.ui.follow { accent() } else { sub() }))
-            .on_press(|s: &mut Studio| {
-                s.ui.follow = !s.ui.follow;
-                if s.ui.follow {
-                    s.follow_playhead();
-                }
-            }),
-    );
+    let follow = if s.ui.follow {
+        "Stop following the playhead · \\"
+    } else {
+        "Show and follow the playhead · \\"
+    };
+    let color = if s.ui.follow { accent() } else { sub() };
+    let mut button = action("follow", follow, follow_w, h - 4.)
+        .fill(if s.ui.follow {
+            accent().alpha(0.13)
+        } else {
+            clear()
+        })
+        .on_press(Studio::toggle_follow);
+    button = if follow_w >= 44. {
+        button.child(txt("Follow", 11., 620., color))
+    } else {
+        button.child(glyph(&FIT, 14., color))
+    };
+    rail = rail.child(button);
     for (key, name, glyph_, factor) in [
-        ("zoom-out", "Zoom out", &MINUS, 2.),
-        ("zoom-in", "Zoom in", &PLUS, 0.5),
+        ("zoom-out", "Zoom out · −", &MINUS, 2.),
+        ("zoom-in", "Zoom in · +", &PLUS, 0.5),
     ] {
         rail = rail.child(
-            action(key, name, size, h - 2.)
-                .child(glyph(glyph_, 14., sub()))
+            action(key, name, size, h - 4.)
+                .child(glyph(glyph_, 15., main()))
                 .on_press(move |s: &mut Studio| s.zoom(factor, 0.5)),
         );
     }
@@ -842,7 +785,7 @@ fn navigator(s: &Studio, l: Layout) -> El {
         .label(format!(
             "Song overview · Bars {first} through {last} of {bars}"
         ))
-        .help("Drag to navigate · Drag an edge to zoom · Double-click to fit · Shift-click to seek")
+        .help(format!("Bars {first}–{last} of {bars} · Drag to pan · Drag an edge to zoom · Double-click to fit"))
         .cursor(Cursor::Grab)
         .child(canvas(shape).size(w, h).absolute(0., 0.).inert());
     if p.looping {
@@ -975,7 +918,7 @@ fn ruler(s: &Studio, l: Layout) -> El {
     let mut r = panel(w, l.ruler, c(0x1d1d22))
         .key("ruler")
         .cursor(Cursor::Crosshair)
-        .help("Click to seek · Drag to loop · Shift for fine steps")
+        .help("Click to seek · Drag to loop · Middle-drag to pan · Ctrl + wheel to zoom")
         .clip_rounded(0.)
         .on_drag(|s: &mut Studio, d, tx| {
             tx.instant();
@@ -1050,7 +993,7 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
     let name_w = button_x - name_x - 3.;
     let show_sub = h >= 43. && !compact;
     let mut select = el()
-        .size(button_x - 1., h - 1.)
+        .size(w, h - 1.)
         .key(format!("track-{id}"))
         .role("button")
         .label(format!("{} · {}", t.name, voice_name(t)))
@@ -1058,16 +1001,12 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
         .focus_ring(1.5, -1., color)
         .cursor(Cursor::Pointer)
         .hover(main().alpha(0.05))
-        .on_press(move |s: &mut Studio| {
-            let _ = s.select(Some(id), None, None, None);
-            s.selection.notes.clear();
-            s.ui.clip_focus = false;
-        })
+        .on_press(move |s: &mut Studio| s.select_lane(id, None))
         .on_double_press(move |s: &mut Studio| {
-            let _ = s.select(Some(id), None, None, Some(Panel::Sound));
+            s.select_lane(id, Some(Panel::Sound));
         })
         .on_secondary_press(move |s: &mut Studio, _, _| {
-            let _ = s.select(Some(id), None, None, None);
+            s.select_lane(id, None);
             s.open(Modal::Track);
         });
     if !l.tiny {
@@ -1110,12 +1049,10 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
         };
         let bg = if on {
             if i == 0 { red() } else { c(0xffd47c) }
+        } else if selected {
+            bg.mix(base(), 0.5)
         } else {
-            if selected {
-                base().alpha(0.5)
-            } else {
-                raised()
-            }
+            c(0x303036)
         };
         row = row.child(
             action(
@@ -1125,6 +1062,7 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
                 button_w,
             )
             .radius(5.)
+            .border(1., if on { clear() } else { line() })
             .fill(bg)
             .child(txt(code, 11., 660., if on { ink() } else { sub() }))
             .on_press(move |s: &mut Studio| s.toggle_channel(id, i == 1))

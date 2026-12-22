@@ -21,6 +21,29 @@ pub(super) fn help(w: f32) -> El {
             ][..],
         ),
         (
+            "Navigate the song",
+            &[
+                (
+                    "Wheel",
+                    "Over clips: pan time. Over headers: scroll tracks.",
+                ),
+                ("Middle-drag", "Pan in either direction, even over a clip"),
+                ("Shift + wheel", "Pan time from anywhere in the arrangement"),
+                ("Ctrl + wheel / pinch", "Zoom around the pointer"),
+                ("− / +", "Zoom out / in"),
+                ("[ / ]", "Move the view earlier / later"),
+                ("0 / \\", "Fit or restore zoom / toggle playhead follow"),
+                (
+                    "Overview",
+                    "Drag to pan, resize an edge to zoom. Shift-click to seek.",
+                ),
+                (
+                    "Master",
+                    "Drag the volume slider. Peak shows stereo output.",
+                ),
+            ][..],
+        ),
+        (
             "Edit",
             &[
                 ("Click / right-click", "Draw a note / erase a note"),
@@ -42,7 +65,6 @@ pub(super) fn help(w: f32) -> El {
                 ("Ctrl L / Ctrl B", "Loop clip / split at the playhead"),
                 ("Ctrl D / Q", "Duplicate / quantize"),
                 ("Ctrl Z / Ctrl Shift Z", "Undo / redo"),
-                ("Ctrl + wheel", "Zoom the timeline under the pointer"),
                 (
                     "Right-click a clip",
                     "Clip tools, transpose, reverse and split",

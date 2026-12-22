@@ -306,6 +306,7 @@ impl Studio {
 
     pub fn hand_editing(&self) -> bool {
         self.preview.is_some()
+            || self.panning()
             || self.grid.editing()
             || self.ui.value_tip.is_some()
             || self.ui.arrange_drag.is_some()

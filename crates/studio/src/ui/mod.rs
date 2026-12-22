@@ -13,6 +13,7 @@ mod icons;
 mod layout;
 mod live;
 mod mixer;
+mod navigation;
 mod piano;
 mod shell;
 mod shortcuts;
@@ -107,7 +108,7 @@ pub struct Ui {
     pub arrange_drag: Option<arrange::Gesture>,
     pub overview_drag: Option<arrange::Overview>,
     pub follow: bool,
-    pub row_scroll: f32,
+    navigation: navigation::Navigation,
     pub clip_focus: bool,
     pub audio_focus: bool,
     pub piano_drag: Option<piano::Gesture>,
@@ -173,7 +174,7 @@ impl Ui {
             arrange_drag: None,
             overview_drag: None,
             follow: true,
-            row_scroll: 0.,
+            navigation: Default::default(),
             clip_focus: false,
             audio_focus: false,
             piano_drag: None,
@@ -325,6 +326,8 @@ pub fn run(args: &[String]) {
     })
     .on_focus(|s, focused, _| {
         if !focused {
+            s.cancel_pan();
+            s.ui.navigation.hovered = false;
             chords::stop(s);
             form::stop(s);
             s.release_all();
@@ -361,6 +364,8 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
         && !s.input.take.as_ref().is_some_and(|t| t.audition)
         && s.ui.arrange_drag.is_none()
         && s.ui.overview_drag.is_none()
+        && !s.panning()
+        && s.ui.auto_drag.is_none()
     {
         changed |= s.follow_playhead();
     }
@@ -412,7 +417,7 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
     }
-    if shortcuts::key(s, k) {
+    if navigation::key(s, k) || shortcuts::key(s, k) {
         return true;
     }
     match &k.key {
@@ -451,7 +456,7 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
                 enabled: Some(!s.project().looping),
             }],
         ),
-        Key::Home => s.act(Command::Seek { beat: 0. }),
+        Key::Home => s.go_home(),
         Key::Text(t) if !k.mods.cmd && !k.mods.ctrl && !k.mods.alt && t.len() == 1 => {
             let ch = t.to_ascii_lowercase().chars().next().unwrap();
             if let Some(i) = TYPING_KEYS.find(ch) {
