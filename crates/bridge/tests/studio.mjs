@@ -266,7 +266,13 @@ async function vocabulary(call, index) {
   const excerpt = await call("export", { ...crop, name: "From the launcher" });
   assert.equal(excerpt.data.rendered_revision, staged.revision);
   assert.deepEqual(excerpt.data.bounce, plan.data.bounce);
-  assert.equal(excerpt.data.bytes, 44 + plan.data.bounce.frames * 6);
+  const cut = readFileSync(excerpt.data.path);
+  assert.equal(cut.length, excerpt.data.bytes);
+  assert.equal(cut.readUInt32LE(4) + 8, cut.length);
+  const pcm = plan.data.bounce.frames * 6;
+  assert.equal(plan.data.bounce.pcm_bytes, pcm);
+  assert.equal(cut.toString("ascii", cut.length - pcm - 8, cut.length - pcm - 4), "data");
+  assert.equal(cut.readUInt32LE(cut.length - pcm - 4), pcm);
   await call("compare", { side: "a" });
   await assert.rejects(call("export", { ...crop, preview: true }), /side changed/i);
   await call("discard", { if_revision: staged.revision });
