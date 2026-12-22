@@ -78,6 +78,23 @@ fn program_release_click_and_live_swap_do_not_retrigger_parked_voices() {
 }
 
 #[test]
+fn a_release_cut_does_not_play_later_music_from_a_print() {
+    let mut p = crate::tests::project();
+    p.tracks[0].clips[0].notes[0].length = p.length;
+    let printed = freeze(&p);
+    let mut r = Renderer::new(Plan::new(Arc::new(printed), 48000.), 48000., true);
+    r.release_at(24000, 1.);
+    r.play();
+    let mut audible = false;
+    for _ in 0..24000 {
+        audible |= r.frame() != SILENCE;
+    }
+    assert!(audible);
+    r.frame();
+    assert!(!r.playing && !r.plan.regions.ringing());
+}
+
+#[test]
 fn print_clock_retains_native_alignment_and_a_half_sample_boundary() {
     let mut p = crate::tests::project();
     p.length += 1. / 48000.;

@@ -301,6 +301,47 @@ async function vocabulary(call, index) {
   console.log("Comp: proposal-only, read, launcher pad and launch take exclusions, undo: OK");
 }
 
+async function checkPrint(call) {
+  const { revision, data: source } = await call("project");
+  const track = source.tracks[0].id;
+  const wait = async (job) => {
+    for (let i = 0; i < 300; i++) {
+      const status = await call("inspect");
+      const print = status.data.print;
+      assert.equal(print.job, job);
+      if (!["rendering", "cancelling"].includes(print.state)) return status;
+      await sleep(50);
+    }
+    throw Error(`Print job ${job} did not finish`);
+  };
+  await assert.rejects(call("print_track", { track }), /if_revision/);
+  const start = await call("print_track", { track, if_revision: revision });
+  assert.equal(start.data.include_release, true);
+  await call("cancel_print", { job: start.data.job, if_revision: revision });
+  const cancelled = await wait(start.data.job);
+  assert.equal(cancelled.data.print.state, "cancelled");
+  assert.equal(cancelled.revision, revision);
+  assert.deepEqual((await call("project")).data, source);
+  const next = await call("print_track", { track, if_revision: revision });
+  const ready = await wait(next.data.job);
+  const print = ready.data.print;
+  assert.equal(print.state, "ready", print.error);
+  const audio = (await call("track", { track: print.track })).data;
+  assert.equal(audio.print_source, track);
+  assert.equal(audio.muted, false);
+  assert.equal((await call("clip", { clip: print.clip })).data.media.frame_count, next.data.frames);
+  const back = await call("return_to_source", {
+    track: print.track, source: track, if_revision: ready.revision,
+  });
+  assert.equal(back.data.print.state, "restored");
+  assert.equal((await call("track", { track })).data.muted, false);
+  assert.equal((await call("track", { track: print.track })).data.muted, true);
+  const undo = await call("undo", { if_revision: back.revision });
+  await call("undo", { if_revision: undo.revision });
+  assert.deepEqual((await call("project")).data, source);
+  console.log("Print: cancellation, complete mapped release, source switch and exact undo OK");
+}
+
 try {
   await withCadence(exe, async ({ rpc, info, call: invoke }) => {
     const covered = new Set();
@@ -541,6 +582,7 @@ try {
     await checkPatches(call, cli);
     await checkExtensions(call, cli, home);
     await checkPlugins(call);
+    await checkPrint(call);
     assert.deepEqual([...covered].sort(), names.sort());
     console.log(`Every advertised tool (${covered.size}) returned a successful result`);
   }, env);

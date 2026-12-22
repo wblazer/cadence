@@ -198,7 +198,7 @@ fn launcher_reads_local_gestures_without_moving_transport_phase() {
         LaunchGrid::Now,
     )
     .unwrap();
-    r.launch_block();
+    r.launch_block(256);
     for (beat, wheel) in [(0.55, 0.), (1.6, 1.), (2.55, 0.)] {
         while r.beat < beat {
             r.frame();

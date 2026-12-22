@@ -114,6 +114,7 @@ fn many_short_starts_share_a_small_active_pool_and_keep_the_frozen_source() {
     let mut c = t.clips.pop().unwrap();
     c.audio.as_mut().unwrap().original = Some(StretchSource {
         source: 8,
+        print_end: None,
         speed: 1.,
         reverse: false,
         offset: 0.,
