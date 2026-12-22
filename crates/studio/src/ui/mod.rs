@@ -24,7 +24,7 @@ use crate::studio::{Selection, Studio};
 use cadence_core::*;
 use rune::{App, AppSpec, CloseResponse, Cx, El, Key, KeyEvent, Tx, Waker};
 pub(crate) use shortcuts::Copied;
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 use style::*;
 
 const TYPING_KEYS: &str = "awsedftgyhujkolp;";
@@ -105,7 +105,7 @@ pub struct Ui {
     pub meter_active: bool,
     keys: HashMap<PlayingKey, u8>,
     pub center_pitch: i32,
-    pub track_offset: usize,
+    pub track_offset: Cell<usize>,
     pub arrange_drag: Option<arrange::Gesture>,
     pub overview_drag: Option<arrange::Overview>,
     pub follow: bool,
@@ -172,7 +172,7 @@ impl Ui {
             meter_active: false,
             keys: HashMap::new(),
             center_pitch: 64,
-            track_offset: 0,
+            track_offset: Cell::new(0),
             arrange_drag: None,
             overview_drag: None,
             follow: true,
@@ -190,10 +190,10 @@ impl Ui {
         self.audio_focus = false;
         if let Some(i) = p.tracks.iter().position(|t| Some(t.id) == s.track) {
             let visible = self.live.layout.get().visible.max(1);
-            if i < self.track_offset {
-                self.track_offset = i;
-            } else if i >= self.track_offset + visible {
-                self.track_offset = i + 1 - visible;
+            if i < self.track_offset.get() {
+                self.track_offset.set(i);
+            } else if i >= self.track_offset.get() + visible {
+                self.track_offset.set(i + 1 - visible);
             }
         }
         if let Some((t, c)) = s.clip.and_then(|id| p.clip(id)) {
@@ -221,7 +221,11 @@ impl Ui {
     pub fn normalize(&mut self, p: &Project, _: &Selection) {
         self.beats = self.beats.clamp(0.25, p.length);
         self.start = self.start.clamp(0., (p.length - self.beats).max(0.));
-        self.track_offset = self.track_offset.min(p.tracks.len().saturating_sub(1));
+        self.track_offset.set(
+            self.track_offset
+                .get()
+                .min(p.tracks.len().saturating_sub(1)),
+        );
     }
 }
 
@@ -553,6 +557,7 @@ impl Studio {
 
 fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let l = layout::Layout::new(s, cx.window_size());
+    l.reframe_tracks(s);
     s.ui.live.layout.set(l);
     let mut body = panel(l.w, l.h, base())
         .key("studio")

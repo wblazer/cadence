@@ -112,6 +112,28 @@ impl Layout {
     }
     pub fn offset(&self, s: &Studio) -> usize {
         s.ui.track_offset
+            .get()
             .min(s.project().tracks.len().saturating_sub(self.visible))
+    }
+
+    pub(super) fn reframe_tracks(&self, s: &Studio) {
+        let old = s.ui.live.layout.get();
+        if old.visible == self.visible {
+            return;
+        }
+        let first = old.offset(s);
+        let tracks = &s.project().tracks;
+        let mut start = first;
+        if self.visible < old.visible {
+            let end = (first + old.visible).min(tracks.len());
+            if let Some(relative) = tracks[first..end]
+                .iter()
+                .position(|t| Some(t.id) == s.selection.track)
+            {
+                start += (relative + 1).saturating_sub(self.visible);
+            }
+        }
+        s.ui.track_offset
+            .set(start.min(tracks.len().saturating_sub(self.visible)));
     }
 }

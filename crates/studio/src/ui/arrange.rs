@@ -562,9 +562,10 @@ pub fn view(s: &Studio, l: Layout) -> El {
                         thumb / 2.
                     };
                 }
-                s.ui.track_offset = (((d.y - d.data) / slide).clamp(0., 1.)
-                    * (total - l.visible) as f32)
-                    .round() as usize;
+                s.ui.track_offset.set(
+                    (((d.y - d.data) / slide).clamp(0., 1.) * (total - l.visible) as f32).round()
+                        as usize,
+                );
             });
         arrange = arrange.child(scroll.absolute(l.w - 10., l.ruler));
     }
@@ -823,6 +824,18 @@ fn navigator(s: &Studio, l: Layout) -> El {
         .child(over.absolute(l.rail, 0.))
 }
 
+fn range_label(first: usize, last: usize, total: usize, width: f32, font: f32) -> String {
+    let span = if first == last {
+        first.to_string()
+    } else {
+        format!("{first}–{last}")
+    };
+    [format!("{span}/{total}"), span, first.to_string()]
+        .into_iter()
+        .find(|text| text.chars().count() as f32 * font * 0.69 + 3. <= width)
+        .unwrap_or_else(|| "…".to_owned())
+}
+
 fn rail_header(s: &Studio, l: Layout) -> El {
     let mut buttons = row()
         .size(l.rail, l.ruler)
@@ -830,22 +843,30 @@ fn rail_header(s: &Studio, l: Layout) -> El {
         .center_y()
         .justify_between()
         .fill(c(0x1d1d22));
-    let add = if l.tiny {
+    let total = s.project().tracks.len();
+    let short = l.compact || l.rail < 212. || total >= 100;
+    let add_w = if l.tiny || (l.compact && total >= 100) {
+        32.
+    } else if short {
+        67.
+    } else {
+        89.
+    };
+    let add = if add_w == 32. {
         tool("add-track", "Add track", &PLUS, main(), |s| {
             s.open(Modal::AddTrack)
         })
     } else {
         titled(
             "add-track",
-            if l.compact { "Track" } else { "Add track" },
+            if short { "Track" } else { "Add track" },
             &PLUS,
-            if l.compact { 67. } else { 89. },
+            add_w,
             main(),
             |s| s.open(Modal::AddTrack),
         )
     };
     buttons = buttons.child(add);
-    let total = s.project().tracks.len();
     let first = l.offset(s);
     let last = (first + l.visible).min(total);
     if total <= l.visible {
@@ -860,27 +881,28 @@ fn rail_header(s: &Studio, l: Layout) -> El {
     let down = last < total;
     let size = if l.compact { 18. } else { 22. };
     let mut pages = row().center_y().gap(1.);
-    let title = if l.compact {
-        format!("{}–{last}/{total}", first + 1)
-    } else {
-        format!("{}–{last} / {total}", first + 1)
-    };
+    let width = l.rail - 17. - 2. * size - add_w;
+    let font = if l.compact { 10. } else { 11. };
+    let title = range_label(first + 1, last, total, width, font);
     pages = pages
         .child(
             action("track-page", "Previous tracks", size, 26.)
                 .child(glyph(&UP, 13., if up { main() } else { dim() }))
                 .on_press(move |s: &mut Studio| {
-                    s.ui.track_offset = first.saturating_sub(l.visible)
+                    s.ui.track_offset.set(first.saturating_sub(l.visible))
                 }),
         )
         .child(
             action(
                 "show-selected-track",
-                "Show selected track",
-                if l.compact { 44. } else { 57. },
+                &format!(
+                    "Tracks {}–{last} of {total} · Show selected track",
+                    first + 1
+                ),
+                width,
                 26.,
             )
-            .child(txt(title, if l.compact { 10. } else { 11. }, 560., sub()))
+            .child(txt(title, font, 560., sub()))
             .on_press(move |s: &mut Studio| {
                 if let Some(i) = s
                     .project()
@@ -888,7 +910,7 @@ fn rail_header(s: &Studio, l: Layout) -> El {
                     .iter()
                     .position(|t| Some(t.id) == s.selection.track)
                 {
-                    s.ui.track_offset = i.saturating_sub(l.visible / 2);
+                    s.ui.track_offset.set(i.saturating_sub(l.visible / 2));
                 }
             }),
         )
@@ -896,7 +918,8 @@ fn rail_header(s: &Studio, l: Layout) -> El {
             action("next-tracks", "More tracks", size, 26.)
                 .child(glyph(&CHEVRON, 13., if down { main() } else { dim() }))
                 .on_press(move |s: &mut Studio| {
-                    s.ui.track_offset = (first + l.visible).min(total.saturating_sub(l.visible))
+                    s.ui.track_offset
+                        .set((first + l.visible).min(total.saturating_sub(l.visible)))
                 }),
         );
     buttons.child(pages)

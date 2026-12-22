@@ -408,7 +408,7 @@ impl Studio {
         if let Some(panel) = panel {
             s.panel = panel;
         }
-        if s.clip != self.selection.clip {
+        if s.clip != self.selection.clip || s.track != self.selection.track {
             self.ui.clip_focus = false;
             self.ui.focus_clip(p, &s);
         }

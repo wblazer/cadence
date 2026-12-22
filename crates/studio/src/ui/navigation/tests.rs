@@ -60,7 +60,25 @@ fn cancelling_a_pan_restores_the_view_and_follow() {
     rt.frame(0.02);
     assert!(!rt.state.hand_editing());
     assert!(rt.state.ui.follow);
-    assert_eq!((rt.state.ui.start, rt.state.ui.track_offset), (0., 0));
+    assert_eq!((rt.state.ui.start, rt.state.ui.track_offset.get()), (0., 0));
+}
+
+#[test]
+fn shrinking_the_track_stack_keeps_visible_selection_but_respects_manual_pan() {
+    let mut rt = studio(Studio::new(), (1720., 1100.));
+    let last = rt.state.project().tracks.last().unwrap().id;
+    rt.click(&format!("track-{last}"));
+    rt.set_viewport((720., 540.), 1.);
+    rt.frame(0.02);
+    assert!(rt.find(&format!("track-{last}")).is_some());
+    let first = rt.state.project().tracks.first().unwrap().id;
+    rt.click("track-page");
+    assert!(rt.find(&format!("track-{last}")).is_none());
+    rt.click("track-page");
+    rt.set_viewport((540., 420.), 1.);
+    rt.frame(0.02);
+    assert!(rt.find(&format!("track-{first}")).is_some());
+    assert_eq!(rt.state.selection.track, Some(last));
 }
 
 #[test]

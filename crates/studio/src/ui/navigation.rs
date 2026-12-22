@@ -28,7 +28,7 @@ impl Studio {
     pub(super) fn cancel_pan(&mut self) {
         if let Some(origin) = self.ui.navigation.pan.take() {
             self.ui.start = origin.start;
-            self.ui.track_offset = origin.row;
+            self.ui.track_offset.set(origin.row);
             self.ui.follow = origin.follow;
         }
     }
@@ -66,9 +66,11 @@ impl Studio {
     }
 
     fn scroll_to(&mut self, origin: usize, delta: isize, l: Layout) {
-        self.ui.track_offset = origin
-            .saturating_add_signed(delta)
-            .min(self.project().tracks.len().saturating_sub(l.visible));
+        self.ui.track_offset.set(
+            origin
+                .saturating_add_signed(delta)
+                .min(self.project().tracks.len().saturating_sub(l.visible)),
+        );
     }
 
     fn scroll_rows(&mut self, rows: f32, l: Layout) {
@@ -76,7 +78,7 @@ impl Studio {
         let step = accumulated.trunc() as isize;
         let first = l.offset(self);
         self.scroll_to(first, step, l);
-        self.ui.navigation.row_scroll = if step != 0 && self.ui.track_offset == first {
+        self.ui.navigation.row_scroll = if step != 0 && self.ui.track_offset.get() == first {
             0.
         } else {
             accumulated - step as f32
