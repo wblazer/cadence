@@ -75,6 +75,9 @@ impl Default for Readouts {
 }
 
 pub fn update(s: &mut Studio) {
+    if s.ui.modal == Some(super::Modal::Routing) {
+        super::mixer::routing::update(s);
+    }
     let song_beat = s.song_beat();
     let step = (song_beat * 4.).floor() as i64;
     if step != s.ui.live.last_step {

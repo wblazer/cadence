@@ -168,6 +168,17 @@ pub(super) fn track(s: &Studio, w: f32) -> El {
         .child(divider(w))
         .child(pos)
         .child(
+            command_row(
+                "track-routing",
+                "Routing · Bus, send & sidechain",
+                &MOTION,
+                main(),
+                w,
+                Studio::open_routing,
+            )
+            .fill(raised()),
+        )
+        .child(
             line_of(w)
                 .child(
                     command_row("sound-library", "Choose sound", &SOUND, main(), half, |s| {

@@ -29,6 +29,7 @@ enum Destination {
 }
 
 pub struct State {
+    pub(super) routing: super::mixer::routing::State,
     input: TextEdit,
     next: Option<Destination>,
     waiting: Option<u64>,
@@ -48,6 +49,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            routing: Default::default(),
             input: TextEdit::new(""),
             next: None,
             waiting: None,
@@ -214,6 +216,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Presets => ("Choose a sound", &SOUND, 632.),
         Modal::AddTrack => ("Add a track", &PLUS, 632.),
         Modal::Track => ("Track", &MIX, 468.),
+        Modal::Routing => ("Mixer routing", &MOTION, 658.),
         Modal::Clip if s.audio_clip() => ("Audio clip", &MIC, 502.),
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
         Modal::Ideas => ("Ideas", &MAGIC, 524.),
@@ -243,6 +246,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Help => guide::help(w),
         Modal::Presets | Modal::AddTrack => sound::browser(s, m, w),
         Modal::Track => tools::track(s, w),
+        Modal::Routing => super::mixer::routing::view(s, w, l.h - 108.),
         Modal::Clip => tools::clip(s, w),
         Modal::Snap => tools::snap(s, w),
         Modal::Ideas => guide::ideas(s, w),
