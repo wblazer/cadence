@@ -291,6 +291,9 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
     if a.solo != b.solo {
         changes.push(if b.solo { "Solo on" } else { "Solo off" }.into());
     }
+    if b.plays_samples() && a.key_source() != b.key_source() {
+        changes.push("Changed keyboard sample".into());
+    }
     if a.patch != b.patch {
         let prev = voice_name(a);
         let next = voice_name(b);
@@ -362,7 +365,7 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
             let detail = if c.audio.is_some() {
                 "Audio".into()
             } else {
-                format!("{} notes", c.notes.len())
+                note_count(c.notes.len())
             };
             clips.push(format!(
                 "Added “{}” at {}  ·  {detail}",
@@ -396,10 +399,10 @@ fn track_diff(a: Option<&Track>, b: Option<&Track>) -> Vec<String> {
             if old.gain != a.gain {
                 changes.push(format!("Gain {:.0}%", a.gain * 100.));
             }
-            if old.fade_in != a.fade_in {
+            if old.fade_in != a.fade_in || old.fade_in_range != a.fade_in_range {
                 changes.push(format!("Fade in {:.3} s", a.fade_in));
             }
-            if old.fade_out != a.fade_out {
+            if old.fade_out != a.fade_out || old.fade_out_range != a.fade_out_range {
                 changes.push(format!("Fade out {:.3} s", a.fade_out));
             }
             changes.join("  ·  ")

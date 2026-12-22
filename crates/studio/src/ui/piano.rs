@@ -1,7 +1,11 @@
-use super::{Modal, controls::note_edit, icons::*, live, style::*};
+use super::{Modal, icons::*, live, style::*};
 use crate::Studio;
 use cadence_core::*;
 use rune::{Color, Cursor, Drag, El, Phase, Shape, canvas, el};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Clone)]
 pub enum Gesture {
@@ -11,8 +15,9 @@ pub enum Gesture {
         pitch: u8,
     },
     Change {
-        original: Vec<Note>,
+        selected: Arc<HashSet<u64>>,
         at: u8,
+        sounding: u8,
         resize: bool,
         copy: bool,
     },
@@ -21,6 +26,66 @@ pub enum Gesture {
     },
     Select,
     Key(u8),
+}
+
+pub(super) fn shifted(
+    clip: &Clip,
+    selected: &HashSet<u64>,
+    mut delta: f64,
+    mut shift: i16,
+    resize: bool,
+    copy: bool,
+) -> (Edit, f64, i16) {
+    let chosen = |n: &&Note| selected.contains(&n.id);
+    if !resize {
+        for n in clip.notes.iter().filter(chosen) {
+            shift = shift.clamp(-(n.pitch as i16), 127 - n.pitch as i16);
+            delta = delta.clamp(-n.start, (clip.length - n.start - n.length).max(0.));
+        }
+    }
+    let move_note = |n: &Note| {
+        let mut input: NoteInput = (*n).into();
+        if resize {
+            input.length =
+                (n.length + delta).clamp(MIN_BEAT, (clip.length - n.start).max(MIN_BEAT));
+        } else {
+            input.start += delta;
+            input.pitch = (n.pitch as i16 + shift) as u8;
+        }
+        input
+    };
+    let edit = if copy {
+        let notes = clip
+            .notes
+            .iter()
+            .filter(chosen)
+            .map(|n| NoteInput {
+                id: 0,
+                ..move_note(n)
+            })
+            .collect();
+        Edit::AddNotes {
+            clip: clip.id,
+            notes,
+        }
+    } else {
+        let notes = clip
+            .notes
+            .iter()
+            .map(|n| {
+                if selected.contains(&n.id) {
+                    move_note(n)
+                } else {
+                    (*n).into()
+                }
+            })
+            .collect();
+        Edit::ReplaceNotes {
+            clip: clip.id,
+            notes,
+        }
+    };
+    (edit, delta, shift)
 }
 
 #[derive(Clone)]
@@ -164,18 +229,13 @@ impl Roll {
                     } else if !s.selection.notes.contains(&note.id) {
                         s.selection.notes = vec![note.id];
                     }
-                    let original: Vec<_> = clip
-                        .notes
-                        .iter()
-                        .filter(|n| s.selection.notes.contains(&n.id))
-                        .copied()
-                        .collect();
                     let width = self.x(note.start + note.length) - self.x(note.start);
                     let resize =
                         self.x(note.start + note.length) - d.x < (width * 0.33).clamp(2., 8.);
                     s.ui.piano_drag = Some(Gesture::Change {
-                        original,
+                        selected: Arc::new(s.selection.notes.iter().copied().collect()),
                         at: note.pitch,
+                        sounding: note.pitch,
                         resize,
                         copy: d.press_mods.alt && !resize,
                     });
@@ -242,62 +302,37 @@ impl Roll {
                         s.ui.value_tip = Some(format!("{}   ·   {length:.2} beats", pitch_name(p)));
                     }
                     Gesture::Change {
-                        original,
+                        selected,
                         at,
+                        sounding,
                         resize,
                         copy,
                     } => {
                         if d.dx.abs().max(d.dy.abs()) < 2. {
+                            s.cancel_preview();
                             return;
                         }
                         let delta = self.time(d.x) - self.time(d.start_x);
                         let delta = (delta / self.grid).round() * self.grid;
-                        let mut shift = pitch as i16 - at as i16;
-                        let mut offset = delta;
-                        for n in &original {
-                            shift = shift.clamp(-(n.pitch as i16), 127 - n.pitch as i16);
-                            if !resize {
-                                offset = offset
-                                    .clamp(-n.start, (self.length - n.start - n.length).max(0.));
-                            }
-                        }
+                        let Some((_, clip)) = s.session.project().clip(id) else {
+                            return;
+                        };
+                        let (edit, offset, shift) = shifted(
+                            clip,
+                            &selected,
+                            delta,
+                            pitch as i16 - at as i16,
+                            resize,
+                            copy,
+                        );
                         let pitch = (at as i16 + shift) as u8;
-                        if !resize {
-                            self.preview_pitch(s, pitch);
-                        }
-                        let mut edits = Vec::new();
-                        let mut copies = Vec::new();
-                        for n in &original {
-                            let p = (n.pitch as i16 + shift) as u8;
-                            if resize {
-                                let len = (n.length + delta)
-                                    .clamp(MIN_BEAT.min(n.length), self.length - n.start);
-                                edits.push(note_edit(id, n.id, None, Some(len), None, None));
-                            } else if copy {
-                                copies.push(NoteInput {
-                                    id: 0,
-                                    start: n.start + offset,
-                                    pitch: p,
-                                    ..(*n).into()
-                                });
-                            } else {
-                                edits.push(note_edit(
-                                    id,
-                                    n.id,
-                                    Some(n.start + offset),
-                                    None,
-                                    Some(p),
-                                    None,
-                                ));
+                        if !resize && sounding != pitch {
+                            s.audition(pitch);
+                            if let Some(Gesture::Change { sounding, .. }) = &mut s.ui.piano_drag {
+                                *sounding = pitch;
                             }
                         }
-                        if !copies.is_empty() {
-                            edits.push(Edit::AddNotes {
-                                clip: id,
-                                notes: copies,
-                            });
-                        }
-                        s.trial(&edits);
+                        s.trial(&[edit]);
                         s.ui.value_tip = Some(if resize {
                             format!("Length   {delta:+.2} beats")
                         } else {
@@ -341,11 +376,11 @@ impl Roll {
                 if changed
                     && let Some(Gesture::Change {
                         copy: true,
-                        original,
+                        selected,
                         ..
                     }) = mode
                 {
-                    s.selection.notes = (next..next + original.len() as u64).collect();
+                    s.selection.notes = (next..next + selected.len() as u64).collect();
                 }
                 s.normalize_selection();
             }
@@ -558,7 +593,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         && let Some((_, baseline)) = s.session.original().clip(clip.id)
     {
         let mut ghost = Shape::new();
-        for n in baseline.notes.iter().filter(|n| !clip.notes.contains(n)) {
+        let active: HashMap<_, _> = clip.notes.iter().map(|n| (n.id, n)).collect();
+        for n in baseline
+            .notes
+            .iter()
+            .filter(|n| active.get(&n.id).copied() != Some(*n))
+        {
             if let Some(y) = spec.y(n.pitch) {
                 let x = spec.x(n.start);
                 ghost = ghost.rounded_rect(
@@ -572,17 +612,26 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     }
     let mut velocities = Shape::new();
     let stems = spec.velocities;
-    let selection: std::collections::HashSet<_> = s.selection.notes.iter().copied().collect();
+    let selection: HashSet<_> = s.selection.notes.iter().copied().collect();
+    let tentative = s
+        .cue
+        .as_ref()
+        .filter(|c| !c.tentative.is_empty())
+        .map(|c| &c.tentative);
     let mut notes = Shape::new();
+    let mut names = Vec::new();
     for n in &clip.notes {
         if n.start + n.length < spec.start || n.start >= spec.start + spec.span {
             continue;
         }
         let chosen = selection.contains(&n.id);
+        let check = tentative.is_some_and(|ids| ids.contains(&n.id));
         let x = spec.x(n.start).round();
         let note_w = (spec.x(n.start + n.length) - x - 1.5).max(2.5);
         let fill = if chosen {
             main()
+        } else if check {
+            accent()
         } else {
             base().mix(color, 0.36 + 0.64 * n.velocity)
         };
@@ -595,10 +644,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                     ink().alpha(0.38),
                 );
             }
-            if chosen && note_w >= 37. && nh >= 13. {
-                area = area.child(
+            if check && note_w >= 10. && nh >= 8. {
+                names.push(
+                    txt("?", 10., 740., ink())
+                        .absolute(x + 3., y + rh * 0.5 - 6.)
+                        .inert(),
+                );
+            } else if check && note_w >= 7. {
+                notes = notes.rounded_rect([x + 3., y + rh * 0.5 - 1.5, 3., 3.], 1.5, ink());
+            } else if chosen && note_w >= 37. && nh >= 13. && names.len() < 256 {
+                names.push(
                     txt(pitch_name(n.pitch), 10.5, 640., ink())
-                        .absolute(x + 4., y + 1.)
+                        .absolute(x + 4., y + rh * 0.5 - 6.)
                         .inert(),
                 );
             }
@@ -629,6 +686,9 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         }
     }
     area = area.child(canvas(notes).size(width, height).absolute(0., 0.).inert());
+    for name in names {
+        area = area.child(name);
+    }
     if let Some([x, y, w, h]) = s.ui.marquee {
         area = area.child(
             panel(w, h, color.alpha(0.12))

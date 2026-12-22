@@ -365,6 +365,7 @@ fn changing_agent_view_mid_drag_cancels_the_transaction() {
         start: None,
         beats: None,
         grid: Some(0.0625),
+        record_snap: None,
         param: None,
         octave: None,
     });

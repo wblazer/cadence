@@ -2,6 +2,7 @@ use crate::studio::{Held, Recording, Studio, presets};
 use anyhow::{Context, Result, bail, ensure};
 use cadence_core::*;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 impl Studio {
@@ -12,6 +13,10 @@ impl Studio {
             "device":status.device,"silent":self.silent,"master_peak":status.master,
             "track_peaks":status.tracks,"xruns":self.engine.as_ref().map(|e|e.xruns()),
             "recording":self.recording.is_some(),"held":self.held.len(),
+            "note_take":self.recording.as_ref().map(|t|json!({
+                "clip":t.clip,"track":t.track,"notes":t.notes.len(),"grid":t.grid,
+                "start":t.backing.loop_start,"beats":t.backing.loop_end-t.backing.loop_start,
+            })),
             "comparison":self.cue.as_ref().map(|c|c.state()),
             "audio_take":self.input.take.as_ref().map(|take|json!({
                 "phase":take.phase,"beat":take.beat,"audition":take.audition,
@@ -37,7 +42,7 @@ impl Studio {
             Command::Seek { beat } => {
                 ensure!(self.recording.is_none(), "Stop recording before seeking");
                 ensure!(
-                    (0. ..=self.project().length).contains(&beat),
+                    (0. ..=self.timeline().length).contains(&beat),
                     "Seek inside the song"
                 );
                 if self
@@ -100,7 +105,7 @@ impl Studio {
     }
 
     pub fn play(&mut self) {
-        if self.status.beat >= self.project().length {
+        if self.status.beat >= self.timeline().length {
             self.seek(0.);
         }
         if let Some(engine) = &mut self.engine {
@@ -122,7 +127,7 @@ impl Studio {
 
     pub fn seek(&mut self, beat: f64) {
         self.release_all();
-        let beat = beat.clamp(0., self.project().length);
+        let beat = beat.clamp(0., self.timeline().length);
         if let Some(engine) = &mut self.engine {
             engine.seek(beat);
         }
@@ -141,7 +146,12 @@ impl Studio {
     }
 
     pub fn key_down(&mut self, pitch: u8, velocity: f32) {
-        if let Some(track) = self.selection.track {
+        if let Some(track) = self
+            .recording
+            .as_ref()
+            .map(|t| t.track)
+            .or(self.selection.track)
+        {
             self.act(Command::NoteOn {
                 track,
                 pitch,
@@ -215,16 +225,23 @@ impl Studio {
             && key.release.is_none()
             && let Some((_, clip)) = self.session.project().clip(take.clip)
         {
-            let grid = self.ui.grid.min(clip.length);
             let at = (key.start_beat - clip.start).rem_euclid(clip.length);
-            let start = ((at / grid).round() * grid).rem_euclid(clip.length);
             let played = released_at
                 .saturating_duration_since(key.down)
                 .as_secs_f64()
                 * self.session.project().bpm
                 / 60.;
-            let length = ((played / grid).round().max(1.) * grid * 0.95).min(clip.length - start);
-            if length >= MIN_BEAT && take.notes.len() < MAX_NOTES {
+            let (start, length) = if let Some(grid) = take.grid {
+                let start = (at / grid).round() * grid;
+                (
+                    if start >= clip.length { 0. } else { start },
+                    (played / grid).round().max(1.) * grid * 0.95,
+                )
+            } else {
+                (at.min(clip.length - MIN_BEAT), played.max(MIN_BEAT))
+            };
+            let length = length.min(clip.length - start);
+            if length >= MIN_BEAT && take.notes.len() < take.capacity {
                 take.notes.push(NoteInput {
                     id: 0,
                     start,
@@ -249,6 +266,10 @@ impl Studio {
             "Keep or discard the take first"
         );
         ensure!(self.recording.is_none(), "Already recording");
+        ensure!(
+            self.preview.is_none(),
+            "Finish the current edit before recording"
+        );
         let track = self.selection.track.context("Select a track")?;
         let clip = self
             .clip()
@@ -257,17 +278,88 @@ impl Studio {
             clip.audio.is_none(),
             "Choose a MIDI clip to record keys, or use Audio input to record a new take"
         );
-        let (clip, beat) = (clip.id, clip.start);
-        self.seek(beat);
+        ensure!(
+            clip.length >= 1. / 16.,
+            "Lengthen this clip before recording keys"
+        );
+        let (clip, beat, length) = (clip.id, clip.start, clip.length);
+        let project = self.session.project();
+        let ids = (MAX_ID + 1).saturating_sub(self.session.next_id());
+        let capacity = MAX_NOTES
+            .saturating_sub(project.note_count())
+            .min(usize::try_from(ids).unwrap_or(usize::MAX));
+        ensure!(capacity > 0, "Make room for more notes before recording");
+        let mut backing = project.clone();
+        let monitor = Arc::make_mut(&mut backing);
+        monitor.loop_start = beat;
+        monitor.loop_end = (beat + length).min(monitor.length);
+        monitor.looping = true;
+        let grid = self.ui.record_snap.then(|| self.ui.grid.min(length));
+        self.release_all();
         self.recording = Some(Recording {
             author,
             track,
             clip,
             notes: vec![],
+            backing,
+            grid,
+            capacity,
+            published: 0,
+            last_beat: beat,
         });
+        self.update_engine();
+        self.seek(beat);
         self.play();
-        self.message("Recording keys · A S D F G H J K");
+        self.message(if grid.is_some() {
+            "Recording keys · Snap on · R to finish"
+        } else {
+            "Recording keys · Natural timing · R to finish"
+        });
         Ok(())
+    }
+
+    pub fn monitor_recording(&mut self) -> bool {
+        let Some(take) = &mut self.recording else {
+            return false;
+        };
+        if take.notes.len() >= take.capacity {
+            match self.finish_recording() {
+                Ok(()) => self.message("Take added · Song note limit reached"),
+                Err(e) => self.error(format!("{e:#}")),
+            }
+            return true;
+        }
+        let beat = self.status.beat;
+        let wrapped = beat < take.last_beat;
+        take.last_beat = beat;
+        let pending = &take.notes[take.published..];
+        if pending.is_empty() || self.engine.is_none() {
+            return false;
+        }
+        if !wrapped
+            && pending
+                .iter()
+                .any(|n| take.backing.loop_start + n.start + n.length >= beat)
+        {
+            return false;
+        }
+        take.published = take.notes.len();
+        let added = Edit::AddNotes {
+            clip: take.clip,
+            notes: take.notes.clone(),
+        };
+        match take
+            .backing
+            .apply(&[added], self.session.next_id(), presets())
+        {
+            Ok(change) => {
+                if let Some(engine) = &mut self.engine {
+                    engine.update(change.project);
+                }
+            }
+            Err(e) => self.error(format!("Could not monitor this pass: {e:#}")),
+        }
+        true
     }
 
     pub fn finish_recording(&mut self) -> Result<()> {
@@ -278,6 +370,7 @@ impl Studio {
         let take = self.recording.as_ref().unwrap();
         if take.notes.is_empty() {
             self.recording = None;
+            self.update_engine();
             self.message("No notes recorded");
             return Ok(());
         }
@@ -288,7 +381,11 @@ impl Studio {
             }],
             presets(),
         )?;
-        let label = format!("Record {} notes", take.notes.len());
+        let label = format!(
+            "Record {} note{}",
+            take.notes.len(),
+            if take.notes.len() == 1 { "" } else { "s" }
+        );
         self.session.commit(&label, take.author, change.project)?;
         let clip = take.clip;
         self.recording = None;

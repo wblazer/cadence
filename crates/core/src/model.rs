@@ -194,6 +194,14 @@ pub struct AudioRegion {
     pub reverse: bool,
     pub fade_in: f64,
     pub fade_out: f64,
+    #[serde(skip_serializing_if = "full_fade")]
+    pub fade_in_range: [f64; 2],
+    #[serde(skip_serializing_if = "full_fade")]
+    pub fade_out_range: [f64; 2],
+}
+
+fn full_fade(range: &[f64; 2]) -> bool {
+    *range == [0., 1.]
 }
 
 impl Default for AudioRegion {
@@ -206,6 +214,8 @@ impl Default for AudioRegion {
             reverse: false,
             fade_in: 0.,
             fade_out: 0.,
+            fade_in_range: [0., 1.],
+            fade_out_range: [0., 1.],
         }
     }
 }
@@ -214,6 +224,58 @@ impl AudioRegion {
     pub fn end(&self, beats: f64, bpm: f64) -> f64 {
         self.offset + beats * 60. / bpm * self.speed
     }
+
+    #[inline]
+    pub fn gain_at(&self, elapsed: f64, remaining: f64) -> f32 {
+        let mut gain = self.gain;
+        if self.fade_in > 0. {
+            gain *= fade_level(self.fade_in, self.fade_in_range, elapsed) as f32;
+        }
+        if self.fade_out > 0. {
+            gain *= fade_level(self.fade_out, self.fade_out_range, remaining) as f32;
+        }
+        gain
+    }
+
+    pub fn slice(mut self, from: f64, to: f64, duration: f64) -> Self {
+        let from_end = (duration - to).max(0.);
+        self.offset += if self.reverse { from_end } else { from } * self.speed;
+        (self.fade_in, self.fade_in_range) = fade_slice(self.fade_in, self.fade_in_range, from, to);
+        (self.fade_out, self.fade_out_range) = fade_slice(
+            self.fade_out,
+            self.fade_out_range,
+            from_end,
+            duration - from,
+        );
+        self
+    }
+}
+
+#[inline]
+fn fade_level(seconds: f64, [lo, hi]: [f64; 2], t: f64) -> f64 {
+    if t >= seconds {
+        hi
+    } else {
+        lo + (hi - lo) * (t / seconds).max(0.)
+    }
+}
+
+fn fade_slice(seconds: f64, range: [f64; 2], from: f64, to: f64) -> (f64, [f64; 2]) {
+    if seconds == 0. || (from >= seconds && range[1] == 1.) {
+        return (0., [0., 1.]);
+    }
+    let active = if from >= seconds {
+        to - from
+    } else {
+        seconds.min(to) - from
+    };
+    (
+        active,
+        [
+            fade_level(seconds, range, from),
+            fade_level(seconds, range, to),
+        ],
+    )
 }
 
 mod pcm {
@@ -385,6 +447,8 @@ pub struct Track {
     pub name: String,
     pub color: u8,
     pub patch: Patch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample_source: Option<u64>,
     pub gain: f32,
     pub pan: f32,
     pub muted: bool,
@@ -403,6 +467,7 @@ impl Default for Track {
             name: "Keys".into(),
             color: 0,
             patch: Patch::default(),
+            sample_source: None,
             gain: 0.7,
             pan: 0.,
             muted: false,
@@ -417,6 +482,19 @@ impl Default for Track {
 }
 
 impl Track {
+    pub fn plays_samples(&self) -> bool {
+        self.patch.instrument == Instrument::Sampler
+            || self.patch.layer == Some(Instrument::Sampler)
+    }
+
+    pub fn key_source(&self) -> Option<u64> {
+        if self.patch.sample.is_some() {
+            return None;
+        }
+        self.sample_source
+            .or_else(|| self.clips.iter().find_map(|c| c.audio.map(|a| a.source)))
+    }
+
     pub fn base(&self, param: Param) -> f32 {
         match param {
             Param::Gain => self.gain,
@@ -500,10 +578,10 @@ impl Project {
     }
 
     pub fn sampler<'a>(&'a self, t: &'a Track) -> Option<&'a Arc<Sample>> {
-        t.patch.sample.as_ref().or_else(|| {
-            let first = t.clips.iter().find_map(|c| c.audio)?;
-            self.sample(first.source)
-        })
+        t.patch
+            .sample
+            .as_ref()
+            .or_else(|| self.sample(t.key_source()?))
     }
 
     pub fn sample_frames(&self) -> usize {
@@ -549,11 +627,18 @@ impl Project {
             item.id = id;
             id += 1;
         }
-        for c in self.tracks.iter_mut().flat_map(|t| &mut t.clips) {
-            if let Some(a) = &mut c.audio
-                && let Some(new_id) = map.get(&a.source)
+        for t in &mut self.tracks {
+            if let Some(id) = &mut t.sample_source
+                && let Some(new) = map.get(id)
             {
-                a.source = *new_id;
+                *id = *new;
+            }
+            for c in &mut t.clips {
+                if let Some(a) = &mut c.audio
+                    && let Some(new_id) = map.get(&a.source)
+                {
+                    a.source = *new_id;
+                }
             }
         }
     }

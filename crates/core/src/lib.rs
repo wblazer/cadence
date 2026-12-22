@@ -1,4 +1,5 @@
 mod edit;
+pub mod form;
 pub mod harmony;
 pub mod ideas;
 pub mod library;

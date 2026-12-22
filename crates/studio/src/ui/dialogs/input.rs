@@ -22,60 +22,9 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             })
             .fill(raised()),
         );
-    let mut keyboard = panel(w, 65., base()).radius(6.).clip_rounded(6.);
-    let width = (w - 4.) / 10.;
-    for black in [false, true] {
-        let mut index = 0;
-        for (i, key) in crate::ui::TYPING_KEYS.chars().enumerate() {
-            let semitone = (i % 12) as i16;
-            let sharp = matches!(semitone, 1 | 3 | 6 | 8 | 10);
-            if !sharp {
-                index += 1;
-            }
-            if black != sharp {
-                continue;
-            }
-            let pitch = (((octave as i16 + 1) * 12) + i as i16).clamp(0, 127) as u8;
-            let (key_w, key_h, x) = if sharp {
-                (width * 0.61, 36., (index as f32 - 0.305) * width)
-            } else {
-                (width - 1., 60., (index - 1) as f32 * width)
-            };
-            let active = s
-                .selection
-                .track
-                .is_some_and(|track| s.held.contains_key(&(track, pitch)));
-            let key = action(format!("input-key-{i}"), &pitch_name(pitch), key_w, key_h)
-                .fill(if active {
-                    accent_for(s)
-                } else if sharp {
-                    base()
-                } else {
-                    main()
-                })
-                .radius(3.)
-                .child(
-                    txt(
-                        key.to_ascii_uppercase().to_string(),
-                        11.,
-                        650.,
-                        if sharp && !active { main() } else { ink() },
-                    )
-                    .absolute((key_w - 8.) * 0.5, key_h - 17.),
-                )
-                .on_drag(move |s: &mut Studio, d, tx| {
-                    tx.instant();
-                    match d.phase {
-                        rune::Phase::Down => s.key_down(pitch, 0.82),
-                        rune::Phase::Up => s.key_up(pitch),
-                        _ => (),
-                    }
-                });
-            keyboard = keyboard.child(key.absolute(2. + x, 2.));
-        }
-    }
+    let keyboard = keybed(s, w, false);
     let mut content=body(w).child(keys).child(keyboard)
-        .child(info("Use A–K for white keys, W E T Y U for black keys. Z and X move an octave. Press R to record into the selected clip.",w))
+        .child(info("Play A–K and W E T Y U. Z and X shift octaves. R records over a repeating MIDI clip. Turn Snap keys off to keep your timing.",w))
         .child(line_of(w)
             .child(heading(format!("Clip · {clip}")).max_w(w-162.)).child(el().grow(1.))
             .child(primary("toggle-rec",if recording{"Finish take"}else{"Record notes"},136.,|s|{
@@ -106,6 +55,17 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
                     )
                 },
             ))
+            .child(
+                option(
+                    "record-snap",
+                    "Snap keys",
+                    103.,
+                    s.ui.record_snap,
+                    accent(),
+                    |s| s.ui.record_snap = !s.ui.record_snap,
+                )
+                .help("Snap the next recording to the piano roll grid · Off keeps your timing"),
+            )
             .child(chip(
                 "panic",
                 "All notes off",
@@ -117,6 +77,66 @@ pub(super) fn options(s: &Studio, w: f32) -> El {
             .child(el().grow(1.))
             .child(primary("inputs-done", "Done", 85., Studio::dismiss)),
     )
+}
+
+pub(in crate::ui) fn keybed(s: &Studio, w: f32, inline: bool) -> El {
+    let octave = s.ui.octave;
+    let mut keyboard = panel(w, 65., base()).radius(6.).clip_rounded(6.);
+    let width = (w - 4.) / 10.;
+    for black in [false, true] {
+        let mut index = 0;
+        for (i, key) in crate::ui::TYPING_KEYS.chars().enumerate() {
+            let semitone = (i % 12) as i16;
+            let sharp = matches!(semitone, 1 | 3 | 6 | 8 | 10);
+            if !sharp {
+                index += 1;
+            }
+            if black != sharp {
+                continue;
+            }
+            let pitch = (((octave as i16 + 1) * 12) + i as i16).clamp(0, 127) as u8;
+            let (key_w, key_h, x) = if sharp {
+                (width * 0.61, 36., (index as f32 - 0.305) * width)
+            } else {
+                (width - 1., 60., (index - 1) as f32 * width)
+            };
+            let active = s
+                .selection
+                .track
+                .is_some_and(|track| s.held.contains_key(&(track, pitch)));
+            let id = if inline { "first" } else { "input" };
+            let key = action(format!("{id}-key-{i}"), &pitch_name(pitch), key_w, key_h)
+                .fill(if active {
+                    accent_for(s)
+                } else if sharp {
+                    base()
+                } else if inline {
+                    c(0xd2cec7)
+                } else {
+                    main()
+                })
+                .radius(3.)
+                .child(
+                    txt(
+                        key.to_ascii_uppercase().to_string(),
+                        11.,
+                        650.,
+                        if sharp && !active { main() } else { ink() },
+                    )
+                    .absolute((key_w - 8.) * 0.5, key_h - 17.),
+                )
+                .on_drag(move |s: &mut Studio, d, tx| {
+                    tx.instant();
+                    match d.phase {
+                        rune::Phase::Down => s.key_down(pitch, 0.82),
+                        rune::Phase::Up => s.key_up(pitch),
+                        _ => (),
+                    }
+                });
+            keyboard = keyboard.child(key.absolute(2. + x, 2.));
+        }
+    }
+    keyboard
 }
 
 fn timecode(seconds: f64) -> String {

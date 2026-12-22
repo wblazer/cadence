@@ -120,6 +120,7 @@ fn read_only(op: &str) -> bool {
             | "track"
             | "clip"
             | "chord_palette"
+            | "form_chart"
             | "library"
             | "history"
             | "variation"
@@ -133,11 +134,14 @@ fn revision_required(op: &str) -> bool {
         "new"
             | "song"
             | "open"
+            | "recover"
             | "import"
             | "edit"
             | "propose"
             | "idea"
             | "chords"
+            | "form"
+            | "melody"
             | "cue"
             | "recall_patch"
             | "keep"
@@ -168,12 +172,17 @@ fn description(op: &str) -> &'static str {
             "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
         }
         "library" => "Find built-in songs and instrument presets by name.",
-        "files" => "List managed projects, patches, imports and exports. Use names, not paths.",
+        "files" => {
+            "List managed projects, recovery_slots (newest first), patches, imports and exports. Use names, not paths."
+        }
         "history" => "Inspect the shared undo/redo history.",
         "variation" => "Inspect the current proposal before A/B, Keep or Discard.",
         "new" => "Replace the active song with a blank project. Ask first.",
         "song" => "Open a built-in song by library name, replacing the active song. Ask first.",
         "open" => "Open a saved project by local name, replacing the active song. Ask first.",
+        "recover" => {
+            "Restore a local autosave by slot from cadence_files, replacing the active song. Ask first. Undoable; no save target."
+        }
         "save" => "Save a project by name. Overwrite only with explicit approval and if_revision.",
         "save_patch" => {
             "Save a track's instrument, inserts and sends by local name. Overwrite only with explicit approval and if_revision."
@@ -199,8 +208,17 @@ fn description(op: &str) -> &'static str {
         "chord_palette" => {
             "Suggest a key, seven chords with note spellings, MIDI pitches and a progression for a clip or the selection. Pass key to override, e.g. C, Bb or F#m. No sound or project changes."
         }
+        "form_chart" => {
+            "Map the current score into sections and layers. Read original and suggested orders in beats, plus roles. Omit bars for automatic section lengths. No playback or changes."
+        }
+        "form" => {
+            "Stage a whole-song order in B. First read cadence_form_chart; use its suggested or adapt original. Repeat, reorder or omit source blocks. Mute track IDs per block, leaving a layer playing. No autoplay or save."
+        }
         "chords" => {
             "Stage one to eight scale degrees (1–7) as editable notes in a new Chords track in B. Use cadence_chord_palette first. Hold sustains, pulse repeats, ripple rolls. Listen with the returned start and beats; never Keep without permission."
+        }
+        "melody" => {
+            "Try a single hum, whistle or lead from an existing audio clip (up to 30 s) as editable instrument notes in B. Only that source clip is muted in B. No mic, cloud or autoplay. Check analysis.uncertain (zero-based note indices) by ear; confidence is clarity, not probability."
         }
         "compare" => "Audition the original (a) or proposed variation (b) without seeking.",
         "cue" => {
@@ -211,7 +229,9 @@ fn description(op: &str) -> &'static str {
         "select" => {
             "Change the human's visible track, clip, notes or editor panel. With panel=grid set grid_fx=true for stereo effects or false for instruments."
         }
-        "view" => "Set the shared viewport, grid, octave or automation lane.",
+        "view" => {
+            "Set the shared viewport, grid, octave, automation lane or record_snap (false keeps the next keyboard performance off grid)."
+        }
         "play" => "Start playback from the current position on the user's studio.",
         "pause" => "Pause the studio without resetting the playhead.",
         "stop" => "Stop the studio transport.",
@@ -220,7 +240,7 @@ fn description(op: &str) -> &'static str {
         "note_on" => "Hold a MIDI pitch. Pair with note_off; use preview for single notes.",
         "note_off" => "Release a held pitch on a track.",
         "record" => {
-            "Enable or end key-note recording, never microphone capture. Only at the user's request."
+            "Loop the selected MIDI clip and record keys as one undo, or finish the take. Set view.record_snap beforehand. No microphone. Only at the user's request."
         }
         "panic" => "Silence held notes immediately.",
         "undo" => {
@@ -272,6 +292,15 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
         "schema": fields(&COMMANDS, op,true)?,
     });
     match op {
+        "form_chart" => {
+            result["examples"] = json!([{"op":"form_chart"},{"op":"form_chart","bars":4}])
+        }
+        "form" => {
+            result["examples"] = json!([{"op":"form","order":[{"start":0,"beats":16,"mute":[3]},{"start":0,"beats":16}]}]);
+            result["scope"] = json!(
+                "All block positions refer to the source song. The blocks concatenate without gaps. Only copied clips are muted. B spans the assembled length with the original loop on/off state. Omitted sections are absent from B."
+            );
+        }
         "chord_palette" => {
             result["examples"] = json!([
                 {"op":"chord_palette"},{"op":"chord_palette","clip":2,"key":"Bb"}
@@ -282,6 +311,12 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
                 {"op":"chords","clip":2,"key":"C","degrees":[1,5,6,4]},
                 {"op":"chords","key":"F#m","degrees":[1,6,3,7],"feel":"ripple"}
             ])
+        }
+        "melody" => {
+            result["examples"] = json!([{"op":"melody","clip":42},{"op":"melody","snap":true}]);
+            result["scope"] = json!(
+                "Reads audio after trim, direction, speed, gain and fades but before track effects. Use a short solo phrase, not a mix. Read the created clip for exact note IDs and timing. Compare A/B with listen before asking whether to keep."
+            );
         }
         "idea" => {
             use cadence_core::ideas::{IdeaKind, IdeaStyle};
@@ -416,6 +451,27 @@ fn tool_input(op: &str) -> Value {
     }
     if op == "chords" {
         v["properties"]["degrees"] = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"minItems":1,"maxItems":8,"description":"Scale degrees in order, for example [1,5,6,4]."});
+    }
+    if op == "form_chart" {
+        v["properties"]["bars"] = json!({"type":"integer","minimum":1,"maximum":4096,"description":"Bars per source section (up to 64 sections). Omit for automatic."});
+    }
+    if op == "form" {
+        v["properties"]["order"] = json!({
+            "type":"array","minItems":1,"maxItems":cadence_core::form::MAX_BLOCKS,
+            "items":{"type":"object","required":["start","beats"],"additionalProperties":false,
+                "properties":{
+                    "start":{"type":"number","minimum":0,"description":"Source beat, zero-based."},
+                    "beats":{"type":"number","minimum":0.0625,"description":"Duration in beats."},
+                    "mute":{"type":"array","items":{"type":"integer","minimum":1},"uniqueItems":true,"description":"Track IDs to mute just here."}
+                }}
+        });
+    }
+    if op == "melody" {
+        v["properties"]["clip"]["description"] =
+            json!("Audio clip ID, or omit for the current selection.");
+        v["properties"]["snap"]["description"] = json!(
+            "Default false preserves timing. True nudges toward nearby sixteenths by at most 25 ms."
+        );
     }
     v
 }

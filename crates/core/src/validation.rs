@@ -227,6 +227,14 @@ impl Project {
             check_name(&t.name)?;
             ensure!(t.color < COLOR_COUNT, "Choose a color between 0 and 9");
             t.patch.validate().with_context(|| t.name.clone())?;
+            if let Some(source) = t.sample_source {
+                ensure!(
+                    t.plays_samples() && t.patch.sample.is_none(),
+                    "Only a sampler without an embedded patch can use track audio"
+                );
+                ensure!(media.contains_key(&source), "Unknown sampler source");
+                used.insert(source);
+            }
             for p in Param::ALL {
                 p.check(t.base(*p))?;
             }
@@ -284,6 +292,14 @@ impl Project {
                             && (0. ..=seconds + 1e-8).contains(&a.fade_out),
                         "Fades must fit within the audio clip"
                     );
+                    for (time, [lo, hi]) in
+                        [(a.fade_in, a.fade_in_range), (a.fade_out, a.fade_out_range)]
+                    {
+                        ensure!(
+                            lo >= 0. && lo <= hi && hi <= 1. && (time > 0. || [lo, hi] == [0., 1.]),
+                            "Fade levels must rise from the edge within 0–1 on an active fade"
+                        );
+                    }
                     used.insert(a.source);
                     if !c.muted {
                         edges.extend([(c.start, 1i32), (c.start + c.length, -1)]);

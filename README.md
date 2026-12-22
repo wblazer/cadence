@@ -1,0 +1,186 @@
+# Cadence Studio
+
+A native Rust music workstation for Linux. The piano roll, drummer, modular
+instruments, recorder, mixer and agent bridge work on **one live song**.
+The musician and a connected agent can inspect the same notes, compare two
+takes at the same beat and undo a change without leaving the studio.
+
+## Press Space
+
+From the project directory on this PC:
+
+```sh
+cd ~/Projects/cadence
+./cadence
+```
+
+Use **`./cadence`**, not the unrelated KXStudio program named `cadence`.
+The launcher reuses the optimized binary. A fresh checkout builds on first
+launch; `./cadence --build` explicitly rebuilds it after source changes.
+`./cadence --dev` builds and starts a development version.
+
+**Space** plays or pauses *Apricot Radio*. **Home** goes back to the
+beginning. Click a clip to see its notes, drag a velocity stem to change
+its feel, or press **M** on a track strip to hear what it contributes by
+taking it out. Drag the ruler to loop a passage. The small overview below
+the tracks shows where you are in the whole song. Ctrl+wheel zooms at the
+pointer. **Ctrl+O** opens Songbook; try *Six Forty-Six*, a complete piece
+written through the agent bridge. The built-ins are never overwritten.
+
+## Make something from silence
+
+- **Ctrl+N** or `./cadence --blank` opens a four-bar phrase. Hold **A D G**
+  together, then **S F H**. The on-screen keys and your computer keyboard
+  play the same instrument. **Z / X** shift octaves. **R** loops the phrase
+  and records notes; **R** again finishes the take. Turn off **Snap keys**
+  in **Ctrl+I** to keep your timing.
+- Draw a note with a click, erase with a right-click. Shift-drag a rectangle
+  to select, Alt-drag to copy. Use arrows to move notes, Shift+left/right
+  to change length and **Q** to quantize. Click a clip first to move or
+  resize the clip instead. **Ctrl+L** loops it; **Ctrl+B** splits at the
+  playhead. **Ctrl+Z** undoes the whole gesture. **?** opens the shortcuts.
+- Add a Kit track. Paint the kick, snare and hats in **Steps**. Those hits
+  are ordinary notes: switch to the piano roll for fine timing. Open
+  **Chords** with **Ctrl+K**, play a progression and try it as take B.
+  **Ideas** also makes editable local variations, without a model or network.
+- Try **Sound → Modulation** to make velocity open the filter. **Ctrl+G**
+  opens the instrument Grid; **Ctrl+Shift+G** opens the stereo FX Grid.
+  Try a patch, drag cables, bypass an insert or automate a parameter.
+  [Audio and routing](crates/audio/README.md) describes the signal path.
+
+## Turn a loop into a song
+
+Open **Form** beside the overview, or press **Ctrl+F**. Try **Reprise** on
+*Apricot Radio*: its opening returns just before *Hush*, taking the song
+from 56 to 64 bars. Or start blank, use **Ideas → Start** with Pocket and
+seed 22, **Keep**, then open Form. The four-bar loop becomes a draft
+**Song arc**, from a solo opening to a 28-bar arrangement.
+
+Pick a title and press **Space** to hear the draft from that section.
+Drag titles to reorder them. Click a part to drop it just there. **Repeat**
+copies a section; **Source** changes which bars it uses. **Ctrl+Z** undoes
+a draft change. **Ctrl+Enter** tries the result as B. Both sides share one
+playhead; beyond the shorter side you hear its tails, then silence.
+**Keep** gives you editable clips and automation, not a flattened render.
+One undo brings back the original.
+
+**Try a call and response.** From that same Pocket loop, before accepting a
+Form change, choose **Ideas → Next**, Drive, seed 7, then **Keep**. These
+eight bars are the source for a new Song arc. Press **End**, then **Space**:
+the flute plays the answer alone. Try repeating **Band** and dragging the
+repeat after **Lift**. Listen for the difference when the bass comes back.
+
+## Turn a recording into notes
+
+Drop [Pocket Finch.wav](examples/Pocket%20Finch.wav) onto the studio.
+Select the waveform, choose **Melody** (**Ctrl+M**), then **Natural → Try
+as notes**. Compare the source in **A** with Sugar Reed in **B**. Only the
+source clip is muted in B. Check the orange notes by ear. **Keep** makes
+the entire change one undo; **Discard** leaves the recording alone.
+
+The example is a synthetic solo phrase. Detection runs locally on a
+0.1–30 second clip before track effects. Use one voice, whistle or lead at
+a time, not a mixed song. Light snap nudges nearby starts toward sixteenths.
+This is a starting point for editing, not a promise of transcription accuracy.
+
+**Ctrl+I** opens input options. Choose a MIDI input explicitly for notes,
+velocity and sustain. **Record audio → Start recording** opens the default
+mic or line input. No live mic monitoring; use headphones with Play along.
+Stop, listen and choose **Add to song** or **Discard**. No agent command
+can start microphone capture or connect a hardware MIDI device.
+
+In **Audio**, drag the edges to trim or the dots to fade. Alt-drag slips
+inside the source. Click to cue. Reverse and varispeed are nondestructive;
+speed changes pitch and duration together. Changing song tempo preserves
+recording duration. Splits share the source frames. A sampler track can
+also play a recording from keys; right-click a clip → **Use this on keys**.
+
+## Bring an agent
+
+Open **Agent** (**Ctrl+Shift+A**) on a selected phrase. **Copy MCP config**
+targets this window's local socket; **Copy task** includes the selected
+IDs, musical range and revision. Copying a task does not connect a model.
+See [START](skills/cadence/START.md) for client setup and the optional
+musician skill. Only connect a trusted client: it can read, play, edit and
+save the session. A remote model chosen by the client may receive song
+data or rendered audio and may cost money.
+
+With Cadence open, try these in a second terminal in this directory:
+
+```sh
+./cadence ctl inspect
+./cadence ctl describe
+./cadence ctl listen start=0 beats=4
+```
+
+On the unmodified *Six Forty-Six*, this example needs Node 20+ but no npm
+install, login or model. The first command checks the song; the second
+stages an alternate opening without playing, saving or keeping it.
+
+```sh
+node crates/bridge/examples/encore.mjs ./cadence
+node crates/bridge/examples/encore.mjs ./cadence --stage
+```
+
+**Hear** loops the changed bars. **Return** restores your previous position.
+Switch A/B as you listen. An agent should inspect, propose one named B at
+the observed revision, measure both sides offline, and leave the decision
+to you. A stale revision is rejected: re-read, don't blindly retry.
+[Bridge examples](crates/bridge/README.md) include a duet for your own
+phrase. The [protocol](docs/contract.md) and `./cadence ctl schema` cover
+the live controls. `./cadence mcp` is a stdio bridge to an existing studio,
+not a second song. `./cadence --serve --silent --blank` runs a separate
+headless test session; set distinct `CADENCE_HOME` and `CADENCE_SOCKET`
+values for isolation.
+
+## Keep the work
+
+- **Ctrl+S** saves a self-contained `.cadence` project, including samples.
+  **Ctrl+Shift+S** saves a copy. **Ctrl+O** reopens it. On Linux, projects,
+  imports, exports and patches live under `$XDG_DATA_HOME/cadence-studio`
+  (normally `~/.local/share/cadence-studio`), or `CADENCE_HOME` if set.
+- Songbook offers recovery after editing pauses. Concurrent editors have
+  separate autosave slots. Recovery is not version history: it saves the
+  committed song, not a pending B, held notes or an unaccepted recording.
+  Name your work. If another window replaced the file, save a new copy.
+- **Ctrl+E** exports a 24-bit stereo WAV, MIDI notes, or a stems ZIP with
+  aligned float32 tracks, separate shared returns, a manifest and a 24-bit
+  master reference. Start tracks and returns together at zero; don't mix
+  in the reference. Audio export ignores the loop and includes the tail.
+  MIDI does not carry the audio, instrument graphs or mix.
+- Drop mono/stereo WAV (8–192 kHz), metrical type 0/1 MIDI or `.cadence`
+  files on the window. MIDI imports notes and velocity into new tracks;
+  the initial tempo can set a blank song's BPM, not a full tempo map.
+  Projects use 4/4, 30–300 BPM, up to 32 tracks, 4,096 clips, 65,536 notes
+  and 9.6 million source frames total (200 seconds at 48 kHz).
+  Each recording is also capped at three minutes. Managed input/project
+  files are limited to 160 MiB. WAV and stems exports must fit below 4 GiB.
+
+## Platform and checks
+
+Linux x86-64, Wayland or X11, a recent Rust toolchain (tested on 1.99),
+pkg-config and ALSA development libraries for a source build. Dependencies
+include a pinned build of Rune. The checkout launcher prepares process-local
+libraries on NixOS. See [Nix packaging](packaging/nix/README.md) and the
+[portable Linux builder](packaging/linux/README.md). No desktop install is
+required. If opening the default output fails, the footer offers retry;
+`./cadence --silent` runs the clock, meters and export without speakers.
+
+This is a self-contained studio, not a VST host or a multidevice recorder.
+Other OS ports would need native packaging, device tests and a secure local
+bridge on each platform; Linux is the supported target today.
+
+```sh
+source scripts/env.sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked -p cadence
+python3 scripts/live-test.py target/debug/cadence
+node crates/bridge/tests/studio.mjs target/debug/cadence
+```
+
+`scripts/native-test.py` and `scripts/journeys.py` drive private, silent
+test windows with Xvfb, xauth, xdotool, xwininfo and ImageMagick. The first
+also supports `--wayland` with headless Weston. The recording fixtures are
+synthetic; these runs don't certify physical hardware latency or sound.

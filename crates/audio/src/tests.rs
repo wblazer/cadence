@@ -176,6 +176,26 @@ fn loop_end_exclusive_and_transport_chases_held_notes() {
 }
 
 #[test]
+fn explicit_seek_after_a_loop_plays_the_later_phrase_and_can_rearm() {
+    let mut p = project();
+    p.looping = true;
+    p.loop_start = 0.25;
+    p.loop_end = 0.75;
+    p.tracks[0].clips[0].notes[0].start = 2.;
+    let mut r = renderer(p, false);
+    r.seek(0.75);
+    assert_eq!(max(&signal(&mut r, 12000)), 0.);
+    assert!((r.beat - 1.25).abs() < 1e-9);
+    r.pause();
+    r.seek(2.);
+    r.play();
+    assert!(rms(&signal(&mut r, 4000)) > 0.01);
+    r.seek(0.5);
+    signal(&mut r, 12000);
+    assert!((r.beat - 0.5).abs() < 1e-9);
+}
+
+#[test]
 fn fractional_loops_carry_subsample_time_through_every_wrap() {
     let mut p = project();
     p.bpm = 143.7;

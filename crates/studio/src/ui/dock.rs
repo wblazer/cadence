@@ -240,8 +240,11 @@ fn toolbar(s: &Studio, l: Layout) -> El {
             if let Some(clip) = s.clip()
                 && end - x > 93.
             {
-                let name = if end - x > 188. {
-                    format!("{}  ·  {} notes", clip.name, clip.notes.len())
+                let take = s.recording.as_ref().filter(|take| take.clip == clip.id);
+                let name = if let Some(take) = take {
+                    format!("Take · {}", note_count(take.notes.len()))
+                } else if end - x > 188. {
+                    format!("{}  ·  {}", clip.name, note_count(clip.notes.len()))
                 } else {
                     clip.name.clone()
                 };
@@ -249,7 +252,10 @@ fn toolbar(s: &Studio, l: Layout) -> El {
                 t = t.child(
                     action("clip-info", "Edit clip", tw, 30.)
                         .gap(7.)
-                        .child(panel(7., 7., accent_for(s)).radius(3.5))
+                        .child(
+                            panel(7., 7., if take.is_some() { red() } else { accent_for(s) })
+                                .radius(3.5),
+                        )
                         .child(txt(name, 12., 560., main()).max_w(tw - 28.))
                         .on_press(|s: &mut Studio| s.open(Modal::Clip))
                         .absolute(end - tw - 6., y + 1.),
@@ -498,10 +504,11 @@ impl Studio {
             return;
         }
         let Some(c) = self.clip() else { return };
+        let selected: std::collections::HashSet<_> = self.selection.notes.iter().copied().collect();
         let mut notes: Vec<_> = c
             .notes
             .iter()
-            .filter(|n| self.selection.notes.contains(&n.id))
+            .filter(|n| selected.contains(&n.id))
             .copied()
             .collect();
         if notes.is_empty() {

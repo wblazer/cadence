@@ -18,6 +18,8 @@ pub struct Entry {
     pub notes_delta: i64,
     pub clips_delta: i64,
     pub revision: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub switches_song: bool,
 }
 
 impl Entry {
@@ -46,6 +48,7 @@ impl Entry {
             author,
             tracks,
             revision,
+            switches_song: false,
             notes_delta: new.note_count() as i64 - old.note_count() as i64,
             clips_delta: new.clip_count() as i64 - old.clip_count() as i64,
         })
@@ -219,15 +222,36 @@ impl Session {
     }
 
     pub fn commit(&mut self, label: &str, author: Author, document: Arc<Project>) -> Result<bool> {
+        self.push(label, author, document, false)
+    }
+
+    pub fn open_document(&mut self, label: &str, author: Author, project: Project) -> Result<()> {
+        ensure!(
+            self.pending.is_none(),
+            "Keep or discard the current take first"
+        );
+        self.push(label, author, Arc::new(project), true)?;
+        self.clean = self.document.clone();
+        Ok(())
+    }
+
+    fn push(
+        &mut self,
+        label: &str,
+        author: Author,
+        document: Arc<Project>,
+        switches_song: bool,
+    ) -> Result<bool> {
         ensure!(
             !self.pending.as_ref().is_some_and(|v| v.side == Side::B),
             "Keep or discard take B before editing"
         );
         document.validate()?;
-        if document == self.document {
+        if !switches_song && document == self.document {
             return Ok(false);
         }
-        let entry = Entry::new(&self.document, &document, label, author, self.revision + 1)?;
+        let mut entry = Entry::new(&self.document, &document, label, author, self.revision + 1)?;
+        entry.switches_song = switches_song;
         self.pending = None;
         self.future.clear();
         self.next_id = self.next_id.max(document.next_id());

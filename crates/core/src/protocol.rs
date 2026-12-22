@@ -109,6 +109,9 @@ pub enum Command {
     Open {
         name: String,
     },
+    Recover {
+        slot: u8,
+    },
     Save {
         name: Option<String>,
         #[serde(default)]
@@ -159,12 +162,23 @@ pub enum Command {
         clip: Option<u64>,
         key: Option<String>,
     },
+    FormChart {
+        bars: Option<u16>,
+    },
+    Form {
+        order: Vec<form::Block>,
+    },
     Chords {
         clip: Option<u64>,
         key: Option<String>,
         degrees: Vec<u8>,
         #[serde(default)]
         feel: harmony::Feel,
+    },
+    Melody {
+        clip: Option<u64>,
+        #[serde(default)]
+        snap: bool,
     },
     Compare {
         side: Side,
@@ -185,6 +199,7 @@ pub enum Command {
         start: Option<f64>,
         beats: Option<f64>,
         grid: Option<f64>,
+        record_snap: Option<bool>,
         param: Option<Param>,
         octave: Option<i8>,
     },
@@ -224,6 +239,7 @@ impl Command {
             Self::New { .. }
                 | Self::Song { .. }
                 | Self::Open { .. }
+                | Self::Recover { .. }
                 | Self::Import { .. }
                 | Self::RecallPatch { .. }
                 | Self::SavePatch {
@@ -234,6 +250,8 @@ impl Command {
                 | Self::Propose { .. }
                 | Self::Idea { .. }
                 | Self::Chords { .. }
+                | Self::Form { .. }
+                | Self::Melody { .. }
                 | Self::Cue { .. }
                 | Self::Keep
                 | Self::Discard
@@ -281,6 +299,7 @@ pub struct PatchUpdate {
     pub release: Option<f32>,
     pub lfo_rate: Option<f32>,
     pub mods: Option<Vec<Modulation>>,
+    pub sample_source: Option<u64>,
     pub sample_start: Option<f32>,
     pub sample_end: Option<f32>,
 }
@@ -323,6 +342,24 @@ pub struct AudioUpdate {
     pub reverse: Option<bool>,
     pub fade_in: Option<f64>,
     pub fade_out: Option<f64>,
+    pub fade_in_range: Option<[f64; 2]>,
+    pub fade_out_range: Option<[f64; 2]>,
+}
+
+impl AudioUpdate {
+    pub fn from_region(region: AudioRegion) -> Self {
+        Self {
+            source: Some(region.source),
+            offset: Some(region.offset),
+            speed: Some(region.speed),
+            gain: Some(region.gain),
+            reverse: Some(region.reverse),
+            fade_in: Some(region.fade_in),
+            fade_out: Some(region.fade_out),
+            fade_in_range: Some(region.fade_in_range),
+            fade_out_range: Some(region.fade_out_range),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]

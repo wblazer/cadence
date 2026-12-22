@@ -151,6 +151,10 @@ pub fn rule(x: f32, y: f32, w: f32, h: f32) -> El {
     panel(w, h, line()).absolute(x, y).inert()
 }
 
+pub fn note_count(n: usize) -> String {
+    format!("{n} note{}", if n == 1 { "" } else { "s" })
+}
+
 pub fn pitch_name(n: u8) -> String {
     format!(
         "{}{}",

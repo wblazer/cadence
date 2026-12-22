@@ -241,6 +241,7 @@ impl Studio {
                     id: None,
                 }],
             );
+            self.ui.clip_focus = self.selection.clip != Some(clip);
         }
     }
 }
@@ -268,7 +269,7 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
                 let kind = if layer.audio.is_some() {
                     format!("{:.2} s", layer.length * 60. / s.project().bpm)
                 } else {
-                    format!("{} notes", layer.notes.len())
+                    note_count(layer.notes.len())
                 };
                 let title = format!(
                     "{}   {}  ·  {}  ·  Bar {}",
@@ -358,6 +359,54 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
     if let Some(a) = c.audio
         && let Some(sample) = s.project().sample(a.source)
     {
+        content = content.child(
+            line_of(w)
+                .child(command_row(
+                    "tools-melody",
+                    "Melody to notes",
+                    &NOTES,
+                    lilac(),
+                    half,
+                    |s| s.open(Modal::Melody),
+                ))
+                .child(command_row(
+                    "tools-blank-phrase",
+                    "Add blank notes",
+                    &KEYS,
+                    main(),
+                    half,
+                    |s| {
+                        s.dismiss();
+                        super::super::audio::add_notes(s);
+                    },
+                )),
+        );
+        if let Some(t) = s.track().filter(|t| t.plays_samples()) {
+            let track = t.id;
+            let source = a.source;
+            let name = s
+                .project()
+                .sampler(t)
+                .map_or("No sample", |sample| &sample.name);
+            let mut keys = line_of(w)
+                .child(heading(format!("On keys · {name}")).max_w(half))
+                .child(el().grow(1.));
+            if t.key_source() != Some(source) {
+                keys = keys.child(command_row("use-on-keys", "Use this on keys", &KEYS, accent_for(s), half, move |s| {
+                    s.dismiss();
+                    s.edit("Change keyboard sample", vec![Edit::Patch {
+                        track,
+                        patch: PatchUpdate {
+                            sample_source: Some(source),
+                            sample_start: Some(0.),
+                            sample_end: Some(1.),
+                            ..Default::default()
+                        }
+                    }]);
+                }).help("Use the full recording for all sampler notes on this track · Trim it in Sound"));
+            }
+            content = content.child(keys);
+        }
         content = content.child(info(
             format!(
                 "{}  ·  {} Hz  ·  {:.2} s   /   Source {:.3} – {:.3} s",
@@ -371,9 +420,9 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
         ));
     } else {
         let note_info = if s.selection.notes.is_empty() {
-            format!("All {} notes", c.notes.len())
+            note_count(c.notes.len())
         } else {
-            format!("{} selected notes", s.selection.notes.len())
+            format!("{} selected", note_count(s.selection.notes.len()))
         };
         let mut shift = line_of(w).child(heading(note_info)).child(el().grow(1.));
         for st in [-12, -1, 1, 12] {

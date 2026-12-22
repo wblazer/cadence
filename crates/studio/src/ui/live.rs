@@ -86,7 +86,7 @@ pub fn cursors(s: &Studio) {
     }
     let ratio = ((beat - s.ui.start) / s.ui.beats) as f32;
     live.overview.set([
-        ((beat / s.project().length) as f32 * live.layout.get().timeline()).round(),
+        ((beat / s.timeline().length) as f32 * live.layout.get().timeline()).round(),
         0.,
     ]);
     live.timeline

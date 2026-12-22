@@ -353,7 +353,7 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
 fn tools(s: &Studio, r: Region, w: f32) -> El {
     let id = r.id;
     let color = accent_for(s);
-    let compact = w < 570.;
+    let compact = w < 620.;
     let mut tools = row().size(w, 30.).gap(6.).center_y();
     for (control, key, size) in [
         (Control::ClipGain(id), "audio-gain", 117.),
@@ -460,9 +460,9 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
             )
             .h(28.),
         );
-    if w >= 670. {
-        tools = tools.child(el().grow(1.));
-        if w >= 930. {
+    tools = tools.child(el().grow(1.));
+    if w >= 740. {
+        if w >= 1010. {
             let msg = format!(
                 "{:.3} – {:.3} s   ·   {}   ·   {:.1} kHz",
                 r.source.offset,
@@ -470,29 +470,50 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
                 time(r.seconds),
                 r.rate / 1000.
             );
-            tools = tools.child(label(msg, 11.5, sub()).max_w((w - 670.).max(90.)));
+            tools = tools.child(label(msg, 11.5, sub()).max_w(w - 742.));
         }
         tools = tools.child(
-            titled("audio-midi", "Add notes", &KEYS, 116., main(), move |s| {
-                if let Some(track) = s.selection.track {
-                    s.edit(
-                        "New MIDI phrase",
-                        vec![Edit::AddClip {
-                            track,
-                            id: None,
-                            name: Some("On keys".into()),
-                            start: r.start,
-                            length: r.beats.max(1.),
-                            notes: vec![],
-                        }],
-                    );
-                }
-            })
-            .h(28.)
-            .help("Layer an editable MIDI phrase over this audio clip"),
+            titled("audio-midi", "Add notes", &KEYS, 116., main(), add_notes)
+                .h(28.)
+                .help("Layer an editable MIDI phrase over this audio clip"),
         );
     }
-    tools
+    let melody = if compact {
+        chip(
+            "audio-melody",
+            "Melody",
+            70.,
+            lilac().alpha(0.13),
+            lilac(),
+            |s| s.open(Modal::Melody),
+        )
+    } else {
+        titled("audio-melody", "Melody", &NOTES, 99., lilac(), |s| {
+            s.open(Modal::Melody)
+        })
+        .fill(lilac().alpha(0.13))
+    };
+    tools.child(
+        melody
+            .h(28.)
+            .help("Try a voice, whistle or lead as editable notes · Ctrl M"),
+    )
+}
+
+pub(super) fn add_notes(s: &mut Studio) {
+    if let (Some(track), Some(c)) = (s.selection.track, s.clip()) {
+        s.edit(
+            "New MIDI phrase",
+            vec![Edit::AddClip {
+                track,
+                id: None,
+                name: Some("On keys".into()),
+                start: c.start,
+                length: c.length.max(1.),
+                notes: vec![],
+            }],
+        );
+    }
 }
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {

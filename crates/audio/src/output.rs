@@ -416,8 +416,9 @@ impl Engine {
                 && applied.play_id == desired.play_id
                 && applied.seek_id == desired.seek_id
             {
+                let before_end = status.beat < self.project.loop_end;
                 status.beat += gap.as_secs_f64() * self.project.bpm / 60.;
-                if self.project.looping && status.beat >= self.project.loop_end {
+                if self.project.looping && before_end && status.beat >= self.project.loop_end {
                     let span = self.project.loop_end - self.project.loop_start;
                     status.beat = self.project.loop_start
                         + (status.beat - self.project.loop_end).rem_euclid(span);

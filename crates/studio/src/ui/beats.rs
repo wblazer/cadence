@@ -20,6 +20,12 @@ pub struct Editor {
     wheel: f32,
 }
 
+impl Editor {
+    pub fn editing(&self) -> bool {
+        self.stroke.is_some()
+    }
+}
+
 #[derive(Default)]
 struct Navigation {
     clip: u64,

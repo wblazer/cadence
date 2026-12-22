@@ -115,14 +115,8 @@ fn cached(sample: &Arc<Sample>, f: impl FnOnce(&Cache) -> Shape) -> Shape {
 }
 
 fn scale(r: Region, progress: f64) -> f32 {
-    let mut gain = r.source.gain;
-    if r.source.fade_in > 0. {
-        gain *= (progress * r.seconds / r.source.fade_in).clamp(0., 1.) as f32;
-    }
-    if r.source.fade_out > 0. {
-        gain *= ((1. - progress) * r.seconds / r.source.fade_out).clamp(0., 1.) as f32;
-    }
-    gain
+    r.source
+        .gain_at(progress * r.seconds, (1. - progress) * r.seconds)
 }
 
 pub fn miniature(p: &Project, c: &Clip, w: f32, h: f32, color: Color) -> Shape {
@@ -220,12 +214,21 @@ pub(super) fn detail(
                 );
             }
         }
-        for (active, x, dot) in [
-            (r.source.fade_in > 0., left, fade_in),
-            (r.source.fade_out > 0., right, fade_out),
+        for (active, x, dot, [lo, hi]) in [
+            (r.source.fade_in > 0., left, fade_in, r.source.fade_in_range),
+            (
+                r.source.fade_out > 0.,
+                right,
+                fade_out,
+                r.source.fade_out_range,
+            ),
         ] {
             if active {
-                shape = shape.stroke(vec![[x, h - 4.], [dot, 10.]], 1.5, main().alpha(0.87));
+                let y = |level: f64| h - 4. - level as f32 * (h - 14.);
+                shape = shape.stroke(vec![[x, y(lo)], [dot, y(hi)]], 1.5, main().alpha(0.87));
+                if hi < 1. {
+                    shape = shape.stroke(vec![[dot, y(hi)], [dot, 10.]], 1., main().alpha(0.45));
+                }
             }
         }
         shape

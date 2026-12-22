@@ -74,6 +74,73 @@ fn trim_speed_and_tempo_keep_a_source_window_and_extend_a_whole_song_loop() {
 }
 
 #[test]
+fn moving_an_earlier_region_does_not_replace_the_sample_on_the_keys() {
+    let mut project = song();
+    project.tracks[0].patch.instrument = Instrument::Sampler;
+    project.media.push(Media {
+        id: 4,
+        sample: Arc::new(Sample {
+            name: "Doorbell".into(),
+            sample_rate: 8000,
+            frames: vec![[0.1, 0.5]; 8000],
+        }),
+    });
+    project.tracks[0].clips.push(Clip {
+        name: "Second take".into(),
+        start: 6.,
+        length: 2.,
+        id: 5,
+        audio: Some(AudioRegion {
+            source: 4,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    project.validate().unwrap();
+    let moved = updated(&project, json!({"op":"clip","clip":2,"start":8.0}));
+    assert_eq!(moved.tracks[0].clips[0].id, 5);
+    assert_eq!(moved.tracks[0].key_source(), Some(3));
+    assert_eq!(moved.sampler(&moved.tracks[0]).unwrap().name, "Reeds");
+    let line = updated(
+        &moved,
+        json!({"op":"add_clip","track":1,"start":12.0,"length":4.,
+        "notes":[{"start":0.,"length":1.,"pitch":60,"velocity":0.75}]}),
+    );
+    let kept = updated(&line, json!({"op":"remove_clip","clip":2}));
+    assert_eq!(kept.media.len(), 2);
+    assert_eq!(kept.tracks[0].key_source(), Some(3));
+    let serialized = serde_json::to_vec(kept.as_ref()).unwrap();
+    let mut restored: Project = serde_json::from_slice(&serialized).unwrap();
+    restored.number_objects();
+    restored.validate().unwrap();
+    assert_eq!(restored.sampler(&restored.tracks[0]).unwrap().name, "Reeds");
+    let switched = updated(
+        &kept,
+        json!({"op":"patch","track":1,"patch":{"sample_source":4}}),
+    );
+    assert_eq!(switched.tracks[0].key_source(), Some(4));
+    assert_eq!(switched.media.len(), 1);
+    assert_eq!(
+        switched.sampler(&switched.tracks[0]).unwrap().name,
+        "Doorbell"
+    );
+    assert!(
+        switched
+            .apply(
+                &[edit(
+                    json!({"op":"patch","track":1,"patch":{"sample_source":999}})
+                )],
+                12,
+                &[]
+            )
+            .is_err()
+    );
+    let dropped = updated(&moved, json!({"op":"remove_clip","clip":2}));
+    assert_eq!(dropped.media.len(), 1);
+    assert_eq!(dropped.tracks[0].key_source(), Some(4));
+}
+
+#[test]
 fn split_move_delete_and_undo_share_one_stereo_source() {
     for reverse in [false, true] {
         let mut p = song();
@@ -116,6 +183,55 @@ fn split_move_delete_and_undo_share_one_stereo_source() {
         s.commit("Clear tape", Author::You, empty).unwrap();
         s.undo().unwrap();
         assert_eq!(s.project().sample_frames(), 16000);
+    }
+}
+
+#[test]
+fn sliced_source_can_be_placed_at_a_new_beat_without_stretching_it_again() {
+    let p = song();
+    for reverse in [true, false] {
+        let source = AudioRegion {
+            source: 3,
+            reverse,
+            gain: 0.8,
+            speed: 1.5,
+            offset: 0.25,
+            fade_in: 0.9,
+            fade_out: 0.8,
+            ..Default::default()
+        };
+        let slice = source.slice(0.1, 0.7, 1.);
+        let edits = [
+            edit(json!({"op":"add_clip","track":1,"id":4,"start":7,"length":1.2})),
+            edit(json!({"op":"clip","clip":4,"audio":AudioUpdate::from_region(slice)})),
+        ];
+        let placed = p.apply(&edits, 4, &[]).unwrap().project;
+        let clip = placed.clip(4).unwrap().1;
+        assert_eq!(clip.length, 1.2);
+        assert_eq!(clip.audio, Some(slice));
+        assert!((slice.offset - if reverse { 0.7 } else { 0.4 }).abs() < 1e-12);
+        for i in 0..=60 {
+            let t = i as f64 / 100.;
+            assert!((slice.gain_at(t, 0.6 - t) - source.gain_at(0.1 + t, 0.9 - t)).abs() < 1e-6);
+        }
+        let trim = updated(
+            &placed,
+            json!({"op":"clip","clip":4,"audio":{"fade_in":0.12}}),
+        );
+        let reset = trim.clip(4).unwrap().1.audio.unwrap();
+        assert_eq!(reset.fade_in_range, [0., 1.]);
+        assert_eq!(reset.fade_out_range, slice.fade_out_range);
+        assert!(
+            placed
+                .apply(
+                    &[edit(
+                        json!({"op":"clip","clip":4,"audio":{"fade_in_range":[1.,0.2]}})
+                    )],
+                    5,
+                    &[]
+                )
+                .is_err()
+        );
     }
 }
 

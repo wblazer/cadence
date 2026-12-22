@@ -173,20 +173,43 @@ impl Project {
                 });
             }
         }
-        if !new.media.is_empty() {
-            let used: HashSet<_> = new
-                .tracks
-                .iter()
-                .flat_map(|t| &t.clips)
-                .filter_map(|c| c.audio.map(|a| a.source))
-                .collect();
-            new.media.retain(|source| used.contains(&source.id));
-        }
+        new.reconcile_sources(self);
         new.validate()?;
         Ok(Change {
             project: Arc::new(new),
             created: ids.created,
         })
+    }
+
+    pub fn reconcile_sources(&mut self, previous: &Project) {
+        if self.media.is_empty() {
+            return;
+        }
+        let mut used = HashSet::new();
+        for t in &mut self.tracks {
+            let mut regions = t.clips.iter().filter_map(|c| c.audio.map(|a| a.source));
+            let first = regions.next();
+            used.extend(first);
+            used.extend(regions);
+            if !t.plays_samples() || t.patch.sample.is_some() {
+                t.sample_source = None;
+                continue;
+            }
+            let prior = t.sample_source.or_else(|| {
+                previous
+                    .track(t.id)
+                    .filter(|old| old.plays_samples())
+                    .and_then(Track::key_source)
+            });
+            t.sample_source = prior.filter(|&id| {
+                Some(id) != first
+                    && t.clips
+                        .iter()
+                        .any(|c| !c.notes.is_empty() || c.audio.is_some_and(|a| a.source == id))
+            });
+            used.extend(t.sample_source);
+        }
+        self.media.retain(|source| used.contains(&source.id));
     }
 
     fn apply_one(
@@ -291,7 +314,25 @@ impl Project {
                 set(&mut t.reverb, reverb);
                 set(&mut t.delay, delay);
             }
-            Edit::Patch { track, patch } => patch.apply_to(&mut self.track_mut(*track)?.patch)?,
+            Edit::Patch { track, patch } => {
+                let t = self.track_mut(*track)?;
+                patch.apply_to(&mut t.patch)?;
+                if let Some(id) = patch.sample_source {
+                    ensure!(
+                        t.plays_samples(),
+                        "Choose Sampler as the instrument or layer first"
+                    );
+                    ensure!(
+                        t.sample_source == Some(id)
+                            || t.clips
+                                .iter()
+                                .any(|c| c.audio.is_some_and(|a| a.source == id)),
+                        "Choose the source of an audio clip on this track"
+                    );
+                    t.patch.sample = None;
+                    t.sample_source = Some(id);
+                }
+            }
             Edit::Preset { track, name } => {
                 let (_, p) = presets
                     .iter()
@@ -376,6 +417,7 @@ impl Project {
                 set(&mut c.muted, muted);
                 if c.audio.is_some() || audio.is_some() {
                     let update = audio.unwrap_or_default();
+                    let existing = c.audio.is_some();
                     let info = c.audio.get_or_insert_with(AudioRegion::default);
                     let original = info.end(c.length, self.bpm);
                     set(&mut info.source, &update.source);
@@ -394,7 +436,7 @@ impl Project {
                                 info.offset = 0.;
                             }
                         }
-                    } else if update.speed.is_some() {
+                    } else if existing && update.speed.is_some() {
                         c.length = (original - info.offset) / info.speed * self.bpm / 60.;
                     }
                     set(&mut info.offset, &update.offset);
@@ -403,6 +445,14 @@ impl Project {
                     info.fade_out = update
                         .fade_out
                         .unwrap_or_else(|| info.fade_out.min(seconds));
+                    if update.fade_in.is_some() {
+                        info.fade_in_range = [0., 1.];
+                    }
+                    if update.fade_out.is_some() {
+                        info.fade_out_range = [0., 1.];
+                    }
+                    set(&mut info.fade_in_range, &update.fade_in_range);
+                    set(&mut info.fade_out_range, &update.fade_out_range);
                 } else if let Some(length) = length {
                     c.length = *length;
                     c.notes.retain(|n| n.start + MIN_BEAT <= c.length);
@@ -429,18 +479,11 @@ impl Project {
                     notes: vec![],
                 };
                 left.length = split;
-                if let (Some(a), Some(b)) = (&mut left.audio, &mut right.audio) {
+                if let Some(a) = left.audio {
                     let left_seconds = left.length * 60. / self.bpm;
-                    let right_seconds = right.length * 60. / self.bpm;
-                    if a.reverse {
-                        a.offset += right_seconds * a.speed;
-                    } else {
-                        b.offset += left_seconds * b.speed;
-                    }
-                    a.fade_in = a.fade_in.min(left_seconds);
-                    a.fade_out = 0.;
-                    b.fade_in = 0.;
-                    b.fade_out = b.fade_out.min(right_seconds);
+                    let seconds = (left.length + right.length) * 60. / self.bpm;
+                    left.audio = Some(a.slice(0., left_seconds, seconds));
+                    right.audio = Some(a.slice(left_seconds, seconds, seconds));
                 }
                 for mut n in std::mem::take(&mut left.notes) {
                     let end = n.start + n.length;

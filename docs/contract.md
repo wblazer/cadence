@@ -53,7 +53,7 @@ Studio will call export on a background worker with a fresh temporary path.
 `Project.media` stores one stereo source for each imported WAV or recording.
 Clips with `audio` bypass the instrument and swing, but still run through
 the track's stereo graph, inserts, mix and sends. `Instrument::Sampler`
-uses `patch.sample` or a track's first audio source for keyboard notes
+uses `patch.sample`, a track's `sample_source` or its first audio source for keyboard notes
 (C4 at original pitch). No file access in the callback. Track automation
 uses `track.value_at(Param::Gain, beat)` etc (base value if no curve).
 
@@ -106,6 +106,17 @@ locations; use simple names only, never paths. WAV + MIDI import, WAV, stems ZIP
 export, default 48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
 `$XDG_DATA_HOME/cadence-studio` (`~/.local/share/cadence-studio` on Linux).
 
+`files.recovery_slots` is newest first; each entry has a 1-based `slot`,
+`modified` (Unix milliseconds) and, when readable, `name`. On request, `recover {slot}` restores that
+autosave as an undoable document change. Like `open`, it replaces the song —
+ask before using it. It never assigns a save target. Up to 16 editing studios
+sharing a home get independent autosaves. Autosave captures the committed
+song, not a pending proposal, hand drag or unaccepted recording. A name-less
+overwrite of a bound project checks the most recently opened or saved file
+identity and refuses to clobber changes from another session. With no bound
+target a name is required to overwrite. Use a new name to save a copy.
+Crossing an open/new boundary in history clears the binding.
+
 To hear/measure without speakers or files, send
 `{"command":{"op":"listen","start":0,"beats":8,"audio":false}}`.
 This takes a snapshot of the active take, renders it on a worker, and returns
@@ -120,7 +131,7 @@ song’s end for aligned comparisons. Playback, history, revision and project
 files are untouched.
 
 For every command, a supplied `if_revision` must match; it is required on
-`new`, `song`, `open`, `import`, `edit`, `propose`, `idea`, `chords`, `cue`,
+`new`, `song`, `open`, `recover`, `import`, `edit`, `propose`, `idea`, `chords`, `melody`, `form`, `cue`,
 `recall_patch`, `keep`, `discard`, `undo`, `redo`, `record`, and
 `save`/`save_patch`/`export` when overwrite is true. Inspect status
 again after a conflict. Seek, play, stop, select, view, and compare do not
@@ -139,13 +150,36 @@ the take. To edit B directly, keep it first. Use `select` to bring the relevant
 clip or instrument into view, then `play` if the user wants to hear it.
 
 `variation.cue` and `status.transport.comparison` report `{start,beats,active}`.
-The suggested audition spans the first changed bars (up to eight), or the
-selected phrase for a sound-only change. `cue {enabled:true}` corresponds to
+The suggested audition spans the first changed bars (up to eight). For
+sound-only changes it prefers the selected phrase on an affected track,
+otherwise the first musical entry on those tracks. `cue {enabled:true}` corresponds to
 **Hear bars**: play this range on repeat, temporarily overriding the loop.
 Only start it with permission. Compare A and B while it runs. `cue {enabled:false}`
 (**Return**), Keep and Discard restore the previous playhead, playback state
 and timeline view. Stop or explicitly seeking outside the range leaves the
 cue instead. Neither cue command advances the revision.
+
+For unequal lengths, `timeline_beats` in the comparison state is the longer
+side's length. The uncued transport and overview use that common extent and
+the longer side's loop; the short side can ring out into silence. The stored
+project, its reported length and its exports stay unpadded.
+
+`form_chart {bars?}` reads the arrangement. `original` and `suggested` are
+orders, `sections` lists source activity, `layers` identifies tracks, and
+`roles` labels the suggestion. Counts reflect score events, not loudness.
+`form {order}` stages an editable B without autoplay. Send 1–64 blocks
+`{start,beats,mute?}` in destination order. Each copies the half-open source
+interval `[start,start+beats)` onto the next destination beat, starting at
+zero. Use at least 1/16 beat per block and only in-range source material.
+`mute` lists source track IDs to silence **in this block**. Leave at least
+one playable layer in each sounding section. The 1,024-edit ceiling and
+ordinary project limits apply; invalid or unchanged drafts do not stage.
+
+Clips, shared audio slices and automation follow their source bars. Contiguous
+bars stay tied; discontinuities retrigger held notes. Existing audio fades
+are preserved, not crossfaded. Swing and timed effects use the new timeline.
+The loop spans the new order and retains its on/off state. Keep omits unused
+bars from the document; Undo restores the original.
 
 `export {name,format:"stems",sample_rate?:48000}` snapshots the active side.
 It returns `data.path` (`exports/<name>.zip`), `data.rendered_revision` and
@@ -207,6 +241,11 @@ use `select` with `panel:"grid"` and `grid_fx:true` for the effect, `false`
 for the instrument. `selection.grid_fx` reflects the current switch.
 `sample_start` and `sample_end` trim only the sound played by the keys,
 with `0 <= start < end <= 1`. They do not edit the audio on the timeline.
+For a sampler instrument or layer, `patch.sample_source` sets the keys to an
+`audio.source` ID from the same track, replacing any embedded patch sample.
+Read `track.patch.sample.id` for the active media ID. Moving clips or importing
+an earlier WAV does not silently change the keyboard sound. A sampled source
+still played by MIDI notes is retained even if its last audio clip is deleted.
 
 `import` on WAV creates a note-free audio clip at `beat` (default 0).
 Pass `track` to layer it without replacing any notes or changing the instrument.
@@ -216,6 +255,9 @@ Use `clip.audio` for partial updates: `{offset,speed,gain,reverse,fade_in,fade_o
 bound is `offset + length * 60 / bpm * speed`. `length` stays in beats.
 Fades count playback seconds. Gain is linear 0–2. Varispeed 0.25–4 changes
 duration and pitch together; absent a new length it preserves source bounds.
+Splits inside fades retain the in-progress level. Optional `fade_in_range`
+and `fade_out_range` store `[edge,inner]` levels in increasing order from 0
+to 1; changing that fade's duration resets the range to `[0,1]` unless supplied.
 Tempo changes keep each region's duration in seconds and its start beat.
 `split`, `clip`, `duplicate_clip` and track moves share PCM. Removing the last
 reference releases that source from the document; Undo restores it. `audio.source`
@@ -224,6 +266,15 @@ regions cannot hold notes; create a second MIDI clip for playing over them.
 The project limit is 9,600,000 frames across sources and embedded sampler patches,
 with up to 96 audio regions overlapping. Recording into the microphone requires
 the musician's explicit Start in the app. `record` records MIDI notes only.
+
+`record {enabled:true}` temporarily loops the selected MIDI clip, even if it
+is outside the song loop. Newly played notes are monitored on subsequent
+passes. `status.transport.note_take` reports the clip, track, range, note
+count and snapped grid (`null` for natural timing). The document is unchanged
+until `record {enabled:false}`, Pause or Stop commits the notes as one undo.
+Use `view {record_snap:false}` before recording to preserve timing, or
+`view {record_snap:true,grid:0.25}` for sixteenths. A seek beyond the loop
+plays the later music rather than jumping back; seek inside it to rearm.
 
 `idea` stages an ordinary named B, without any external service. It requires
 `if_revision`, `kind` (`start` for an empty song, `answer` to respond to a
@@ -238,6 +289,24 @@ chord tools default to the selected clip. Keys can be `C`, `Bb`, `F#m`, etc.
 degrees from 1–7 (e.g. `[1,5,6,4]`) and `hold` (default), `pulse` or `ripple`.
 It stages real notes on a new track as B, with the same A/B, Keep, Discard,
 and undo semantics as any proposal. It does not force agent playback.
+
+`melody { clip?, snap? }` requires `if_revision`. Try one voice, whistle or
+lead from an existing audio region (0.1–30 seconds, roughly C2–C7). This
+local worker hears trim, direction, speed, gain and fades before track effects.
+No microphone, upload, playback or automatic Keep. Pass `clip` to pin the
+source or omit it to use the selection. The latter refuses a selection change
+during analysis, even at the same revision. Only one analysis can run at once.
+`snap:false` (default) follows the recording; `true` nudges starts 55% toward
+the nearest global sixteenth, capped at 25 ms. Song swing still affects notes.
+
+The staged B mutes only the source clip and adds one Sugar Reed track.
+Read `created.clips[0]` for editable note IDs. `analysis` records
+`source_clip`, `start`, `beats`, `seconds`, `notes` (count), MIDI `pitches`,
+`confidence` (pitch clarity, **not** probability), `uncertain` (zero-based
+note indices), `voiced_seconds`, `snap`, `preset`, `swing`, `warning`,
+`region`, `sample_rate`, `before_track_fx`. `variation` keeps the same
+analysis while pending. Listen to both sides and let the person decide.
+Weak signals can be refused; do not use this for chords or a whole mix.
 
 `save_patch { track, name, overwrite? }` saves the patch, embedded sample,
 Grid, inserts and reverb/delay sends to `patches/<name>.cadence-patch`;

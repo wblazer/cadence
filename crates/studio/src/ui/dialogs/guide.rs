@@ -12,6 +12,11 @@ pub(super) fn help(w: f32) -> El {
                 ("R", "Record keys into the selected clip"),
                 ("Shift L", "Toggle loop"),
                 ("Ctrl K", "Play and arrange chords"),
+                ("Ctrl F", "Hear, repeat and rearrange sections in Form"),
+                (
+                    "Ctrl M on audio",
+                    "Try a solo voice, whistle or lead as editable notes",
+                ),
                 ("Ctrl Shift A", "Copy a task for an agent"),
             ][..],
         ),
@@ -21,6 +26,20 @@ pub(super) fn help(w: f32) -> El {
                 ("Click / right-click", "Draw a note / erase a note"),
                 ("Shift + drag", "Select notes in a rectangle"),
                 ("Alt + drag", "Copy notes or a clip"),
+                ("Ctrl A / Esc", "Select all notes / clear selection"),
+                ("Ctrl C / X / V", "Copy, cut, paste at the playhead"),
+                ("Delete", "Remove selected notes or a clicked clip"),
+                ("Left / Right", "Move by one grid step · Alt for fine steps"),
+                (
+                    "No selection",
+                    "Left / Right moves the playhead · Shift by bar",
+                ),
+                ("Shift Left / Right", "Shorten or lengthen"),
+                (
+                    "Up / Down",
+                    "Pitch by semitone · Shift for octave. Move a clicked clip between tracks.",
+                ),
+                ("Ctrl L / Ctrl B", "Loop clip / split at the playhead"),
                 ("Ctrl D / Q", "Duplicate / quantize"),
                 ("Ctrl Z / Ctrl Shift Z", "Undo / redo"),
                 ("Ctrl + wheel", "Zoom the timeline under the pointer"),
@@ -75,25 +94,136 @@ pub(super) fn help(w: f32) -> El {
     )
 }
 
+pub(super) fn melody(s: &Studio, w: f32) -> El {
+    if let Some(cue) = &s.cue
+        && let Some(report) = &cue.melody
+    {
+        let count = report["notes"].as_u64().unwrap_or(0) as usize;
+        let clarity = 100. * report["confidence"].as_f64().unwrap_or_default();
+        let marked = report["uncertain"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| {
+                let i = n.as_u64()? as usize;
+                let pitch = report["pitches"][i].as_u64()? as u8;
+                Some(format!("{}  {}", i + 1, pitch_name(pitch)))
+            })
+            .collect::<Vec<_>>();
+        let mut summary = body(w)
+            .child(heading(format!("{} on Sugar Reed  ·  {:.1} s of pitched sound", note_count(count),report["voiced_seconds"].as_f64().unwrap_or_default())))
+            .child(info(format!("Pitch clarity {clarity:.0}% describes how steady the signal was. It is not the probability that any note is right."), w));
+        if !marked.is_empty() {
+            summary = summary
+                .child(txt("Check the orange notes by ear", 13., 650., accent()))
+                .child(info(marked.join("   ·   "), w));
+        }
+        if let Some(warning) = report["warning"]
+            .as_str()
+            .map(|v| {
+                v.trim_start_matches("Check the less certain notes by ear.")
+                    .trim()
+            })
+            .filter(|v| !v.is_empty())
+        {
+            summary = summary.child(info(warning, w));
+        }
+        return summary.child(info("Hear the phrase and switch between A and B. Keep B to edit the notes or Discard to return to the recording.",w))
+            .child(primary("melody-close", "Back to the song",159.,Studio::dismiss));
+    }
+    if s.session.variation().is_some() {
+        return body(w).child(info(
+            "Keep or discard the current take before trying a melody.",
+            w,
+        ));
+    }
+    let Some(c) = s.clip().filter(|c| c.audio.is_some()) else {
+        return body(w).child(info("Select an audio clip, then open Melody again.", w));
+    };
+    let seconds = c.length * 60. / s.project().bpm;
+    let color = accent_for(s);
+    let wave = super::super::audio::miniature(s.project(), c, w - 24., 37., color);
+    let mut content = body(w)
+        .child(line_of(w)
+            .child(txt(&c.name, 13., 650., main()).max_w(w - 90.))
+            .child(el().grow(1.))
+            .child(txt(format!("{seconds:.2} s"), 12., 580., sub())))
+        .child(panel(w,51.,base()).radius(6.).child(rune::canvas(wave).size(w-24.,37.).absolute(12.,7.).inert()))
+        .child(info("Use one voice, whistle or lead at a time. Cadence reads up to 30 seconds of this clip locally, before track effects.",w));
+    if seconds > 30. + 1e-8 || seconds < 0.1 - 1e-8 {
+        let message = if seconds > 30. {
+            "Trim to 30 seconds or less, or click the waveform and press Ctrl B to split off a phrase."
+        } else {
+            "Choose a phrase at least 100 ms long."
+        };
+        return content
+            .child(txt(message, 13., 590., accent()).w(w).wrap())
+            .child(primary(
+                "melody-back",
+                "Back to the clip",
+                145.,
+                Studio::dismiss,
+            ));
+    }
+    content = content.child(info("Take B mutes just this clip and plays the tune on Sugar Reed. Keep the notes to edit them, or switch back to A.",w));
+    if s.melody_busy {
+        return content.child(heading("Finding pitches in the clip…"));
+    }
+    let snap = s.ui.dialog.snap_melody;
+    content.child(
+        line_of(w)
+            .child(
+                option("timing-free", "Natural", 91., !snap, lilac(), |s| {
+                    s.ui.dialog.snap_melody = false
+                })
+                .help("Follow the timing of the recording"),
+            )
+            .child(
+                option("timing-snap", "Light snap", 106., snap, lilac(), |s| {
+                    s.ui.dialog.snap_melody = true
+                })
+                .help("Nudge starts toward sixteenths by at most 25 ms"),
+            )
+            .child(el().grow(1.))
+            .child(primary("melody-try", "Try as notes", 132., move |s| {
+                s.act(Command::Melody { clip: None, snap });
+            })),
+    )
+}
+
 pub(super) fn ideas(s: &Studio, w: f32) -> El {
     if let Some(take) = s.session.variation() {
         return body(w).child(info(format!("“{}” is ready. Compare sides A and B above the arrangement, then keep it or discard it before making a new idea.",take.entry.label),w))
             .child(primary("idea-done","Back to the song",161.,Studio::dismiss));
     }
     let state = &s.ui.dialog;
-    let chords = titled("ideas-chords", "Chords", &KEYS, 125., lilac(), |s| {
+    let form = titled("ideas-form", "Form", &FORM, 86., lilac(), |s| {
+        s.open(Modal::Form)
+    })
+    .fill(lilac().alpha(0.12))
+    .help("Hear, repeat and rearrange sections · Ctrl F");
+    let chords = titled("ideas-chords", "Chords", &KEYS, 98., lilac(), |s| {
         s.open(Modal::Chords)
     })
     .fill(lilac().alpha(0.12))
     .help("Play and arrange chords · Ctrl K");
     if !s.project().media.is_empty() && s.project().note_count() == 0 {
+        let mut actions = line_of(w).child(chords).child(form);
+        if s.audio_clip() {
+            actions = actions.child(
+                titled("ideas-melody", "Melody", &NOTES, 118., lilac(), |s| {
+                    s.open(Modal::Melody)
+                })
+                .fill(lilac().alpha(0.12)),
+            );
+        }
         return body(w)
-            .child(info("Try chords over this recording, or add a MIDI phrase first to make a melodic answer.", w))
-            .child(chords)
+            .child(info("Try chords over the recording. For a single voice, whistle or lead, select the audio clip and use Melody to try it as notes.", w))
+            .child(actions)
             .child(primary("idea-done", "Back to the song", 161., Studio::dismiss));
     }
     let mut kinds = line_of(w);
-    let tw = (w - 16.) / 3.;
+    let tw = (w - 216.) * 0.5;
     for &kind in IdeaKind::ALL {
         if kind == IdeaKind::Answer && s.audio_clip() {
             continue;
@@ -114,6 +244,9 @@ pub(super) fn ideas(s: &Studio, w: f32) -> El {
         ));
     }
     kinds = kinds.child(el().grow(1.)).child(chords);
+    if s.project().note_count() != 0 {
+        kinds = kinds.child(form);
+    }
     let mut choices = col().gap(6.);
     for (index, &style) in IdeaStyle::ALL.iter().enumerate() {
         let active = state.style == style;

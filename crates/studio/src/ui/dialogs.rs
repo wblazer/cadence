@@ -4,6 +4,7 @@ mod input;
 mod song;
 mod sound;
 mod tools;
+pub(super) use input::keybed;
 
 use super::{Modal, controls::Channel, icons::*, layout::Layout, style::*};
 use crate::{
@@ -22,7 +23,7 @@ enum Destination {
     New,
     Song(String),
     File(String),
-    Recover,
+    Recover(u8),
     Drop(PathBuf),
     Close,
 }
@@ -39,6 +40,7 @@ pub struct State {
     style: IdeaStyle,
     kind: IdeaKind,
     seed: u64,
+    snap_melody: bool,
     task: agent::Task,
     copied: Option<&'static str>,
 }
@@ -57,6 +59,7 @@ impl Default for State {
             style: IdeaStyle::Pocket,
             kind: IdeaKind::Start,
             seed: 0,
+            snap_melody: false,
             task: agent::Task::Answer,
             copied: None,
         }
@@ -78,8 +81,9 @@ impl Studio {
             Modal::Clip => self.clip().map(|t| t.name.clone()),
             Modal::SavePatch => self.track().map(|t| voice_name(t).to_owned()),
             Modal::Save => Some(
-                self.saved_name
-                    .clone()
+                self.saved
+                    .as_ref()
+                    .map(|saved| saved.name.clone())
                     .unwrap_or_else(|| self.project().name.clone()),
             ),
             Modal::Export | Modal::SongSettings => Some(self.project().name.clone()),
@@ -92,6 +96,7 @@ impl Studio {
         self.ui.dialog.replace = None;
         self.ui.dialog.family = None;
         self.ui.dialog.personal = false;
+        self.ui.dialog.snap_melody = false;
         if m == Modal::Ideas {
             self.ui.dialog.kind = if self.project().tracks.iter().all(|t| {
                 t.clips
@@ -108,6 +113,9 @@ impl Studio {
         self.ui.modal = Some(m);
         if m == Modal::Chords {
             super::chords::init(self);
+        }
+        if m == Modal::Form {
+            super::form::init(self);
         }
         if m == Modal::Midi && !self.silent && self.services.is_some() {
             self.refresh_midi();
@@ -126,7 +134,7 @@ impl Studio {
         }
     }
 
-    pub(super) fn dismiss(&mut self) {
+    pub(crate) fn dismiss(&mut self) {
         if self.input.take.is_some() {
             self.stop_capture();
             return;
@@ -136,6 +144,9 @@ impl Studio {
         }
         if self.ui.modal == Some(Modal::Chords) {
             super::chords::stop(self);
+        }
+        if self.ui.modal == Some(Modal::Form) {
+            super::form::stop(self);
         }
         self.ui.focus_tip = None;
         self.ui.modal = None;
@@ -207,6 +218,8 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
         Modal::Ideas => ("Ideas", &MAGIC, 524.),
         Modal::Chords => ("Chords", &KEYS, 710.),
+        Modal::Form => ("Form", &FORM, 822.),
+        Modal::Melody => ("Melody", &NOTES, 504.),
         Modal::Snap => ("Snap to grid", &ROLL, 460.),
         Modal::SavePatch => ("Save sound", &SAVE, 458.),
         Modal::Unsaved => ("Before you go", &SAVE, 468.),
@@ -234,13 +247,18 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Snap => tools::snap(s, w),
         Modal::Ideas => guide::ideas(s, w),
         Modal::Chords => super::chords::view(s, w),
+        Modal::Form => super::form::view(s, w),
+        Modal::Melody => guide::melody(s, w),
         Modal::SongSettings => tools::settings(s, w),
         Modal::Input => input::options(s, w),
         Modal::Midi => input::midi(s, w),
         Modal::Capture => input::capture(s, w),
         Modal::Pick(p) => super::sound::picker(s, p, w),
     };
-    let color = if matches!(m, Modal::Agent | Modal::Ideas | Modal::Chords) {
+    let color = if matches!(
+        m,
+        Modal::Agent | Modal::Ideas | Modal::Chords | Modal::Melody | Modal::Form
+    ) {
         lilac()
     } else {
         accent_for(s)

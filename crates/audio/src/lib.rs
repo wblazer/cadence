@@ -5,6 +5,7 @@ mod dsp;
 mod fx;
 mod kit;
 mod listen;
+pub mod melody;
 mod output;
 mod render;
 mod stems;

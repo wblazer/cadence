@@ -8,6 +8,9 @@ use cadence_core::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+#[cfg(test)]
+mod tests;
+
 enum Outcome {
     Ready(Value),
     Later(Job),
@@ -39,6 +42,7 @@ impl Studio {
                 | Command::Track { .. }
                 | Command::Clip { .. }
                 | Command::ChordPalette { .. }
+                | Command::FormChart { .. }
                 | Command::History
                 | Command::Variation
         );
@@ -75,6 +79,7 @@ impl Studio {
                     | Command::Track { .. }
                     | Command::Clip { .. }
                     | Command::ChordPalette { .. }
+                    | Command::FormChart { .. }
                     | Command::Library
                     | Command::History
                     | Command::Variation
@@ -106,7 +111,7 @@ impl Studio {
         {
             bail!("A musician is recording. Wait for the take to finish.");
         }
-        if self.preview.is_some()
+        if self.hand_editing()
             && author == Author::Agent
             && (command.requires_revision()
                 || matches!(
@@ -125,6 +130,9 @@ impl Studio {
         let data = match command {
             Command::Status => self.summary(),
             Command::Project => readable_project(self.session.project()),
+            Command::FormChart { bars } => {
+                serde_json::to_value(form::chart(self.session.project(), bars)?)?
+            }
             Command::ChordPalette { clip, key } => serde_json::to_value(harmony::palette(
                 self.session.project(),
                 clip.or(self.selection.clip),
@@ -191,10 +199,14 @@ impl Studio {
                 json!({"edits":self.session.history().collect::<Vec<_>>(),"redo":self.session.redoable()})
             }
             Command::Variation => self.session.variation().map_or(Value::Null, |v| {
-                json!({
+                let mut result = json!({
                     "entry":v.entry, "side":v.side,"edits":v.edits,"created":v.change.created,
                     "cue":self.cue.as_ref().map(|c|c.state()),
-                })
+                });
+                if let Some(analysis) = self.cue.as_ref().and_then(|c| c.melody.as_ref()) {
+                    result["analysis"] = analysis.clone();
+                }
+                result
             }),
             Command::New { name } => {
                 self.replace(
@@ -217,12 +229,27 @@ impl Studio {
                 self.no_pending()?;
                 return Ok(Outcome::Later(Job::Open(name)));
             }
+            Command::Recover { slot } => {
+                self.no_pending()?;
+                return Ok(Outcome::Later(Job::Recover(slot)));
+            }
             Command::Save { name, overwrite } => {
                 self.no_pending()?;
+                let expected = if name.is_none() && overwrite {
+                    Some(self.saved.clone().context(
+                        "No file is bound to this song. Choose a name before overwriting.",
+                    )?)
+                } else {
+                    None
+                };
                 let name = name
-                    .or_else(|| self.saved_name.clone())
+                    .or_else(|| self.saved.as_ref().map(|saved| saved.name.clone()))
                     .unwrap_or_else(|| self.project().name.clone());
-                return Ok(Outcome::Later(Job::Save { name, overwrite }));
+                return Ok(Outcome::Later(Job::Save {
+                    name,
+                    overwrite,
+                    expected,
+                }));
             }
             Command::SavePatch {
                 name,
@@ -331,6 +358,14 @@ impl Studio {
                 )?;
                 self.stage_idea(idea, author)?
             }
+            Command::Form { order } => {
+                self.no_pending()?;
+                let idea = form::plan(self.session.original(), self.session.next_id(), &order)?;
+                let mut data = self.stage_idea(idea, author)?;
+                data["length"] = self.session.project().length.into();
+                data["cue"] = self.cue.as_ref().map(|cue| cue.state()).into();
+                data
+            }
             Command::Chords {
                 clip,
                 key,
@@ -348,6 +383,33 @@ impl Studio {
                 )?;
                 self.stage_idea(idea, author)?
             }
+            Command::Melody { clip, snap } => {
+                self.no_pending()?;
+                ensure!(
+                    !self.melody_busy,
+                    "Already finding a melody. Wait for that pass to finish."
+                );
+                ensure!(
+                    !self.hand_editing(),
+                    "Finish your hand edit before finding a melody."
+                );
+                let target = clip
+                    .or(self.selection.clip)
+                    .context("Select an audio clip first")?;
+                ensure!(
+                    self.session
+                        .project()
+                        .clip(target)
+                        .is_some_and(|(_, c)| c.audio.is_some()),
+                    "Select an audio clip with a single voice, whistle or lead."
+                );
+                return Ok(Outcome::Later(Job::Melody {
+                    clip: target,
+                    snap,
+                    next_id: self.session.next_id(),
+                    implicit: clip.is_none(),
+                }));
+            }
             Command::Compare { side } => {
                 let previous = self.session.variation().map(|v| v.side);
                 self.session.compare(side)?;
@@ -355,7 +417,10 @@ impl Studio {
                     && let Some(other) = &mut self.compare_selection
                 {
                     std::mem::swap(&mut self.selection, other);
+                    self.ui.clip_focus = false;
+                    let viewport = (self.ui.start, self.ui.beats);
                     self.ui.focus_clip(self.session.project(), &self.selection);
+                    (self.ui.start, self.ui.beats) = viewport;
                 }
                 self.normalize_selection();
                 self.update_engine();
@@ -370,6 +435,7 @@ impl Studio {
                     self.selection = b;
                 }
                 self.session.keep()?;
+                self.ui.clip_focus = false;
                 self.changed();
                 self.message(format!("Kept · {label}"));
                 json!({"kept":label,"undo":self.session.undoable()})
@@ -382,6 +448,7 @@ impl Studio {
                 {
                     self.selection = a;
                 }
+                self.ui.clip_focus = false;
                 self.normalize_selection();
                 self.update_engine();
                 self.message("Restored original");
@@ -406,12 +473,15 @@ impl Studio {
                 start,
                 beats,
                 grid,
+                record_snap,
                 param,
                 octave,
             } => {
-                let p = self.session.project();
                 if let Some(v) = start {
-                    ensure!((0. ..p.length).contains(&v), "Invalid start beat");
+                    ensure!(
+                        (0. ..self.timeline().length).contains(&v),
+                        "Invalid start beat"
+                    );
                 }
                 if let Some(v) = beats {
                     ensure!((0.25..=MAX_BEATS).contains(&v), "Invalid visible length");
@@ -433,6 +503,9 @@ impl Studio {
                 if let Some(v) = grid {
                     self.ui.grid = v;
                 }
+                if let Some(v) = record_snap {
+                    self.ui.record_snap = v;
+                }
                 if let Some(v) = param {
                     self.ui.param = v;
                 }
@@ -444,14 +517,26 @@ impl Studio {
             }
             Command::Undo | Command::Redo => {
                 let undo = matches!(command, Command::Undo);
+                let switches_song = if undo {
+                    self.session.undoable()
+                } else {
+                    self.session.redoable()
+                }
+                .is_some_and(|entry| entry.switches_song);
                 let before = self.session.project().name.clone();
                 let label = if undo {
                     self.session.undo()?
                 } else {
                     self.session.redo()?
                 };
-                if self.session.project().name != before {
-                    self.saved_name = None;
+                if switches_song {
+                    self.opened_at = self.session.revision();
+                    self.stop(true);
+                    self.selection = Selection::first(self.session.project());
+                    self.ui = crate::ui::Ui::new(self.session.project());
+                }
+                if switches_song || self.session.project().name != before {
+                    self.saved = None;
                 }
                 self.changed();
                 self.message(format!("{} · {label}", if undo { "Undo" } else { "Redo" }));
@@ -514,6 +599,7 @@ impl Studio {
                 .collect();
             if !notes.is_empty() {
                 self.selection.notes = notes;
+                self.ui.clip_focus = false;
             }
         }
     }
@@ -523,12 +609,12 @@ impl Studio {
         project: Project,
         label: &str,
         author: Author,
-        name: Option<String>,
+        saved: Option<crate::storage::Saved>,
     ) -> Result<()> {
         self.no_pending()?;
-        self.session.commit(label, author, Arc::new(project))?;
-        self.saved_name = name;
-        self.session.mark_saved(self.session.project().clone());
+        self.session.open_document(label, author, project)?;
+        self.saved = saved;
+        self.opened_at = self.session.revision();
         self.stop(true);
         self.selection = Selection::first(self.session.project());
         self.ui = crate::ui::Ui::new(self.session.project());
@@ -565,6 +651,7 @@ impl Studio {
             }
             _ => self.session.project().clone(),
         };
+        let melody = matches!(job, Job::Melody { .. });
         let work = Work {
             job,
             revision: self.session.revision(),
@@ -573,7 +660,10 @@ impl Studio {
             call,
         };
         match services.submit.try_send(work) {
-            Ok(()) => self.busy += 1,
+            Ok(()) => {
+                self.busy += 1;
+                self.melody_busy |= melody;
+            }
             Err(
                 std::sync::mpsc::TrySendError::Full(w)
                 | std::sync::mpsc::TrySendError::Disconnected(w),
@@ -592,7 +682,31 @@ impl Studio {
         } = result;
         let answer = done.and_then(|done| -> Result<Value> {
             let mut refresh = false;
+            let can_stage = revision == self.session.revision()
+                && Arc::ptr_eq(&snapshot, self.session.project())
+                && self.session.variation().is_none()
+                && !self.hand_editing()
+                && self.recording.is_none()
+                && self.input.take.is_none();
             let data = match done {
+                Done::Melody { result, selection } => {
+                    self.melody_busy = false;
+                    if author == Author::You && self.ui.modal != Some(crate::ui::Modal::Melody) {
+                        return Ok(Value::Null);
+                    }
+                    ensure!(can_stage, "Song changed while finding the melody. Inspect the latest revision and try again.");
+                    ensure!(selection.is_none() || selection == self.selection.clip, "Selected clip changed. Choose the phrase again.");
+                    let melody = result?;
+                    let mut response = self.stage_idea(melody.idea,author)?;
+                    if let (Some(cue),Some(take)) = (&mut self.cue,self.session.variation()) {
+                        cue.attach_melody(melody.analysis.clone(), &take.change.created.notes);
+                    }
+                    response["analysis"] = melody.analysis;
+                    if author == Author::You {
+                        self.dismiss();
+                    }
+                    response
+                }
                 Done::Heard(mut value) => {
                     value["revision"] = revision.into();
                     value
@@ -603,19 +717,16 @@ impl Studio {
                 }
                 Done::Opened(project, name) => {
                     ensure!(
-                        revision == self.session.revision()
-                            && self.preview.is_none()
-                            && self.recording.is_none(),
+                        can_stage,
                         "Song changed while opening. Try again."
                     );
                     self.replace(project, "Open session", author, name)?;
                     self.summary()
                 }
-                Done::Saved(path) => {
-                    if Arc::ptr_eq(&snapshot, self.session.original()) {
+                Done::Saved(path, saved) => {
+                    if revision >= self.opened_at {
                         self.session.mark_saved(snapshot);
-                        self.saved_name =
-                            path.file_stem().and_then(|s| s.to_str()).map(String::from);
+                        self.saved = Some(saved);
                     }
                     self.message(format!("Saved · {}", file_label(&path)));
                     refresh = true;
@@ -628,9 +739,7 @@ impl Studio {
                 }
                 Done::PatchLoaded(sound, track, propose) => {
                     ensure!(
-                        revision == self.session.revision()
-                            && self.preview.is_none()
-                            && self.recording.is_none(),
+                        can_stage,
                         "Song changed during patch recall. Try again."
                     );
                     let label =
@@ -681,9 +790,7 @@ impl Studio {
                 }
                 Done::Imported(project, label, track) => {
                     ensure!(
-                        revision == self.session.revision()
-                            && self.preview.is_none()
-                            && self.recording.is_none(),
+                        can_stage,
                         "Song changed during import. Try again."
                     );
                     let clip = project.track(track).and_then(|t| {
@@ -698,8 +805,9 @@ impl Studio {
                     self.message(label);
                     self.summary()
                 }
-                Done::BackedUp => {
-                    self.catalog.recovery = true;
+                Done::BackedUp(slots) => {
+                    self.catalog.recovery = !slots.is_empty();
+                    self.catalog.recovery_slots = slots;
                     Value::Null
                 }
             };
@@ -741,9 +849,10 @@ impl Studio {
             "name":p.name, "bpm":p.bpm, "length":p.length, "swing":p.swing,"looping":p.looping,
             "loop_start":p.loop_start,"loop_end":p.loop_end,"master":p.master,"metronome":p.metronome,
             "next_id":self.session.next_id().max(p.next_id()), "tracks":tracks,
-            "selection":selection, "selected_note_count":selected, "dragging":self.preview.is_some(),
+            "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing(),
+            "melody_busy":self.melody_busy,
             "transport":self.transport_state(),
-            "view":{"start":self.ui.start,"beats":self.ui.beats,"grid":self.ui.grid,"param":self.ui.param,"octave":self.ui.octave},
+            "view":{"start":self.ui.start,"beats":self.ui.beats,"grid":self.ui.grid,"record_snap":self.ui.record_snap,"param":self.ui.param,"octave":self.ui.octave},
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),
             "variation":self.session.variation().map(|v|json!({"label":v.entry.label,"side":v.side,"author":v.entry.author})),
         })
@@ -767,6 +876,9 @@ fn readable_track(project: &Project, t: &Track) -> Value {
     let mut value = json!(track);
     if let Some(sample) = project.sampler(t) {
         value["patch"]["sample"] = sample_info(sample);
+        if let Some(id) = t.key_source() {
+            value["patch"]["sample"]["id"] = id.into();
+        }
     }
     value
 }

@@ -55,6 +55,11 @@ pub(crate) struct Recording {
     pub track: u64,
     pub clip: u64,
     pub notes: Vec<NoteInput>,
+    pub backing: Arc<Project>,
+    pub grid: Option<f64>,
+    pub capacity: usize,
+    pub published: usize,
+    pub last_beat: f64,
 }
 
 pub(crate) struct Work {
@@ -83,6 +88,7 @@ pub(crate) struct Services {
 pub(crate) struct Studio {
     pub session: Session,
     pub selection: Selection,
+    pub clipboard: Option<ui::Copied>,
     pub compare_selection: Option<Selection>,
     pub cue: Option<crate::cue::Cue>,
     pub ui: ui::Ui,
@@ -96,9 +102,11 @@ pub(crate) struct Studio {
     pub held: HashMap<(u64, u8), Held>,
     pub recording: Option<Recording>,
     pub catalog: Catalog,
-    pub saved_name: Option<String>,
+    pub saved: Option<storage::Saved>,
+    pub opened_at: u64,
     pub autosave: Option<Instant>,
     pub busy: usize,
+    pub melody_busy: bool,
     pub notice: Option<(String, Instant, bool)>,
     pub silent: bool,
     pub bridge_error: Option<String>,
@@ -124,6 +132,7 @@ impl Studio {
         Self {
             session,
             selection,
+            clipboard: None,
             ui,
             grid: Default::default(),
             midi_input: Default::default(),
@@ -146,7 +155,9 @@ impl Studio {
             catalog: Catalog::default(),
             autosave: None,
             busy: 0,
-            saved_name: None,
+            melody_busy: false,
+            saved: None,
+            opened_at: 0,
             notice: None,
             silent: true,
             bridge_error: None,
@@ -165,8 +176,9 @@ impl Studio {
             .name("cadence-files".into())
             .spawn(move || {
                 let root = storage::home();
+                let mut recovery = storage::Recovery::default();
                 for work in work {
-                    let done = storage::run(&root, work.job, &work.snapshot);
+                    let done = storage::run(&root, &mut recovery, work.job, &work.snapshot);
                     let item = Completion {
                         done,
                         revision: work.revision,
@@ -227,6 +239,13 @@ impl Studio {
     }
 
     pub fn project(&self) -> &Project {
+        if self.preview.is_none() && self.cue.as_ref().is_some_and(|cue| !cue.active()) {
+            return self.session.project();
+        }
+        self.timeline()
+    }
+
+    pub fn timeline(&self) -> &Project {
         self.preview
             .as_deref()
             .unwrap_or_else(|| self.playback_document())
@@ -271,19 +290,32 @@ impl Studio {
         let document = self.playback_document().clone();
         if let Some(engine) = &mut self.engine {
             engine.update(document.clone());
-            if self.status.beat > document.length {
-                engine.seek(0.);
-                self.status.beat = 0.;
-            }
+        }
+        if self.status.beat > document.length {
+            self.seek(0.);
         }
         if let Some(point) = resume {
             self.restore_cue(point);
         }
     }
 
+    pub fn hand_editing(&self) -> bool {
+        self.preview.is_some()
+            || self.ui.arrange_drag.is_some()
+            || self.ui.piano_drag.is_some()
+            || self.ui.auto_drag.is_some()
+            || self.ui.beat_editor.editing()
+    }
+
     pub fn normalize_selection(&mut self) {
         let p = self.session.project();
+        let p = self
+            .cue
+            .as_ref()
+            .filter(|_| self.session.variation().is_some())
+            .map_or(p, |c| c.aligned(p));
         let s = &mut self.selection;
+        let before = s.clip;
         if s.track.and_then(|id| p.track(id)).is_none() {
             s.track = p.tracks.first().map(|t| t.id);
         }
@@ -293,6 +325,10 @@ impl Studio {
             }
         } else {
             s.clip = None;
+        }
+        if s.clip != before {
+            self.ui.clip_focus = false;
+            self.ui.focus_clip(p, s);
         }
         if !s.notes.is_empty() {
             if let Some((_, c)) = s.clip.and_then(|id| p.clip(id)) {
@@ -356,11 +392,15 @@ impl Studio {
             s.notes = notes;
             s.notes.sort_unstable();
             s.notes.dedup();
+            if !s.notes.is_empty() {
+                self.ui.clip_focus = false;
+            }
         }
         if let Some(panel) = panel {
             s.panel = panel;
         }
         if s.clip != self.selection.clip {
+            self.ui.clip_focus = false;
             self.ui.focus_clip(p, &s);
         }
         self.selection = s;
@@ -430,6 +470,8 @@ impl Studio {
                 self.error(format!("{e:#}"));
             }
             changed = true;
+        } else if self.recording.is_some() {
+            changed |= self.monitor_recording();
         }
         while let Some(completion) = self
             .services

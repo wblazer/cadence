@@ -82,16 +82,16 @@ pub enum Overview {
 impl Studio {
     pub fn zoom(&mut self, factor: f64, anchor: f64) {
         self.ui.follow = false;
-        let beats =
-            (self.ui.beats * factor).clamp(4f64.min(self.project().length), self.project().length);
-        self.ui.start = (self.ui.start + (self.ui.beats - beats) * anchor)
-            .clamp(0., self.project().length - beats);
+        let length = self.timeline().length;
+        let beats = (self.ui.beats * factor).clamp(4f64.min(length), length);
+        self.ui.start =
+            (self.ui.start + (self.ui.beats - beats) * anchor).clamp(0., length - beats);
         self.ui.beats = beats;
     }
 
     pub fn fit(&mut self) {
         self.ui.start = 0.;
-        self.ui.beats = self.project().length;
+        self.ui.beats = self.timeline().length;
         self.ui.follow = true;
     }
 
@@ -102,15 +102,15 @@ impl Studio {
             return false;
         }
         let page = (beat / span).floor() * span;
-        let start = page.min((self.project().length - span).max(0.));
+        let start = page.min((self.timeline().length - span).max(0.));
         let changed = self.ui.start != start;
         self.ui.start = start;
         changed
     }
 
     fn toggle_fit(&mut self) {
-        if self.ui.beats >= self.project().length - 1e-6 {
-            self.ui.beats = self.project().length.min(64.);
+        if self.ui.beats >= self.timeline().length - 1e-6 {
+            self.ui.beats = self.timeline().length.min(64.);
             self.ui.start = 0.;
             self.follow_playhead();
         } else {
@@ -119,7 +119,7 @@ impl Studio {
     }
 
     fn overview(&mut self, d: &Drag) {
-        let length = self.project().length;
+        let length = self.timeline().length;
         let x = d.w * (self.ui.start / length) as f32;
         let width = d.w * (self.ui.beats / length) as f32;
         if d.phase == Phase::Up || d.cancelled() {
@@ -184,6 +184,7 @@ impl Studio {
                 }
             }
         }
+        let previous = c.id;
         self.edit(
             "Duplicate clip",
             vec![Edit::DuplicateClip {
@@ -193,6 +194,9 @@ impl Studio {
                 track: None,
             }],
         );
+        if self.selection.clip != Some(previous) {
+            self.ui.clip_focus = true;
+        }
     }
 
     pub fn loop_clip(&mut self) {
@@ -264,7 +268,8 @@ impl Studio {
                     let at = (beat / quantum).floor() * quantum;
                     self.ui.arrange_drag = Some(Gesture::Draw { track, at });
                     let _ = self.select(Some(track), None, None, None);
-                    self.ui.clip_focus = true;
+                    self.selection.notes.clear();
+                    self.ui.clip_focus = false;
                 }
             }
             Phase::Move => {
@@ -362,9 +367,12 @@ impl Studio {
                         _ => self.session.next_id(),
                     };
                     self.end_trial(label, d);
-                    let _ = self.select(None, Some(id), None, Some(Panel::Notes));
+                    self.ui.clip_focus = self
+                        .select(None, Some(id), None, Some(Panel::Notes))
+                        .is_ok();
                 } else if let Gesture::Draw { track, at } = g {
                     if d.clicks >= 2 {
+                        let revision = self.session.revision();
                         self.edit(
                             "New clip",
                             vec![Edit::AddClip {
@@ -376,6 +384,7 @@ impl Studio {
                                 notes: vec![],
                             }],
                         );
+                        self.ui.clip_focus = revision != self.session.revision();
                     } else {
                         self.act(Command::Seek { beat: at.max(0.) });
                     }
@@ -387,8 +396,7 @@ impl Studio {
     fn ruler_drag(&mut self, d: &Drag) {
         let to_beat = |x: f32| self.ui.start + (x / d.w).clamp(0., 1.) as f64 * self.ui.beats;
         let quantum = if d.press_mods.shift { self.ui.grid } else { 1. };
-        let snap =
-            |b: f64| ((b / quantum).round() * quantum).clamp(0., self.session.project().length);
+        let snap = |b: f64| ((b / quantum).round() * quantum).clamp(0., self.timeline().length);
         let (a, b) = (snap(to_beat(d.start_x)), snap(to_beat(d.x)));
         match d.phase {
             Phase::Down => {
@@ -421,7 +429,7 @@ fn tint(color: Color, amt: f32) -> Color {
 }
 
 pub fn view(s: &Studio, l: Layout) -> El {
-    let p = s.project();
+    let p = s.timeline();
     let h = l.dock_y - l.top();
     let timeline = l.timeline();
     let mut arrange = panel(l.w, h, base())
@@ -438,7 +446,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 s.ui.follow = false;
                 let delta = if e.mods.shift { e.dy } else { e.dx };
                 s.ui.start = (s.ui.start - delta as f64 * s.ui.beats / timeline as f64)
-                    .clamp(0., (s.project().length - s.ui.beats).max(0.));
+                    .clamp(0., (s.timeline().length - s.ui.beats).max(0.));
             } else {
                 s.scroll_rows(-e.dy, l);
             }
@@ -550,7 +558,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
                 .session
                 .variation()
                 .is_some_and(|v| v.side == Side::B && v.entry.tracks.contains(&t.id));
-            let card = clip_card(p, t, clip, (w, l.track_h - 5.), chosen, muted, proposed);
+            let card = clip_card(s, t, clip, (w, l.track_h - 5.), chosen, muted, proposed);
             area = area.child(card.absolute(x + 2., y + 2.));
         }
         for (from, to, count) in stacks(t, start, start + span) {
@@ -624,6 +632,18 @@ pub fn view(s: &Studio, l: Layout) -> El {
         arrange = arrange.child(scroll.absolute(l.w - 10., l.ruler));
     }
     arrange = arrange.child(area.absolute(l.rail, l.ruler));
+    if p.tracks.len() == 1
+        && p.tracks[0].clips.len() == 1
+        && p.tracks[0].patch.instrument != Instrument::Kit
+        && s.selection.panel == Panel::Notes
+        && s.clip().is_some_and(|clip| {
+            clip.audio.is_none() && (clip.notes.is_empty() || s.recording.is_some())
+        })
+        && s.session.variation().is_none()
+        && l.tracks_h - l.track_h >= 35.
+    {
+        arrange = arrange.child(first_keys(s, l));
+    }
     for badge in badges {
         arrange = arrange.child(badge);
     }
@@ -644,18 +664,105 @@ pub fn view(s: &Studio, l: Layout) -> El {
         )
 }
 
+fn first_keys(s: &Studio, l: Layout) -> El {
+    let free = l.tracks_h - l.track_h;
+    let w = (l.timeline() - 32.).min(412.);
+    if free < 72. {
+        return titled(
+            "first-play",
+            "A–K to play · R to record",
+            &KEYS,
+            210.,
+            sub(),
+            |s| s.open(Modal::Input),
+        )
+        .absolute(
+            l.rail + (l.timeline() - 210.) * 0.5,
+            l.ruler + l.track_h + (free - 32.) * 0.5,
+        );
+    }
+    let header = if free >= 105. { 35. } else { 0. };
+    let import = free >= 153. && s.recording.is_none();
+    let h = header + 65. + if free >= 153. { 38. } else { 0. };
+    let x = l.rail + (l.timeline() - w) * 0.5;
+    let y = l.ruler + l.track_h + (free - h) * 0.5;
+    let mut keyboard = el()
+        .size(w, h)
+        .absolute(x.round(), y.round())
+        .child(super::dialogs::keybed(s, w, true).absolute(0., header));
+    if header > 0. {
+        let recording = s.recording.is_some();
+        keyboard = keyboard.child(
+            row()
+                .size(w, 28.)
+                .center_y()
+                .gap(6.)
+                .child(txt("Play the keys", 13., 620., main()))
+                .child(el().grow(1.))
+                .child(
+                    chip(
+                        "first-octave",
+                        &format!("C{}  ·  Z / X", s.ui.octave),
+                        83.,
+                        clear(),
+                        sub(),
+                        |s| s.open(Modal::Input),
+                    )
+                    .help("Z / X to shift octave · More playing options"),
+                )
+                .child(
+                    action("first-record", "Record keys · R", 120., 28.)
+                        .fill(if recording {
+                            red().alpha(0.19)
+                        } else {
+                            raised()
+                        })
+                        .gap(6.)
+                        .child(glyph(if recording { &STOP } else { &DOT }, 12., red()))
+                        .child(txt(
+                            if recording {
+                                "Finish · R"
+                            } else {
+                                "Record · R"
+                            },
+                            12.,
+                            600.,
+                            main(),
+                        ))
+                        .on_press(move |s: &mut Studio| {
+                            s.act(Command::Record {
+                                enabled: !recording,
+                            })
+                        }),
+                )
+                .absolute(0., 0.),
+        );
+    }
+    if import {
+        keyboard = keyboard.child(
+            titled(
+                "first-import",
+                "Drop a WAV or MIDI file here",
+                &OPEN,
+                224.,
+                dim(),
+                |s| s.open(Modal::Import),
+            )
+            .help("Import a WAV or MIDI file at the playhead")
+            .absolute((w - 224.) * 0.5, h - 32.),
+        );
+    }
+    keyboard
+}
+
 fn navigator(s: &Studio, l: Layout) -> El {
-    let p = s.project();
+    let p = s.timeline();
     let h = l.navigator;
     let w = l.timeline();
     let first = (s.ui.start / 4.).floor() as u32 + 1;
     let last = ((s.ui.start + s.ui.beats) / 4.).ceil() as u32;
     let bars = (p.length / 4.).ceil() as u32;
-    let title = if l.compact {
-        format!("{first}–{last} / {bars}")
-    } else {
-        format!("Bars {first}–{last} / {bars}")
-    };
+    let title = format!("{first}–{last}/{bars}");
     let size = if l.tiny {
         20.
     } else if l.compact {
@@ -664,14 +771,29 @@ fn navigator(s: &Studio, l: Layout) -> El {
         25.
     };
     let mut rail = row().size(l.rail, h).center_y().px(4.);
+    let form_w = if l.compact { size } else { 59. };
+    let mut form = action(
+        "form",
+        "Form · Hear, repeat and rearrange sections · Ctrl F",
+        form_w,
+        h - 2.,
+    )
+    .gap(4.)
+    .child(glyph(&FORM, 14., lilac()))
+    .on_press(|s: &mut Studio| s.open(Modal::Form));
+    if !l.compact {
+        form = form.child(txt("Form", 11.5, 620., lilac()));
+    }
+    rail = rail.child(form);
+    let range_w = l.rail - 3. * size - form_w - 9.;
     rail = rail.child(
         action(
             "range-fit",
             "Show the whole song · Double-click the overview to return",
-            l.rail - 3. * size - 9.,
+            range_w,
             h - 2.,
         )
-        .child(txt(title, if l.tiny { 10. } else { 11. }, 550., sub()))
+        .child(txt(title, if l.tiny { 10. } else { 11. }, 550., sub()).max_w(range_w))
         .on_press(Studio::toggle_fit),
     );
     rail = rail.child(
@@ -859,7 +981,7 @@ fn ruler(s: &Studio, l: Layout) -> El {
             tx.instant();
             s.ruler_drag(d)
         });
-    let p = s.project();
+    let p = s.timeline();
     let x = (((p.loop_start - start) / span) as f32 * w).max(0.);
     let end = (((p.loop_end - start) / span) as f32 * w).min(w);
     if end > x {
@@ -938,7 +1060,8 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
         .hover(main().alpha(0.05))
         .on_press(move |s: &mut Studio| {
             let _ = s.select(Some(id), None, None, None);
-            s.ui.clip_focus = true;
+            s.selection.notes.clear();
+            s.ui.clip_focus = false;
         })
         .on_double_press(move |s: &mut Studio| {
             let _ = s.select(Some(id), None, None, Some(Panel::Sound));
@@ -1018,7 +1141,7 @@ fn track(s: &Studio, t: &Track, index: usize, l: Layout, selected: bool, muted: 
 }
 
 fn clip_card(
-    p: &Project,
+    s: &Studio,
     t: &Track,
     cx: &Clip,
     (w, h): (f32, f32),
@@ -1026,6 +1149,10 @@ fn clip_card(
     track_muted: bool,
     proposed: bool,
 ) -> El {
+    let p = s.project();
+    let take = s.recording.as_ref().filter(|take| take.clip == cx.id);
+    let recorded = take.map_or(&[][..], |take| take.notes.as_slice());
+    let count = cx.notes.len() + recorded.len();
     let muted = track_muted || cx.muted;
     let color = lane(t.color);
     let (bg, fg, stroke) = if muted {
@@ -1035,7 +1162,13 @@ fn clip_card(
     } else {
         (tint(color, 0.123), color, c(0x1a1a1e).mix(color, 0.26))
     };
-    let edge = if proposed { lilac() } else { stroke };
+    let edge = if take.is_some() {
+        red()
+    } else if proposed {
+        lilac()
+    } else {
+        stroke
+    };
     let mut card = panel(w, h, bg)
         .key(format!("clip-{}", cx.id))
         .radius(5.)
@@ -1044,12 +1177,7 @@ fn clip_card(
         .label(if cx.audio.is_some() {
             format!("{} · Audio · {:.2} s", cx.name, cx.length * 60. / p.bpm)
         } else {
-            format!(
-                "{} · {} notes · {} beats",
-                cx.name,
-                cx.notes.len(),
-                cx.length
-            )
+            format!("{} · {} · {} beats", cx.name, note_count(count), cx.length)
         })
         .border(if selected || proposed { 1.6 } else { 1. }, edge)
         .hover_brightness(1.17)
@@ -1062,7 +1190,7 @@ fn clip_card(
                 .absolute(7., 2.),
         );
     }
-    if (!cx.notes.is_empty() || cx.audio.is_some()) && w > 6. {
+    if (count > 0 || cx.audio.is_some()) && w > 6. {
         let inset = if w > 17. { 5. } else { 2. };
         let plot_w = w - inset * 2.;
         let plot_h = (h - label_h - 4.).max(3.);
@@ -1070,6 +1198,7 @@ fn clip_card(
             super::audio::miniature(p, cx, plot_w, plot_h, fg)
         } else if let Some(sample) = p.sampler(t)
             && t.patch.instrument == Instrument::Sampler
+            && recorded.is_empty()
             && cx.notes.len() == 1
             && cx.notes[0].length > cx.length * 0.6
         {
@@ -1082,7 +1211,7 @@ fn clip_card(
                 t.patch.sample_end,
             )
         } else {
-            miniature(cx, plot_w, plot_h, fg)
+            miniature(cx, recorded, plot_w, plot_h, fg)
         };
         card = card.child(
             canvas(shape)
@@ -1102,13 +1231,19 @@ fn clip_card(
     card
 }
 
-fn miniature(c: &Clip, w: f32, h: f32, color: Color) -> Shape {
-    let lo = c.notes.iter().map(|n| n.pitch).min().unwrap_or(0);
-    let hi = c.notes.iter().map(|n| n.pitch).max().unwrap_or(lo);
+fn miniature(c: &Clip, take: &[NoteInput], w: f32, h: f32, color: Color) -> Shape {
+    let notes = c
+        .notes
+        .iter()
+        .copied()
+        .map(NoteInput::from)
+        .chain(take.iter().copied());
+    let lo = notes.clone().map(|n| n.pitch).min().unwrap_or(0);
+    let hi = notes.clone().map(|n| n.pitch).max().unwrap_or(lo);
     let range = (hi - lo).max(1) as f32;
     let mut shape = Shape::new();
     let thickness = (h * 0.14).clamp(1.5, 3.2);
-    for n in c.notes.iter().step_by(c.notes.len().div_ceil(600).max(1)) {
+    for n in notes.step_by((c.notes.len() + take.len()).div_ceil(600).max(1)) {
         let x = (n.start / c.length) as f32 * w;
         let y = if hi == lo {
             h * 0.45

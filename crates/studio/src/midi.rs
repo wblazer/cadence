@@ -174,6 +174,8 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
     let mut first = None;
     let mut tempo = None;
     let mut note_count = project.note_count();
+    let fresh = note_count == 0 && project.media.is_empty();
+    let mut last = beat;
     for track in smf.tracks {
         let mut tick = 0u64;
         let mut title = String::new();
@@ -270,14 +272,18 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
                 }],
                 ..Default::default()
             });
-            song.length = song.length.max(beat + length);
+            last = last.max(beat + length);
+            song.extend_to(last);
         }
     }
-    if project.note_count() == 0
+    if fresh
         && beat == 0.
         && let Some(bpm) = tempo.filter(|bpm| (30. ..=300.).contains(bpm))
     {
         song.bpm = bpm;
+    }
+    if fresh && project.loop_start == 0. && project.loop_end == 16. && last > 16. {
+        song.loop_end = last;
     }
     song.validate()?;
     Ok((song, first.context("MIDI file has no playable notes")?))

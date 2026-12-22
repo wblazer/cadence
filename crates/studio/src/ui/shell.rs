@@ -372,11 +372,44 @@ pub fn take(s: &Studio, l: Layout) -> El {
             v.entry.label
         )
     };
-    bar = bar.child(
-        txt(name, 13., 620., main())
-            .w(text_w)
-            .absolute(x, (h - 16.) / 2.),
-    );
+    if let Some(cue) = &s.cue
+        && let Some(report) = &cue.melody
+    {
+        let count = report["notes"].as_u64().unwrap_or_default() as usize;
+        let check = cue.tentative.len();
+        let title = if text_w < 168. {
+            "Melody".into()
+        } else if text_w < 385. {
+            format!("Melody  ·  {}", note_count(count))
+        } else {
+            format!("{name}   ·   {}", note_count(count))
+        };
+        let mut details = action(
+            "melody-review",
+            "Melody details · Pitch clarity and notes to check",
+            text_w,
+            28.,
+        )
+        .gap(9.)
+        .child(txt(title, 13., 620., main()))
+        .child(glyph(&DOWN, 12., sub()))
+        .on_press(|s: &mut Studio| s.open(Modal::Melody));
+        if check > 0 && text_w > 544. {
+            details = details.child(txt(
+                format!("{check} in orange to check"),
+                12.,
+                610.,
+                accent(),
+            ));
+        }
+        bar = bar.child(details.child(el().grow(1.)).absolute(x, y));
+    } else {
+        bar = bar.child(
+            txt(name, 13., 620., main())
+                .w(text_w)
+                .absolute(x, (h - 16.) / 2.),
+        );
+    }
     let mut x = l.w - controls_w;
     if let Some(cue) = &s.cue {
         let active = cue.active();
@@ -468,8 +501,12 @@ pub fn footer(s: &Studio, l: Layout) -> El {
             Panel::Notes if s.audio_clip() && l.compact=>"Edges trim · Dots fade · Alt-drag to slip · Click to cue",
             Panel::Notes if s.audio_clip()=>"Drag the edges to trim   ·   Dots shape fades   ·   Alt-drag to slip   ·   Click the waveform to cue",
             Panel::Notes if s.using_steps()=>"Click to toggle · Drag across to paint or erase · Drag up for strength · Shift to select",
+            Panel::Notes if s.ui.clip_focus && l.compact=>"Clip · Arrows to move · Shift Left / Right to resize",
+            Panel::Notes if s.ui.clip_focus=>"Clip   ·   Arrows to move   ·   Shift Left / Right to resize   ·   Ctrl C / X / V to copy, cut or paste",
+            Panel::Notes if !s.selection.notes.is_empty() && l.compact=>"Arrows to move · Shift to resize or jump an octave",
+            Panel::Notes if !s.selection.notes.is_empty()=>"Arrows to move   ·   Alt for fine timing   ·   Shift to resize or jump an octave   ·   Ctrl C / X / V to copy, cut or paste",
             Panel::Notes if l.compact=>"Click to draw · Drag to move · Right-click to erase",
-            Panel::Notes=>"Click to draw a note    ·    Drag to move or resize    ·    Right-click to erase    ·    Space to play",
+            Panel::Notes=>"Click to draw    ·    Drag to move or resize    ·    Shift-drag to select    ·    Right-click to erase    ·    Space to play",
             Panel::Sound=>"Drag a knob to shape the sound · Shift for fine control · Double-click to reset",
             Panel::Mix=>"Drag faders to mix · Click M to mute, S to solo · FX opens the signal chain",
             Panel::Automation=>"Click to add a point · Drag to reshape the curve · Right-click to delete",

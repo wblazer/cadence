@@ -31,6 +31,7 @@ solid! {
 }
 
 stroke! {
+    FORM:"M3 4h5v16H3ZM11 4h5v10h-5ZM19 4h2v16h-2ZM11 17h5v3h-5Z",
     UNDO:"M9 5 3 11l6 6M3 11h11q7 0 7 7v1",
     REDO:"m15 5 6 6-6 6M21 11H10q-7 0-7 7v1",
     REPEAT:"M3 11V9q0-3 3-3h15l-3-3m3 3-3 3M21 13v2q0 3-3 3H3l3 3m-3-3 3-3",

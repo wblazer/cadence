@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import runpy
 import shlex
+import shutil
 import struct
 import subprocess as sp
 import sys
@@ -245,6 +246,391 @@ def chords(d):
     print("Chord pads, Ripple, preview restoration, Keep and hand Undo: OK")
 
 
+def form(d):
+    d.launch("--blank")
+    d.query("idea", d.revision, kind="start", style="pocket", seed=22)
+    d.query("keep", d.revision)
+    source = d.query("project")
+    assert source["length"] == 16
+    rev = d.revision
+    d.query("seek", beat=5.875)
+    d.wait(lambda s: s["transport"]["beat"] == 5.875)
+    d.click(33, 452)
+    d.shot("form")
+    d.click(512, 405)
+    d.key("ctrl+d", "shift+Right")
+    d.shot("form-arrange")
+    d.key("ctrl+z", "ctrl+z", "ctrl+z", "End", "space")
+    hearing = d.wait(lambda s: s["transport"]["playing"] and s["transport"]["beat"] >= 96
+                     and max(s["transport"]["master_peak"]) > 0.005)
+    assert hearing["dragging"] and d.revision == rev
+    assert d.query("project") == source
+    d.shot("form-coda")
+    d.key("ctrl+Return")
+    live = d.wait(lambda s: s["variation"] is not None and s["transport"]["comparison"]["active"])
+    assert live["length"] == 112 and live["transport"]["playing"]
+    assert 96 <= live["transport"]["beat"] < 112
+    assert live["transport"]["comparison"]["start"] >= 92
+    d.shot("form-take")
+    d.query("discard", d.revision)
+    d.wait(lambda s: not s["transport"]["playing"] and s["transport"]["beat"] == 5.875)
+    assert d.query("project") == source
+
+    order = d.query("form_chart")["suggested"]
+    d.query("form", d.revision, order=order)
+    d.query("seek", beat=96.125)
+    d.wait(lambda s: s["transport"]["beat"] == 96.125)
+    for side in ("a", "b", "a"):
+        assert d.query("compare", side=side)["beat"] == 96.125
+        time.sleep(0.12)
+        state = d.status()
+        assert state["transport"]["beat"] == 96.125 and state["view"]["beats"] == 112
+        assert not state["transport"]["comparison"]["active"]
+        assert state["length"] == (16 if side == "a" else 112)
+    d.query("seek", beat=15.85)
+    d.query("play")
+    d.wait(lambda s: s["transport"]["beat"] > 16.1)
+    d.query("compare", side="b")
+    d.wait(lambda s: 16.1 < s["transport"]["beat"] < 20)
+    d.query("pause")
+    d.query("seek", beat=96.125)
+    d.wait(lambda s: s["transport"]["beat"] == 96.125)
+    d.query("cue", d.revision, enabled=True)
+    d.wait(lambda s: s["transport"]["playing"] and s["transport"]["comparison"]["active"])
+    d.query("compare", side="a")
+    d.query("cue", d.revision, enabled=False)
+    d.wait(lambda s: not s["transport"]["playing"] and s["transport"]["beat"] == 96.125)
+    d.query("discard", d.revision)
+    assert d.query("project") == source
+
+    d.query("song", d.revision, name="Apricot Radio")
+    original = d.query("project")
+    assert original["length"] == 224
+    d.resize(540, 420)
+    d.key("ctrl+f")
+    d.click(157, 90)
+    d.shot("form-reprise")
+    d.click(433, 362)
+    compact = d.wait(lambda s: s["variation"] is not None and s["length"] == 256)
+    assert not compact["transport"]["playing"]
+    before = d.query("project")
+    entry = d.query("variation")["entry"]
+    assert entry["clips_delta"] > 0 and entry["notes_delta"] > 0
+    d.shot("form-take-small")
+    d.query("keep", d.revision)
+    assert d.query("project") == before
+    d.key("ctrl+z")
+    d.wait(lambda s: s["length"] == 224)
+    assert d.query("project") == original
+    print("Form: Song arc 4→28, draft edits, Coda, shared A/B clock and Return, compact Reprise 56→64, Keep/Undo: OK")
+
+
+def first_keys(d):
+    d.launch("--blank")
+    before = d.query("project")
+    d.shot("first-keys")
+    d.x("keydown", "a", "keydown", "d", "keydown", "g")
+    d.wait(lambda s: s["transport"]["held"] == 3 and max(s["transport"]["master_peak"]) > 0.01)
+    d.shot("first-chord")
+    d.x("keyup", "a", "keyup", "d", "keyup", "g")
+    d.wait(lambda s: not s["transport"]["held"])
+    assert d.query("project") == before
+    d.click(866, 248)
+    d.wait(lambda s: s["transport"]["recording"])
+    d.x("mousemove", "--window", d.window, 582, 291, "mousedown", 1)
+    d.wait(lambda s: s["transport"]["held"] == 1)
+    time.sleep(0.12)
+    d.x("mouseup", 1)
+    d.wait(lambda s: s["transport"]["note_take"]["notes"] == 1)
+    d.x("keydown", "s", "keydown", "f", "keydown", "h")
+    d.wait(lambda s: s["transport"]["held"] == 3)
+    d.shot("first-recording")
+    d.x("keyup", "s", "keyup", "f", "keyup", "h")
+    d.wait(lambda s: s["transport"]["note_take"]["notes"] == 4)
+    d.click(866, 248)
+    d.wait(lambda s: not s["transport"]["recording"])
+    d.query("pause")
+    notes = d.query("clip", clip=2)["notes"]
+    assert sorted(n["pitch"] for n in notes) == [61, 62, 65, 69]
+    d.shot("first-phrase")
+    d.key("ctrl+z")
+    d.wait(lambda s: not s["tracks"][0]["clips"][0]["notes"])
+    assert d.query("project") == before
+    d.resize(540, 420)
+    d.shot("first-keys-small")
+    d.x("mousemove", "--window", d.window, 170, 204, "mousedown", 1)
+    d.wait(lambda s: s["transport"]["held"] == 1)
+    d.x("mouseup", 1)
+    d.wait(lambda s: not s["transport"]["held"])
+    print("Blank → sounding A D G; on-screen sharp plus S F H captured in one take; Undo and narrow keys: OK")
+
+
+def keys(d):
+    d.launch("--blank")
+    start = 34.75
+    d.query("edit", d.revision, edits=[
+        dict(op="tempo", bpm=120),
+        dict(op="add_clip", track=1, start=start, length=2., name="After loop"),
+    ])
+    rev = d.revision
+    original = d.query("project")
+    assert original["loop_end"] == 16.
+    d.key("r")
+    first = d.wait(lambda s: start+.4 < s["transport"]["beat"] < start+.7)
+    assert first["transport"]["note_take"] == {
+        "clip": 3, "track": 1, "start": start, "beats": 2., "notes": 0, "grid": .25,
+    }
+    d.x("keydown", "a")
+    time.sleep(.11)
+    d.x("keyup", "a")
+    d.wait(lambda s: s["transport"]["note_take"]["notes"] == 1)
+    assert d.revision == rev and d.query("project") == original
+    d.wait(lambda s: s["transport"]["beat"] > start+1.6)
+    quiet = d.wait(lambda s: s["transport"]["beat"] < start+.3)
+    peak = max(quiet["transport"]["master_peak"])
+    lap = d.wait(lambda s: max(s["transport"]["master_peak"]) > max(.03, peak*2))
+    assert lap["transport"]["beat"] < start+1.5 and not lap["transport"]["held"]
+    d.shot("keys-loop")
+    d.key("space")
+    done = d.wait(lambda s: not s["transport"]["recording"])
+    assert not done["transport"]["playing"] and d.revision == rev + 1
+    notes = d.query("clip", clip=3)["notes"]
+    assert len(notes) == 1 and notes[0]["pitch"] == 60
+    assert notes[0]["start"] in [.5, .75, 1.]
+    assert d.query("project")["loop_end"] == original["loop_end"]
+    d.key("ctrl+z")
+    d.wait(lambda s: s["tracks"][0]["clips"][1]["notes"] == 0)
+    assert d.query("project") == original
+    d.key("ctrl+i")
+    d.shot("inputs-keys")
+    d.click(572, 559)
+    d.wait(lambda s: not s["view"]["record_snap"])
+    d.key("Escape")
+    d.key("r")
+    d.wait(lambda s: start+.3 < s["transport"]["beat"] < start+.7)
+    d.x("keydown", "s")
+    time.sleep(.14)
+    d.x("keyup", "s")
+    d.key("space")
+    d.wait(lambda s: not s["transport"]["recording"])
+    natural = d.query("clip", clip=3)["notes"]
+    assert len(natural) == 1 and natural[0]["pitch"] == 62
+    assert .25 < natural[0]["length"] < .8 and natural[0]["length"] % .2375 > 1e-6
+    d.key("q")
+    d.wait(lambda s: s["undo"]["label"] == "Quantize notes")
+    quantized = d.query("clip", clip=3)["notes"]
+    assert quantized[0]["start"] % .25 == 0.
+    print("Laptop keys: late clip looping and sounding across passes, Undo, natural timing and Q: OK")
+
+
+def edit(d):
+    d.launch("--blank")
+
+    def notes(clip=2):
+        return d.query("clip", clip=clip)["notes"]
+
+    def hit(key, check):
+        before = d.revision
+        d.key(key)
+        s = d.wait(check)
+        assert d.revision == before + 1, (key, before, d.revision)
+        return s
+
+    start = d.revision
+    d.key("Delete")
+    assert not notes() and start == d.revision
+    d.click(290, 684)
+    d.drag(355, 655, 408, 655)
+    d.click(476, 608)
+    d.wait(lambda s: s["tracks"][0]["clips"][0]["notes"] == 3)
+    assert [(n["start"], n["length"], n["pitch"]) for n in notes()] == [
+        (0.25, 0.25, 60), (1.25, 1.0, 62), (3.25, 0.25, 65)]
+    d.x("keydown", "Shift_L")
+    d.drag(278, 703, 455, 631)
+    d.x("keyup", "Shift_L")
+    d.wait(lambda s: s["selection"]["notes"] == [3, 4])
+    d.drag(290, 684, 354, 670)
+    d.wait(lambda s: s["undo"]["label"] == "Move notes")
+    assert [(n["start"], n["pitch"]) for n in notes()] == [(1.25, 61), (2.25, 63), (3.25, 65)]
+    d.x("keydown", "Alt_L")
+    d.drag(354, 670, 479, 670)
+    d.x("keyup", "Alt_L")
+    d.wait(lambda s: s["selection"]["notes"] == [6, 7])
+    assert len(notes()) == 5
+    hit("ctrl+z", lambda s: s["tracks"][0]["clips"][0]["notes"] == 3)
+    d.key("ctrl+a")
+    d.wait(lambda s: s["selected_note_count"] == 3)
+    hit("shift+Up", lambda s: s["undo"]["label"].startswith("Transpose"))
+    hit("alt+Right", lambda s: s["undo"]["label"] == "Nudge notes")
+    hit("shift+Right", lambda s: s["undo"]["label"] == "Resize notes")
+    assert [(n["id"], n["start"], n["length"], n["pitch"]) for n in notes()] == [
+        (3, 1.28125, 0.5, 73), (4, 2.28125, 1.25, 75), (5, 3.28125, 0.5, 77)]
+    d.key("ctrl+c", "Escape", "Right", "shift+Right")
+    d.wait(lambda s: s["transport"]["beat"] == 4.25)
+    hit("ctrl+v", lambda s: s["selection"]["notes"] == [8, 9, 10])
+    assert [n["start"] for n in notes()[3:]] == [4.25, 5.25, 6.25]
+    hit("ctrl+d", lambda s: s["selection"]["notes"] == [11, 12, 13])
+    hit("ctrl+x", lambda s: s["tracks"][0]["clips"][0]["notes"] == 6)
+    d.query("edit", d.revision, edits=[
+        dict(op="add_track", name="Alto", id=20), dict(op="add_clip", id=21, track=20, start=3, length=2),
+    ])
+    d.query("select", clip=21)
+    d.query("seek", beat=5.5)
+    hit("ctrl+v", lambda s: s["selection"]["notes"] == [22, 23, 24])
+    assert [n["start"] for n in notes(21)] == [2.5, 3.5, 4.5]
+    assert d.query("clip", clip=21)["length"] == 8
+    hit("BackSpace", lambda s: s["tracks"][1]["clips"][0]["notes"] == 0)
+    hit("ctrl+z", lambda s: s["tracks"][1]["clips"][0]["notes"] == 3)
+    d.query("view", start=0., beats=32.)
+    time.sleep(0.12)
+    d.drag(856, 196, 1028, 196)
+    d.wait(lambda s: s["undo"]["label"] == "Draw clip")
+    added = d.query("clip", clip=25)
+    assert added["start"] == 19 and added["length"] == 6
+    d.drag(1035, 196, 1100, 196)
+    d.wait(lambda s: s["undo"]["label"] == "Resize clip")
+    assert d.query("clip", clip=25)["length"] == 8
+    d.x("keydown", "Alt_L")
+    d.drag(900, 196, 971, 131)
+    d.x("keyup", "Alt_L")
+    d.wait(lambda s: s["selection"]["clip"] == 26)
+    assert d.query("clip", clip=26)["track"] == 1
+    d.drag(991, 131, 1055, 196)
+    d.wait(lambda s: s["selection"]["track"] == 20)
+    assert d.query("clip", clip=26)["start"] == 23
+    hit("Up", lambda s: s["selection"]["track"] == 1)
+    hit("Right", lambda s: s["undo"]["label"] == "Nudge clip")
+    hit("shift+Left", lambda s: s["undo"]["label"] == "Resize clip")
+    moved = d.query("clip", clip=26)
+    assert moved["start"] == 23.25 and moved["length"] == 7.75
+    d.x("keydown", "ctrl", "mousemove", "--window", d.window, 595, 196, "click", 4, "keyup", "ctrl")
+    zoom = d.wait(lambda s: s["view"]["beats"] < 32)["view"]
+    d.drag(324, 452, 600, 452)
+    d.wait(lambda s: s["view"]["start"] > zoom["start"] + 8)
+    d.shot("hand-edit")
+    print("Hand edit: drawn C4, group move/Alt-copy, fine steps, octave, clipboard across tracks, "
+          "clip draw/resize/Alt-copy/move, timeline zoom & overview: OK")
+
+
+def clipboard(d):
+    name, _, _ = fixture(d)
+    d.launch("--blank")
+    source = d.query("import", d.revision, name=name, beat=4.)
+    clip = source["selection"]["clip"]
+    d.query("edit", d.revision, edits=[
+        dict(op="clip", clip=clip, audio=dict(speed=1.5, reverse=True, fade_in=.31))])
+    original = d.query("clip", clip=clip)
+    d.key("ctrl+a", "ctrl+x")
+    d.wait(lambda s: s["tracks"][1]["clip_count"] == 0)
+    assert not d.query("project").get("media")
+    d.query("edit", d.revision, edits=[dict(op="tempo", bpm=131)])
+    d.query("seek", beat=13.5)
+    d.query("select", track=1)
+    d.key("ctrl+v")
+    state = d.wait(lambda s: s["tracks"][0]["clip_count"] == 2)
+    pasted = d.query("clip", clip=state["selection"]["clip"])
+    assert pasted["start"] == 13.5 and pasted["track"] == 1 and pasted["id"] != clip
+    assert abs(pasted["length"] * 60 / 131 - 4. / 1.5) < 1e-8
+    assert pasted["audio"] == {**original["audio"], "source": pasted["media"]["id"]}
+    assert pasted["media"] == {**original["media"], "id": pasted["audio"]["source"]}
+    d.key("ctrl+z")
+    d.wait(lambda s: s["tracks"][0]["clip_count"] == 1)
+    stable = d.revision
+    d.key("Delete")
+    assert d.status()["tracks"][0]["clip_count"] == 1 and d.revision == stable
+    d.key("ctrl+shift+z")
+    d.wait(lambda s: s["tracks"][0]["clip_count"] == 2)
+    assert d.query("clip", clip=pasted["id"]) == pasted
+    print("Audio clipboard: cut last reference, paste across tempo/track, Undo, safe fallback and Redo: OK")
+
+
+def melody(d):
+    source = Path(__file__).resolve().parents[1] / "examples" / "Pocket Finch.wav"
+    home = Path(d.env["CADENCE_HOME"])
+    (home / "imports").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, home / "imports" / source.name)
+    d.launch("--blank")
+    d.query("edit", d.revision, edits=[dict(op="tempo", bpm=100)])
+    focus = d.query("import", d.revision, name=source.name, beat=4)
+    clip = focus["selection"]["clip"]
+    d.query("seek", beat=4)
+    original = d.query("project")
+    saved_rev = d.revision
+    d.shot("melody-source")
+    d.click(1218, 528)
+    d.shot("melody")
+    d.resize(540, 420)
+    d.shot("melody-small")
+    d.click(436, 317)
+    s = d.wait(lambda s: s["variation"] and s["variation"]["side"] == "b")
+    assert d.revision == saved_rev + 1
+    assert not s["transport"]["playing"] and not s["melody_busy"]
+    take = d.query("variation")
+    analysis = take["analysis"]
+    assert analysis["source_clip"] == clip and analysis["snap"] is False
+    assert analysis["pitches"] == [57, 60, 64, 65, 67, 64, 60, 58, 62, 64, 62, 60, 57, 53]
+    assert analysis["uncertain"] == [1, 5, 9, 12] and 0.84 < analysis["confidence"] < 0.88
+    assert d.query("clip", clip=clip)["muted"]
+    created = take["created"]["clips"][0]
+    notes = d.query("clip", clip=created)
+    assert (notes["start"], notes["length"]) == (4., 8.)
+    assert [n["pitch"] for n in notes["notes"]] == analysis["pitches"]
+    d.shot("melody-take-small")
+    d.resize(1280, 800)
+    d.shot("melody-take")
+    d.click(111, 83)
+    d.shot("melody-details")
+    d.key("Escape")
+    levels = [d.query("listen", d.revision, side=side, start=4, beats=8)["analysis"]
+              for side in ("a", "b")]
+    assert all(not result["silent"] for result in levels)
+    assert levels[0]["rms_dbfs"] != levels[1]["rms_dbfs"]
+    d.click(816, 85)
+    d.wait(lambda s: s["transport"]["comparison"]["active"] and
+           s["transport"]["playing"] and 4.12 < s["transport"]["beat"] < 12)
+    d.click(950, 86)
+    d.wait(lambda s: s["variation"]["side"] == "a" and s["transport"]["playing"])
+    assert d.query("project") == original
+    d.click(1037, 86)
+    d.wait(lambda s: s["variation"]["side"] == "b" and s["transport"]["playing"])
+    d.click(1125, 86)
+    committed = d.wait(lambda s: not s["variation"] and not s["transport"]["playing"])
+    assert committed["transport"]["beat"] == 4 and d.revision == saved_rev + 2
+    assert committed["undo"]["label"] == "Melody · Sugar Reed"
+    d.key("ctrl+z")
+    d.wait(lambda s: len(s["tracks"]) == 2)
+    assert d.query("project") == original
+    d.key("ctrl+shift+z")
+    d.wait(lambda s: len(s["tracks"]) == 3)
+    assert d.query("clip", clip=created) == notes
+    path = Path(d.query("save", name="Follow the finch")["path"])
+    d.query("new", d.revision)
+    d.query("open", d.revision, name=path.name)
+    assert d.query("clip", clip=created) == notes
+    d.query("select", clip=created, notes=[notes["notes"][1]["id"]])
+    d.key("Up")
+    d.wait(lambda s: s["undo"]["label"].startswith("Transpose"))
+    assert d.query("clip", clip=created)["notes"][1]["pitch"] == 61
+    d.key("ctrl+z")
+    d.wait(lambda s: not s["dirty"])
+    assert d.query("clip", clip=created) == notes
+    d.query("select", clip=clip)
+    d.key("ctrl+m")
+    d.click(555, 509)
+    d.click(806, 509)
+    d.wait(lambda s: s["variation"] is not None)
+    snapped = d.query("variation")
+    assert snapped["analysis"]["snap"]
+    assert snapped["analysis"]["pitches"] == analysis["pitches"]
+    d.click(1205, 85)
+    d.wait(lambda s: not s["variation"])
+    assert d.query("clip", clip=created) == notes
+    print("Pocket Finch (synthesized, not a human accuracy test):", analysis["pitches"],
+          "tentative", analysis["uncertain"], "clarity", round(analysis["confidence"], 3),
+          "A/B RMS dBFS", [r["rms_dbfs"] for r in levels])
+    print("Melody: click 540×420, review, hear, A/B, Keep, single Undo, Redo, reopen, edit a note, Light snap and Discard: OK")
+
+
 def agent(d):
     d.launch("--blank")
     d.query("edit", d.revision, label="Three same-name phrases", edits=[{
@@ -394,15 +780,72 @@ def agent(d):
     print("Stopped A/B at bar 40, cue bars 9–12, Return, Keep, Undo, live Discard and stale refusal: OK")
 
 
+def recovery(d):
+    d.launch("--blank")
+    home = Path(d.env["CADENCE_HOME"])
+    primary = home / "Last session.cadence"
+    secondary = home / "Last session 2.cadence"
+    read = lambda path: json.loads(path.read_bytes())
+    d.query("edit", d.revision, edits=[dict(op="rename", name="Window seat"), dict(op="tempo", bpm=125)])
+    shared = Path(d.query("save", name="Shared")["path"])
+    d.wait(lambda _: primary.is_file() and read(primary)["bpm"] == 125)
+    socket = home.parent / "second.sock"
+    env = dict(d.env, CADENCE_SOCKET=str(socket))
+    other = sp.Popen([d.exe, "--serve", "--silent", "--blank"], env=env)
+
+    def query(op, rev=None, **arg):
+        packet = dict(command=dict(op=op, **arg), if_revision=rev)
+        result = json.loads(sp.check_output([d.exe, "ctl", json.dumps(packet)], env=env, timeout=5))
+        assert result["ok"]
+        return result
+
+    try:
+        d.wait(lambda _: socket.is_socket())
+        current = query("status")
+        later = query("edit", current["revision"], edits=[
+            dict(op="rename", name="Last train"), dict(op="tempo", bpm=154)])
+        query("save", later["revision"], name="Shared", overwrite=True)
+        d.wait(lambda _: secondary.is_file() and read(secondary)["bpm"] == 154)
+        assert read(primary)["bpm"] == 125 and read(shared)["bpm"] == 154
+        d.query("edit", d.revision, edits=[dict(op="tempo", bpm=128)])
+        d.key("ctrl+s")
+        d.shot("stale-save")
+        d.wait(lambda state: state["dirty"] and read(primary)["bpm"] == 128)
+        assert read(shared)["bpm"] == 154
+    finally:
+        other.terminate()
+        other.wait(timeout=5)
+    slots = d.query("files")["recovery_slots"]
+    assert [(s["slot"], s["name"]) for s in slots] == [(1, "Window seat"), (2, "Last train")]
+    d.key("ctrl+o")
+    d.shot("recovery")
+    d.click(508, 620)
+    d.click(704, 435)
+    d.wait(lambda state: state["bpm"] == 154 and state["name"] == "Last train")
+    d.key("ctrl+z")
+    d.wait(lambda state: state["bpm"] == 128 and state["name"] == "Window seat")
+    d.key("ctrl+shift+z")
+    d.wait(lambda state: state["bpm"] == 154)
+    d.query("edit", d.revision, edits=[dict(op="tempo", bpm=139)])
+    second = Path(d.query("save", name="Return")["path"])
+    d.query("open", d.revision, name="Shared")
+    d.key("ctrl+z")
+    d.wait(lambda state: state["dirty"] and state["bpm"] == 139)
+    d.key("ctrl+s")
+    d.shot("save-after-undo")
+    assert read(shared)["bpm"] == 154 and read(second)["bpm"] == 139
+    print("Distinct concurrent autosaves; stale Ctrl S blocked; recovery after exit; Undo/Redo across same-title files: OK")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Private, silent X11 musician journeys")
     parser.add_argument("binary", type=Path, nargs="?", default=Path("target/debug/cadence"))
     parser.add_argument("--output", type=Path, default=Path("target/journeys"))
-    cases = [capture, region, chords, agent]
+    cases = [capture, region, chords, form, first_keys, keys, edit, clipboard, melody, agent, recovery]
     parser.add_argument("--case", choices=[f.__name__ for f in cases])
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    print("Private Xvfb, --silent, isolated data and control socket. Stereo fixture only, no physical inputs.")
+    print("Private Xvfb, --silent, isolated data and control socket. Synthetic fixtures only, no physical inputs.")
     with args.binary.open("rb") as binary:
         print(args.binary.name, "SHA-256", hashlib.file_digest(binary, "sha256").hexdigest())
     for case in cases:

@@ -2,7 +2,10 @@ use crate::Studio;
 use anyhow::{Context, Result, ensure};
 use cadence_core::{Clip, Project, Variation};
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Copy)]
 pub struct ReturnPoint {
@@ -15,8 +18,11 @@ pub struct ReturnPoint {
 pub struct Cue {
     pub start: f64,
     pub end: f64,
+    pub melody: Option<Value>,
+    pub tentative: HashSet<u64>,
     resume: Option<ReturnPoint>,
     playback: Option<Arc<Project>>,
+    padded: Option<Arc<Project>>,
 }
 
 fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
@@ -68,22 +74,34 @@ fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
     (last > first).then_some((first, last))
 }
 
+fn sound_phrase(take: &Variation, selected: Option<u64>) -> Option<(f64, f64)> {
+    let affected = &take.entry.tracks;
+    let phrase = |c: &Clip| {
+        let onset = if c.audio.is_some() {
+            c.start
+        } else {
+            c.start + c.notes.iter().map(|n| n.start).min_by(f64::total_cmp)?
+        };
+        Some((Some(c.id) != selected, onset, c.start + c.length))
+    };
+    take.change
+        .project
+        .tracks
+        .iter()
+        .filter(|t| affected.is_empty() || affected.contains(&t.id))
+        .flat_map(|t| &t.clips)
+        .filter(|c| !c.muted)
+        .filter_map(phrase)
+        .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
+        .map(|(_, start, end)| (start, end))
+}
+
 impl Cue {
     fn new(a: &Project, take: &Variation, selected: Option<u64>, span: Option<(f64, f64)>) -> Self {
         let b = &take.change.project;
-        let phrase = |c: &Clip| (c.start, c.start + c.length);
         let (start, end) = span
             .or_else(|| changed_phrases(a, take))
-            .or_else(|| selected.and_then(|id| a.clip(id)).map(|(_, c)| phrase(c)))
-            .or_else(|| {
-                take.entry
-                    .tracks
-                    .iter()
-                    .filter_map(|id| b.track(*id))
-                    .flat_map(|t| t.clips.iter())
-                    .find(|c| !c.muted)
-                    .map(phrase)
-            })
+            .or_else(|| sound_phrase(take, selected))
             .unwrap_or((a.loop_start, a.loop_end));
         let start = (start / 4.).floor() * 4.;
         let longest = a.length.max(b.length);
@@ -91,11 +109,27 @@ impl Cue {
             .min(start + 32.)
             .min(longest);
         let start = start.min((end - 0.0625).max(0.));
+        let padded = (a.length != b.length).then(|| {
+            let (short, long) = if a.length < b.length {
+                (a, b.as_ref())
+            } else {
+                (b.as_ref(), a)
+            };
+            let mut p = short.clone();
+            p.length = long.length;
+            p.loop_start = long.loop_start;
+            p.loop_end = long.loop_end;
+            p.looping = long.looping;
+            Arc::new(p)
+        });
         Self {
             start,
             end,
+            melody: None,
+            tentative: HashSet::new(),
             resume: None,
             playback: None,
+            padded,
         }
     }
 
@@ -103,12 +137,30 @@ impl Cue {
         self.resume.is_some()
     }
 
-    pub fn state(&self) -> Value {
-        json!({"start":self.start,"beats":self.end-self.start,"active":self.active()})
+    pub fn attach_melody(&mut self, analysis: Value, notes: &[u64]) {
+        self.tentative = analysis["uncertain"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|index| notes.get(index.as_u64()? as usize).copied())
+            .collect();
+        self.melody = Some(analysis);
     }
 
-    pub fn document(&self) -> Option<&Arc<Project>> {
-        self.playback.as_ref()
+    pub fn state(&self) -> Value {
+        let mut state =
+            json!({"start":self.start,"beats":self.end-self.start,"active":self.active()});
+        if let Some(p) = &self.padded {
+            state["timeline_beats"] = p.length.into();
+        }
+        state
+    }
+
+    pub fn aligned<'a>(&'a self, active: &'a Arc<Project>) -> &'a Arc<Project> {
+        self.padded
+            .as_ref()
+            .filter(|p| p.length > active.length)
+            .unwrap_or(active)
     }
 
     pub fn label(&self) -> String {
@@ -132,10 +184,16 @@ impl Studio {
     }
 
     pub fn playback_document(&self) -> &Arc<Project> {
-        self.cue
-            .as_ref()
-            .and_then(Cue::document)
-            .unwrap_or_else(|| self.session.project())
+        if let Some(recording) = &self.recording {
+            return &recording.backing;
+        }
+        let active = self.session.project();
+        if let Some(cue) = &self.cue
+            && self.session.variation().is_some()
+        {
+            return cue.playback.as_ref().unwrap_or_else(|| cue.aligned(active));
+        }
+        active
     }
 
     pub fn sync_cue(&mut self) -> Option<ReturnPoint> {
@@ -144,8 +202,7 @@ impl Studio {
         }
         let cue = self.cue.as_mut()?;
         if cue.active() {
-            let mut project = (**self.session.project()).clone();
-            project.length = project.length.max(cue.end);
+            let mut project = (**cue.aligned(self.session.project())).clone();
             project.looping = true;
             project.loop_start = cue.start;
             project.loop_end = cue.end;
@@ -161,11 +218,12 @@ impl Studio {
     pub fn restore_cue(&mut self, point: ReturnPoint) {
         self.ui.follow = point.follow;
         (self.ui.start, self.ui.beats) = point.view;
-        self.ui.normalize(self.session.project(), &self.selection);
+        let timeline = self.playback_document().clone();
+        self.ui.normalize(&timeline, &self.selection);
         if !point.playing && self.status.playing {
             self.stop(false);
         }
-        self.seek(point.beat.min(self.project().length));
+        self.seek(point.beat);
         if point.playing && !self.status.playing {
             self.play();
         }
@@ -282,6 +340,115 @@ mod tests {
         assert!(!s.status.playing);
         assert_eq!(s.status.beat, 0.);
         assert_eq!(s.project().length, 64.);
+        s.act(Command::Discard);
+        assert_eq!(s.status.beat, 0.);
+    }
+
+    #[test]
+    fn uncued_late_form_clock_and_view_survive_every_side_and_return() {
+        use cadence_core::ideas::{IdeaKind, IdeaStyle};
+        let mut s = Studio::startup(true);
+        s.act(Command::Idea {
+            kind: IdeaKind::Start,
+            style: IdeaStyle::Pocket,
+            seed: 22,
+            clip: None,
+        });
+        s.act(Command::Keep);
+        let original = s.session.original().clone();
+        assert_eq!(original.length, 16.);
+        let order = cadence_core::form::chart(&original, None)
+            .unwrap()
+            .suggested;
+        s.act(Command::Form { order });
+        let proposed = s.session.project().clone();
+        assert_eq!(proposed.length, 112.);
+        s.ui.start = 80.;
+        s.ui.beats = 32.;
+        s.act(Command::Seek { beat: 96.125 });
+        for side in [Side::A, Side::B, Side::A] {
+            s.act(Command::Compare { side });
+            assert_eq!(s.status.beat, 96.125);
+            assert_eq!((s.ui.start, s.ui.beats), (80., 32.));
+            let raw = if side == Side::A {
+                &original
+            } else {
+                &proposed
+            };
+            assert_eq!(s.session.project(), raw);
+            assert_eq!(s.project(), raw.as_ref());
+            assert_eq!((s.timeline().length, s.timeline().loop_end), (112., 112.));
+            assert!(!s.cue.as_ref().unwrap().active());
+        }
+        s.cue_change(true).unwrap();
+        s.cue_change(false).unwrap();
+        assert_eq!((s.status.beat, s.ui.start, s.ui.beats), (96.125, 80., 32.));
+        assert!(!s.status.playing);
+        s.act(Command::Keep);
+        assert_eq!(s.session.project(), &proposed);
+        s.act(Command::Undo);
+        assert_eq!(s.session.project(), &original);
+    }
+
+    #[test]
+    fn a_shorter_proposed_cut_gets_padding_but_keeps_its_own_score_extent() {
+        let mut s = Studio::startup(true);
+        s.act(Command::Propose {
+            label: "Short cut".into(),
+            edits: vec![Edit::Length { beats: 16. }],
+        });
+        assert_eq!(s.session.project().length, 16.);
+        s.act(Command::Seek { beat: 31.25 });
+        assert_eq!(s.status.beat, 31.25);
+        s.act(Command::Compare { side: Side::A });
+        assert_eq!(s.timeline().length, 64.);
+        assert_eq!(s.status.beat, 31.25);
+        s.act(Command::Compare { side: Side::B });
+        assert_eq!(s.session.project().length, 16.);
+        assert_eq!(s.status.beat, 31.25);
+        s.act(Command::Discard);
+        assert_eq!(s.session.project().length, 64.);
+        assert_eq!(s.status.beat, 31.25);
+    }
+
+    #[test]
+    fn a_sound_only_change_cues_music_on_the_affected_track() {
+        let mut s = Studio::startup(true);
+        let edit = |data| serde_json::from_value::<Edit>(data).unwrap();
+        s.edit(
+            "Make a late reply",
+            vec![
+                edit(json!({"op":"add_track","id":3})),
+                edit(json!({"op":"add_clip","track":3,"id":4,"start":0,"length":8})),
+                edit(
+                    json!({"op":"add_clip","track":3,"id":5,"start":8,"length":40,
+                    "notes":[{"start":32.5,"length":2,"pitch":65}]}),
+                ),
+                edit(
+                    json!({"op":"add_clip","track":3,"id":6,"start":50,"length":8,
+                    "notes":[{"start":0,"length":1,"pitch":60}]}),
+                ),
+            ],
+        );
+        for (selection, start) in [(2, 40.), (4, 40.), (6, 48.)] {
+            s.select(None, Some(selection), None, None).unwrap();
+            s.act(Command::Propose {
+                label: "Dim the reply".into(),
+                edits: vec![edit(json!({"op":"track","track":3,"gain":0.4}))],
+            });
+            assert_eq!(s.cue.as_ref().unwrap().start, start);
+            s.act(Command::Discard);
+        }
+    }
+
+    #[test]
+    fn returning_to_a_shorter_song_keeps_the_beat_in_bounds_without_an_engine() {
+        let mut s = Studio::startup(true);
+        s.act(Command::Propose {
+            label: "Longer".into(),
+            edits: vec![Edit::Length { beats: 112. }],
+        });
+        s.seek(96.125);
         s.act(Command::Discard);
         assert_eq!(s.status.beat, 0.);
     }

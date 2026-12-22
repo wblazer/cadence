@@ -7,6 +7,7 @@ mod controls;
 mod dialogs;
 mod dock;
 mod effects;
+mod form;
 mod history;
 mod icons;
 mod layout;
@@ -14,12 +15,14 @@ mod live;
 mod mixer;
 mod piano;
 mod shell;
+mod shortcuts;
 mod sound;
 mod style;
 
 use crate::studio::{Selection, Studio};
 use cadence_core::*;
 use rune::{App, AppSpec, CloseResponse, Cx, El, Key, KeyEvent, Tx, Waker};
+pub(crate) use shortcuts::Copied;
 use std::collections::HashMap;
 use style::*;
 
@@ -38,6 +41,8 @@ pub enum Modal {
     Clip,
     Ideas,
     Chords,
+    Form,
+    Melody,
     Snap,
     SavePatch,
     Unsaved,
@@ -61,11 +66,13 @@ pub struct Ui {
     pub note_beats: f64,
     pub beat_editor: beats::Editor,
     pub chords: chords::State,
+    pub form: form::State,
     pub drum_steps: bool,
     pub wake: Option<Waker>,
     pub start: f64,
     pub beats: f64,
     pub grid: f64,
+    pub record_snap: bool,
     pub octave: i8,
     pub param: Param,
     pub auto_drag: Option<automation::Gesture>,
@@ -100,6 +107,7 @@ impl Ui {
             note_beats: 16.,
             beat_editor: Default::default(),
             chords: Default::default(),
+            form: Default::default(),
             drum_steps: true,
             wake: None,
             start: 0.,
@@ -109,6 +117,7 @@ impl Ui {
                 64.
             }),
             grid: 0.25,
+            record_snap: true,
             octave: 4,
             param: Param::Gain,
             auto_drag: None,
@@ -233,6 +242,7 @@ pub fn run(args: &[String]) {
             ("add", |s: &mut Studio| s.open(Modal::AddTrack)),
             ("ideas", |s: &mut Studio| s.open(Modal::Ideas)),
             ("chords", |s: &mut Studio| s.open(Modal::Chords)),
+            ("form", |s: &mut Studio| s.open(Modal::Form)),
             ("track", |s: &mut Studio| s.open(Modal::Track)),
             ("clip", |s: &mut Studio| s.open(Modal::Clip)),
             ("save", |s: &mut Studio| s.open(Modal::Save)),
@@ -275,6 +285,7 @@ pub fn run(args: &[String]) {
     .on_focus(|s, focused, _| {
         if !focused {
             chords::stop(s);
+            form::stop(s);
             s.release_all();
             s.ui.keys.clear();
         }
@@ -303,6 +314,7 @@ pub fn run(args: &[String]) {
 fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     let mut changed = s.pump();
     changed |= chords::poll(s);
+    changed |= form::poll(s);
     if s.ui.follow
         && s.status.playing
         && !s.input.take.as_ref().is_some_and(|t| t.audition)
@@ -323,6 +335,9 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
 }
 
 fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.ui.modal == Some(Modal::Form) {
+        return form::key(s, k, true);
+    }
     if s.ui.modal == Some(Modal::Chords) {
         return chords::key(s, k, true);
     }
@@ -343,6 +358,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
             return false;
         }
     }
+    if shortcuts::key(s, k) {
+        return true;
+    }
     match &k.key {
         Key::Text(t) if t == " " => s.toggle_play(),
         Key::Command('z') if k.mods.shift => s.act(Command::Redo),
@@ -356,6 +374,8 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('g') => s.enter_grid(k.mods.shift),
         Key::Command('i') => s.open(Modal::Input),
         Key::Command('k') => s.open(Modal::Chords),
+        Key::Command('f') => s.open(Modal::Form),
+        Key::Command('m') if s.audio_clip() => s.open(Modal::Melody),
         Key::Command('a') if k.mods.shift => s.open(Modal::Agent),
         Key::Text(t) if t.eq_ignore_ascii_case("z") && !k.mods.ctrl && !k.mods.cmd => {
             s.set_octave(s.ui.octave - 1)
@@ -398,6 +418,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn key_up(s: &mut Studio, k: &KeyEvent, _: &mut Tx) -> bool {
+    if s.ui.modal == Some(Modal::Form) {
+        return form::key(s, k, false);
+    }
     if s.ui.modal == Some(Modal::Chords) {
         return chords::key(s, k, false);
     }

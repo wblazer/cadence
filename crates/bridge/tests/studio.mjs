@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import { withCadence } from "../examples/client.mjs";
 import { checkIdeas, checkPatches } from "./ideas-and-patches.mjs";
 import { checkChords, checkRegions } from "./chords-and-regions.mjs";
+import { checkMelody } from "./melody.mjs";
+import { checkForm } from "./form.mjs";
 
 const exe = resolve(process.argv[2] ?? "./cadence");
 const root = mkdtempSync(join(tmpdir(), "cadence-test-"));
@@ -379,7 +381,30 @@ try {
     assert((await call("files")).data.exports.includes("Spark.wav"));
     console.log("Scoped save, no-clobber, reconnect, reopen and WAV/MIDI import: OK");
     await checkRegions(call, cli);
+    const draft = await call("edit", {
+      if_revision: cli("status").revision, edits: [{ op: "rename", name: "Hold that thought" }],
+    });
+    const intended = cli("project").data;
+    const recoveryPath = join(home, "Last session.cadence");
+    const drafted = () => existsSync(recoveryPath) && JSON.parse(readFileSync(recoveryPath)).name === "Hold that thought";
+    for (let i = 0; i < 80 && !drafted(); i++) await sleep(50);
+    assert(drafted());
+    await stop();
+    const fresh = await start();
+    const { recovery, recovery_slots: slots } = (await call("files")).data;
+    assert(recovery && slots.length === 1 && slots[0].slot === 1 && slots[0].modified > 0);
+    await assert.rejects(call("recover", { slot: 1 }), /if_revision/);
+    await assert.rejects(call("recover", { slot: 1, if_revision: draft.revision }), /stale/i);
+    await assert.rejects(call("recover", { slot: 0, if_revision: fresh.revision }), /slot/i);
+    const recovered = await call("recover", { slot: 1, if_revision: fresh.revision });
+    assert.equal(cli("status").data.name, "Hold that thought");
+    assert.deepEqual(cli("project").data, intended);
+    await call("undo", { if_revision: recovered.revision });
+    assert.equal(cli("status").data.name, fresh.data.name);
+    console.log("Recovery after forced exit, slot validation, stale guard and Undo: OK");
     await checkChords(call, cli);
+    await checkMelody(call, cli, home);
+    await checkForm(call, cli);
     await vocabulary(call, index);
     await checkIdeas(call, cli);
     await checkPatches(call, cli);

@@ -84,7 +84,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"track":1,"gain":0.72,"pan":-0.15,"delay":0.22}),
         ),
         "patch" => (
-            "Change supplied fields only. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes, amount -1–1. For graph (instrument) and fx_graph (stereo effect, fx_wet 0–1) see describe graph. Sample trim 0 ≤ sample_start < sample_end ≤ 1.",
+            "Change supplied fields only. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes, amount -1–1. For graph (instrument) and fx_graph (stereo effect, fx_wet 0–1) see describe graph. Sampler: sample_source selects an audio.source ID from this track, replacing any embedded patch sample. Trim 0 ≤ sample_start < sample_end ≤ 1.",
             json!({"track":1,"patch":{"instrument":"synth","wave_a":"triangle","wave_b":"saw","fm":0.16,"tone":0.43,"lfo_rate":0.28,"mods":[{"source":"lfo","target":"morph","amount":0.31}]}}),
         ),
         "preset" => (
@@ -109,7 +109,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"clip":2,"id":81,"start":16}),
         ),
         "clip" => (
-            "Move, resize, mute, or rename by ID. start and length use project beats. On audio clips, use audio:{offset,speed,gain,reverse,fade_in,fade_out}. offset is the lower source bound in seconds even when reversed; fades are playback seconds. Speed 0.25–4 changes pitch and duration; gain 0–2. Omitted fields stay unchanged. To reuse a source on an empty clip set audio.source to a project media ID. See cadence_clip for duration and sample rate.",
+            "Move, resize, mute, or rename by ID. start and length use project beats. On audio clips, use audio:{offset,speed,gain,reverse,fade_in,fade_out}. offset is the lower source bound in seconds even when reversed; fades are playback seconds. Splits preserve partial ramps via fade_in_range and fade_out_range [edge,inner] levels in 0–1. Changing a fade resets its range to [0,1] unless supplied. Speed 0.25–4 changes pitch and duration; gain 0–2. To reuse a source on an empty clip set audio.source to a project media ID. See cadence_clip for duration and sample rate.",
             json!({"clip":2,"start":8,"name":"Refrain"}),
         ),
         "split" => (

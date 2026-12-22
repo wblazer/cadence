@@ -57,7 +57,16 @@ fn sampler(t: &Track, sample: &Sample, w: f32, h: f32) -> El {
                 .radius(1.)
                 .absolute((right - 8.).max(0.), 0.),
         )
-        .child(txt(format!("Keys  ·  {trimmed:.2} s  ·  C4"), 10.5, 560., sub()).absolute(13., 3.))
+        .child(
+            txt(
+                format!("C4  ·  {trimmed:.2} s  ·  {}", sample.name),
+                10.5,
+                560.,
+                sub(),
+            )
+            .max_w(w - 24.)
+            .absolute(13., 3.),
+        )
         .cursor(Cursor::ResizeEw)
         .help("Trim the sound played by the keys, not the audio clip · Hold the middle to audition")
         .on_drag(move |s: &mut Studio, d, tx| {

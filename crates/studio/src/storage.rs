@@ -8,8 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::NamedTempFile;
 
+mod recovery;
+pub use recovery::{Recovery, RecoverySlot};
+
+#[cfg(test)]
+mod tests;
+
 const MAX_BYTES: u64 = 160 * 1024 * 1024;
-const RECOVERY: &str = "Last session.cadence";
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Catalog {
@@ -19,10 +24,17 @@ pub struct Catalog {
     pub imports: Vec<String>,
     pub exports: Vec<String>,
     pub recovery: bool,
+    pub recovery_slots: Vec<RecoverySlot>,
 }
 
 pub enum Job {
     Files,
+    Melody {
+        clip: u64,
+        next_id: u64,
+        snap: bool,
+        implicit: bool,
+    },
     Listen {
         start: f64,
         beats: f64,
@@ -30,10 +42,11 @@ pub enum Job {
         variation: Option<(Side, String)>,
     },
     Open(String),
-    Recover,
+    Recover(u8),
     Save {
         name: String,
         overwrite: bool,
+        expected: Option<Saved>,
     },
     SavePatch {
         name: String,
@@ -67,14 +80,47 @@ pub enum Job {
 
 pub enum Done {
     Files(Catalog),
+    Melody {
+        result: Result<cadence_audio::melody::Melody>,
+        selection: Option<u64>,
+    },
     Heard(serde_json::Value),
-    Opened(Project, Option<String>),
-    Saved(PathBuf),
+    Opened(Project, Option<Saved>),
+    Saved(PathBuf, Saved),
     PatchSaved(PathBuf),
     PatchLoaded(Box<Sound>, u64, bool),
-    BackedUp,
+    BackedUp(Vec<RecoverySlot>),
     Exported(PathBuf, Option<serde_json::Value>),
     Imported(Project, String, u64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saved {
+    pub name: String,
+    modified: std::time::SystemTime,
+    bytes: u64,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+
+impl Saved {
+    fn read(path: &Path) -> Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let meta = path.symlink_metadata()?;
+        ensure!(meta.is_file(), "Not a regular project file");
+        Ok(Self {
+            name: path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .context("Invalid project name")?
+                .to_owned(),
+            modified: meta.modified()?,
+            bytes: meta.len(),
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino()),
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -223,7 +269,19 @@ fn load(path: &Path) -> Result<Project> {
     Ok(project)
 }
 
-pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
+pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project>) -> Result<Done> {
+    if let Job::Melody {
+        clip,
+        next_id,
+        snap,
+        implicit,
+    } = job
+    {
+        return Ok(Done::Melody {
+            result: cadence_audio::melody::plan(project, next_id, clip, snap),
+            selection: implicit.then_some(clip),
+        });
+    }
     if let Job::Listen {
         start,
         beats,
@@ -247,34 +305,45 @@ pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
     for path in [root, &projects, &imports, &exports, &patches] {
         directory(path)?;
     }
-    let recovery = root.join(RECOVERY);
     match job {
-        Job::Listen { .. } => unreachable!(),
-        Job::Files => Ok(Done::Files(Catalog {
-            root: root.to_owned(),
-            projects: list(&projects, &["cadence"])?,
-            patches: list(&patches, &["cadence-patch"])?,
-            imports: list(&imports, &["wav", "mid", "midi"])?,
-            exports: list(&exports, &["wav", "mid", "zip"])?,
-            recovery: recovery.symlink_metadata().is_ok_and(|m| m.is_file()),
-        })),
+        Job::Listen { .. } | Job::Melody { .. } => unreachable!(),
+        Job::Files => {
+            let recovery_slots = recovery::slots(root);
+            Ok(Done::Files(Catalog {
+                root: root.to_owned(),
+                projects: list(&projects, &["cadence"])?,
+                patches: list(&patches, &["cadence-patch"])?,
+                imports: list(&imports, &["wav", "mid", "midi"])?,
+                exports: list(&exports, &["wav", "mid", "zip"])?,
+                recovery: !recovery_slots.is_empty(),
+                recovery_slots,
+            }))
+        }
         Job::Open(name) => {
             let path = named_file(&projects, &name, "cadence")?;
-            let stem = path.file_stem().and_then(|s| s.to_str()).map(String::from);
-            Ok(Done::Opened(load(&path)?, stem))
+            let saved = Saved::read(&path)?;
+            Ok(Done::Opened(load(&path)?, Some(saved)))
         }
-        Job::Recover => Ok(Done::Opened(load(&recovery)?, None)),
-        Job::Backup => {
-            if let Ok(m) = recovery.symlink_metadata() {
-                ensure!(m.is_file(), "Unsafe recovery path");
-            }
-            save(project, &recovery, true)?;
-            Ok(Done::BackedUp)
-        }
-        Job::Save { name, overwrite } => {
+        Job::Recover(slot) => Ok(Done::Opened(recovery::load_slot(root, slot)?, None)),
+        Job::Backup => Ok(Done::BackedUp(recovery.backup(root, project)?)),
+        Job::Save {
+            name,
+            overwrite,
+            expected,
+        } => {
             let path = named_file(&projects, &name, "cadence")?;
+            let lock = recovery::lock_file(&root.join(".save.lock"))?;
+            lock.try_lock()
+                .context("Another session is saving. Try again in a moment.")?;
+            if let Some(expected) = expected {
+                ensure!(
+                    Saved::read(&path).is_ok_and(|actual| actual == expected),
+                    "File changed on disk. Save a copy with Ctrl Shift S."
+                );
+            }
             save(project, &path, overwrite)?;
-            Ok(Done::Saved(path))
+            let saved = Saved::read(&path)?;
+            Ok(Done::Saved(path, saved))
         }
         Job::SavePatch {
             name,
@@ -287,7 +356,11 @@ pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
                 version: FORMAT_VERSION,
                 name: name.trim_end_matches(".cadence-patch").into(),
                 patch: Patch {
-                    sample: project.sampler(t).cloned(),
+                    sample: if t.plays_samples() {
+                        project.sampler(t).cloned()
+                    } else {
+                        t.patch.sample.clone()
+                    },
                     ..t.patch.clone()
                 },
                 inserts: t.inserts.clone(),
@@ -504,6 +577,7 @@ pub fn add_sample(
     });
     t.clips.sort_by(|a, b| a.start.total_cmp(&b.start));
     song.media.push(Media { id: id + 1, sample });
+    song.reconcile_sources(project);
     song.extend_to(beat + span);
     if project.media.is_empty()
         && project.note_count() == 0

@@ -62,7 +62,7 @@ impl Studio {
             Destination::New => self.act(Command::New { name: None }),
             Destination::Song(name) => self.act(Command::Song { name }),
             Destination::File(name) => self.act(Command::Open { name }),
-            Destination::Recover => self.schedule(Job::Recover, Author::You, None),
+            Destination::Recover(slot) => self.act(Command::Recover { slot }),
             Destination::Drop(path) => self.schedule(
                 Job::Drop {
                     path,
@@ -107,7 +107,7 @@ impl Studio {
             self.error("Finish recording and keep or discard the current take first");
             return;
         }
-        if self.saved_name.is_some() {
+        if self.saved.is_some() {
             self.act(Command::Save {
                 name: None,
                 overwrite: true,
@@ -154,7 +154,9 @@ impl Studio {
         let name = stem.to_owned();
         let cmd = match m {
             Modal::Save => {
-                if self.project().name != name && self.saved_name.as_deref() != Some(&name) {
+                if self.project().name != name
+                    && self.saved.as_ref().is_none_or(|saved| saved.name != name)
+                {
                     self.edit("Rename song", vec![Edit::Rename { name: name.clone() }]);
                     if self.project().name != name {
                         return;
@@ -328,14 +330,35 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         .child(divider(w))
         .child(heading("Your songs"));
     let mut files = col().gap(2.);
-    if s.catalog.recovery {
+    for recovery in &s.catalog.recovery_slots {
+        let slot = recovery.slot;
+        let title = recovery
+            .name
+            .as_deref()
+            .map(|name| format!(" · {name}"))
+            .unwrap_or_default();
+        let label = if s.catalog.recovery_slots.len() == 1 {
+            format!("Recover last session{title}")
+        } else {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            let mins = (now.as_millis() as u64).saturating_sub(recovery.modified) / 60_000;
+            let ago = match mins {
+                0 => "just now".to_owned(),
+                1..60 => format!("{mins} min ago"),
+                60..1440 => format!("{} h ago", mins / 60),
+                _ => format!("{} d ago", mins / 1440),
+            };
+            format!("Recover {slot}{title} · {ago}")
+        };
         files = files.child(command_row(
-            "recover",
-            "Recover last session",
+            format!("recover-{slot}"),
+            &label,
             &HISTORY,
             accent(),
             w,
-            |s| s.ask_before(Destination::Recover),
+            move |s| s.ask_before(Destination::Recover(slot)),
         ));
     }
     for (i, name) in s.catalog.projects.iter().enumerate() {

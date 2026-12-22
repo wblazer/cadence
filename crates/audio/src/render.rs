@@ -229,8 +229,7 @@ impl Plan {
             for i in 0..project.tracks.len() {
                 let t = &project.tracks[i];
                 if t.patch.sample.is_none()
-                    && (t.patch.instrument == Instrument::Sampler
-                        || t.patch.layer == Some(Instrument::Sampler))
+                    && t.plays_samples()
                     && let Some(sample) = project.sampler(t).cloned()
                 {
                     Arc::make_mut(&mut project).tracks[i].patch.sample = Some(sample);
@@ -303,6 +302,7 @@ pub struct Renderer {
     pub playing: bool,
     pub beat: f64,
     beat_error: f64,
+    after_loop: bool,
     fx_beat: f64,
     step: f64,
     next: usize,
@@ -334,6 +334,7 @@ impl Renderer {
             playing: false,
             beat: 0.,
             beat_error: 0.,
+            after_loop: false,
             fx_beat: 0.,
             step: bpm / (60. * sr as f64),
             next: 0,
@@ -391,6 +392,9 @@ impl Renderer {
 
     pub fn replace(&mut self, incoming: &mut Plan) {
         let old = &mut self.plan;
+        if old.project.loop_end != incoming.project.loop_end {
+            self.after_loop = self.beat >= incoming.project.loop_end;
+        }
         let mut moved = [None; MAX_TRACKS];
         let mut edge = old.strips.len() != incoming.strips.len();
         for (i, track) in old.project.tracks.iter().take(MAX_TRACKS).enumerate() {
@@ -508,13 +512,7 @@ impl Renderer {
         } else {
             0.
         };
-        if self.playing
-            && self.plan.project.looping
-            && !self.offline
-            && self.beat >= self.plan.project.loop_end
-        {
-            self.beat = self.plan.project.loop_start;
-        }
+        self.after_loop = self.beat >= self.plan.project.loop_end;
         self.fx_beat = self.beat;
         self.controls(true);
         self.reposition(self.beat, self.playing);
@@ -524,9 +522,7 @@ impl Renderer {
         if self.playing {
             return;
         }
-        if self.plan.project.looping && !self.offline && self.beat >= self.plan.project.loop_end {
-            self.seek(self.plan.project.loop_start);
-        } else if self.beat >= self.plan.project.length {
+        if self.beat >= self.plan.project.length {
             self.seek(0.);
         }
         self.playing = true;
@@ -647,7 +643,7 @@ impl Renderer {
 
     fn schedule(&mut self) {
         let project = &self.plan.project;
-        let looping = project.looping && !self.offline;
+        let looping = project.looping && !self.offline && !self.after_loop;
         let end = if looping {
             project.loop_end
         } else {

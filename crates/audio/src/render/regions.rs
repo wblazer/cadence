@@ -11,12 +11,62 @@ struct Span {
     media: usize,
     start: f64,
     end: f64,
+    origin: f64,
+    continues: bool,
     source: AudioRegion,
     lo: usize,
     hi: usize,
     stride: f64,
     playback_rate: f64,
     seconds_per_beat: f64,
+}
+
+impl Span {
+    fn follows(&self, prior: &Self) -> bool {
+        if self.track != prior.track
+            || self.media != prior.media
+            || (prior.end - self.start).abs() > 1e-9
+            || self.source.reverse != prior.source.reverse
+            || self.source.speed != prior.source.speed
+            || self.source.gain != prior.source.gain
+        {
+            return false;
+        }
+        let (low, high) = if self.source.reverse {
+            (self, prior)
+        } else {
+            (prior, self)
+        };
+        let edge =
+            low.source.offset + (low.end - low.start) * low.seconds_per_beat * low.source.speed;
+        (edge - high.source.offset).abs() < 1e-10
+    }
+}
+
+fn join_interpolation_windows(spans: &mut [Span]) {
+    let mut tails: Vec<usize> = Vec::new();
+    let mut joins = Vec::new();
+    for i in 0..spans.len() {
+        let start = spans[i].start;
+        tails.retain(|&prev| spans[prev].end >= start - 1e-9);
+        if let Some(pos) = tails
+            .iter()
+            .position(|&prev| spans[i].follows(&spans[prev]))
+        {
+            let prev = tails.swap_remove(pos);
+            spans[prev].continues = true;
+            spans[prev].end = start;
+            spans[i].origin = spans[prev].origin;
+            spans[i].lo = spans[i].lo.min(spans[prev].lo);
+            spans[i].hi = spans[i].hi.max(spans[prev].hi);
+            joins.push((prev, i));
+        }
+        tails.push(i);
+    }
+    for (prev, next) in joins.into_iter().rev() {
+        spans[prev].lo = spans[next].lo;
+        spans[prev].hi = spans[next].hi;
+    }
 }
 
 pub(super) struct Regions {
@@ -60,11 +110,14 @@ impl Regions {
                         seconds_per_beat,
                         start: c.start,
                         end: c.start + c.length,
+                        origin: c.start,
+                        continues: false,
                         stride: playback_rate / f64::from(sr),
                     });
                 }
             }
             spans.sort_by(|a, b| a.start.total_cmp(&b.start));
+            join_interpolation_windows(&mut spans);
         }
         Self {
             active: Vec::with_capacity(spans.len()),
@@ -100,22 +153,20 @@ impl Regions {
         }
         self.active.retain(|&i| {
             let span = self.spans[i];
-            if until >= span.end {
+            if (if span.continues { beat } else { until }) >= span.end {
                 return false;
+            }
+            if beat < span.start && span.origin < span.start {
+                return true;
             }
             let a = span.source;
             let frames = &project.media[span.media].sample.frames[span.lo..span.hi];
             let elapsed = (beat - span.start).max(0.) * span.seconds_per_beat;
             let last = (frames.len() - 1) as f64;
-            let position = (elapsed * span.playback_rate).min(last);
+            let from_origin = (beat - span.origin).max(0.) * span.seconds_per_beat;
+            let position = (from_origin * span.playback_rate).min(last);
             let position = if a.reverse { last - position } else { position };
-            let mut gain = a.gain;
-            if a.fade_in > 0. {
-                gain *= (elapsed / a.fade_in).min(1.) as f32;
-            }
-            if a.fade_out > 0. {
-                gain *= ((span.end - beat) * span.seconds_per_beat / a.fade_out).min(1.) as f32;
-            }
+            let gain = a.gain_at(elapsed, (span.end - beat) * span.seconds_per_beat);
             if let Some(frame) = interpolate(frames, position, span.stride, gain) {
                 add(&mut buses[span.track], frame, 1.);
             }
