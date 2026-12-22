@@ -3,14 +3,6 @@ use rune::{Pixels, SvgRasterOptions, svg_rgba_with_options};
 use std::sync::OnceLock;
 
 impl Studio {
-    pub(in crate::ui) fn suggested_name(&self) -> &str {
-        self.saved
-            .as_ref()
-            .map(|file| file.name.as_str())
-            .or(self.ui.dropped_name.as_deref())
-            .unwrap_or(&self.project().name)
-    }
-
     pub(in crate::ui) fn new_blank(&mut self) {
         self.ask_before(Destination::New);
     }

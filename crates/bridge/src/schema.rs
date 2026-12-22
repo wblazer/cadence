@@ -232,7 +232,7 @@ fn description(op: &str) -> &'static str {
             "Restore a local autosave by slot from cadence_files, replacing the active song. Ask first. Undoable; no save target."
         }
         "save" => {
-            "Save by name. Keep path and media_folder (if present) together. Overwrite only with explicit approval and if_revision."
+            "Save by name (default: inspect.save_name). Keep path and media_folder together. Overwrite only with approval and if_revision. Omitting the name to overwrite requires save_bound."
         }
         "save_patch" => {
             "Save a track's instrument, inserts and sends by local name. Keep any media_folder with it. Overwrite only with explicit approval and if_revision."

@@ -421,6 +421,41 @@ fn dropping_a_project_suggests_its_filename_but_never_grants_overwrite() {
 }
 
 #[test]
+fn agent_and_save_dialog_distinguish_the_copy_name_from_an_overwrite_target() {
+    let mut s = Studio::startup(true);
+    s.ui.dropped_name = Some("Tide Wheel".into());
+    let state = s.summary();
+    assert_ne!(state["name"], "Tide Wheel");
+    assert_eq!(state["save_name"], "Tide Wheel");
+    assert_eq!(state["save_bound"], false);
+    let issue = |s: &mut Studio, args: Value| {
+        s.run_command(serde_json::from_value(args).unwrap(), Author::Agent)
+    };
+    for op in ["save", "export"] {
+        let job = issue(&mut s, json!({"op":op})).unwrap();
+        let Outcome::Later(Job::Save { name, .. } | Job::Export { name, .. }) = job else {
+            panic!()
+        };
+        assert_eq!(name, "Tide Wheel");
+        assert!(issue(&mut s, json!({"op":op,"overwrite":true})).is_err());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let work = written(&mut s, dir.path(), "Tide Wheel");
+    s.finish(work);
+    assert_eq!(s.summary()["save_bound"], true);
+    assert_eq!(s.summary()["save_name"], "Tide Wheel");
+    assert!(s.ui.dropped_name.is_none());
+    assert!(matches!(
+        issue(&mut s, json!({"op":"save","overwrite":true})),
+        Ok(Outcome::Later(Job::Save { expected: Some(_), name, .. })) if name == "Tide Wheel"
+    ));
+    assert!(matches!(
+        issue(&mut s, json!({"op":"export","name":"Other","overwrite":true})),
+        Ok(Outcome::Later(Job::Export { name, .. })) if name == "Other"
+    ));
+}
+
+#[test]
 fn opening_equal_content_switches_documents_without_leaking_the_save_target() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Studio::startup(true);

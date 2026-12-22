@@ -134,7 +134,13 @@ song, not a pending proposal, hand drag or unaccepted recording. A name-less
 overwrite of a bound project checks the most recently opened or saved file
 identity and refuses to clobber changes from another session. With no bound
 target a name is required to overwrite. Use a new name to save a copy.
-Crossing an open/new boundary in history clears the binding.
+Crossing an open/new boundary in history clears the binding. In `status`
+and `inspect`, `name` is the song title. `save_name` is the default stem
+for `save` and `export`. It can differ from the title, for instance when
+a musician drops `Switchyard Live.cadence` whose title is `Switchyard`.
+Only `save_bound:true` means a managed project is bound for saving. A
+dropped file is a copy, never a path to write back to. If `save_name` and
+`name` differ, specify the approved export name explicitly to overwrite.
 
 To hear/measure without speakers or files, send
 `{"command":{"op":"listen","start":0,"beats":8,"audio":false}}`.

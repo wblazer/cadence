@@ -19,6 +19,14 @@ enum Outcome {
 }
 
 impl Studio {
+    pub(crate) fn suggested_name(&self) -> &str {
+        self.saved
+            .as_ref()
+            .map(|file| file.name.as_str())
+            .or(self.ui.dropped_name.as_deref())
+            .unwrap_or(&self.session.project().name)
+    }
+
     pub fn act(&mut self, command: Command) {
         self.execute(command, Author::You, None);
     }
@@ -325,9 +333,7 @@ impl Studio {
                 } else {
                     None
                 };
-                let name = name
-                    .or_else(|| self.saved.as_ref().map(|saved| saved.name.clone()))
-                    .unwrap_or_else(|| self.project().name.clone());
+                let name = name.unwrap_or_else(|| self.suggested_name().to_owned());
                 return Ok(Outcome::Later(Job::Save {
                     name,
                     overwrite,
@@ -364,7 +370,13 @@ impl Studio {
                 sample_rate,
                 overwrite,
             } => {
-                let name = name.unwrap_or_else(|| self.session.project().name.clone());
+                ensure!(
+                    !overwrite
+                        || name.is_some()
+                        || self.suggested_name() == self.session.project().name,
+                    "The file and song have different names. Specify the export name to overwrite."
+                );
+                let name = name.unwrap_or_else(|| self.suggested_name().to_owned());
                 let sample_rate = sample_rate.unwrap_or(48000);
                 ensure!(
                     (8000..=192000).contains(&sample_rate),
@@ -1112,6 +1124,7 @@ impl Studio {
         selection["clips"] = json!(self.clip_ids());
         let mut status = json!({
             "name":p.name, "bpm":p.bpm, "length":p.length, "swing":p.swing,"looping":p.looping,
+            "save_name":self.suggested_name(),"save_bound":self.saved.is_some(),
             "seconds":p.seconds_at(p.length),"bars":p.bars_until(p.length),
             "tempo_changes":p.conductor.tempos().len(),"meter_changes":p.conductor.meters().len(),
             "loop_start":p.loop_start,"loop_end":p.loop_end,"master":p.master,"metronome":p.metronome,
