@@ -134,6 +134,12 @@ speed changes pitch and duration together. Changing song tempo preserves
 recording duration. Splits share the source frames. A sampler track can
 also play a recording from keys; right-click a clip → **Use this on keys**.
 
+**Songbook → Song settings → Tempo & meter changes** draws the conductor
+map. Choose Tempo or Meter, click the desired beat in the graph or type
+`#5` for bar five, then **Insert**. Choose **Ramp** for a gradual change
+from the previous BPM. Select a row to move, change or remove it.
+See [Musical time](docs/conductor.md) for meter, import and agent examples.
+
 ## Bring an agent
 
 Open **Agent** (**Ctrl+Shift+A**) on a selected phrase. **Copy OpenCode**
@@ -192,8 +198,8 @@ values for isolation.
   MIDI does not carry the audio, instrument graphs or mix.
 - Drop mono/stereo WAV (8–192 kHz), metrical type 0/1 MIDI or `.cadence`
   files on the window. MIDI imports notes and velocity into new tracks;
-  the initial tempo can set a blank song's BPM, not a full tempo map.
-  Projects use 4/4, 30–300 BPM, up to 4,096 clips, 65,536 notes
+  importing at zero in a blank song also adopts tempo and meter changes.
+  Projects support changing meters and 30–300 BPM, up to 4,096 clips, 65,536 notes
   and 9.6 million source frames total (200 seconds at 48 kHz).
   Each recording is also capped at three minutes. Managed input/project
   files are limited to 160 MiB. WAV and stems exports must fit below 4 GiB.

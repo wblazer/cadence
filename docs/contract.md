@@ -10,7 +10,8 @@ musician’s live session.
 ## Shared values
 
 `crates/core/src/lib.rs` is authoritative. Time is **quarter-note beats**
-(`f64`), 4/4. Clips start in project beats; note starts are clip-relative.
+(`f64`), 4/4 unless changed by the [conductor](conductor.md).
+Clips start in project beats; note starts are clip-relative.
 Notes do not repeat implicitly. All object IDs are unique positive `u64`
 within a project. Pitch is MIDI `u8`, C4=60. Velocity, patch macros, sends
 0..1; gain 0..2 linear; pan -1..1. Envelopes in seconds except sustain 0..1.
