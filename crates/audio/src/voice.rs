@@ -125,40 +125,45 @@ fn sample(patch: &Patch, position: f64, stride: f64, reader: &mut Reader) -> Opt
     reader.interpolate(source, start..end, position, stride, fade)
 }
 
+#[inline(always)]
 pub fn interpolate(data: &[Frame], position: f64, stride: f64, fade: f32) -> Option<Frame> {
     let i = position as usize;
-    let b = *data.get(i)?;
+    let b = data.get(i)?;
     if stride > 1.04 {
-        let radius = (stride * 5.).ceil().clamp(8., 24.) as usize;
-        let cutoff = 0.45 / stride as f32;
-        let mut sum = SILENCE;
-        let mut weight = 0.;
-        let phase = position.fract() as f32;
-        let first = i.saturating_sub(radius - 1);
-        for (j, frame) in data.iter().enumerate().take(i + radius + 1).skip(first) {
-            let x = (j as isize - i as isize) as f32 - phase;
-            let window = 0.5 + 0.5 * sine(0.25 + x / (2. * radius as f32));
-            let sinc = if x.abs() < 0.001 {
-                2. * std::f32::consts::PI * cutoff
-            } else {
-                sine(x * cutoff) / x
-            };
-            let gain = window * sinc;
-            add(&mut sum, *frame, gain);
-            weight += gain;
-        }
-        return Some(sum.map(|v| finite(v / weight.max(1e-6)).clamp(-2., 2.) * fade));
+        return Some(downsample(data, i, position, stride, fade));
     }
-    let c = data.get(i + 1).copied().unwrap_or(SILENCE);
-    let a = data.get(i.wrapping_sub(1)).copied().unwrap_or(b);
-    let d = data.get(i + 2).copied().unwrap_or(c);
-    let u = position.fract() as f32;
-    Some(std::array::from_fn(|i| {
+    let c = data.get(i + 1).unwrap_or(&SILENCE);
+    let a = data.get(i.wrapping_sub(1)).unwrap_or(b);
+    let d = data.get(i + 2).unwrap_or(c);
+    let u = (position - i as f64) as f32;
+    let frame: Frame = std::array::from_fn(|i| {
         let q = -a[i] + 3.0 * b[i] - 3.0 * c[i] + d[i];
         let r = 2.0 * a[i] - 5.0 * b[i] + 4.0 * c[i] - d[i];
-        let y = b[i] + 0.5 * u * (c[i] - a[i] + u * (r + u * q));
-        finite(y).clamp(-2., 2.) * fade
-    }))
+        b[i] + 0.5 * u * (c[i] - a[i] + u * (r + u * q))
+    });
+    Some(frame.map(|y| finite(y).clamp(-2., 2.) * fade))
+}
+
+fn downsample(data: &[Frame], i: usize, position: f64, stride: f64, fade: f32) -> Frame {
+    let radius = (stride * 5.).ceil().clamp(8., 24.) as usize;
+    let cutoff = 0.45 / stride as f32;
+    let mut sum = SILENCE;
+    let mut weight = 0.;
+    let phase = position.fract() as f32;
+    let first = i.saturating_sub(radius - 1);
+    for (j, frame) in data.iter().enumerate().take(i + radius + 1).skip(first) {
+        let x = (j as isize - i as isize) as f32 - phase;
+        let window = 0.5 + 0.5 * sine(0.25 + x / (2. * radius as f32));
+        let sinc = if x.abs() < 0.001 {
+            2. * std::f32::consts::PI * cutoff
+        } else {
+            sine(x * cutoff) / x
+        };
+        let gain = window * sinc;
+        add(&mut sum, *frame, gain);
+        weight += gain;
+    }
+    sum.map(|v| finite(v / weight.max(1e-6)).clamp(-2., 2.) * fade)
 }
 
 pub(crate) fn sample_ratio(rate: f32, sr: f32, key: i16) -> f64 {

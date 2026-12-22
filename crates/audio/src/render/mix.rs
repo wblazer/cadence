@@ -167,21 +167,28 @@ impl Mix {
         }
     }
 
+    #[inline]
     pub fn activate(&mut self, i: usize) {
         if !self.buses[i].running && !self.buses[i].parked {
             self.buses[i].running = true;
-            let rank = self.buses[i].rank;
-            let pos = self
-                .active
-                .partition_point(|&index| self.buses[index].rank < rank);
-            self.active.insert(pos, i);
+            self.insert_active(i);
         }
     }
 
+    fn insert_active(&mut self, i: usize) {
+        let rank = self.buses[i].rank;
+        let pos = self
+            .active
+            .partition_point(|&index| self.buses[index].rank < rank);
+        self.active.insert(pos, i);
+    }
+
+    #[inline]
     pub fn add(&mut self, i: usize, frame: Frame) {
         self.activate(i);
-        self.buses[i].fed = true;
-        add(&mut self.buses[i].input, frame, 1.);
+        let bus = &mut self.buses[i];
+        bus.fed = true;
+        add(&mut bus.input, frame, 1.);
     }
 
     pub fn process_inputs(&mut self, mut process: impl FnMut(usize, &mut Frame) -> bool) {
