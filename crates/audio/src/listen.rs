@@ -128,6 +128,7 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
     ensure!(count > 0, "Listen range must include at least one frame");
     let warmup = from.min(12 * RATE as u64);
     let plan = Plan::new(Arc::new(project.clone()), RATE as f32);
+    plan.check_bounce()?;
     let mut render = Renderer::new(plan, RATE as f32, true);
     if from > warmup {
         render.seek((from - warmup) as f64 / per_beat);
@@ -154,8 +155,8 @@ pub fn listen(project: &Project, start: f64, beats: f64, audio: bool) -> Result<
         clipped += frame.into_iter().filter(|v| v.abs() >= 1.).count();
         hot += usize::from(render.guard_input_peak > 1.);
         before = before.max(render.guard_input_peak);
-        for (levels, signal) in tracks.iter_mut().zip(render.track_frames()) {
-            levels.add(signal);
+        for (i, signal) in render.active_frames() {
+            tracks[i].add(signal);
         }
         if let Some(samples) = &mut mono {
             samples.push((frame[0] + frame[1]) * 0.5);

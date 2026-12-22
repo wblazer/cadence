@@ -170,7 +170,7 @@ pub fn header(s: &Studio, l: Layout) -> El {
                 el().key("master-meter")
                     .size(80., 32.)
                     .center()
-                    .child(live::horizontal(s, MAX_TRACKS, 74., mint())),
+                    .child(live::horizontal(s, 74., mint())),
                 Control::Master,
                 s.project().master,
             )

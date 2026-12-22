@@ -5,6 +5,7 @@ pub mod ideas;
 pub mod library;
 mod model;
 mod protocol;
+mod resources;
 mod session;
 mod validation;
 

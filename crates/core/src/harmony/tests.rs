@@ -225,7 +225,19 @@ fn refuses_invalid_requests_without_overwriting_custom_parts() {
     }
     assert!(palette(&p, Some(100), None).is_err());
     assert!(plan(&p, MAX_ID, None, None, &[1], Feel::Hold).is_err());
-    p.tracks.resize(MAX_TRACKS, Track::default());
+    p.tracks.resize(384, Track::default());
+    p.number_objects();
+    let idea = plan(&p, 1, None, None, &[1], Feel::Hold).unwrap();
+    assert_eq!(
+        p.apply(&idea.edits, p.next_id(), &library::presets())
+            .unwrap()
+            .project
+            .tracks
+            .len(),
+        385
+    );
+    let clip = p.tracks[0].clips[0].clone();
+    p.tracks[0].clips.resize(MAX_CLIPS, clip);
     p.number_objects();
     assert!(plan(&p, 1, None, None, &[1], Feel::Hold).is_err());
 }

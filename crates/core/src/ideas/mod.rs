@@ -1,6 +1,6 @@
 use crate::{
-    Clip, Edit, Instrument, MAX_BEATS, MAX_CLIPS, MAX_ID, MAX_NOTES, MAX_TRACKS, MIN_BEAT,
-    NoteInput, Param, Project, Track,
+    Clip, Edit, Instrument, MAX_BEATS, MAX_CLIPS, MAX_ID, MAX_NOTES, MIN_BEAT, NoteInput, Param,
+    Project, Track,
 };
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
@@ -312,15 +312,6 @@ impl Take<'_> {
         let track = if let Some(id) = existing {
             id
         } else {
-            let added = self
-                .edits
-                .iter()
-                .filter(|e| matches!(e, Edit::AddTrack { .. }))
-                .count();
-            ensure!(
-                self.project.tracks.len() + added < MAX_TRACKS,
-                "This take needs more free tracks (limit {MAX_TRACKS})"
-            );
             let id = self.next_id;
             self.next_id = id.saturating_add(1);
             self.edits.push(Edit::AddTrack {

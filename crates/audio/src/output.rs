@@ -1,4 +1,4 @@
-use crate::render::{Meters, Plan, Renderer};
+use crate::render::{Meters, Peaks, Plan, Renderer};
 use anyhow::{Context, bail, ensure};
 use cadence_core::Project;
 use cpal::{
@@ -54,6 +54,16 @@ struct Remote {
     desired: Request,
     keys: Producer<Key>,
     status: Output<(Request, Meters)>,
+    peaks: Peaks,
+    voice_warning: Option<&'static str>,
+}
+
+impl Remote {
+    fn update(&mut self, plan: Plan) {
+        self.peaks = plan.peaks();
+        self.voice_warning = plan.voice_warning();
+        self.plans.write(Some(plan));
+    }
 }
 
 struct Callback {
@@ -67,7 +77,9 @@ struct Callback {
 
 impl Callback {
     fn pair(project: Arc<Project>, sr: u32) -> (Remote, Self) {
-        let renderer = Renderer::new(Plan::new(project, sr as f32), sr as f32, false);
+        let plan = Plan::new(project, sr as f32);
+        let voice_warning = plan.voice_warning();
+        let renderer = Renderer::new(plan, sr as f32, false);
         let (plans, incoming) = TripleBuffer::<Option<Plan>>::default().split();
         let (requests, commands) = triple_buffer(&Request::default());
         let (keys, events) = RingBuffer::new(KEY_QUEUE);
@@ -79,6 +91,8 @@ impl Callback {
                 desired: Request::default(),
                 keys,
                 status,
+                peaks: renderer.peaks(),
+                voice_warning,
             },
             Self {
                 plans: incoming,
@@ -292,7 +306,7 @@ impl Session {
             sample_rate: self.rate,
             device: self.device.clone(),
             master: meters.master,
-            tracks: meters.tracks[..meters.len].to_vec(),
+            tracks: self.remote.peaks.read(),
         }
     }
 
@@ -352,8 +366,7 @@ impl Engine {
         let session = self.session.get_mut();
         session
             .remote
-            .plans
-            .write(Some(Plan::new(project.clone(), session.rate as f32)));
+            .update(Plan::new(project.clone(), session.rate as f32));
         self.project = project;
     }
 
@@ -416,6 +429,10 @@ impl Engine {
         self.session.borrow().xruns.load(Ordering::Relaxed)
     }
 
+    pub fn voice_warning(&self) -> Option<&'static str> {
+        self.session.borrow().remote.voice_warning
+    }
+
     pub fn status(&self) -> Status {
         let mut session = self.session.borrow_mut();
         let mut status = session.status();
@@ -449,6 +466,9 @@ impl Engine {
         status
     }
 }
+
+#[cfg(test)]
+mod scale;
 
 #[cfg(test)]
 mod tests {

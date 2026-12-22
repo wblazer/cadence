@@ -314,7 +314,13 @@ fn missing_muted_empty_and_overflowing_phrases_fail_cleanly() {
     apply(&p, &exact);
     p.tracks[0].clips[0].start += 0.01;
     assert!(plan(&p, 1, Next, Drive, 0, Some(2)).is_err());
-    p.tracks.resize(MAX_TRACKS, Track::default());
+    let mut p = phrase(4., vec![note(0., 1., 66)]);
+    p.tracks.resize(384, Track::default());
+    p.number_objects();
+    let idea = plan(&p, 1, Answer, Drive, 0, Some(2)).unwrap();
+    assert_eq!(apply(&p, &idea).tracks.len(), 385);
+    let clip = p.tracks[0].clips[0].clone();
+    p.tracks[0].clips.resize(MAX_CLIPS, clip);
     p.number_objects();
     assert!(plan(&p, 1, Answer, Drive, 0, Some(2)).is_err());
 }

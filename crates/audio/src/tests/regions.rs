@@ -4,7 +4,7 @@ fn channel(r: &mut Renderer, n: usize) -> Vec<Frame> {
     (0..n)
         .map(|_| {
             r.frame();
-            r.track_frames().next().unwrap()
+            r.track_frame(0)
         })
         .collect()
 }
@@ -41,6 +41,33 @@ fn tape(reverse: bool) -> Project {
     });
     p.validate().unwrap();
     p
+}
+
+#[test]
+fn thousands_of_idle_strips_leave_tape_and_live_reorder_sample_aligned() {
+    let mut p = tape(false);
+    let mut original = renderer(p.clone(), true);
+    let voice = p.tracks.pop().unwrap();
+    p.tracks.resize(2048, Track::default());
+    p.tracks.push(voice);
+    p.number_objects();
+    p.validate().unwrap();
+    let mut sparse = renderer(p.clone(), false);
+    for _ in 0..13000 {
+        assert_eq!(sparse.frame(), original.frame());
+    }
+    p.tracks.rotate_left(200);
+    sparse.replace(&mut Plan::new(Arc::new(p), SR));
+    for _ in 0..256 {
+        sparse.frame();
+        original.frame();
+    }
+    for _ in 0..16000 {
+        sparse.frame();
+        original.frame();
+        assert_eq!(sparse.track_frame(1848), original.track_frame(0));
+        assert_eq!(sparse.track_frame(2048), SILENCE);
+    }
 }
 
 #[test]

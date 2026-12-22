@@ -3,14 +3,19 @@ use crate::{
     fx::{Guard, Rack, Returns},
     voice::{Color, Trigger, Voice},
 };
-use cadence_core::{Instrument, MAX_TRACKS, Param, Project, Track};
+use cadence_core::{Instrument, Param, Project, Track};
 use cadence_grid::{Effect as GridEffect, Program};
 use std::sync::Arc;
 
+mod mix;
 mod regions;
+use mix::Mix;
+pub(crate) use mix::Peaks;
 use regions::Regions;
 
-const POLYPHONY: usize = 96;
+const BASE_VOICES: usize = 96;
+const VOICE_BYTES: usize = 2 * 1024 * 1024;
+const VOICE_LIMIT: usize = VOICE_BYTES / size_of::<Voice>();
 const CONTROL_PERIOD: u64 = 32;
 
 #[derive(Clone, Copy)]
@@ -23,12 +28,13 @@ struct Event {
 struct Score {
     events: Vec<Event>,
     by_id: Vec<(u64, usize)>,
+    polyphony: usize,
 }
 
 impl Score {
     fn new(project: &Project) -> Self {
         let mut events = Vec::with_capacity(project.note_count());
-        for (i, track) in project.tracks.iter().take(MAX_TRACKS).enumerate() {
+        for (i, track) in project.tracks.iter().enumerate() {
             for clip in track.clips.iter().filter(|clip| !clip.muted) {
                 for note in &clip.notes {
                     if note.velocity <= 0. {
@@ -66,6 +72,15 @@ impl Score {
                 .total_cmp(&b.start)
                 .then(a.hit.note.cmp(&b.hit.note))
         });
+        let mut polyphony = Self::peak_voices(&events);
+        if polyphony > VOICE_LIMIT {
+            let solo = project.tracks.iter().any(|t| t.solo);
+            events.retain(|e| {
+                let t = &project.tracks[e.hit.track];
+                !t.muted && (!solo || t.solo)
+            });
+            polyphony = Self::peak_voices(&events);
+        }
         let mut last_off: f64 = 0.;
         let mut by_id = Vec::with_capacity(events.len());
         for (i, event) in events.iter_mut().enumerate() {
@@ -74,7 +89,11 @@ impl Score {
             by_id.push((event.hit.note.unwrap_or_default(), i));
         }
         by_id.sort_unstable();
-        Self { events, by_id }
+        Self {
+            events,
+            by_id,
+            polyphony,
+        }
     }
 
     fn find(&self, note_id: u64) -> Option<Event> {
@@ -87,6 +106,31 @@ impl Score {
 
     fn cursor(&self, beat: f64) -> usize {
         self.events.partition_point(|e| e.start < beat)
+    }
+
+    fn peak_voices(events: &[Event]) -> usize {
+        let mut peak = BASE_VOICES;
+        if events.len() > peak {
+            let mut ends: Vec<_> = events.iter().map(|e| e.hit.off).collect();
+            ends.sort_unstable_by(f64::total_cmp);
+            let mut retired = 0;
+            for (i, event) in events.iter().enumerate() {
+                while ends[retired] <= event.start {
+                    retired += 1;
+                }
+                peak = peak.max(i + 1 - retired);
+            }
+        }
+        peak
+    }
+
+    fn voice_pool(&self) -> Vec<Voice> {
+        let reserve = if self.polyphony > BASE_VOICES {
+            BASE_VOICES
+        } else {
+            0
+        };
+        Vec::with_capacity((self.polyphony + reserve).min(VOICE_LIMIT))
     }
 }
 
@@ -166,6 +210,7 @@ struct Strip {
     audible: bool,
     meter: Frame,
     last: Frame,
+    moved: Option<(usize, bool)>,
 }
 
 impl Strip {
@@ -193,6 +238,7 @@ impl Strip {
             audible,
             meter: SILENCE,
             last: SILENCE,
+            moved: None,
         }
     }
 
@@ -220,6 +266,9 @@ pub struct Plan {
     score: Score,
     regions: Regions,
     strips: Vec<Strip>,
+    mix: Mix,
+    by_id: Vec<(u64, usize)>,
+    voice_pool: Vec<Voice>,
     master: Rack,
 }
 
@@ -241,16 +290,50 @@ impl Plan {
         let strips = project
             .tracks
             .iter()
-            .take(MAX_TRACKS)
             .map(|t| Strip::new(t, sr, bpm, solo))
             .collect();
+        let mut by_id: Vec<_> = project
+            .tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.id, i))
+            .collect();
+        by_id.sort_unstable();
+        let score = Score::new(&project);
         Self {
-            score: Score::new(&project),
+            voice_pool: score.voice_pool(),
+            score,
+            mix: Mix::new(&project.tracks),
+            by_id,
             regions: Regions::new(&project, sr),
             master: Rack::new(&project.inserts, sr, bpm),
             strips,
             project,
         }
+    }
+
+    fn index(&self, id: u64) -> Option<usize> {
+        self.by_id
+            .binary_search_by_key(&id, |pair| pair.0)
+            .ok()
+            .map(|i| self.by_id[i].1)
+    }
+
+    pub fn peaks(&self) -> Peaks {
+        self.mix.peaks.clone()
+    }
+
+    pub fn voice_warning(&self) -> Option<&'static str> {
+        (self.score.polyphony > VOICE_LIMIT).then_some(
+            "Too many notes at once for the synth voice pool. Thin the chord or solo fewer parts.",
+        )
+    }
+
+    pub fn check_bounce(&self) -> anyhow::Result<()> {
+        if let Some(warning) = self.voice_warning() {
+            anyhow::bail!(warning);
+        }
+        Ok(())
     }
 }
 
@@ -259,8 +342,6 @@ pub struct Meters {
     pub playing: bool,
     pub beat: f64,
     pub master: Frame,
-    pub len: usize,
-    pub tracks: [Frame; MAX_TRACKS],
 }
 
 #[derive(Default)]
@@ -319,14 +400,14 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub fn new(plan: Plan, sr: f32, offline: bool) -> Self {
+    pub fn new(mut plan: Plan, sr: f32, offline: bool) -> Self {
         let bpm = plan.project.bpm;
         let gain = plan.project.master;
         Self {
             sr,
+            voices: std::mem::take(&mut plan.voice_pool),
             plan,
             offline,
-            voices: Vec::with_capacity(POLYPHONY),
             returns: Returns::new(sr, bpm as f32),
             guard: Guard::new(sr),
             guard_input_peak: 0.,
@@ -352,21 +433,28 @@ impl Renderer {
     }
 
     pub fn meters(&self) -> Meters {
-        let mut tracks = [SILENCE; MAX_TRACKS];
-        for (meter, strip) in tracks.iter_mut().zip(&self.plan.strips) {
-            *meter = strip.meter;
-        }
+        self.plan.mix.publish(&self.plan.strips);
         Meters {
             playing: self.playing,
             beat: self.beat,
             master: self.meter,
-            len: self.plan.strips.len(),
-            tracks,
         }
     }
 
-    pub fn track_frames(&self) -> impl Iterator<Item = Frame> + '_ {
-        self.plan.strips.iter().map(|strip| strip.last)
+    pub fn peaks(&self) -> Peaks {
+        self.plan.peaks()
+    }
+
+    pub fn track_frame(&self, index: usize) -> Frame {
+        self.plan.strips[index].last
+    }
+
+    pub fn active_frames(&self) -> impl Iterator<Item = (usize, Frame)> + '_ {
+        self.plan
+            .mix
+            .active
+            .iter()
+            .map(|&i| (i, self.track_frame(i)))
     }
 
     fn declick(&mut self) {
@@ -382,7 +470,9 @@ impl Renderer {
         if snap {
             self.gain = self.plan.project.master;
         }
-        for (strip, track) in self.plan.strips.iter_mut().zip(&self.plan.project.tracks) {
+        for &i in &self.plan.mix.active {
+            let strip = &mut self.plan.strips[i];
+            let track = &self.plan.project.tracks[i];
             let c = Controls::from_track(track, self.beat, strip.audible);
             strip.target = c;
             if snap {
@@ -398,6 +488,12 @@ impl Renderer {
     }
 
     pub fn replace(&mut self, incoming: &mut Plan) {
+        if (self.voices.is_empty() && incoming.voice_pool.capacity() >= BASE_VOICES)
+            || incoming.voice_pool.capacity() > self.voices.capacity()
+        {
+            incoming.voice_pool.append(&mut self.voices);
+            std::mem::swap(&mut self.voices, &mut incoming.voice_pool);
+        }
         self.step = incoming.project.bpm / (60. * self.sr as f64);
         self.returns.tempo(incoming.project.bpm as f32);
         if self.asleep() {
@@ -409,19 +505,15 @@ impl Renderer {
         if old.project.loop_end != incoming.project.loop_end {
             self.after_loop = self.beat >= incoming.project.loop_end;
         }
-        let mut moved = [None; MAX_TRACKS];
         let mut edge = old.strips.len() != incoming.strips.len();
-        for (i, track) in old.project.tracks.iter().take(MAX_TRACKS).enumerate() {
-            let Some(j) = incoming
-                .project
-                .tracks
-                .iter()
-                .take(MAX_TRACKS)
-                .position(|t| t.id == track.id)
-            else {
+        for &i in &old.mix.active {
+            let track = &old.project.tracks[i];
+            old.strips[i].moved = None;
+            let Some(j) = incoming.index(track.id) else {
                 edge = true;
                 continue;
             };
+            incoming.mix.activate(j);
             let new_track = &incoming.project.tracks[j];
             let a = &mut old.strips[i];
             let b = &mut incoming.strips[j];
@@ -444,7 +536,7 @@ impl Renderer {
                     != new_track.patch.sample.as_ref().map(Arc::as_ptr)
                 || a.program.as_ref().map(Program::fingerprint)
                     != b.program.as_ref().map(Program::fingerprint);
-            moved[i] = Some((j, rebuild));
+            a.moved = Some((j, rebuild));
             edge |= rebuild
                 || track.patch.wave_a != new_track.patch.wave_a
                 || track.patch.wave_b != new_track.patch.wave_b
@@ -456,7 +548,7 @@ impl Renderer {
         std::mem::swap(old, incoming);
         self.controls(false);
         self.voices.retain_mut(|voice| {
-            let Some((track, rebuild)) = moved[voice.hit.track] else {
+            let Some((track, rebuild)) = incoming.strips[voice.hit.track].moved else {
                 return false;
             };
             voice.hit.track = track;
@@ -464,7 +556,7 @@ impl Renderer {
             if let Some(note) = voice.hit.note {
                 let Some(e) = self.plan.score.find(note) else {
                     voice.choke();
-                    return !rebuild;
+                    return !rebuild && self.plan.strips[track].audible;
                 };
                 if e.hit.track != track
                     || e.hit.pitch != voice.hit.pitch
@@ -505,7 +597,8 @@ impl Renderer {
         self.voices.clear();
         self.returns.reset();
         self.plan.master.reset();
-        for strip in &mut self.plan.strips {
+        for &i in &self.plan.mix.active {
+            let strip = &mut self.plan.strips[i];
             if let Some(fx) = &mut strip.fx {
                 fx.effect.reset();
                 fx.wet = fx.target;
@@ -557,7 +650,7 @@ impl Renderer {
         }
         for i in (0..self.next).rev() {
             let e = self.plan.score.events[i];
-            if e.last_off <= from || self.voices.len() == POLYPHONY {
+            if e.last_off <= from || self.voices.len() == self.voices.capacity() {
                 break;
             }
             if e.hit.off <= from
@@ -580,6 +673,7 @@ impl Renderer {
     }
 
     fn strike(&mut self, hit: Trigger) {
+        self.plan.mix.activate(hit.track);
         let patch = &self.plan.project.tracks[hit.track].patch;
         let strip = &self.plan.strips[hit.track];
         if strip.program.is_none()
@@ -599,15 +693,24 @@ impl Renderer {
             self.sr,
             strip.program.as_ref(),
         );
-        if self.voices.len() < POLYPHONY {
+        if self.voices.len() < self.voices.capacity() {
             self.voices.push(voice);
         } else {
-            let priority = |v: &Voice| v.level + if v.released() || v.is_kit() { 0. } else { 0.5 };
+            let priority = |v: &Voice| {
+                if !self.plan.strips[v.hit.track].audible {
+                    -1.
+                } else {
+                    v.level + if v.released() || v.is_kit() { 0. } else { 0.5 }
+                }
+            };
             let mut i = 0;
             for j in 1..self.voices.len() {
                 if priority(&self.voices[j]) < priority(&self.voices[i]) {
                     i = j;
                 }
+            }
+            if !strip.audible && self.plan.strips[self.voices[i].hit.track].audible {
+                return;
             }
             self.voices[i] = voice;
             self.declick();
@@ -620,14 +723,7 @@ impl Renderer {
         if !velocity.is_finite() || velocity <= 0. {
             return;
         }
-        let Some(track) = self
-            .plan
-            .project
-            .tracks
-            .iter()
-            .take(MAX_TRACKS)
-            .position(|t| t.id == id)
-        else {
+        let Some(track) = self.plan.index(id) else {
             return;
         };
         self.live_seed = self.live_seed.wrapping_add(0x9e3779b9);
@@ -684,7 +780,7 @@ impl Renderer {
             if event.start > until || event.start >= end {
                 break;
             }
-            if fired >= POLYPHONY {
+            if fired >= self.voices.capacity() {
                 self.next = self.plan.score.events.partition_point(|e| e.start <= until);
                 break;
             }
@@ -709,11 +805,11 @@ impl Renderer {
         if self.tick.is_multiple_of(CONTROL_PERIOD) {
             self.controls(false);
         }
-        let mut buses = [SILENCE; MAX_TRACKS];
+        let buses = &mut self.plan.mix;
         let project = &self.plan.project;
         let now = self.beat + self.step * 0.5;
         if self.playing {
-            self.plan.regions.mix(project, self.beat, now, &mut buses);
+            self.plan.regions.mix(project, self.beat, now, buses);
         }
         self.voices.retain_mut(|voice| {
             if now >= voice.hit.off {
@@ -727,16 +823,15 @@ impl Renderer {
                 self.sr,
                 strip.program.as_ref(),
             );
-            add(&mut buses[i], v, 1.);
+            buses.add(i, v);
             !voice.done()
         });
-        let (mut main, mut delay, mut reverb) = (SILENCE, SILENCE, SILENCE);
-        for (strip, dry) in self.plan.strips.iter_mut().zip(buses) {
-            let out = strip.process(dry, self.fx_beat, self.smooth, self.meter_decay);
-            add(&mut main, out, 1.);
-            add(&mut delay, out, strip.params.delay);
-            add(&mut reverb, out, strip.params.reverb);
-        }
+        let (mut main, delay, reverb) = buses.process(
+            &mut self.plan.strips,
+            self.fx_beat,
+            self.smooth,
+            self.meter_decay,
+        );
         let returns = self.returns.process(delay, reverb);
         add(&mut main, returns[0], 1.);
         add(&mut main, returns[1], 1.);

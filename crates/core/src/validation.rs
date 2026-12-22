@@ -329,7 +329,7 @@ impl Project {
                 count += d;
                 ensure!(
                     count <= MAX_AUDIO_VOICES as i32,
-                    "At most {MAX_AUDIO_VOICES} audio regions can overlap"
+                    "At most {MAX_AUDIO_VOICES} audio regions can overlap. Mute clips or stagger their starts."
                 );
             }
         }
@@ -337,10 +337,7 @@ impl Project {
     }
 
     pub(crate) fn check_size(&self) -> Result<()> {
-        ensure!(
-            self.tracks.len() <= MAX_TRACKS,
-            "Up to {MAX_TRACKS} tracks per song"
-        );
+        self.resources().check()?;
         ensure!(
             self.clip_count() <= MAX_CLIPS,
             "Up to {MAX_CLIPS} clips per song"

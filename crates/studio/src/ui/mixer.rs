@@ -10,6 +10,9 @@ use cadence_core::*;
 use rune::{Color, Cursor, El, Live, Phase, ScrollSpec, col, el, row};
 use std::cell::Cell;
 
+mod bank;
+pub use bank::Bank;
+
 pub struct Motion {
     size: Cell<(f32, f32)>,
     cap: Live<[f32; 2]>,
@@ -58,17 +61,32 @@ impl Motion {
 
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let master_w = (w * 0.115).round().clamp(102., 145.);
-    let n = s.project().tracks.len().max(1);
+    let tracks = &s.project().tracks;
+    let total = tracks.len();
     let area = w - master_w;
-    let ch_w = (area / n as f32).clamp(if w < 760. { 89. } else { 100. }, 144.);
-    let height = h.max(153.);
-    let mut bank = row()
-        .key("mix-bank")
-        .size(area, height)
-        .scroll_x()
-        .scroll_x_wheel(true);
-    let any_solo = s.project().tracks.iter().any(|t| t.solo);
-    for (i, t) in s.project().tracks.iter().enumerate() {
+    let slots = (area / if w < 760. { 89. } else { 100. }).floor().max(1.) as usize;
+    let count = total.min(slots);
+    let ch_w = (area / count.max(1) as f32).min(144.);
+    let paged = total > count;
+    let bar_h = if paged { 16. } else { 0. };
+    let height = (h - bar_h).max(141.);
+    let focus = tracks
+        .iter()
+        .enumerate()
+        .find(|(_, t)| Some(t.id) == s.selection.track)
+        .map(|(i, t)| (i, t.id));
+    let start = s.ui.live.bank.window(count, total, focus);
+    let mut bank = row().key("mix-bank").size(area, height);
+    if paged {
+        bank = bank.on_wheel(move |s: &mut Studio, e, tx| {
+            tx.instant();
+            let delta = if e.dx.abs() > e.dy.abs() { e.dx } else { e.dy };
+            s.ui.live.bank.wheel(-delta, total);
+            true
+        });
+    }
+    let any_solo = tracks.iter().any(|t| t.solo);
+    for (i, t) in tracks.iter().enumerate().skip(start).take(count) {
         bank = bank.child(strip(s, Some(t), i, ch_w, height, any_solo));
     }
     if s.project().tracks.is_empty() {
@@ -81,17 +99,23 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             ),
         );
     }
+    let mut console = col().size(area, height + bar_h).child(bank);
+    if paged {
+        console = console.child(s.ui.live.bank.bar(area, bar_h, total));
+    }
     col()
         .key("mixer")
         .size(w, h)
         .fill(base())
         .scroll(ScrollSpec::default())
-        .child(
-            row()
-                .size(w, height)
-                .child(bank)
-                .child(strip(s, None, MAX_TRACKS, master_w, height, false)),
-        )
+        .child(row().size(w, height + bar_h).child(console).child(strip(
+            s,
+            None,
+            total,
+            master_w,
+            height + bar_h,
+            false,
+        )))
 }
 
 impl Studio {
@@ -200,7 +224,7 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
     let y = if show_sends { 89. } else { 54. };
     let height = (buttons_y - 25. - y).max(36.);
     if let Some(t) = track {
-        let motion = &s.ui.live.strips[i];
+        let motion = &live::channel(s, i).motion;
         let pan = Control::Track(t.id, Param::Pan);
         let pan_w = w - 23.;
         motion.size.set((pan_w, height - 18.));
@@ -262,7 +286,7 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
             }
         }
     } else {
-        let master_meter = live::horizontal(s, MAX_TRACKS, w - 27., mint());
+        let master_meter = live::horizontal(s, w - 27., mint());
         strip = strip.child(master_meter.absolute(13., 40.));
         if show_sends {
             strip = strip.child(txt("Stereo out", 11., 540., sub()).absolute((w - 55.) / 2., 62.));
@@ -324,7 +348,7 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
         panel(2., rail_h + 2., lilac().alpha(0.6))
             .pin(Some(x - 1.), None, None, Some(7.))
             .origin(0., 1.)
-            .live_h_frac(&s.ui.live.strips[i].gain)
+            .live_h_frac(&live::channel(s, i).motion.gain)
     } else {
         panel(2., (h - y - 7.).max(1.), color.alpha(0.50)).absolute(x - 1., y)
     };
@@ -337,6 +361,7 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
                 .absolute(x - 3., 6.),
         )
         .child(rail);
+    let mut last_label = -20.;
     for (db, num) in [
         (6, "+6"),
         (0, "0"),
@@ -349,9 +374,10 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
         let on = db == 0;
         let tick = if on { color.alpha(0.87) } else { c(0x565660) };
         body = body.child(panel(if on { 11. } else { 7. }, 1., tick).absolute(x + 6., top));
-        if master && (h >= 125. || matches!(db, 0 | -12 | -24)) {
+        if master && (h >= 125. || matches!(db, 0 | -12 | -24)) && top - last_label >= 11. {
             body = body
                 .child(txt(num, 9.8, 560., if on { color } else { dim() }).absolute(5., top - 6.));
+            last_label = top;
         }
     }
     let cap = el()
@@ -361,13 +387,19 @@ fn fader(s: &Studio, i: usize, w: f32, h: f32, control: Control, color: Color, m
         .border(1., c(0x101014))
         .shadow(2., 4., Color::BLACK.alpha(0.38))
         .child(panel(28., 2., if automated { lilac() } else { color }).absolute(2., 8.));
-    let meter = live::stereo(s, i, rail_h + 4., if master { 7. } else { 5. }, color);
+    let meter = live::stereo(
+        s,
+        (!master).then_some(i),
+        rail_h + 4.,
+        if master { 7. } else { 5. },
+        color,
+    );
     body = body.child(meter.absolute(x + 22., 7.));
     if automated {
         return control.automation_link(
             body.child(
                 cap.absolute(x - 16., 0.)
-                    .live_offset(&s.ui.live.strips[i].cap),
+                    .live_offset(&live::channel(s, i).motion.cap),
             ),
         );
     }

@@ -1,7 +1,11 @@
 use crate::*;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
-use std::{collections::VecDeque, sync::Arc, time::SystemTime};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::SystemTime,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,16 +35,17 @@ impl Entry {
         revision: u64,
     ) -> Result<Self> {
         check_name(label)?;
+        let mut unmatched: HashMap<_, _> = old.tracks.iter().map(|t| (t.id, t)).collect();
         let mut tracks: Vec<_> = new
             .tracks
             .iter()
-            .filter(|t| old.track(t.id) != Some(*t))
+            .filter(|t| unmatched.remove(&t.id) != Some(*t))
             .map(|t| t.id)
             .collect();
         tracks.extend(
             old.tracks
                 .iter()
-                .filter(|t| new.track(t.id).is_none())
+                .filter(|t| unmatched.contains_key(&t.id))
                 .map(|t| t.id),
         );
         Ok(Self {
@@ -58,6 +63,7 @@ impl Entry {
 struct Checkpoint {
     document: Arc<Project>,
     entry: Entry,
+    score_bytes: usize,
 }
 
 pub struct Variation {
@@ -257,6 +263,7 @@ impl Session {
         self.next_id = self.next_id.max(document.next_id());
         self.revision += 1;
         self.past.push_back(Checkpoint {
+            score_bytes: self.document.resources().score,
             document: std::mem::replace(&mut self.document, document),
             entry,
         });
@@ -266,10 +273,12 @@ impl Session {
 
     fn trim(&mut self) {
         let mut units = 0;
+        let mut score_bytes = 0;
         let mut frames = 0;
         let mut samples = std::collections::HashSet::new();
         for (i, item) in self.past.iter().rev().enumerate() {
             let p = &item.document;
+            score_bytes += item.score_bytes;
             units += p.note_count() + p.clip_count() * 3;
             for media in &p.media {
                 if samples.insert(Arc::as_ptr(&media.sample)) {
@@ -288,7 +297,12 @@ impl Session {
                     frames += sample.frames.len();
                 }
             }
-            if i > 0 && (i >= 128 || units > 1_000_000 || frames > MAX_SAMPLE_FRAMES * 2) {
+            if i > 0
+                && (i >= 128
+                    || units > 1_000_000
+                    || frames > MAX_SAMPLE_FRAMES * 2
+                    || score_bytes > 128 * 1024 * 1024)
+            {
                 self.past.drain(..self.past.len() - i);
                 break;
             }

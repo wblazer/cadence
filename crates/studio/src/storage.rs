@@ -543,7 +543,7 @@ pub fn add_sample(
         song.tracks.push(Track {
             id,
             name: name.clone(),
-            color: song.tracks.len() as u8 % COLOR_COUNT,
+            color: (song.tracks.len() % COLOR_COUNT as usize) as u8,
             gain: 0.8,
             reverb: 0.,
             patch: Patch {

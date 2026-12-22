@@ -1,4 +1,4 @@
-use crate::{Edit, MAX_CLIPS, MAX_ID, MAX_NOTES, MAX_TRACKS, Project, ideas::Idea};
+use crate::{Edit, MAX_CLIPS, MAX_ID, MAX_NOTES, Project, ideas::Idea};
 use anyhow::{Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,10 +92,6 @@ pub fn instrument(project: &Project, next_id: u64) -> Result<(u64, Vec<Edit>)> {
     ensure!(
         project.master > 0.,
         "Raise the master gain to hear the chords"
-    );
-    ensure!(
-        project.tracks.len() < MAX_TRACKS,
-        "Chords needs one free track (limit {MAX_TRACKS})"
     );
     let track = next_id.max(project.next_id());
     ensure!(track <= MAX_ID, "The song has run out of object IDs");

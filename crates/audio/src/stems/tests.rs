@@ -1,8 +1,7 @@
 use super::*;
 use crate::{dsp::add, export_wav, tests::project};
 use cadence_core::{
-    AudioRegion, Automation, Clip, Effect, EffectKind, Instrument, MAX_TRACKS, Media, Param, Point,
-    Sample,
+    AudioRegion, Automation, Clip, Effect, EffectKind, Instrument, Media, Param, Point, Sample,
 };
 use hound::WavReader;
 use std::{collections::BTreeMap, fs, io::Write};
@@ -228,8 +227,8 @@ fn solo_mute_and_silence_are_distinct_and_names_are_portable() {
     assert_eq!(m["returns"], json!([]));
     assert_eq!(m["reference"]["silent"], true);
     assert_eq!(m["reference"]["rms_dbfs"], -120.);
-    assert_eq!(track_path(0, ".../\u{202e}//"), "Stems/01 Track.wav");
-    assert!(track_path(31, &"海".repeat(64)).len() < 128);
+    assert_eq!(track_path(0, ".../\u{202e}//", 2), "Stems/01 Track.wav");
+    assert!(track_path(31, &"海".repeat(64), 2).len() < 128);
     assert_eq!(bounce(&p, 8000).1, bytes);
 }
 
@@ -255,7 +254,7 @@ fn delay_feeds_the_room_once_and_sleeping_tail_never_replays_the_last_frame() {
         })
         .unwrap();
     assert!(asleep > 32000);
-    assert_ne!(engine.track_frames().next(), Some(SILENCE));
+    assert_ne!(engine.track_frame(0), SILENCE);
     for info in m["tracks"]
         .as_array()
         .unwrap()
@@ -269,6 +268,29 @@ fn delay_feeds_the_room_once_and_sleeping_tail_never_replays_the_last_frame() {
 }
 
 #[test]
+fn sparse_export_numbers_the_high_track_and_does_not_reserve_empty_waves() {
+    let mut p = project();
+    let mut last = p.tracks.pop().unwrap();
+    last.name = "Late arrival".into();
+    p.tracks.resize(4096, Track::default());
+    p.tracks.push(last);
+    p.number_objects();
+    assert!(stem_bytes_upper_bound(&p, 48000) < 20 * 1024 * 1024);
+    let (manifest, zip) = bounce(&p, 8000);
+    let lead = &manifest["tracks"][0];
+    assert_eq!(lead["number"], 4097);
+    assert_eq!(lead["file"], "Stems/4097 Late arrival.wav");
+    assert_eq!(manifest["omitted"].as_array().unwrap().len(), 4096);
+    let files = entries(&zip);
+    let audio = decoded(
+        files[lead["file"].as_str().unwrap()],
+        8000,
+        wav::frames(&p, 8000),
+    );
+    assert!(audio.iter().any(|x| x[0] > 0.01));
+}
+
+#[test]
 fn invalid_rate_no_audio_and_oversize_do_not_publish_or_replace_any_file() {
     let mut file = tempfile::tempfile().unwrap();
     let mut p = project();
@@ -278,7 +300,7 @@ fn invalid_rate_no_audio_and_oversize_do_not_publish_or_replace_any_file() {
     assert!(export_stems(&p, &mut file, 48000).is_err());
     p.tracks[0].muted = false;
     p.length = 1200.;
-    p.tracks = vec![p.tracks[0].clone(); MAX_TRACKS];
+    p.tracks = vec![p.tracks[0].clone(); 128];
     p.number_objects();
     let err = export_stems(&p, &mut file, 48000).unwrap_err();
     println!(

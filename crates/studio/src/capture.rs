@@ -110,8 +110,8 @@ impl Studio {
         ensure!(self.preview.is_none(), "Finish your current edit first");
         let project = self.session.project();
         ensure!(
-            project.tracks.len() < MAX_TRACKS && project.clip_count() < MAX_CLIPS,
-            "Make room for one more track and clip first"
+            project.clip_count() < MAX_CLIPS,
+            "Make room for one more clip first"
         );
         ensure!(
             self.session.next_id() <= MAX_ID - 2,

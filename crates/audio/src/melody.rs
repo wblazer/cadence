@@ -1,7 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use cadence_core::{
-    Edit, MAX_CLIPS, MAX_ID, MAX_NOTES, MAX_TRACKS, MIN_BEAT, NoteInput, Project, ideas::Idea,
-};
+use cadence_core::{Edit, MAX_CLIPS, MAX_ID, MAX_NOTES, MIN_BEAT, NoteInput, Project, ideas::Idea};
 use serde_json::{Value, json};
 
 mod phrase;
@@ -40,10 +38,6 @@ pub fn plan(project: &Project, next_id: u64, clip: u64, snap: bool) -> Result<Me
     ensure!(
         project.master > 0.,
         "Raise the master gain to hear the melody"
-    );
-    ensure!(
-        project.tracks.len() < MAX_TRACKS,
-        "Melody needs one free track (limit {MAX_TRACKS})"
     );
     ensure!(
         project.clip_count() < MAX_CLIPS,

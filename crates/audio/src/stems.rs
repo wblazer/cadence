@@ -16,6 +16,7 @@ use zip::Archive;
 mod tests;
 
 const BLOCK: u64 = 8192;
+const BLOCK_BYTES: usize = 16 * 1024 * 1024;
 const METADATA_BUDGET: u64 = 128 * 1024;
 const ROUTING: &str = "Tracks include automation, FX, gain and pan. Sum tracks and shared returns once at unity for the pre-master mix. Reference.wav includes the master chain; listen to it separately.";
 
@@ -24,6 +25,13 @@ fn excluded(track: &Track, solo: bool) -> Option<&'static str> {
         Some("muted")
     } else if solo && !track.solo {
         Some("not_soloed")
+    } else if track.patch.fx_graph.is_none()
+        && !track
+            .clips
+            .iter()
+            .any(|c| !c.muted && (c.audio.is_some() || c.notes.iter().any(|n| n.velocity > 0.)))
+    {
+        Some("silent")
     } else {
         None
     }
@@ -40,9 +48,10 @@ pub fn stem_bytes_upper_bound(project: &Project, sample_rate: u32) -> u64 {
     wav::frames(project, sample_rate)
         .saturating_mul(bytes_per_frame)
         .saturating_add(METADATA_BUDGET)
+        .saturating_add(project.tracks.len() as u64 * 2048)
 }
 
-fn track_path(index: usize, name: &str) -> String {
+fn track_path(index: usize, name: &str, digits: usize) -> String {
     let mut label = String::new();
     let mut space = false;
     for c in name.chars() {
@@ -62,7 +71,7 @@ fn track_path(index: usize, name: &str) -> String {
     if label.is_empty() {
         label.push_str("Track");
     }
-    format!("Stems/{:02} {label}.wav", index + 1)
+    format!("Stems/{:0digits$} {label}.wav", index + 1)
 }
 
 struct Wave {
@@ -78,7 +87,7 @@ impl Wave {
         Self {
             path,
             member: None,
-            data: Vec::with_capacity(BLOCK as usize * 8),
+            data: Vec::new(),
             peak: 0.,
             power: 0.,
         }
@@ -163,6 +172,7 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         estimate as f64 / 1073741824.
     );
     let frames = wav::frames(project, sample_rate);
+    let digits = project.tracks.len().to_string().len().max(2);
     let mut channels: Vec<_> = project
         .tracks
         .iter()
@@ -170,13 +180,19 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         .map(|(i, t)| {
             excluded(t, solo)
                 .is_none()
-                .then(|| Wave::new(track_path(i, &t.name)))
+                .then(|| Wave::new(track_path(i, &t.name, digits)))
         })
         .collect();
+    let mut writers: Vec<_> = channels
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(i, wave)| Some((i, wave.as_mut()?)))
+        .collect();
     ensure!(
-        channels.iter().any(Option::is_some),
-        "No tracks to export. Add or unmute a track and check Solo."
+        !writers.is_empty(),
+        "No audio in the stems. Add clips, unmute a track or check Solo."
     );
+    let block = (BLOCK_BYTES / 8 / (writers.len() + 3)).clamp(1, BLOCK as usize);
     let mut archive = Archive::new(file)?;
     let mut returns = [
         Wave::new("Stems/FX 1 Delay.wav".into()),
@@ -195,24 +211,32 @@ pub fn export_stems(project: &Project, file: &mut File, sample_rate: u32) -> Res
         ..stem_spec
     };
     let plan = Plan::new(Arc::new(project.clone()), sample_rate as f32);
+    plan.check_bounce()?;
     let mut renderer = Renderer::new(plan, sample_rate as f32, true);
     renderer.play();
-    for start in (0..frames).step_by(BLOCK as usize) {
-        for i in start..(start + BLOCK).min(frames) {
+    for start in (0..frames).step_by(block) {
+        for i in start..(start + block as u64).min(frames) {
             let fade = wav::fade(frames - i - 1, sample_rate);
             let mut wet = None;
             let master = renderer.frame_with_mix(|fx, _| wet = Some(fx));
-            for (channel, frame) in channels.iter_mut().zip(renderer.track_frames()) {
-                if let Some(wave) = channel {
-                    wave.stem(if wet.is_some() { frame } else { SILENCE }, fade);
-                }
+            for (index, wave) in &mut writers {
+                let frame = if wet.is_some() {
+                    renderer.track_frame(*index)
+                } else {
+                    SILENCE
+                };
+                wave.stem(frame, fade);
             }
             for (wave, frame) in returns.iter_mut().zip(wet.unwrap_or([SILENCE; 2])) {
                 wave.stem(frame, fade);
             }
             reference.reference(master, fade);
         }
-        for wave in channels.iter_mut().flatten().chain(&mut returns) {
+        for wave in writers
+            .iter_mut()
+            .map(|(_, wave)| &mut **wave)
+            .chain(&mut returns)
+        {
             wave.flush(&mut archive, start, frames, stem_spec)?;
         }
         reference.flush(&mut archive, start, frames, master_spec)?;

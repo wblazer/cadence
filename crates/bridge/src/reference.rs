@@ -64,7 +64,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
         "metronome" => ("Set the studio click.", json!({"enabled":true})),
         "master" => ("Set linear output gain, 0–2.", json!({"gain":0.85})),
         "add_track" => (
-            "Create a track (up to 32). Omit id to allocate; for same-batch references use a free ID from status.next_id.",
+            "Create a track. Omit id to allocate; for same-batch references use a free ID from status.next_id or tracks.next_id.",
             json!({"id":81,"instrument":"pluck","name":"Answer","color":3}),
         ),
         "remove_track" => (
