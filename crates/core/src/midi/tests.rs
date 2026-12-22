@@ -8,6 +8,25 @@ fn apply(p: &Project, edits: serde_json::Value) -> Project {
 }
 
 #[test]
+fn expression_and_learn_share_the_song_and_history_memory_budget() {
+    let p = Project::blank("Keyboard");
+    let bytes = p.resources().score;
+    let p = apply(
+        &p,
+        json!([
+            {"op":"midi_learn","track":1,"channel":2,"cc":21,"param":"tone"},
+            {"op":"performance","clip":2,"points":[
+                {"beat":0,"state":{"pressure":45}}, {"beat":0.5,"state":{}}
+            ]}
+        ]),
+    );
+    assert_eq!(
+        p.resources().score - bytes,
+        size_of::<MidiMapping>() + 2 * size_of::<PerformancePoint>()
+    );
+}
+
+#[test]
 fn empty_defaults_are_absent_and_bindings_survive_a_round_trip() {
     let p = Project::blank("Controller");
     let bytes = serde_json::to_string(&p).unwrap();

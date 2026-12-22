@@ -47,7 +47,9 @@ impl Resources {
         self.score += size_of_val(track.routing.sends.as_slice());
         self.fx += track.routing.plan_bytes();
         for clip in &track.clips {
-            self.score += clip.name.len() + size_of_val(clip.notes.as_slice());
+            self.score += clip.name.len()
+                + size_of_val(clip.notes.as_slice())
+                + size_of_val(clip.performance.as_slice());
         }
         for lane in &track.automation {
             self.score += size_of_val(lane.points.as_slice());
@@ -87,6 +89,7 @@ impl Resources {
 impl Project {
     pub(crate) fn resources(&self) -> Resources {
         let mut usage = Resources::default();
+        usage.score += size_of_val(self.midi.mappings.as_slice());
         usage.inserts(&self.inserts);
         for track in &self.tracks {
             usage.add(track);
