@@ -137,7 +137,7 @@ impl Callback {
         )
     }
 
-    fn begin(&mut self) {
+    fn begin(&mut self, frames: usize) {
         if self.plans.update()
             && let Some(next) = self.plans.output_buffer_mut()
         {
@@ -157,7 +157,7 @@ impl Callback {
             self.renderer.play();
         }
         self.applied = req;
-        self.renderer.launch_block();
+        self.renderer.launch_block(frames);
         for _ in 0..self.keys.slots() {
             let Ok(event) = self.keys.peek() else { break };
             if event.epoch() > req.reset_id {
@@ -183,7 +183,7 @@ impl Callback {
     }
 
     fn render<T: SizedSample + FromSample<f32>>(&mut self, samples: &mut [T], channels: usize) {
-        self.begin();
+        self.begin(samples.len() / channels);
         for frame in samples.chunks_mut(channels) {
             let [left, right] = self.renderer.frame();
             if frame.len() == 1 {

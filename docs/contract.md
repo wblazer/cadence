@@ -349,7 +349,10 @@ report `media_folder` (null for self-contained files). If status reports
 `missing_media`, import one matching original or collected WAV at a time.
 Relink checks sample rate, frame count and decoded PCM checksum; it does not
 add a track. Save a new copy after the last match. See [storage](media.md).
-Up to 96 audio regions may overlap. Recording into the microphone requires
+Overlapping audio uses [per-renderer disk buffers](media.md#large-sessions),
+not an audio track quota. A stack that exceeds the streaming budget fails
+as a unit. Watch `transport.media_late_frames`, `media_read_errors` and
+`xruns` in status during playback. Recording into the microphone requires
 the musician's explicit Start in the app. `record` records keys and expression only.
 
 `record {enabled:true}` temporarily loops the pinned or selected MIDI clip, even if it

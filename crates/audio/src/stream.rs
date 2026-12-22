@@ -3,16 +3,17 @@ use crate::{
     voice::interpolate,
 };
 use anyhow::{Result, bail};
-use cadence_core::Sample;
+use cadence_core::{REGION_CACHE_PAGES, STREAM_PAD as PAD, STREAM_PAGE as PAGE, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{ops::Range, sync::Arc, thread, time::Duration};
 #[cfg(test)]
 mod tests;
 
-const PAGE: usize = 8192;
-const PAD: usize = 24;
-const SLOTS: usize = 512;
-const BUCKETS: usize = 1024;
+mod cache;
+pub(crate) use cache::Cache;
+
+const SAMPLER_PAGES: usize = 512;
+const QUEUE: usize = REGION_CACHE_PAGES + SAMPLER_PAGES;
 const NONE: usize = usize::MAX;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -22,12 +23,6 @@ struct Key {
 }
 
 impl Key {
-    fn bucket(self) -> usize {
-        let x = self.token.wrapping_mul(0x9e3779b97f4a7c15)
-            ^ (self.page as u64).wrapping_mul(0x517cc1b727220a95);
-        (x >> 54) as usize
-    }
-
     fn start(self) -> usize {
         (self.page * PAGE).saturating_sub(PAD)
     }
@@ -61,8 +56,8 @@ fn read(key: Key, sample: &Sample, data: &mut Vec<Frame>) -> Result<()> {
 
 impl Worker {
     fn spawn() -> Self {
-        let (send, mut jobs) = RingBuffer::<Job>::new(SLOTS);
-        let (mut ready, recv) = RingBuffer::<Ready>::new(SLOTS);
+        let (send, mut jobs) = RingBuffer::<Job>::new(QUEUE);
+        let (mut ready, recv) = RingBuffer::<Ready>::new(QUEUE);
         let _ = thread::Builder::new()
             .name("cadence-disk".into())
             .spawn(move || {
@@ -92,36 +87,35 @@ impl Worker {
     }
 }
 
-#[derive(Default)]
-struct Slot {
-    key: Key,
-    next: usize,
-    used: u64,
-    pending: bool,
-    data: Vec<Frame>,
+impl Cache {
+    pub fn prepare(pages: usize, sampler: bool) -> Self {
+        Self::new(pages.min(REGION_CACHE_PAGES) + if sampler { SAMPLER_PAGES } else { 0 })
+    }
 }
 
 pub(crate) struct Reader {
     worker: Option<Worker>,
-    slots: Vec<Slot>,
-    table: Vec<usize>,
-    clock: u64,
+    cache: Cache,
+    pending: usize,
     pub underruns: u64,
     pub errors: u64,
     error: Option<anyhow::Error>,
 }
 
 impl Reader {
-    pub fn new(offline: bool) -> Self {
+    pub fn new(offline: bool, cache: Cache) -> Self {
         Self {
             worker: (!offline).then(Worker::spawn),
-            slots: (0..SLOTS).map(|_| Slot::default()).collect(),
-            table: vec![NONE; BUCKETS],
-            clock: 0,
+            cache,
+            pending: 0,
             underruns: 0,
             errors: 0,
             error: None,
         }
+    }
+
+    pub fn grow(&mut self, space: &mut Cache) {
+        self.cache.grow(space);
     }
 
     pub fn check(&self) -> Result<()> {
@@ -132,35 +126,21 @@ impl Reader {
     }
 
     pub fn pump(&mut self) -> bool {
-        let mut received = false;
+        self.cache.advance();
         if let Some(worker) = &mut self.worker {
             while let Ok(done) = worker.recv.pop() {
-                received = true;
-                let slot = &mut self.slots[done.slot];
+                self.pending -= 1;
+                let slot = &mut self.cache.slots[done.slot];
                 slot.pending = false;
                 if done.data.is_empty() {
                     self.errors += 1;
                 }
                 slot.data = done.data;
+                self.cache.available(done.slot);
             }
-            received |= worker.send.is_abandoned();
+            return self.pending == 0 || worker.send.is_abandoned();
         }
-        received
-    }
-
-    #[inline]
-    fn find(&mut self, key: Key) -> Option<usize> {
-        let mut i = self.table[key.bucket()];
-        while i != NONE {
-            let s = &mut self.slots[i];
-            if s.key == key {
-                self.clock = self.clock.wrapping_add(1);
-                s.used = self.clock;
-                return Some(i);
-            }
-            i = s.next;
-        }
-        None
+        true
     }
 
     #[cold]
@@ -174,33 +154,8 @@ impl Reader {
                 return None;
             }
         }
-        let i = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !s.pending)
-            .min_by_key(|(_, s)| s.used)?
-            .0;
-        let old = self.slots[i].key;
-        if old.token != 0 {
-            let bucket = old.bucket();
-            let next = self.slots[i].next;
-            let mut p = self.table[bucket];
-            if p == i {
-                self.table[bucket] = next;
-            } else {
-                while self.slots[p].next != i {
-                    p = self.slots[p].next;
-                }
-                self.slots[p].next = next;
-            }
-        }
-        let s = &mut self.slots[i];
-        s.key = key;
-        s.next = self.table[key.bucket()];
-        self.table[key.bucket()] = i;
-        self.clock = self.clock.wrapping_add(1);
-        s.used = self.clock;
+        let i = self.cache.claim(key)?;
+        let s = &mut self.cache.slots[i];
         if let Some(worker) = &mut self.worker {
             let job = Job {
                 sample: sample.clone(),
@@ -209,33 +164,45 @@ impl Reader {
                 data: std::mem::take(&mut s.data),
             };
             s.pending = worker.send.push(job).is_ok();
-        } else if let Err(error) = read(key, sample, &mut s.data) {
-            s.data.clear();
-            self.errors += 1;
-            self.error = Some(error);
+            self.pending += usize::from(s.pending);
+        } else {
+            if let Err(error) = read(key, sample, &mut s.data) {
+                s.data.clear();
+                self.errors += 1;
+                self.error = Some(error);
+            }
+            self.cache.available(i);
         }
         Some(i)
     }
 
     fn page(&mut self, sample: &Arc<Sample>, key: Key) -> Option<usize> {
-        self.find(key).or_else(|| self.load(sample, key))
+        self.cache.find(key).or_else(|| self.load(sample, key))
     }
 
     pub fn prime(&mut self, sample: &Arc<Sample>, at: usize, rev: bool) -> bool {
+        self.ready(sample, at, rev).unwrap_or(true)
+    }
+
+    pub fn ready(&mut self, sample: &Arc<Sample>, at: usize, rev: bool) -> Result<bool, ()> {
         let Some(token) = sample.disk.as_ref().and_then(|d| d.token()) else {
-            return true;
+            return Ok(true);
         };
         if self.worker.is_none() || at >= sample.frame_count() {
-            return true;
+            return Ok(true);
         }
         if self.worker.as_ref().is_some_and(|w| w.send.is_abandoned()) {
             self.errors = self.errors.max(1);
-            return true;
+            return Err(());
         }
         let page = at / PAGE;
-        let mut pending = self
-            .page(sample, Key { token, page })
-            .is_none_or(|i| self.slots[i].pending);
+        let mut loaded = |page| match self.page(sample, Key { token, page }) {
+            None => Ok(false),
+            Some(i) if self.cache.slots[i].pending => Ok(false),
+            Some(i) if self.cache.slots[i].data.is_empty() => Err(()),
+            Some(_) => Ok(true),
+        };
+        let mut ready = loaded(page)?;
         let next = if rev {
             page.checked_sub(1)
         } else {
@@ -244,11 +211,9 @@ impl Reader {
         if let Some(page) = next
             && page * PAGE < sample.frame_count()
         {
-            pending |= self
-                .page(sample, Key { token, page })
-                .is_none_or(|i| self.slots[i].pending);
+            ready &= loaded(page)?;
         }
-        !pending
+        Ok(ready)
     }
 
     #[inline]
@@ -274,9 +239,12 @@ impl Reader {
         };
         let Some(i) = self.page(sample, key) else {
             self.underruns += 1;
+            if self.worker.is_none() && self.error.is_none() {
+                self.error = Some(anyhow::anyhow!("Not enough disk buffer space"));
+            }
             return Some(SILENCE);
         };
-        let s = &self.slots[i];
+        let s = &self.cache.slots[i];
         if s.pending {
             self.underruns += 1;
             return Some(SILENCE);

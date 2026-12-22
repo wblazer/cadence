@@ -12,6 +12,9 @@ use std::{
     time::SystemTime,
 };
 
+mod demand;
+pub use demand::*;
+
 pub const WAV_FRAMES: usize = (u32::MAX as usize - 44) / 8;
 const MAX_BINS: usize = 32_768;
 type Frame = [f32; 2];

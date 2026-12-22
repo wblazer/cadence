@@ -1,7 +1,7 @@
 use crate::{
     dsp::*,
     fx::{Guard, Rack, Returns},
-    stream::Reader,
+    stream::{Cache, Reader},
     voice::{Color, Trigger, Voice},
 };
 use cadence_core::{Instrument, Param, Project, Track};
@@ -281,6 +281,8 @@ pub struct Plan {
     plugins: Option<Box<plugins::Board>>,
     score: Score,
     regions: Regions,
+    cache: Cache,
+    ahead_seconds: f64,
     strips: Vec<Strip>,
     mix: Mix,
     by_id: Vec<(u64, usize)>,
@@ -318,13 +320,16 @@ impl Plan {
             .collect();
         by_id.sort_unstable();
         let score = Score::new(&project, &mix);
+        let demand = project.stream_demand();
         Self {
             deck: None,
             voice_pool: score.voice_pool(),
             mix,
             by_id,
             plugins: plugins::Board::new(&project, sr),
-            regions: Regions::new(&project, sr, &score),
+            regions: Regions::new(&project, sr, &score, demand.ahead_seconds),
+            cache: Cache::prepare(demand.pages, disk_keys(&project)),
+            ahead_seconds: demand.ahead_seconds,
             score,
             master: Rack::new(&project.inserts, sr, bpm),
             strips,
@@ -358,6 +363,13 @@ impl Plan {
         }
         Ok(())
     }
+}
+
+fn disk_keys(project: &Project) -> bool {
+    project
+        .tracks
+        .iter()
+        .any(|t| t.patch.sample.as_ref().is_some_and(|s| s.disk.is_some()))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -437,8 +449,8 @@ impl Renderer {
             sr,
             voices: std::mem::take(&mut plan.voice_pool),
             time,
+            reader: Reader::new(offline, std::mem::take(&mut plan.cache)),
             plan,
-            reader: Reader::new(offline),
             prime_frames: 0,
             offline,
             returns: Returns::new(sr, bpm as f32),
@@ -491,11 +503,12 @@ impl Renderer {
         if let Some(deck) = self.plan.deck.as_ref() {
             return deck.prime(&self.plan.project, self.beat, &mut self.reader);
         }
+        let seconds = self.plan.ahead_seconds;
         let (position, ahead) = self
             .time
             .as_ref()
-            .map_or((self.beat, self.step * 3072.), |t| {
-                (t.seconds, t.half_sample * 6144.)
+            .map_or((self.beat, self.step * self.sr as f64 * seconds), |t| {
+                (t.seconds, seconds)
             });
         self.plan
             .regions
@@ -598,6 +611,7 @@ impl Renderer {
     }
 
     pub fn replace(&mut self, incoming: &mut Plan) {
+        self.reader.grow(&mut incoming.cache);
         if incoming.deck.is_some() || self.plan.deck.is_some() {
             self.pause();
             self.quiet = u64::MAX;

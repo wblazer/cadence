@@ -87,7 +87,7 @@ fn cue(
     grid: LaunchGrid,
 ) -> LaunchReceipt {
     ctl.queue(&[action], grid).unwrap();
-    r.launch_block();
+    r.launch_block(256);
     ctl.receipt().unwrap()
 }
 
@@ -240,7 +240,7 @@ fn one_shot_pcm_and_swing_keep_their_own_length_on_a_shared_clock() {
     let hit = p.sample_at(0.25 + p.swing as f64 * 0.15, 44100) as usize;
     let mut first = None;
     let stats = allocation_counter::measure(|| {
-        r.launch_block();
+        r.launch_block(256);
         for i in 0..edge * 3 {
             r.frame();
             assert_eq!(r.track_frame(1)[0] != 0., i < edge, "frame {i}");
@@ -310,7 +310,10 @@ fn long_disk_audio_primes_near_a_reverse_tail_without_pcm_copies() {
         &r.plan.project.media[0].sample,
         &p.media[0].sample
     ));
-    cue(&mut r, &mut ctl, fire(5), Now);
+    ctl.queue(&[fire(5)], Now).unwrap();
+    let receipt = ready(&mut r, &mut ctl);
+    assert_eq!(receipt.beat, 0.);
+    assert!(receipt.decline.is_none());
     let mut sounded = false;
     for _ in 0..100 {
         r.frame();
@@ -338,7 +341,7 @@ fn prepare_and_return_keep_transport_silent_and_move_heap_ownership_off_the_call
     let stats = allocation_counter::measure(|| {
         r.replace(&mut next);
         assert!(!r.playing);
-        r.launch_block();
+        r.launch_block(256);
         for _ in 0..512 {
             r.frame();
         }
@@ -363,7 +366,7 @@ fn audio_reservations_decline_an_oversize_scene_atomically_and_recover() {
     p.length = 400.;
     let t = p.tracks[1].clone();
     let mut scene = vec![fire(5)];
-    for i in 0..MAX_AUDIO_VOICES {
+    for i in 0..128 {
         let mut row = t.clone();
         row.id = 7 + 2 * i as u64;
         row.clips[0].id = row.id + 1;
@@ -371,22 +374,117 @@ fn audio_reservations_decline_an_oversize_scene_atomically_and_recover() {
         scene.push(fire(row.clips[0].id));
         p.tracks.push(row);
     }
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..2 {
+        let mut writer = crate::MediaWriter::new(dir.path(), 48000).unwrap();
+        writer.write(&vec![[0.12, -0.11]; 48000]).unwrap();
+        let id = 1001 + i;
+        p.media.push(Media {
+            id,
+            sample: writer.finish("Stem".into(), 0).unwrap(),
+        });
+        p.tracks[128 + i as usize].clips[0]
+            .audio
+            .as_mut()
+            .unwrap()
+            .source = id;
+    }
     p.validate().unwrap();
     let (mut r, mut ctl) = setup(&p, 48000.);
+    r.plan.deck.as_mut().unwrap().buffer.limit =
+        cadence_core::STREAM_ROLLING + cadence_core::STREAM_ATTACK;
     ctl.queue(&scene, Bar).unwrap();
-    r.launch_block();
+    r.launch_block(256);
     assert!(!r.playing);
     for _ in &scene {
-        assert!(ctl.receipt().unwrap().refused);
+        assert!(
+            ctl.receipt()
+                .unwrap()
+                .decline
+                .unwrap()
+                .contains("disk buffers")
+        );
     }
     assert!(!ctl.pending());
-    ctl.queue(&scene[..MAX_AUDIO_VOICES], Now).unwrap();
+    ctl.queue(&scene[..128], Now).unwrap();
+    assert!(ready(&mut r, &mut ctl).decline.is_none());
+    for _ in 1..128 {
+        assert!(ctl.receipt().unwrap().decline.is_none());
+    }
     let stats = allocation_counter::measure(|| {
-        r.launch_block();
         r.frame();
     });
     assert_eq!(stats.count_total, 0);
     assert_eq!(stats.count_current, 0);
     assert!(r.playing);
-    assert_eq!(r.plan.deck.as_ref().unwrap().audio.len(), MAX_AUDIO_VOICES);
+    assert_eq!(r.plan.deck.as_ref().unwrap().audio.len(), 128);
+    for i in 1..=128 {
+        assert!(r.track_frame(i)[0] > 0.01);
+    }
+}
+
+fn ready(r: &mut Renderer, ctl: &mut LaunchControl) -> LaunchReceipt {
+    for _ in 0..100 {
+        let stats = allocation_counter::measure(|| r.launch_block(256));
+        assert_eq!((stats.count_total, stats.count_current), (0, 0));
+        if let Some(receipt) = ctl.receipt() {
+            return receipt;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(3));
+    }
+    panic!("No launch receipt");
+}
+
+#[test]
+fn cold_switch_keeps_the_live_lane_until_the_whole_batch_is_ready() {
+    for damage in [false, true] {
+        let mut p = mapped();
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer = crate::MediaWriter::recording(dir.path(), 48000, "Cue").unwrap();
+        writer.write(&vec![[0.16, -0.12]; 48000]).unwrap();
+        p.media[0].sample = writer.finish("Pass".into(), 0).unwrap();
+        let (mut r, mut ctl) = setup(&p, 48000.);
+        cue(&mut r, &mut ctl, fire(2), Now);
+        for _ in 0..128 {
+            r.frame();
+        }
+        if damage {
+            let path = dir
+                .path()
+                .read_dir()
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_len(100)
+                .unwrap();
+        }
+        ctl.queue(&[Stop { track: 1 }, fire(5)], Now).unwrap();
+        r.launch_block(256);
+        assert!(ctl.pending() && ctl.receipt().is_none());
+        let before = r.beat;
+        for _ in 0..256 {
+            r.frame();
+        }
+        assert!(r.beat > before);
+        assert!(r.plan.deck.as_ref().unwrap().lanes[0].live.is_some());
+        assert_eq!(r.track_frame(1), SILENCE);
+        let receipt = ready(&mut r, &mut ctl);
+        assert_eq!(receipt.beat, r.beat);
+        assert_eq!(receipt.decline.is_some(), damage);
+        assert_eq!(receipt.decline, ctl.receipt().unwrap().decline);
+        r.frame();
+        assert_eq!(
+            r.plan.deck.as_ref().unwrap().lanes[0].live.is_some(),
+            damage
+        );
+        assert_eq!(r.track_frame(1) == SILENCE, damage);
+        assert_eq!(r.media_status().0, 0);
+        assert_eq!(r.media_status().1 > 0, damage);
+    }
 }

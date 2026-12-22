@@ -278,8 +278,8 @@ pub(super) fn stack(
     ensure!(!sources.is_empty(), "Choose audio files to stack");
     project.require_audio()?;
     ensure!(
-        sources.len() <= MAX_AUDIO_VOICES,
-        "At most {MAX_AUDIO_VOICES} audio regions can overlap · Filter the list first"
+        sources.len() <= MAX_CLIPS.saturating_sub(project.clip_count()),
+        "Stack exceeds the song’s {MAX_CLIPS}-clip limit · Filter the list first"
     );
     ensure!(
         sources

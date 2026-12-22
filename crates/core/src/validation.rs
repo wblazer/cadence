@@ -7,7 +7,6 @@ pub const MAX_NOTES: usize = 65536;
 pub const MAX_CLIPS: usize = 4096;
 pub const MAX_POINTS: usize = 4096;
 pub const MAX_SAMPLE_FRAMES: usize = 9_600_000;
-pub const MAX_AUDIO_VOICES: usize = 96;
 pub const MIN_BEAT: f64 = 1. / 3840.;
 pub const COLOR_COUNT: u8 = 10;
 
@@ -223,7 +222,6 @@ impl Project {
             media.insert(source.id, sample);
         }
         let mut used = HashSet::new();
-        let mut edges = Vec::new();
         for t in &self.tracks {
             register(t.id)?;
             check_name(&t.name)?;
@@ -316,9 +314,6 @@ impl Project {
                         );
                     }
                     used.insert(a.source);
-                    if !c.muted {
-                        edges.extend([(c.start, 1i32), (c.start + c.length, -1)]);
-                    }
                 }
                 for n in &c.notes {
                     register(n.id)?;
@@ -347,18 +342,7 @@ impl Project {
                 );
             }
         }
-        if edges.len() > 2 * MAX_AUDIO_VOICES {
-            edges.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let mut count = 0;
-            for (_, d) in edges {
-                count += d;
-                ensure!(
-                    count <= MAX_AUDIO_VOICES as i32,
-                    "At most {MAX_AUDIO_VOICES} audio regions can overlap. Mute clips or stagger their starts."
-                );
-            }
-        }
-        Ok(())
+        self.stream_demand().check()
     }
 
     pub(crate) fn check_size(&self) -> Result<()> {

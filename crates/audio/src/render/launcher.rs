@@ -1,9 +1,10 @@
 use super::{regions::Span, *};
 use anyhow::{Context, Result, ensure};
-use cadence_core::{Clip, LaunchGrid, MAX_AUDIO_VOICES, MAX_BEATS, MAX_CLIPS};
+use cadence_core::{Clip, LaunchGrid, MAX_BEATS, MAX_CLIPS, STREAM_PAGE_BYTES};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::collections::{HashMap, HashSet};
 
+mod buffer;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +23,7 @@ pub struct LaunchReceipt {
     pub action: LaunchMove,
     pub beat: f64,
     pub superseded: bool,
-    pub refused: bool,
+    pub decline: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +36,7 @@ struct Packet {
 }
 
 pub struct LaunchControl {
+    pub audio_cache_bytes: usize,
     clips: HashMap<u64, (usize, usize)>,
     tracks: HashMap<u64, usize>,
     commands: Producer<Packet>,
@@ -197,10 +199,6 @@ impl Lane {
     fn current(&self) -> Option<Span> {
         self.spans[self.live.as_ref()?.source]
     }
-
-    fn reserved(&self) -> bool {
-        self.current().is_some() || self.queued.and_then(|q| self.spans[q.source?]).is_some()
-    }
 }
 
 pub(super) struct Deck {
@@ -211,7 +209,7 @@ pub(super) struct Deck {
     cuts: Vec<usize>,
     hits: Vec<Trigger>,
     audio: Vec<(Span, f64)>,
-    reserved: usize,
+    buffer: buffer::Buffer,
     started: bool,
     due: f64,
     end: f64,
@@ -236,20 +234,31 @@ impl Plan {
         let mut clips = HashMap::new();
         let mut tracks = HashMap::new();
         let mut lanes = Vec::with_capacity(project.tracks.len());
+        let by_id = project
+            .media
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (m.id, i))
+            .collect();
+        let mut audio_lanes = 0;
         for (i, t) in project.tracks.iter().enumerate() {
             let mut lane = Lane::default();
             if !t.clips.is_empty() {
                 tracks.insert(t.id, i);
             }
             for (index, c) in t.clips.iter().enumerate() {
-                let span = Span::launch(project, i, c, sr);
+                let span = Span::launch(project, i, c, &by_id, sr);
                 if !c.muted && (c.audio.is_none() || span.is_some()) {
                     clips.insert(c.id, (i, index));
                 }
                 lane.spans.push(span);
             }
+            audio_lanes += usize::from(lane.spans.iter().any(Option::is_some));
             lanes.push(lane);
         }
+        let buffer = buffer::Buffer::new(project, &lanes);
+        let audio_cache_bytes = buffer.limit * STREAM_PAGE_BYTES;
+        self.cache = Cache::prepare(buffer.limit, disk_keys(&self.project));
         self.voice_pool = Vec::with_capacity((project.note_count() + BASE_VOICES).min(VOICE_LIMIT));
         self.deck = Some(Box::new(Deck {
             commands: incoming,
@@ -258,13 +267,14 @@ impl Plan {
             scheduled: Vec::with_capacity(tracks.len()),
             cuts: Vec::with_capacity(tracks.len()),
             hits: Vec::with_capacity(VOICE_LIMIT),
-            audio: Vec::with_capacity(MAX_AUDIO_VOICES),
-            reserved: 0,
+            audio: Vec::with_capacity(audio_lanes),
+            buffer,
             started: false,
             due: 0.,
             end: MAX_BEATS,
         }));
         LaunchControl {
+            audio_cache_bytes,
             clips,
             tracks,
             commands,
@@ -282,8 +292,18 @@ impl Deck {
             .map_or(beat, |live| clip.start + (beat - live.start).max(0.))
     }
 
-    fn accept(&mut self, project: &Project, beat: f64) -> bool {
+    fn accept(
+        &mut self,
+        project: &Project,
+        beat: f64,
+        reader: &mut Reader,
+        frames: usize,
+        sr: f32,
+    ) -> bool {
         let mut remaining = self.commands.slots();
+        if remaining > 0 {
+            reader.pump();
+        }
         let was_started = self.started;
         while remaining > 0 {
             let Ok(&first) = self.commands.peek() else {
@@ -294,31 +314,29 @@ impl Deck {
                 break;
             };
             let (a, b) = batch.as_slices();
-            let mut reserved = self.reserved;
-            for command in a.iter().chain(b) {
-                if command.action == LaunchMove::Finish {
-                    continue;
-                }
-                let lane = &self.lanes[command.track];
-                reserved -= usize::from(lane.reserved());
-                reserved += usize::from(
-                    lane.current().is_some()
-                        || command.source.and_then(|i| lane.spans[i]).is_some(),
-                );
-            }
-            let refused = reserved > MAX_AUDIO_VOICES;
-            if !refused {
-                self.reserved = reserved;
-            }
+            let Some(result) = self.buffer.prepare(
+                project,
+                reader,
+                &self.lanes,
+                (a, b),
+                frames,
+                sr as usize / 2,
+            ) else {
+                break;
+            };
             for &packet in a.iter().chain(b) {
                 let action = packet.action;
                 let mut superseded = false;
-                if !refused {
+                if result.is_ok() {
                     if action == LaunchMove::Finish {
                         self.end = at;
                     } else {
                         let lane = &mut self.lanes[packet.track];
-                        superseded = lane.queued.take().is_some();
+                        if let Some(cue) = lane.queued.take() {
+                            superseded = true;
+                            self.buffer
+                                .release(cue.source.and_then(|i| lane.spans[i]), cue.once);
+                        }
                         if !matches!(action, LaunchMove::Cancel { .. }) {
                             lane.queued = Some(Cue {
                                 beat: at,
@@ -337,7 +355,7 @@ impl Deck {
                     action,
                     beat: at,
                     superseded,
-                    refused,
+                    decline: result.err(),
                 });
             }
             batch.commit_all();
@@ -373,13 +391,13 @@ impl Deck {
         self.due = self.end;
         self.hits.clear();
         self.audio.clear();
-        self.reserved = 0;
         self.scheduled.retain(|&track| {
             let lane = &mut self.lanes[track];
             let t = &p.tracks[track];
             if let Some(cue) = lane.queued {
                 if cue.beat <= now {
-                    if lane.live.is_some() {
+                    if let Some(live) = &lane.live {
+                        self.buffer.release(lane.current(), live.once);
                         lane.cut = true;
                         self.cuts.push(track);
                     }
@@ -395,6 +413,7 @@ impl Deck {
                 && live.end <= now
             {
                 if live.once {
+                    self.buffer.release(lane.spans[live.source], true);
                     lane.live = None;
                 } else {
                     live.wrap(p, &t.clips[live.source], now);
@@ -406,7 +425,6 @@ impl Deck {
                     self.audio.push((span, p.seconds_at(live.start)));
                 }
             }
-            self.reserved += usize::from(lane.reserved());
             lane.scheduled = lane.live.is_some() || lane.queued.is_some();
             lane.scheduled
         });
@@ -414,9 +432,15 @@ impl Deck {
 }
 
 impl Renderer {
-    pub(crate) fn launch_block(&mut self) {
+    pub(crate) fn launch_block(&mut self, frames: usize) {
         if let Some(deck) = &mut self.plan.deck
-            && deck.accept(&self.plan.project, self.beat)
+            && deck.accept(
+                &self.plan.project,
+                self.beat,
+                &mut self.reader,
+                frames,
+                self.sr,
+            )
         {
             self.play();
         }

@@ -128,11 +128,35 @@ CRC32 detects damage, not malicious tampering. Symlinks and, on Unix,
 hard-linked media are rejected. JSON alone does not grant access to the
 recording archive or any original import.
 
-The live renderer exchanges owned 8,192-frame pages with a disk worker
-over bounded queues. Up to 512 pages, each with 24 guard frames per side,
-are shared across regions and sampler voices within a renderer. Cold seeks
-prime for up to half a second before advancing. A late page renders silence for that
-source, not stale audio or a blocked callback. Offline rendering uses the
+## Large sessions
+
+Use **Browse samples → Stack** for aligned stems in one Undo, **Ctrl+P**
+and `track 128` to find a distant channel, and **Clip launcher** to perform
+them together. No fixed number of audio parts has to fit. The 4,096-clip
+song limit still applies, including repetitions when keeping a launch take.
+For managed imports, `alongside` accepts up to 1,023 additional files per
+request. Monitor `media_late_frames` and `media_read_errors` in transport
+status. If they rise or you hear interruptions, check the source drive,
+try a larger output block in Audio setup and print a submix. Mute the
+original **clips** to stop their reads; mixer mute alone keeps processing
+available for routing and live changes.
+
+Embedded PCM needs no streaming pages. For files, each renderer plans
+up to 128 MiB of region page data, with separate space for sampler keys.
+The estimate reserves room for the current, next and retiring pages of
+each read head, including upcoming starts, and the first two pages of
+loop entries. It shares identical timeline reads, charges no more pages
+than a file contains, and can shorten lookahead from 64 to 8 ms before
+refusing the edit. Playback speed, resampling, routing, inserts, CPU and
+storage throughput still affect how much can play in real time. An offline
+mix isn't constrained by the audio device deadline.
+
+The live renderer exchanges owned 8,192-frame pages with 24 guard frames
+per side over bounded queues. The disk worker fills buffers as needed;
+they can be reused across edits until the renderer closes. Cold seeks
+prime for up to half a second before advancing. A late page renders silence
+for that source and reports the interruption, rather than playing stale
+audio or blocking the callback. Offline rendering uses the
 same interpolation and synchronous page fills on the file worker; a read
 error fails export. `Sample::frame_count()` and `Sample::peaks(range)` are
 resident metadata. Use `Sample::read_frames(start, dst)` and
@@ -143,6 +167,8 @@ The larger, deliberately opt-in checks are
 `cargo test -p cadence-audio long_capture_and_simultaneous_streams -- --ignored --nocapture`
 and
 `cargo test -p cadence wav_over_160_mib -- --ignored --nocapture`.
+To measure audio overlap in memory and at hundreds of different offsets
+on a temporary reel, run `cargo test --release -p cadence-audio audio_concurrency_study -- --ignored --nocapture`.
 Run them separately with at least 400 MiB of disposable temporary space.
 With the same tools as `scripts/journeys.py`, run `python3 scripts/long-media.py`
 to exercise import, seek, movement and relink in a private silent Xvfb session.
