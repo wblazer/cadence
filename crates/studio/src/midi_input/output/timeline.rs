@@ -24,12 +24,9 @@ impl Event {
 }
 
 fn score(p: &Project, id: u64) -> Vec<(f64, Event)> {
-    let Some(track) = p.track(id) else {
+    let Some(track) = p.audible_parts().find(|t| t.id == id) else {
         return vec![];
     };
-    if track.muted || (!track.solo && p.tracks.iter().any(|t| t.solo)) {
-        return vec![];
-    }
     let mut events = vec![];
     for clip in track.clips.iter().filter(|c| !c.muted) {
         for n in clip.notes.iter().filter(|n| n.velocity > 0.) {
@@ -197,9 +194,12 @@ impl Player {
         let b = &clock.project;
         let changed = !Arc::ptr_eq(a, b)
             && (a.swing != b.swing
-                || a.track(self.track).map(|t| (&t.clips, t.muted, t.solo))
-                    != b.track(self.track).map(|t| (&t.clips, t.muted, t.solo))
-                || a.tracks.iter().any(|t| t.solo) != b.tracks.iter().any(|t| t.solo));
+                || a.audible_parts()
+                    .find(|t| t.id == self.track)
+                    .map(|t| &t.clips)
+                    != b.audible_parts()
+                        .find(|t| t.id == self.track)
+                        .map(|t| &t.clips));
         if changed {
             self.events = score(b, self.track);
         }

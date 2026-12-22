@@ -11,8 +11,8 @@ const SCALE: [usize; 7] = [0, 2, 4, 5, 7, 9, 11];
 impl Harmony {
     fn hear(project: &Project, span: Span, call: &[NoteInput]) -> Self {
         let mut notes = Vec::new();
-        for track in &project.tracks {
-            if track.patch.instrument != Instrument::Kit && span.audible(project, track) {
+        for track in project.audible_parts() {
+            if track.patch.instrument != Instrument::Kit && span.gain_up(track) {
                 notes.extend(span.events(track, None));
             }
         }

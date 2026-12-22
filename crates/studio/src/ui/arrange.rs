@@ -236,6 +236,12 @@ pub fn view(s: &Studio, l: Layout) -> El {
         .child(ruler(s, l).absolute(l.rail, 0.));
     let offset = l.offset(s);
     let solo = p.tracks.iter().any(|t| t.solo);
+    let graph = (solo && p.has_routing())
+        .then(|| p.mix_graph().ok())
+        .flatten();
+    let dimmed = |i: usize, t: &Track| {
+        t.muted || (solo && !graph.as_ref().map_or(t.solo, |g| g.nodes[i].heard))
+    };
     let mut area = panel(timeline, l.tracks_h, c(0x16161a))
         .key("clips")
         .role("group")
@@ -296,7 +302,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
     let target = s.target_lane();
     for (index, t) in p.tracks.iter().enumerate().skip(offset).take(l.visible) {
         let y = (index - offset) as f32 * l.track_h;
-        let muted = t.muted || (solo && !t.solo);
+        let muted = dimmed(index, t);
         let active = target == Some(t.id);
         let color = lane(t.color);
         if !moving.is_some_and(|(from, _)| index == from) {
@@ -373,7 +379,7 @@ pub fn view(s: &Studio, l: Layout) -> El {
     if let Some((index, y)) = moving {
         let t = &p.tracks[index];
         arrange = arrange.child(
-            track(s, t, index, l, true, t.muted || (solo && !t.solo))
+            track(s, t, index, l, true, dimmed(index, t))
                 .border(1., accent())
                 .shadow(3., 12., c(0x000000).alpha(0.45))
                 .absolute(0., l.ruler + y),

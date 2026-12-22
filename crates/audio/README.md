@@ -5,7 +5,7 @@ The callback, silent clock, `listen` and WAV export all use the same renderer. A
 ## Playing and designing sounds
 
 - Time is in quarter notes. Swing shifts off-sixteenths up to 0.15 beat. Loops are half-open; lead-in plays once. Release and FX tails cross loop boundaries. A seek chases held notes and sample position, not past drum hits. The metronome is monitor-only.
-- Each track has a stable ID, a dense plan-local bus and one stereo peak cell. Dry tracks wake on input and retire after their meters decay; automation, inserts and Grid effects keep running. The active list preserves arrangement order. The UI reads peaks from the current plan, not the previous ordering.
+- Each track has a stable ID, a dense plan-local bus and one stereo peak cell. Dry tracks wake on input and retire after their meters decay; automation, inserts, Grid effects, receivers and duckers keep running. The active list follows signal flow (arrangement order without routing). The UI reads peaks from the current plan, not the previous ordering.
 - Voice storage starts at 96 slots and scales with overlapping notes up to a 2 MiB pool. Audition and release tails share it; quieter voices can be stolen under pressure. Over-budget chords warn in the studio, and offline rendering asks for fewer simultaneous parts. A voice can combine two sound sources. `layer_semitones` transposes the layer; `layer_mix` crossfades it with the primary. A patch graph replaces the primary source, not its outer envelope, modulation, filter, mixer, inserts or sends.
 - `Synth` has two independently chosen waveforms. `interval` (semitones) and `detune` (cents) move B relative to A. `morph` crossfades them and `fm` makes B phase-modulate A. Try a sine pair at +12 semitones, `morph` 0.08, `fm` 0.56, with envelope → tone and random → pan.
 - Keys use a velocity-sensitive reed and tine; Bell uses noninteger partial ratios; Pluck combines struck string modes and a pick transient. Bass combines a driven foundation with a moving edge; Sub is harmonically sparse. Lead mixes pulse-width motion with a detuned saw. Pad spreads a drifting oscillator stack in stereo.
@@ -16,7 +16,13 @@ The callback, silent clock, `listen` and WAV export all use the same renderer. A
 
 ## Routing
 
-Track inserts run in list order before gain and pan. Post-fader sends feed a dotted-eighth ping-pong delay and a stereo diffusion network. The returns feed the master inserts, master gain, DC blocker and stereo-linked safety stage.
+Every channel can receive other channels. **Output** moves the whole signal to one destination instead of feeding Master directly. **Send** copies it at a level in dB. **Duck from** uses the source only as a detector. All three participate in the feedback check; there is no block of extra latency for a nested bus.
+
+1. Local audio and incoming signals sum before the FX Grid and the ordered insert chain.
+2. The sidechain compressor uses the louder absolute sample of its stereo key. Over threshold, the ratio sets reduction, capped by Depth. Attack and release smooth the linked stereo gain; no lookahead. The key is pre-fader by default. Unlike Pump, this follows real sound, not the clock.
+3. **Pre** sends tap after effects and ducking, before volume and pan. **Post** sends, channel meters and Output follow volume and pan, including automation. Mute cuts both taps and the key. A member’s independent send bypasses its parent’s fader and mute.
+4. Solo includes the selected bus’s inputs, then follows its output and sends. Soloing a parallel return alone does not also play the dry sources. Soloing a source keeps the downstream path without mixing in unrelated parts. Detector-only sources can still trigger ducking but are not heard or metered. Effects already ringing can decay across a live edit.
+5. The original Space and Delay controls remain post-fader sends to shared returns. These meet the direct channels at the master inserts, master gain, DC blocker and stereo-linked safety stage.
 
 | Insert | Amount | Tone | Time |
 | --- | --- | --- | --- |
@@ -66,7 +72,7 @@ Levels are in dBFS, floored at −120. Track peaks/RMS are post-fader, **before*
 
 `export_wav` streams one pass of the whole arrangement plus a release tail as signed stereo PCM24. It ignores loop and click, and rejects files beyond the RIFF size limit. A failed output falls back to a silent clock. `Engine::reconnect()` is for an explicit musician action: it reopens the default device and resumes the transport, or returns an error while the silent clock keeps running. `Engine::new(project, true)` never asks for hardware and refuses a reconnect. `Recorder::prepare_stream` is called only on the musician's explicit Start; the capture thread drains a three-second input ring into checkpointed WAVs. `Recorder::from_fixture` reads only the supplied sample. See [media storage and streaming](../../docs/media.md).
 
-`export_stems` uses the same pass to stream aligned stereo float32 track WAVs and nonzero delay and reverb returns to a stored ZIP, with a separate PCM24 master. Sum the tracks and returns once at unity to recover the pre-master mix. `manifest.json` records routing, source track IDs, measured levels, omissions and frame counts. `stem_bytes_upper_bound` estimates space before rendering. Files must fit below the 4 GiB ZIP limit.
+`export_stems` prints only final channels feeding Master, including group buses and parallel returns, plus nonzero shared delay and reverb. Sum every float32 WAV in `Stems/` once at unity for the pre-master mix. Routed children and sidechain processing are already in the prints. Do **not** add `Reference.wav`: that separate PCM24 file includes mastering. The manifest lists omissions and output IDs. The ZIP must fit below 4 GiB.
 
 ## Reproduce from the workspace root
 

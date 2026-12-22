@@ -152,8 +152,7 @@ impl Phrase {
         let step = beats / count as f64;
         let mut melody = vec![[0.; 12]; count];
         let mut band = vec![[0.; 12]; count];
-        let solo = project.tracks.iter().any(|t| t.solo);
-        for t in &project.tracks {
+        for (t, audible) in project.tracks.iter().zip(project.audible_tracks()) {
             if t.patch.graph.is_none()
                 && matches!(t.patch.instrument, Instrument::Kit | Instrument::Sampler)
             {
@@ -164,7 +163,7 @@ impl Phrase {
                 let selected = clip == Some(c.id);
                 if c.start >= start + beats
                     || c.start + c.length <= start
-                    || (!selected && (c.muted || t.muted || solo && !t.solo))
+                    || (!selected && (c.muted || !audible))
                 {
                     continue;
                 }

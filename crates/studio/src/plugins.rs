@@ -99,6 +99,13 @@ pub fn print(project: &Project, track: u64, next: u64, rate: u32) -> Result<Proj
     let mut target = result.tracks[index].clone();
     result.tracks[index].muted = true;
     result.tracks[index].solo = false;
+    for t in &mut result.tracks {
+        if let Some(duck) = &mut t.routing.duck
+            && duck.source == track
+        {
+            duck.source = next;
+        }
+    }
     target.id = next;
     target.muted = false;
     target.name = sample.name.clone();

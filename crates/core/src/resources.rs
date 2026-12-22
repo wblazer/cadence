@@ -44,6 +44,8 @@ impl Resources {
             self.aligned = true;
             self.fx += 160 * 1024;
         }
+        self.score += size_of_val(track.routing.sends.as_slice());
+        self.fx += track.routing.plan_bytes();
         for clip in &track.clips {
             self.score += clip.name.len() + size_of_val(clip.notes.as_slice());
         }

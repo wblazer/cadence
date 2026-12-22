@@ -43,6 +43,31 @@ fn sent(p: &mut Player) -> Vec<Vec<u8>> {
 }
 
 #[test]
+fn routed_solo_follows_the_bus_but_not_its_detector() {
+    let mut clock = clock();
+    let project = Arc::make_mut(&mut clock.project);
+    project.tracks.push(cadence_core::Track {
+        id: 4,
+        solo: true,
+        ..Default::default()
+    });
+    project.tracks[0].routing.output = Some(4);
+    let mut player = Player::new(1, 3, clock.clone());
+    assert_eq!(sent(&mut player), [[0x92, 60, 102]]);
+    let project = Arc::make_mut(&mut clock.project);
+    project.tracks[0].routing.output = None;
+    project.tracks[1].routing.duck = Some(cadence_core::Ducker {
+        source: 1,
+        ..Default::default()
+    });
+    player.accept(Command::Sync(clock.clone()));
+    assert_eq!(sent(&mut player), [[0x82, 60, 0]]);
+    Arc::make_mut(&mut clock.project).tracks[0].routing.output = Some(4);
+    player.accept(Command::Sync(clock));
+    assert_eq!(sent(&mut player), [[0x92, 60, 102]]);
+}
+
+#[test]
 fn actual_output_bytes_follow_loop_swing_expression_chase_solo_and_stop() {
     let mut clock = clock();
     let mut player = Player::new(1, 16, clock.clone());

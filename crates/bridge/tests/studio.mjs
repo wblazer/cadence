@@ -159,6 +159,10 @@ async function vocabulary(call, index) {
     { op: "duplicate_track", track, id: note + 5 },
     { op: "move_track", track: note + 5, index: 0 },
     { op: "remove_track", track: note + 5 },
+    { op: "add_bus", tracks: [track], id: note + 20, name: "Lift Group" },
+    { op: "output", track, target: note + 20 },
+    { op: "send", track, target: blank.data.selection.track, db: -18, pre: true },
+    { op: "duck", track: note + 20, sidechain: { source: track } },
   ];
   assert.deepEqual(edits.map(e => e.op).sort(), [...index.edits].sort());
   const batch = await call("edit", { label: "Across all editors", if_revision: blank.revision, edits });
@@ -173,6 +177,10 @@ async function vocabulary(call, index) {
   assert.equal(sound.inserts[1].kind, "delay");
   assert.equal(sound.clips.length, 2);
   assert.equal(sound.patch.layer, "bell");
+  assert.equal(sound.routing.output, note + 20);
+  assert.equal(sound.routing.sends[0].db, -18);
+  const bus = (await call("track", { track: note + 20 })).data;
+  assert.equal(bus.routing.duck.source, track);
   assert.equal((await call("clip", { clip })).data.performance[0].state.bend, 4096);
   const notes = (await call("clip", { clip })).data.notes;
   assert.equal(notes.length, 2);

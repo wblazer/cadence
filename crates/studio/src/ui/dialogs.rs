@@ -35,6 +35,7 @@ enum Destination {
 
 pub struct State {
     conductor: conductor::Editor,
+    pub(super) routing: super::mixer::routing::State,
     input: TextEdit,
     search: find::Selection,
     position_only: bool,
@@ -59,6 +60,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             conductor: conductor::Editor::default(),
+            routing: Default::default(),
             input: TextEdit::new(""),
             search: Default::default(),
             position_only: false,
@@ -241,6 +243,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Presets => ("Choose a sound", &SOUND, 632.),
         Modal::AddTrack => ("Add a track", &PLUS, 632.),
         Modal::Track => ("Track", &MIX, 468.),
+        Modal::Routing => ("Mixer routing", &MOTION, 658.),
         Modal::Clip if s.audio_clip() => ("Audio clip", &MIC, 502.),
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
         Modal::Phrases => ("Arrange clips", &FORM, 508.),
@@ -279,6 +282,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Help => guide::help(w),
         Modal::Presets | Modal::AddTrack => sound::browser(s, m, w),
         Modal::Track => tools::track(s, w),
+        Modal::Routing => super::mixer::routing::view(s, w, l.h - 108.),
         Modal::Clip => tools::clip(s, w),
         Modal::Phrases => super::phrases::menu(s, w),
         Modal::Snap => tools::snap(s, w),

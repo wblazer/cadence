@@ -13,7 +13,7 @@ musician’s live session.
 (`f64`), 4/4 unless changed by the [conductor](conductor.md).
 Clips start in project beats; note starts are clip-relative.
 Notes do not repeat implicitly. All object IDs are unique positive `u64`
-within a project. Pitch is MIDI `u8`, C4=60. Velocity, patch macros, sends
+within a project. Pitch is MIDI `u8`, C4=60. Velocity, patch macros, shared sends
 0..1; gain 0..2 linear; pan -1..1. Envelopes in seconds except sustain 0..1.
 Drum pitches: kick 36, rim 37, snare 38, clap 39, tom 41, closed hat 42,
 open hat 46, crash 49, ride 51, shaker 70, perc 75. Engine decides other
@@ -195,7 +195,8 @@ bars from the document; Undo restores the original.
 `export {name,format:"stems",sample_rate?:48000}` snapshots the active side.
 It returns `data.path` (`exports/<name>.zip`), `data.rendered_revision` and
 `data.manifest` matching `manifest.json`. The archive contains aligned stereo
-float32 WAVs for audible tracks and nonzero shared FX returns, a separate
+float32 WAVs for final channels feeding Master (including buses and parallel
+returns, not their routed children) and nonzero shared FX returns, a separate
 24-bit `Reference.wav` with the master chain and `Import.txt`. Add the stems
 and returns once each at unity to recover the pre-master signal. Reference is
 for comparison, not another stem. A conservative 4 GiB limit applies; no ZIP64.
@@ -265,6 +266,36 @@ quarter-note units and suspend follow unless `follow:true` is supplied.
 `follow:true` brings the playhead into view. The reply and `status.view`
 include `track_offset`, `visible_tracks` (zero in a windowless session)
 and `follow`. Read `tracks` instead to inspect without moving the view.
+
+Mixer routing uses track IDs, not indices. `tracks` includes `output` (null
+for Master), `send_count` and `duck_source`. `track` returns the saved
+`routing` object when nonempty. Example edits (use actual free IDs):
+
+```json
+[
+  {"op":"add_bus","tracks":[1,7,11],"name":"Drums","id":81},
+  {"op":"inserts","track":81,"effects":[{"kind":"compressor","mix":0.75}]},
+  {"op":"add_bus","tracks":[7],"return_fx":"reverb","name":"Room","id":82},
+  {"op":"send","track":11,"target":82,"pre":true,"db":-16},
+  {"op":"duck","track":15,"sidechain":{"source":1,"depth_db":9}}
+]
+```
+
+- `add_bus` creates a unity channel, no shared sends. It redirects members’
+  main outputs, preserving a common parent; otherwise the new bus feeds Master.
+  With `return_fx` it instead creates a wet insert and −12 dB post-fader
+  sends without changing members’ main outputs.
+- `output {track,target}` changes a main output. Use null for Master.
+  `send {track,target,db,pre?}` sets a parallel send (−90 to +12 dB,
+  post by default); null db removes it. One audio feed per ordered pair.
+- `duck {track,sidechain}` replaces the compressor; null removes it.
+  See `describe duck` for ranges. `listen.analysis.tracks` reports
+  `max_reduction_db` for each keyed receiver. Levels are channel taps,
+  not a list to sum. See [signal flow](../crates/audio/README.md#routing).
+- Feedback through any combination of edges is invalid. Removing a channel
+  reroutes members to its output and drops sends and keys referencing it.
+  If a member already sent to that output, only its main feed remains.
+  Routing belongs to the song, not a saved instrument patch.
 
 Patch `graph` replaces the primary source with a validated, acyclic modular
 instrument, leaving envelopes, layer, modulation and inserts intact. Use

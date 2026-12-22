@@ -466,6 +466,8 @@ pub struct Track {
     pub pan: f32,
     pub muted: bool,
     pub solo: bool,
+    #[serde(skip_serializing_if = "crate::Routing::is_empty")]
+    pub routing: crate::Routing,
     pub reverb: f32,
     pub delay: f32,
     pub inserts: Vec<Effect>,
@@ -487,6 +489,7 @@ impl Default for Track {
             pan: 0.,
             muted: false,
             solo: false,
+            routing: Default::default(),
             reverb: 0.1,
             delay: 0.,
             inserts: vec![],
@@ -635,7 +638,9 @@ impl Project {
 
     pub fn number_objects(&mut self) {
         let mut id = 1;
+        let mut tracks = std::collections::HashMap::new();
         for t in &mut self.tracks {
+            tracks.insert(t.id, id);
             t.id = id;
             id += 1;
             for c in &mut t.clips {
@@ -654,6 +659,7 @@ impl Project {
             id += 1;
         }
         for t in &mut self.tracks {
+            t.routing.remap(&tracks);
             if let Some(id) = &mut t.sample_source
                 && let Some(new) = map.get(id)
             {

@@ -98,11 +98,9 @@ impl Block {
     }
 
     pub fn phrases<'a>(&'a self, project: &'a Project) -> impl Iterator<Item = Phrase<'a>> {
-        let solo = project.tracks.iter().any(|t| t.solo);
         project
-            .tracks
-            .iter()
-            .filter(move |t| !t.muted && (!solo || t.solo) && project.master > 0.)
+            .audible_parts()
+            .filter(move |_| project.master > 0.)
             .flat_map(move |track| {
                 let rises: Vec<_> = track
                     .curve(Param::Gain)

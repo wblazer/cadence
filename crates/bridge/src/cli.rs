@@ -10,6 +10,8 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl status                     Arrangement and IDs
   cadence ctl tracks offset=0 limit=48   Page through channels and meters
   cadence ctl conductor bar=5            Tempo, meter, beats, seconds and samples
+  cadence ctl describe add_bus           Group tracks or add a parallel FX return
+  cadence ctl describe duck              Sidechain from another track
   cadence ctl inspect track=1            Sound, mix and clip index (no notes)
   cadence ctl clip clip=42               Read one phrase; use a real clip ID
   cadence ctl describe                   Commands and batch edit vocabulary

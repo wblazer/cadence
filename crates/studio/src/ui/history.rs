@@ -308,6 +308,30 @@ fn track_diff(
     if a.solo != b.solo {
         changes.push(if b.solo { "Solo on" } else { "Solo off" }.into());
     }
+    if a.routing.output != b.routing.output {
+        let target = b
+            .routing
+            .output
+            .map_or_else(|| "Master".into(), |id| format!("track ID {id}"));
+        changes.push(format!("Output → {target}"));
+    }
+    if a.routing.sends != b.routing.sends {
+        changes.push(format!(
+            "Changed sends   ·   {} active",
+            b.routing.sends.len()
+        ));
+    }
+    if a.routing.duck != b.routing.duck {
+        changes.push(b.routing.duck.map_or_else(
+            || "Removed sidechain".into(),
+            |d| {
+                format!(
+                    "Sidechain from ID {}   ·   {:.1} dB depth",
+                    d.source, d.depth_db
+                )
+            },
+        ));
+    }
     if b.plays_samples() && a.key_source() != b.key_source() {
         changes.push("Changed keyboard sample".into());
     }

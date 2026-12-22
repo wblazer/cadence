@@ -63,6 +63,7 @@ pub enum Modal {
     Presets,
     AddTrack,
     Track,
+    Routing,
     Clip,
     Phrases,
     Ideas,
@@ -135,6 +136,7 @@ impl Ui {
                     | Modal::Track
                     | Modal::Midi
                     | Modal::Roll
+                    | Modal::Routing
                     | Modal::Clip
                     | Modal::Phrases
                     | Modal::Stretch
@@ -428,6 +430,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.ui.modal == Some(Modal::Form) {
         return form::key(s, k, true);
+    }
+    if s.ui.modal == Some(Modal::Routing) && !tx.key_repeat() {
+        return mixer::routing::key(s, k);
     }
     if s.ui.modal == Some(Modal::Chords) {
         return chords::key(s, k, true);

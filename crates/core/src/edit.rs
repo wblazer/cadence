@@ -36,6 +36,7 @@ impl Allocator {
             use Edit::*;
             let reserved = match edit {
                 AddTrack { id, .. }
+                | AddBus { id, .. }
                 | DuplicateTrack { id, .. }
                 | AddClip { id, .. }
                 | DuplicateClip { id, .. }
@@ -283,9 +284,30 @@ impl Project {
             }
             Edit::RemoveTrack { track } => {
                 let index = self.track_index(*track)?;
-                self.tracks.remove(index);
+                let removed = self.tracks.remove(index);
+                for t in &mut self.tracks {
+                    t.routing.disconnect(&removed);
+                }
                 self.midi.remove_track(*track);
             }
+            Edit::AddBus {
+                id,
+                name,
+                tracks,
+                return_fx,
+            } => {
+                self.add_bus(ids.track(*id)?, name.as_deref(), tracks, *return_fx)?;
+            }
+            Edit::Output { track, target } => self.track_mut(*track)?.routing.output = *target,
+            Edit::Send {
+                track,
+                target,
+                db,
+                pre,
+            } => {
+                self.track_mut(*track)?.routing.send(*target, *db, *pre)?;
+            }
+            Edit::Duck { track, sidechain } => self.track_mut(*track)?.routing.duck = *sidechain,
             Edit::DuplicateTrack { track, id } => {
                 let index = self.track_index(*track)?;
                 let mut t = self.tracks[index].clone();

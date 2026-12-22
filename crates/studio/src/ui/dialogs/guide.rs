@@ -83,6 +83,23 @@ pub(super) fn help(w: f32) -> El {
             ][..],
         ),
         (
+            "Piano roll",
+            &[
+                ("Middle-drag", "Pan notes across time and pitch"),
+                (
+                    "Ctrl + wheel",
+                    "Over notes: zoom time. Over keys: zoom pitch.",
+                ),
+                (
+                    "Shift-click a key",
+                    "Select that pitch · Alt adds another row",
+                ),
+                ("Fit / Back", "Frame the part or restore the previous view"),
+                ("Guides", "Show a reference, highlight or fold to a scale"),
+                ("Shift-drag in Vel", "Draw a velocity ramp through attacks"),
+            ][..],
+        ),
+        (
             "Edit",
             &[
                 ("Click / right-click", "Draw a note / erase a note"),
@@ -110,6 +127,14 @@ pub(super) fn help(w: f32) -> El {
                 ),
                 ("Right-click a track", "Rename, color, move or remove"),
                 ("Ctrl G", "Open the modular instrument"),
+                (
+                    "Mixer → Route",
+                    "Group tracks, send to a return or choose a sidechain",
+                ),
+                (
+                    "Stretch & pitch",
+                    "Fit a loop to bars or retune it independently",
+                ),
                 (
                     "Audio waveform",
                     "Click to cue. Drag edges to trim or the top dots to fade.",

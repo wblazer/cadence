@@ -157,6 +157,8 @@ impl Studio {
                     .map(|(index,t)| json!({
                         "index":index, "id":t.id, "name":t.name, "instrument":t.patch.instrument,
                         "muted":t.muted, "solo":t.solo, "gain":t.gain, "pan":t.pan,
+                        "output":t.routing.output, "send_count":t.routing.sends.len(),
+                        "duck_source": t.routing.duck.map(|d| d.source),
                         "clip_count":t.clips.len(), "peak":self.status.tracks.get(index),
                     })).collect();
                 let end = offset + rows.len();

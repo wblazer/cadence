@@ -419,9 +419,14 @@ fn matrix(s: &Studio, clock: &Project, d: &Draft, g: &Grid, w: f32) -> El {
             .child(txt("Layers", 12., 580., sub()))
     };
     rail = rail.child(title);
-    let solo = p.tracks.iter().any(|t| t.solo);
-    for t in p.tracks.iter().skip(g.top).take(g.visible) {
-        let off = t.muted || solo && !t.solo;
+    for (t, audible) in p
+        .tracks
+        .iter()
+        .zip(p.audible_tracks())
+        .skip(g.top)
+        .take(g.visible)
+    {
+        let off = !audible;
         let label = t.name.split(" · ").next().unwrap_or(&t.name);
         let icon = if off {
             &MUTE

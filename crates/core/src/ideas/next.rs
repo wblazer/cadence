@@ -86,8 +86,8 @@ impl Take<'_> {
             Drift => "Half-time",
         };
         let mut parts = 0;
-        for track in &self.project.tracks {
-            if !from.audible(self.project, track) || !to.audible(self.project, track) {
+        for track in self.project.audible_parts() {
+            if !from.gain_up(track) || !to.gain_up(track) {
                 continue;
             }
             let mut notes = from.events(track, None);

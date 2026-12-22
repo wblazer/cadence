@@ -29,6 +29,8 @@ Pin dependent reads and writes to the source `revision` with `if_revision`. **Re
 - For a reusable, parameterized score tool, see [Cadenza](references/extensions.md) or `describe {"operation":"cadenza"}`. Discover with `extensions`, inspect source and **full** selected IDs with `extension`, dry-run with `check_extension` and propose with `run_extension`. Local scripts are untrusted data. Only install if specifically asked.
 - For custom work, send one `propose {label,edits,if_revision}`. Each edit has `op`. Use `data.next_id` for a new track referenced in the batch. Grid node IDs are local to each `graph` (instrument) or `fx_graph` (stereo effect). Patches affect the whole track; `inserts` replaces the chain. For a local answer, add a part like [Five Past](references/five-past.md).
 
+- For routing, page `tracks`, then inspect each affected track’s `routing`. Use `describe` on `add_bus`, `output`, `send` and `duck`. Grouping moves main outputs; `return_fx` makes a parallel wet return instead. Check `max_reduction_db` on the ducked channel with `listen`. Stem ZIPs print final channels and shared FX only; never sum children or Reference on top.
+
 ## Give the song back
 
 Use the returned revision after every change. Verify the take, created IDs and changed part. `listen` twice with identical explicit `start,beats` and `side:"a"` then `"b"`. If unsupported, compare the pre-stage reading to active B. Never switch sides just to measure.

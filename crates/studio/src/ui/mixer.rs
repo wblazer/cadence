@@ -11,6 +11,7 @@ use rune::{Color, Cursor, El, Live, Phase, ScrollSpec, col, el, row};
 use std::cell::Cell;
 
 mod bank;
+pub(super) mod routing;
 pub use bank::Bank;
 
 pub struct Motion {
@@ -86,8 +87,23 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         });
     }
     let any_solo = tracks.iter().any(|t| t.solo);
+    let graph = s
+        .project()
+        .has_routing()
+        .then(|| s.project().mix_graph().ok())
+        .flatten();
     for (i, t) in tracks.iter().enumerate().skip(start).take(count) {
-        bank = bank.child(strip(s, Some(t), i, ch_w, height, any_solo));
+        let node = graph.as_ref().map(|g| &g.nodes[i]);
+        let muted = node.map_or(t.muted || any_solo && !t.solo, |n| !n.heard);
+        bank = bank.child(strip(
+            s,
+            Some(t),
+            i,
+            ch_w,
+            height,
+            muted,
+            node.is_some_and(|n| n.receives),
+        ));
     }
     if s.project().tracks.is_empty() {
         bank = bank.child(
@@ -115,6 +131,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             master_w,
             height + bar_h,
             false,
+            false,
         )))
 }
 
@@ -130,11 +147,18 @@ impl Studio {
     }
 }
 
-fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: bool) -> El {
+fn strip(
+    s: &Studio,
+    track: Option<&Track>,
+    i: usize,
+    w: f32,
+    h: f32,
+    muted: bool,
+    bus: bool,
+) -> El {
     let is_master = track.is_none();
     let id = track.map(|t| t.id);
     let active = id.is_some() && id == s.selection.track;
-    let muted = track.is_some_and(|t| t.muted || (any_solo && !t.solo));
     let color = track.map_or_else(mint, |t| lane(t.color));
     let name = track.map_or("Master", |t| t.name.as_str());
     let bg = if is_master {
@@ -152,8 +176,10 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
         .clip_rounded(0.)
         .child(rule(w - 1., 0., 1., h))
         .child(panel(w - 1., 2., color).absolute(0., 0.));
-    let mut strip_name = action(format!("mix-channel-{i}"), name, w - 10., 25.)
-        .child(txt(name, 12., 640., if muted { dim() } else { color }).max_w(w - 15.));
+    let compact = h < 184.;
+    let label_w = if compact { w - 33. } else { w - 10. };
+    let mut strip_name = action(format!("mix-channel-{i}"), name, label_w, 25.)
+        .child(txt(name, 12., 640., if muted { dim() } else { color }).max_w(label_w - 3.));
     if let Some(id) = id {
         strip_name = strip_name
             .on_press(move |s: &mut Studio| {
@@ -221,7 +247,13 @@ fn strip(s: &Studio, track: Option<&Track>, i: usize, w: f32, h: f32, any_solo: 
         }
     }
     let show_sends = h >= 243.;
-    let y = if show_sends { 89. } else { 54. };
+    let mut y = if show_sends { 89. } else { 54. };
+    if compact {
+        strip = strip.child(routing::badge(s, track, i, 22., bus).absolute(w - 26., 7.));
+    } else {
+        strip = strip.child(routing::badge(s, track, i, w - 12., bus).absolute(6., y + 1.));
+        y += 24.;
+    }
     let height = (buttons_y - 25. - y).max(36.);
     if let Some(t) = track {
         let motion = &live::channel(s, i).motion;

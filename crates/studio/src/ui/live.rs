@@ -83,6 +83,9 @@ impl Default for Readouts {
 }
 
 pub fn update(s: &mut Studio) {
+    if s.ui.modal == Some(super::Modal::Routing) {
+        super::mixer::routing::update(s);
+    }
     let song_beat = s.song_beat();
     let bar = s.timeline().measure(song_beat);
     let part = ((song_beat - bar.start) / bar.pulse() * 4. + 1e-7).floor() as i64;

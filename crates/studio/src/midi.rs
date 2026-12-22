@@ -45,14 +45,6 @@ fn tick(beat: f64) -> u32 {
     (beat * TPQ as f64).round() as u32
 }
 
-fn export_tracks(project: &Project) -> impl Iterator<Item = &Track> {
-    let soloing = project.tracks.iter().any(|t| t.solo);
-    project
-        .tracks
-        .iter()
-        .filter(move |t| !t.muted && (!soloing || t.solo))
-}
-
 fn export_notes(track: &Track) -> impl Iterator<Item = (f64, &Note)> {
     track.clips.iter().filter(|c| !c.muted).flat_map(|c| {
         c.notes
@@ -63,7 +55,9 @@ fn export_notes(track: &Track) -> impl Iterator<Item = (f64, &Note)> {
 }
 
 pub fn has_export_notes(project: &Project) -> bool {
-    export_tracks(project).any(|t| export_notes(t).next().is_some())
+    project
+        .audible_parts()
+        .any(|t| export_notes(t).next().is_some())
 }
 
 pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
@@ -75,7 +69,7 @@ pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
     let native = conductor::native(project)?;
     smf.tracks.push(conductor::track(project, &native));
     let mut melodic = 0u8;
-    for t in export_tracks(project) {
+    for t in project.audible_parts() {
         ensure!(
             smf.tracks.len() < u16::MAX as usize,
             "MIDI files can contain at most 65535 tracks including tempo. Solo fewer tracks."
@@ -320,6 +314,60 @@ pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(
     }
     song.validate()?;
     Ok((song, first.context("MIDI file has no playable notes")?))
+}
+
+#[test]
+fn soloed_buses_export_sources_not_sidechain_keys() {
+    let mut p = Project::blank("Routed MIDI");
+    p.tracks[0].clips[0].notes.push(Note {
+        id: 3,
+        pitch: 63,
+        velocity: 1.,
+        start: 1.,
+        length: 1.,
+    });
+    p.tracks[0].routing.output = Some(4);
+    p.tracks.push(Track {
+        id: 4,
+        solo: true,
+        ..Default::default()
+    });
+    p.tracks.push(Track {
+        id: 5,
+        clips: vec![Clip {
+            id: 6,
+            notes: vec![Note {
+                id: 7,
+                pitch: 41,
+                velocity: 1.,
+                start: 1.,
+                length: 1.,
+            }],
+            ..p.tracks[0].clips[0].clone()
+        }],
+        ..Default::default()
+    });
+    p.tracks[1].routing.duck = Some(cadence_core::Ducker {
+        source: 5,
+        ..Default::default()
+    });
+    assert!(has_export_notes(&p));
+    let mut bytes = Vec::new();
+    write(&p, &mut bytes).unwrap();
+    let notes: Vec<_> = Smf::parse(&bytes)
+        .unwrap()
+        .tracks
+        .into_iter()
+        .flatten()
+        .filter_map(|event| match event.kind {
+            TrackEventKind::Midi {
+                message: MidiMessage::NoteOn { key, .. },
+                ..
+            } => Some(key.as_int()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(notes, [63]);
 }
 
 #[test]

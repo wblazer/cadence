@@ -2,6 +2,8 @@ use super::*;
 use crate::tests::project;
 use cadence_core::{Automation, Effect, EffectKind, Param, Point, Track};
 
+mod routing;
+
 fn arrangement(count: usize, active: usize) -> Project {
     let mut p = project();
     let mut voice = p.tracks.pop().unwrap();

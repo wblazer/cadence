@@ -451,6 +451,7 @@ pub fn print_plugins(project: &Project, track: u64, rate: u32) -> Result<cadence
         "Turn on at least one plug-in to print"
     );
     source.muted = false;
+    source.routing = Default::default();
     let name = format!(
         "{} · Print",
         source.name.chars().take(54).collect::<String>()

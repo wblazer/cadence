@@ -83,6 +83,13 @@ const ACTIONS: &[Action] = &[
         Target::Panel(Panel::Mix),
     ),
     item(
+        "Route tracks · Bus, send or sidechain",
+        "",
+        "mixer routing group parallel return duck key compressor",
+        &MIX,
+        Target::Run(Studio::open_routing),
+    ),
+    item(
         "Track effects",
         "",
         "insert fx reverb delay",

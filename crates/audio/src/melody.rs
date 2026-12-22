@@ -68,7 +68,7 @@ pub fn plan(project: &Project, next_id: u64, clip: u64, snap: bool) -> Result<Me
     if phrase.coverage < 0.75 {
         warnings.push("Some of the sound had no clear pitch and was skipped.");
     }
-    if c.muted || source.muted || (solo && !source.solo) {
+    if c.muted || !project.audible_parts().any(|t| t.id == source.id) {
         warnings.push("The source is silent in A. The new instrument plays in B.");
     }
     if project.swing > 0. {

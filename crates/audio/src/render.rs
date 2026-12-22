@@ -42,7 +42,7 @@ struct Score {
 }
 
 impl Score {
-    fn new(project: &Project) -> Self {
+    fn new(project: &Project, mix: &Mix) -> Self {
         let mut events = Vec::with_capacity(project.note_count());
         for (i, track) in project.tracks.iter().enumerate() {
             for (index, clip) in track.clips.iter().enumerate().filter(|(_, c)| !c.muted) {
@@ -88,7 +88,7 @@ impl Score {
             let solo = project.tracks.iter().any(|t| t.solo);
             events.retain(|e| {
                 let t = &project.tracks[e.hit.track];
-                !t.muted && (!solo || t.solo)
+                mix.local(e.hit.track, t, solo)
             });
             polyphony = Self::peak_voices(&events);
         }
@@ -225,8 +225,7 @@ struct Strip {
 }
 
 impl Strip {
-    fn new(track: &Track, sr: f32, bpm: f32, solo: bool) -> Self {
-        let audible = !track.muted && (!solo || track.solo);
+    fn new(track: &Track, sr: f32, bpm: f32, audible: bool) -> Self {
         let params = Controls::from_track(track, 0., audible);
         Self {
             program: track
@@ -253,7 +252,7 @@ impl Strip {
         }
     }
 
-    fn process(&mut self, input: Frame, beat: f64, smooth: f32, decay: f32) -> Frame {
+    fn process(&mut self, input: Frame, beat: f64, smooth: f32) -> Frame {
         let p = &mut self.params;
         p.level = blend(p.level, self.target.level, smooth);
         p.delay = mix(p.delay, self.target.delay, smooth);
@@ -262,9 +261,12 @@ impl Strip {
             Some(fx) => fx.process(input, beat, smooth, p.color),
             None => input,
         };
-        let mut out = self.rack.process(signal, beat);
+        self.rack.process(signal, beat)
+    }
+
+    fn post(&mut self, mut out: Frame, decay: f32) -> Frame {
         for (i, v) in out.iter_mut().enumerate() {
-            *v = clean(*v * p.level[i]);
+            *v = clean(*v * self.params.level[i]);
             self.meter[i] = clean(v.abs().max(self.meter[i] * decay));
         }
         self.last = out;
@@ -299,10 +301,12 @@ impl Plan {
         }
         let bpm = project.bpm as f32;
         let solo = project.tracks.iter().any(|track| track.solo);
+        let mix = Mix::new(&project, sr);
         let strips = project
             .tracks
             .iter()
-            .map(|t| Strip::new(t, sr, bpm, solo))
+            .enumerate()
+            .map(|(i, t)| Strip::new(t, sr, bpm, mix.enabled(i, t, solo)))
             .collect();
         let mut by_id: Vec<_> = project
             .tracks
@@ -311,10 +315,10 @@ impl Plan {
             .map(|(i, t)| (t.id, i))
             .collect();
         by_id.sort_unstable();
-        let score = Score::new(&project);
+        let score = Score::new(&project, &mix);
         Self {
             voice_pool: score.voice_pool(),
-            mix: Mix::new(&project.tracks),
+            mix,
             by_id,
             plugins: plugins::Board::new(&project, sr),
             regions: Regions::new(&project, sr, &score),
@@ -337,6 +341,9 @@ impl Plan {
     }
 
     pub fn voice_warning(&self) -> Option<&'static str> {
+        if self.mix.invalid {
+            return Some("Invalid mixer routing. Check outputs, sends and sidechains.");
+        }
         (self.score.polyphony > VOICE_LIMIT).then_some(
             "Too many notes at once for the synth voice pool. Thin the chord or solo fewer parts.",
         )
@@ -523,6 +530,10 @@ impl Renderer {
         self.plan.strips[index].last
     }
 
+    pub fn duck_gain(&self, index: usize) -> f32 {
+        self.plan.mix.duck_gain(index).unwrap_or(1.)
+    }
+
     pub fn active_frames(&self) -> impl Iterator<Item = (usize, Frame)> + '_ {
         self.plan
             .mix
@@ -612,6 +623,7 @@ impl Renderer {
                 continue;
             };
             incoming.mix.activate(j);
+            edge |= incoming.mix.inherit(j, &old.mix, i);
             let new_track = &incoming.project.tracks[j];
             if let (Some(prev), Some(next)) = (&mut old.plugins, &mut incoming.plugins) {
                 edge |= next.inherit_track(prev, i, j, &incoming.score, self.beat);
@@ -723,6 +735,7 @@ impl Renderer {
         }
         self.returns.reset();
         self.plan.master.reset();
+        self.plan.mix.reset();
         for &i in &self.plan.mix.active {
             let strip = &mut self.plan.strips[i];
             if let Some(fx) = &mut strip.fx {
@@ -966,7 +979,7 @@ impl Renderer {
     }
 
     pub fn frame_with_mix(&mut self, tap: impl FnOnce([Frame; 2], Frame)) -> Frame {
-        if self.asleep() {
+        if self.plan.mix.invalid || self.asleep() {
             return SILENCE;
         }
         if !self.offline && (self.prime_frames > 0 || self.tick.is_multiple_of(64)) {

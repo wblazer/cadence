@@ -148,7 +148,9 @@ fn quiet_reason(s: &Studio, add: bool) -> Option<&'static str> {
         Some("Master volume is at zero. Raise it in the mixer to hear sounds.")
     } else if track.is_some_and(|t| t.muted) {
         Some("This track is muted. Switch off M to hear it.")
-    } else if !track.is_some_and(|t| t.solo) && song.tracks.iter().any(|t| t.solo) {
+    } else if track.is_some_and(|t| !song.audible_parts().any(|part| part.id == t.id)) {
+        Some("Check solo and mute on this track and its output bus.")
+    } else if track.is_none() && song.tracks.iter().any(|t| t.solo) {
         Some("Other tracks are soloed. Switch off S to hear this track.")
     } else if track.is_some_and(|t| t.value_at(Param::Gain, s.song_beat()) <= 0.) {
         Some("Track volume is at zero here. Check the mixer or automation.")
