@@ -14,13 +14,16 @@ midly = { version = "0.5.3", default-features = false, features = ["std"] }
 midir = "0.11.2"
 rtrb = "0.4.1"
 hound = "3.5"
+symphonia = { version = "=0.6.1", default-features = false, features = [
+    "aiff", "pcm", "mp3", "id3v2", "flac", "ogg", "vorbis", "opt-simd",
+] }
 base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 rune = { git = "https://github.com/anomalyco/rune", rev = "fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5", default-features = false, features = [
     "accessibility", "cpu-boot", "dbus", "embedded-fonts", "icons", "json",
-    "metal-backend", "partial-damage", "png", "retained-paint", "svg",
+    "metal-backend", "native-file-dialog", "partial-damage", "png", "retained-paint", "svg",
     "text-edit", "tooling", "wayland-csd-title", "wgsl-compiler", "x11",
 ] }
 

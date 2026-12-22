@@ -386,8 +386,7 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
 pub(super) fn imports(s: &Studio, w: f32) -> El {
     let mut content = body(w);
     let missing: Vec<_> = s.project().sources().filter(|s| s.missing()).collect();
-    let relink = !missing.is_empty();
-    if relink {
+    if !missing.is_empty() {
         let folder = s
             .saved
             .as_ref()
@@ -395,7 +394,7 @@ pub(super) fn imports(s: &Studio, w: f32) -> El {
                 format!("{}.cadence.media", saved.name)
             });
         content=content.child(txt(format!("{} missing or damaged",missing.len()),14.,660.,red()))
-            .child(info("Drop the original WAV or choose it below. Only an exact audio match reconnects the clips. Save As to collect a fresh copy.",w))
+            .child(info("Drop the original audio or choose it below. Only an exact audio match reconnects the clips. Save As to collect a fresh copy.",w))
             .child(heading(folder).max_w(w));
         for source in missing {
             let disk = source.disk.as_ref().unwrap();
@@ -424,38 +423,31 @@ pub(super) fn imports(s: &Studio, w: f32) -> El {
                     .child(txt(disk.filename(), 11.5, 490., sub()).max_w(w - 20.)),
             );
         }
-    } else {
-        content=content.child(info("Drop a WAV or MIDI file, or choose one below. Your recordings stay here as WAVs. Long files stream from disk.",w));
     }
     content = content
         .child(copy_path("import-path", root(s).join("imports"), w))
         .child(
             line_of(w)
-                .child(heading(if relink {
-                    "Choose a matching WAV".into()
-                } else {
-                    format!("Add at {} · New tracks", stamp(s.status.beat))
-                }))
+                .child(heading("Choose matching audio"))
                 .child(el().grow(1.))
                 .child(chip("refresh", "Refresh", 78., raised(), main(), |s| {
                     s.act(Command::Files)
                 })),
         );
     for (i, name) in s.catalog.imports.iter().enumerate() {
-        if relink && !name.to_lowercase().ends_with(".wav") {
+        if name.rsplit_once('.').is_some_and(|(_, ext)| {
+            ext.eq_ignore_ascii_case("mid") || ext.eq_ignore_ascii_case("midi")
+        }) {
             continue;
         }
         let target = name.clone();
-        let icon = if name.to_lowercase().ends_with(".wav") {
-            &SOUND
-        } else {
-            &NOTES
-        };
         content = content.child(
-            command_row(format!("import-{i}"), name, icon, main(), w, move |s| {
+            command_row(format!("import-{i}"), name, &SOUND, main(), w, move |s| {
                 s.dismiss();
                 s.act(Command::Import {
                     name: target.clone(),
+                    sampler: false,
+                    alongside: vec![],
                     track: None,
                     beat: Some(s.status.beat),
                 });

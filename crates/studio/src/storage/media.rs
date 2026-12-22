@@ -9,7 +9,7 @@ pub(crate) fn folder(path: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
-fn open_file(dir: &Path, name: &str) -> Result<File> {
+pub(super) fn open_file(dir: &Path, name: &str) -> Result<File> {
     use rustix::fs::{AtFlags, FileType, Mode, OFlags, open, openat, statat};
     use std::os::unix::fs::MetadataExt;
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
@@ -29,7 +29,7 @@ fn open_file(dir: &Path, name: &str) -> Result<File> {
 }
 
 #[cfg(not(unix))]
-fn open_file(dir: &Path, name: &str) -> Result<File> {
+pub(super) fn open_file(dir: &Path, name: &str) -> Result<File> {
     ensure!(dir.symlink_metadata()?.is_dir(), "Unsafe media directory");
     let path = dir.join(name);
     ensure!(path.symlink_metadata()?.is_file(), "Unsafe media file");
@@ -148,24 +148,22 @@ pub(super) fn resolve(project: &Project, replacement: &Sample) -> Result<Done> {
     }
     ensure!(
         n > 0,
-        "That WAV doesn’t match the missing audio. Drop the original recording or its saved media WAV."
+        "That file doesn’t match the missing audio. Drop the original recording or its saved media WAV."
     );
     song.validate()?;
     Ok(Done::Relinked(song, n))
 }
 
-pub(super) fn read_wav(root: &Path, path: &Path, name: &str, budget: usize) -> Result<Arc<Sample>> {
-    ensure!(
-        path.symlink_metadata()?.is_file(),
-        "Choose a regular WAV file"
-    );
-    let mut wav = hound::WavReader::new(BufReader::new(File::open(path)?))?;
+pub(super) fn read_wav(
+    root: &Path,
+    file: File,
+    name: &str,
+    budget: usize,
+    progress: &source::Progress,
+) -> Result<source::Audio> {
+    let mut wav = hound::WavReader::new(BufReader::new(file))?;
     let spec = wav.spec();
-    ensure!((1..=2).contains(&spec.channels), "Use a mono or stereo WAV");
-    ensure!(
-        (8000..=192000).contains(&spec.sample_rate),
-        "Unsupported sample rate"
-    );
+    source::check_spec(spec.channels as usize, spec.sample_rate)?;
     ensure!(
         (8..=32).contains(&spec.bits_per_sample),
         "Unsupported PCM width"
@@ -179,11 +177,12 @@ pub(super) fn read_wav(root: &Path, path: &Path, name: &str, budget: usize) -> R
     let mut out = MediaWriter::new(root, spec.sample_rate)?;
     let mut block = Vec::with_capacity(8192);
     let mut decode = |next: &mut dyn FnMut() -> Result<f32>| -> Result<()> {
-        for _ in 0..count {
+        for frame in 0..count {
             let left = next()?;
             let right = if spec.channels == 2 { next()? } else { left };
             block.push([left, right]);
             if block.len() == 8192 {
+                progress.update(frame as u64 + 1, Some(count as u64))?;
                 out.write(&block)?;
                 block.clear();
             }
@@ -200,5 +199,9 @@ pub(super) fn read_wav(root: &Path, path: &Path, name: &str, budget: usize) -> R
             decode(&mut || Ok(iter.next().context("Incomplete WAV")?? as f32 / divisor))?;
         }
     }
-    out.finish(name.into(), budget)
+    Ok(source::Audio {
+        sample: out.finish(name.into(), budget)?,
+        channels: spec.channels as usize,
+        format: "WAV",
+    })
 }

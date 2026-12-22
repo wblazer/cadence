@@ -423,6 +423,7 @@ impl Studio {
 
     pub fn next_poll(&self) -> Option<Duration> {
         if self.status.playing
+            || self.source_active()
             || !self.held.is_empty()
             || self.recording.is_some()
             || self.ui.meter_active
@@ -443,10 +444,11 @@ impl Studio {
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
         if let Some(engine) = &self.engine {
-            let status = engine.status();
+            let mut status = engine.status();
+            let issues = engine.media_status();
+            changed |= self.pump_sources(&mut status);
             changed |= status.playing != self.status.playing || status.device != self.status.device;
             self.status = status;
-            let issues = engine.media_status();
             let previous = std::mem::replace(&mut self.media_issues, issues);
             if issues.1 > previous.1 {
                 self.error("Audio file changed or unreadable · Reopen and relink the original WAV");

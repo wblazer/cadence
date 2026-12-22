@@ -141,6 +141,10 @@ pub enum Command {
         name: String,
         track: Option<u64>,
         beat: Option<f64>,
+        #[serde(default)]
+        sampler: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        alongside: Vec<String>,
     },
     Edit {
         label: Option<String>,
