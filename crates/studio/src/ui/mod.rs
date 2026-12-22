@@ -369,10 +369,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     if s.ui.follow
         && s.status.playing
         && !s.input.take.as_ref().is_some_and(|t| t.audition)
-        && s.ui.arrange_drag.is_none()
-        && s.ui.overview_drag.is_none()
-        && !s.panning()
-        && s.ui.auto_drag.is_none()
+        && !s.hand_editing()
     {
         changed |= s.follow_playhead();
     }
@@ -422,6 +419,16 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
             && matches!(&k.key, Key::Text(t) if t.len()==1 && !k.mods.ctrl && !k.mods.cmd && !k.mods.alt && (TYPING_KEYS.contains(&t.to_ascii_lowercase()) || "zxr".contains(&t.to_ascii_lowercase())));
         if !keyboard {
             return false;
+        }
+    }
+    if s.ui.modal.is_none() && s.hand_editing() {
+        if k.key == Key::Escape || (k.key == Key::Command('z') && !k.mods.shift) {
+            tx.cancel_pointer();
+            return true;
+        }
+        let play = matches!(&k.key, Key::Text(t) if t == " " || (t.len() == 1 && !k.mods.shift && TYPING_KEYS.contains(&t.to_ascii_lowercase())));
+        if !play {
+            return true;
         }
     }
     if navigation::key(s, k) || shortcuts::key(s, k) {

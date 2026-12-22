@@ -64,6 +64,34 @@ fn cancelling_a_pan_restores_the_view_and_follow() {
 }
 
 #[test]
+fn undo_cancels_a_grab_instead_of_undoing_the_previous_edit() {
+    let mut rt = studio(Studio::new(), (1280., 800.));
+    rt.hooks.on_key_capture = Some(crate::ui::key_down);
+    rt.click("mute-1");
+    let before = rt.state.session.revision();
+    let gain = rt.state.project().master;
+    let (x, y) = rt.find("master-volume").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_move(x - 12., y);
+    rt.frame(0.02);
+    assert!(rt.state.hand_editing());
+    rt.key(Key::Command('p').into());
+    rt.frame(0.02);
+    assert!(rt.state.ui.modal.is_none());
+    rt.key(Key::Command('z').into());
+    rt.frame(0.02);
+    assert!(!rt.state.hand_editing());
+    rt.pointer_up(x - 16., y);
+    rt.frame(0.02);
+    assert_eq!(rt.state.session.revision(), before);
+    assert_eq!(rt.state.project().master, gain);
+    assert!(rt.state.project().tracks[0].muted);
+    rt.key(Key::Command('z').into());
+    rt.frame(0.02);
+    assert!(!rt.state.project().tracks[0].muted);
+}
+
+#[test]
 fn shrinking_the_track_stack_keeps_visible_selection_but_respects_manual_pan() {
     let mut rt = studio(Studio::new(), (1720., 1100.));
     let last = rt.state.project().tracks.last().unwrap().id;

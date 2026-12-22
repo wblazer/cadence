@@ -205,10 +205,6 @@ pub(super) fn arrangement(widget: El, l: Layout) -> El {
 }
 
 pub(super) fn key(s: &mut Studio, k: &KeyEvent) -> bool {
-    if k.key == Key::Escape && s.panning() {
-        s.cancel_pan();
-        return true;
-    }
     if s.ui.modal.is_some()
         || s.hand_editing()
         || s.selection.panel == Panel::Grid
