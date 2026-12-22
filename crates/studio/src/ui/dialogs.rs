@@ -1,0 +1,361 @@
+mod guide;
+mod song;
+mod sound;
+mod tools;
+
+use super::{Modal, controls::Channel, icons::*, layout::Layout, style::*};
+use crate::{
+    storage::{self, Job},
+    studio::{Studio, presets, songs},
+};
+use cadence_core::{
+    ideas::{IdeaKind, IdeaStyle},
+    *,
+};
+use rune::{Color, El, Icon, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row, text_input};
+use std::path::PathBuf;
+
+#[derive(Clone)]
+enum Destination {
+    New,
+    Song(String),
+    File(String),
+    Recover,
+    Drop(PathBuf),
+    Close,
+}
+
+pub struct State {
+    input: TextEdit,
+    next: Option<Destination>,
+    waiting: Option<u64>,
+    replace: Option<(Modal, String)>,
+    format: Format,
+    rate: u32,
+    family: Option<Instrument>,
+    personal: bool,
+    style: IdeaStyle,
+    kind: IdeaKind,
+    seed: u64,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            input: TextEdit::new(""),
+            next: None,
+            waiting: None,
+            replace: None,
+            format: Format::Wav,
+            rate: 48000,
+            family: None,
+            personal: false,
+            style: IdeaStyle::Pocket,
+            kind: IdeaKind::Start,
+            seed: 0,
+        }
+    }
+}
+
+impl Studio {
+    pub(super) fn open(&mut self, m: Modal) {
+        if self.ui.dialog.waiting.is_some() {
+            return;
+        }
+        self.release_all();
+        self.ui.keys.clear();
+        self.notice = None;
+        let text = match m {
+            Modal::Track => self.track().map(|t| t.name.clone()),
+            Modal::Clip => self.clip().map(|t| t.name.clone()),
+            Modal::SavePatch => self.track().map(|t| voice_name(t).to_owned()),
+            Modal::Save => Some(
+                self.saved_name
+                    .clone()
+                    .unwrap_or_else(|| self.project().name.clone()),
+            ),
+            Modal::Export | Modal::SongSettings => Some(self.project().name.clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let len = text.len();
+        self.ui.dialog.input = TextEdit::new(text);
+        self.ui.dialog.input.set_selection(0, len);
+        self.ui.dialog.replace = None;
+        self.ui.dialog.family = None;
+        self.ui.dialog.personal = false;
+        if m == Modal::Ideas {
+            self.ui.dialog.kind = if self
+                .project()
+                .tracks
+                .iter()
+                .all(|t| t.clips.iter().all(|c| c.notes.is_empty()))
+            {
+                IdeaKind::Start
+            } else if self.clip().is_some_and(|c| !c.notes.is_empty()) {
+                IdeaKind::Answer
+            } else {
+                IdeaKind::Next
+            };
+        }
+        self.ui.modal = Some(m);
+        if matches!(
+            m,
+            Modal::Songbook
+                | Modal::Save
+                | Modal::Export
+                | Modal::Import
+                | Modal::Presets
+                | Modal::SavePatch
+        ) && self.services.is_some()
+        {
+            self.act(Command::Files);
+        }
+    }
+
+    fn dismiss(&mut self) {
+        if self.ui.dialog.waiting.is_some() {
+            return;
+        }
+        self.ui.modal = None;
+        self.ui.dialog.next = None;
+        self.ui.dialog.replace = None;
+    }
+
+    fn submit_dialog(&mut self) {
+        let Some(m) = self.ui.modal else { return };
+        let text = self.ui.dialog.input.text.trim().to_string();
+        if let Err(e) = check_name(&text) {
+            self.error(e.to_string());
+            return;
+        }
+        match m {
+            Modal::Save | Modal::Export | Modal::SavePatch => self.write_named(m, &text, false),
+            Modal::Track => {
+                if let Some(track) = self.selection.track {
+                    self.dismiss();
+                    self.edit(
+                        "Rename track",
+                        vec![
+                            Channel {
+                                name: Some(text),
+                                ..Default::default()
+                            }
+                            .edit(track),
+                        ],
+                    );
+                }
+            }
+            Modal::Clip => {
+                if let Some(clip) = self.selection.clip {
+                    self.dismiss();
+                    self.edit(
+                        "Rename clip",
+                        vec![Edit::Clip {
+                            clip,
+                            name: Some(text),
+                            track: None,
+                            start: None,
+                            length: None,
+                            muted: None,
+                        }],
+                    );
+                }
+            }
+            Modal::SongSettings => {
+                self.dismiss();
+                self.edit("Rename song", vec![Edit::Rename { name: text }]);
+            }
+            _ => (),
+        }
+    }
+}
+
+pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
+    let (title, icon, ideal_w) = match m {
+        Modal::Songbook => ("Songbook", &BRAND, 610.),
+        Modal::Save => ("Save song", &SAVE, 458.),
+        Modal::Export => ("Export", &EXPORT, 500.),
+        Modal::Agent => ("Agent connection", &AGENT, 582.),
+        Modal::Help => ("Playing Cadence", &HELP, 548.),
+        Modal::Presets => ("Choose a sound", &SOUND, 632.),
+        Modal::AddTrack => ("Add a track", &PLUS, 632.),
+        Modal::Track => ("Track", &MIX, 468.),
+        Modal::Clip => ("Clip & notes", &NOTES, 502.),
+        Modal::Ideas => ("Ideas", &MAGIC, 524.),
+        Modal::Snap => ("Snap to grid", &ROLL, 460.),
+        Modal::SavePatch => ("Save sound", &SAVE, 458.),
+        Modal::Unsaved => ("Before you go", &SAVE, 468.),
+        Modal::Replace => ("Replace this file?", &SAVE, 468.),
+        Modal::Import => ("Import audio or MIDI", &OPEN, 556.),
+        Modal::SongSettings => ("Song settings", &TUNE, 470.),
+    };
+    let width = (l.w - 28.).min(ideal_w);
+    let w = width - 40.;
+    let content = match m {
+        Modal::Songbook => song::songbook(s, w),
+        Modal::Import => song::imports(s, w),
+        Modal::Save | Modal::Export | Modal::SavePatch => song::save_form(s, m, w),
+        Modal::Replace => song::replace(s, w),
+        Modal::Unsaved => song::unsaved(s, w),
+        Modal::Agent => guide::agent(s, w),
+        Modal::Help => guide::help(w),
+        Modal::Presets | Modal::AddTrack => sound::browser(s, m, w),
+        Modal::Track => tools::track(s, w),
+        Modal::Clip => tools::clip(s, w),
+        Modal::Snap => tools::snap(s, w),
+        Modal::Ideas => guide::ideas(s, w),
+        Modal::SongSettings => tools::settings(s, w),
+    };
+    let color = if matches!(m, Modal::Agent | Modal::Ideas) {
+        lilac()
+    } else {
+        accent_for(s)
+    };
+    let head = row()
+        .w(w)
+        .h(56.)
+        .center_y()
+        .gap(10.)
+        .child(glyph(icon, 21., color))
+        .child(txt(title, 18., 680., main()))
+        .child(el().grow(1.))
+        .child(tool(
+            "dialog-close",
+            "Close · Esc",
+            &CLOSE,
+            sub(),
+            Studio::dismiss,
+        ));
+    let mut scroll = col()
+        .key(format!("dialog-scroll-{m:?}"))
+        .w(w + 12.)
+        .max_h((l.h - 108.).max(144.))
+        .scroll(ScrollSpec::default())
+        .gap(10.)
+        .child(content);
+    if let Some((error, _, true)) = &s.notice {
+        scroll = scroll.child(txt(error, 12., 580., red()).w(w).wrap_anywhere());
+    }
+    let card = col()
+        .key(format!("dialog-{m:?}"))
+        .w(width)
+        .px(20.)
+        .pb(18.)
+        .role("dialog")
+        .label(title)
+        .radius(15.)
+        .fill(c(0x24242a))
+        .border(1., main().alpha(0.12))
+        .shadow(10., 50., c(0x000000).alpha(0.58))
+        .modal(true, Studio::dismiss)
+        .child(head)
+        .child(scroll);
+    panel(l.w, l.h, c(0x07070b).alpha(0.65))
+        .key("veil")
+        .center()
+        .child(card)
+}
+
+fn body(w: f32) -> El {
+    col().w(w).gap(12.)
+}
+fn line_of(w: f32) -> El {
+    row().w(w).center_y().gap(7.)
+}
+fn heading(name: impl Into<String>) -> El {
+    txt(name, 12., 650., sub())
+}
+fn info(label: impl Into<String>, w: f32) -> El {
+    txt(label, 12.5, 490., sub()).w(w).wrap()
+}
+fn divider(w: f32) -> El {
+    panel(w, 1., line())
+}
+
+fn entry(s: &Studio, w: f32, label: &str) -> El {
+    text_input(&s.ui.dialog.input, TextStyle::new(15., 550.))
+        .key("dialog-input")
+        .label(label)
+        .single_line()
+        .autofocus()
+        .color(main())
+        .fill(base())
+        .border(1., line())
+        .radius(7.)
+        .focus_ring(1.5, 0., accent_for(s))
+        .padding(11.)
+        .size(w, 41.)
+        .on_edit(|s: &mut Studio| &mut s.ui.dialog.input)
+        .on_submit(|s: &mut Studio, _| s.submit_dialog())
+}
+
+fn primary(key: &str, title: &str, w: f32, f: impl Fn(&mut Studio) + 'static) -> El {
+    action(key, title, w, 34.)
+        .fill(accent())
+        .hover_brightness(1.08)
+        .child(txt(title, 13., 650., ink()))
+        .on_press(f)
+}
+
+fn option(
+    key: impl Into<String>,
+    title: &str,
+    width: f32,
+    selected: bool,
+    color: Color,
+    f: impl Fn(&mut Studio) + 'static,
+) -> El {
+    chip(
+        key,
+        title,
+        width,
+        if selected {
+            color.alpha(0.17)
+        } else {
+            raised()
+        },
+        if selected { color } else { main() },
+        f,
+    )
+}
+
+fn copy_path(key: &str, path: PathBuf, w: f32) -> El {
+    let name = path.display().to_string();
+    action(key, "Copy folder path", w, 34.)
+        .fill(base())
+        .px(10.)
+        .gap(9.)
+        .justify_between()
+        .child(label(&name, 11.5, sub()).max_w(w - 41.))
+        .child(glyph(&DUP, 15., sub()))
+        .on_press(move |s: &mut Studio, tx: &mut Tx| {
+            tx.copy(name.clone());
+            s.message("Folder path copied");
+        })
+}
+
+fn root(s: &Studio) -> PathBuf {
+    if s.catalog.root.as_os_str().is_empty() {
+        storage::home()
+    } else {
+        s.catalog.root.clone()
+    }
+}
+
+fn command_row(
+    key: impl Into<String>,
+    title: &str,
+    icon: &'static Icon,
+    fg: Color,
+    w: f32,
+    f: impl Fn(&mut Studio) + 'static,
+) -> El {
+    action(key, title, w, 34.)
+        .gap(9.)
+        .px(9.)
+        .child(glyph(icon, 16., fg))
+        .child(txt(title, 13., 560., fg).max_w(w - 48.))
+        .child(el().grow(1.))
+        .on_press(f)
+}

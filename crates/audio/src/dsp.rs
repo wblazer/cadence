@@ -58,7 +58,9 @@ pub fn wrap(x: f32) -> f32 {
 pub fn sine(phase: f32) -> f32 {
     let x = (0.25 - (wrap(phase + 0.25) - 0.5).abs()) * (2.0 * PI);
     let z = x * x;
-    x * (1.0 + z * (-0.16666667 + z * (0.008333331 + z * (-0.000198409 + z * (2.7526e-6 - z * 2.388e-8)))))
+    x * (1.0
+        + z * (-0.16666667
+            + z * (0.008333331 + z * (-0.000198409 + z * (2.7526e-6 - z * 2.388e-8)))))
 }
 
 #[inline]
@@ -130,7 +132,12 @@ impl Coeffs {
         let g = (PI * (hz / sr).clamp(0.0001, 0.455)).tan();
         let a1 = 1.0 / (1.0 + g * (g + damping));
         let a2 = g * a1;
-        Self { a1, a2, a3: a2 * g, k: damping }
+        Self {
+            a1,
+            a2,
+            a3: a2 * g,
+            k: damping,
+        }
     }
 }
 
@@ -156,7 +163,10 @@ mod tests {
         for i in 0..1000 {
             let p = i as f32 * 0.001;
             assert!((sine(p) - (p * 2.0 * PI).sin()).abs() < 2e-6);
-            for (s, x) in sum.iter_mut().zip([sine(p), saw(p, 0.001), triangle(p), pulse(p, 0.001, 0.3)]) {
+            for (s, x) in
+                sum.iter_mut()
+                    .zip([sine(p), saw(p, 0.001), triangle(p), pulse(p, 0.001, 0.3)])
+            {
                 *s += x;
             }
         }

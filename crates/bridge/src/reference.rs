@@ -1,4 +1,46 @@
+use anyhow::Result;
+use cadence_core::{Effect, EffectKind};
 use serde_json::{Value, json};
+
+pub fn effects() -> Result<Value> {
+    use EffectKind::*;
+    let mut processors = Vec::new();
+    for &kind in EffectKind::ALL {
+        let effect = Effect::new(kind);
+        let defaults: Value = serde_json::from_slice(&serde_json::to_vec(&effect)?)?;
+        let controls = match kind {
+            Drive => ["saturation", "low-pass", "symmetry (0.5 centered)"],
+            Filter => ["resonance", "cutoff", "low / band / high-pass"],
+            Chorus => ["depth", "delay center", "rate"],
+            Delay => ["feedback", "damping cutoff", "rhythmic division"],
+            Reverb => ["diffusion + wet level", "damping cutoff", "decay"],
+            Compressor => ["compression + makeup", "attack", "release"],
+            BellEq => [
+                "gain −15..+15 dB",
+                "frequency 30×2^(9t) Hz",
+                "Q 0.25×2^(5u)",
+            ],
+            LowCut => ["Q 0.5×2^(2a)", "cutoff 20×2^(7t) Hz", "slope 12→24 dB/oct"],
+            Tape => ["drive 0..18 dB", "roll-off 4000×2^(2t) Hz", "wow 0..3 ms"],
+            Pump => [
+                "duck 0..24 dB",
+                "recovery gradual→fast",
+                "cycle ¼,½,1,2,4 beats",
+            ],
+            AutoPan => ["depth", "sine→soft square", "cycle ¼,½,1,2,4,8,16 beats"],
+            Phaser => [
+                "feedback 0..80%",
+                "center 100×2^(5t) Hz",
+                "rate 0.05×2^(6u) Hz",
+            ],
+        };
+        processors.push(json!({"defaults":defaults,"controls":controls}));
+    }
+    Ok(json!({
+        "description":"Use inserts to replace a chain (up to six). Pass just kind to use defaults, or override individual fields. Knobs 0–1; mix 0=dry, 1=wet. Controls are amount (a), tone (t), time (u) in that order. Pump is beat-locked, not a sidechain. Try 0.5 mix for phaser notches.",
+        "processors":processors
+    }))
+}
 
 pub fn edit(op: &str) -> (&'static str, Value) {
     let (description, mut example) = match op {
@@ -42,7 +84,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"track":1,"gain":0.72,"pan":-0.15,"delay":0.22}),
         ),
         "patch" => (
-            "Change only supplied sound fields. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes with amount -1–1.",
+            "Change supplied fields only. Macros/sustain 0–1; attack 0–10 s; decay/release 0–12 s; detune ±100 cents; intervals ±24 semitones. clear_layer removes a layer. LFO 0.01–30 Hz. mods replaces up to 8 routes, amount -1–1. For modular instruments see describe graph. Sample trim 0 ≤ sample_start < sample_end ≤ 1.",
             json!({"track":1,"patch":{"instrument":"synth","wave_a":"triangle","wave_b":"saw","fm":0.16,"tone":0.43,"lfo_rate":0.28,"mods":[{"source":"lfo","target":"morph","amount":0.31}]}}),
         ),
         "preset" => (
@@ -50,7 +92,7 @@ pub fn edit(op: &str) -> (&'static str, Value) {
             json!({"track":1,"name":"<preset name>"}),
         ),
         "inserts" => (
-            "Replace the ordered effects chain, up to 6. Omit track for master. Knobs 0–1; [] clears the chain.",
+            "Replace the ordered effects chain, up to 6. Omit track for master. Knobs 0–1; [] clears the chain. See describe effects for each kind's defaults and controls.",
             json!({"track":1,"effects":[{"kind":"chorus","mix":0.2},{"kind":"delay","mix":0.13,"time":0.36}]}),
         ),
         "automate" => (
@@ -116,11 +158,25 @@ pub fn edit(op: &str) -> (&'static str, Value) {
     (description, example)
 }
 
+pub fn spark() -> Value {
+    json!({"op":"patch","track":1,"patch":{"graph":{
+        "name":"Spark","left":2,
+        "nodes":[
+            {"id":1,"unit":{"kind":"osc","wave":"sine","ratio":2}},
+            {"id":2,"unit":{"kind":"osc","wave":"sine","phase":1,"index":0.18}}
+        ]
+    }}})
+}
+
 pub fn recipes() -> Value {
     json!({
         "how":"Pass one recipe to propose with if_revision from status. Replace all IDs and beat ranges with real ones. New IDs 81 and 82 must be unused. A proposal switches to B; let the human decide.",
         "drums":"MIDI kick 36, rim 37, snare 38, clap 39, tom 41, closed/open hats 42/46, crash 49, ride 51, shaker 70, perc 75",
         "recipes":[
+            {"label":"Night drive","edits":[
+                {"op":"inserts","track":1,"effects":[{"kind":"low_cut"},{"kind":"tape","amount":0.23},{"kind":"auto_pan","mix":0.4}]}
+            ]},
+            {"label":"Spark","edits":[spark()]},
             {"label":"Behind the beat","edits":[
                 {"op":"quantize","clip":2,"grid":0.25,"strength":0.62},
                 {"op":"humanize","clip":2,"timing":0.023,"velocity":0.06,"seed":41}

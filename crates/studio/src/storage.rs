@@ -1,0 +1,502 @@
+use crate::midi;
+use anyhow::{Context, Result, bail, ensure};
+use cadence_core::*;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tempfile::NamedTempFile;
+
+const MAX_BYTES: u64 = 160 * 1024 * 1024;
+const RECOVERY: &str = "Last session.cadence";
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Catalog {
+    pub root: PathBuf,
+    pub projects: Vec<String>,
+    pub patches: Vec<String>,
+    pub imports: Vec<String>,
+    pub exports: Vec<String>,
+    pub recovery: bool,
+}
+
+pub enum Job {
+    Files,
+    Listen {
+        start: f64,
+        beats: f64,
+        audio: bool,
+        variation: Option<(Side, String)>,
+    },
+    Open(String),
+    Recover,
+    Save {
+        name: String,
+        overwrite: bool,
+    },
+    SavePatch {
+        name: String,
+        track: u64,
+        overwrite: bool,
+    },
+    RecallPatch {
+        name: String,
+        track: u64,
+        propose: bool,
+    },
+    Backup,
+    Export {
+        name: String,
+        format: Format,
+        sample_rate: u32,
+        overwrite: bool,
+    },
+    Import {
+        name: String,
+        track: Option<u64>,
+        beat: f64,
+        next_id: u64,
+    },
+    Drop {
+        path: PathBuf,
+        beat: f64,
+        next_id: u64,
+    },
+}
+
+pub enum Done {
+    Files(Catalog),
+    Heard(serde_json::Value),
+    Opened(Project, Option<String>),
+    Saved(PathBuf),
+    PatchSaved(PathBuf),
+    PatchLoaded(Box<Sound>, u64, bool),
+    BackedUp,
+    Exported(PathBuf),
+    Imported(Project, String, u64),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sound {
+    pub version: u32,
+    pub name: String,
+    pub patch: Patch,
+    pub inserts: Vec<Effect>,
+    pub reverb: f32,
+    pub delay: f32,
+}
+
+pub fn home() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CADENCE_HOME").filter(|s| !s.is_empty()) {
+        return dir.into();
+    }
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+        .unwrap_or_else(|| {
+            let home = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| ".".into());
+            if cfg!(target_os = "macos") {
+                home.join("Library/Application Support")
+            } else {
+                home.join(".local/share")
+            }
+        });
+    data.join("cadence-studio")
+}
+
+fn directory(path: &Path) -> Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)?;
+    ensure!(
+        path.symlink_metadata()?.is_dir(),
+        "Use a real folder, not a link: {}",
+        path.display()
+    );
+    Ok(())
+}
+
+fn named_file(dir: &Path, name: &str, ext: &str) -> Result<PathBuf> {
+    let suffix = format!(".{ext}");
+    let name = name.strip_suffix(&suffix).unwrap_or(name);
+    check_name(name)?;
+    ensure!(
+        !name.starts_with('.')
+            && !name.ends_with('.')
+            && name.trim() == name
+            && !name.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|']),
+        "Use a simple file name, not a path"
+    );
+    let path = dir.join(format!("{name}{suffix}"));
+    if let Ok(meta) = path.symlink_metadata() {
+        ensure!(meta.is_file(), "Not a regular file: {}", path.display());
+    }
+    Ok(path)
+}
+
+fn list(path: &Path, exts: &[&str]) -> Result<Vec<String>> {
+    let mut names: Vec<_> = fs::read_dir(path)?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_ok_and(|ty| ty.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| {
+            !n.starts_with('.')
+                && n.rsplit_once('.')
+                    .is_some_and(|(_, e)| exts.iter().any(|ext| e.eq_ignore_ascii_case(ext)))
+        })
+        .take(2000)
+        .collect();
+    names.sort_by_cached_key(|s| s.to_lowercase());
+    Ok(names)
+}
+
+fn atomic(
+    path: &Path,
+    overwrite: bool,
+    write: impl FnOnce(&mut NamedTempFile) -> Result<()>,
+) -> Result<()> {
+    ensure!(
+        overwrite || !path.try_exists()?,
+        "File already exists: {}",
+        path.display()
+    );
+    let parent = path.parent().context("Missing parent folder")?;
+    let mut temp = NamedTempFile::new_in(parent)?;
+    write(&mut temp)?;
+    temp.as_file().sync_all()?;
+    if overwrite {
+        temp.persist(path)?;
+    } else {
+        temp.persist_noclobber(path)?;
+    }
+    #[cfg(unix)]
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+fn save(project: &Project, path: &Path, overwrite: bool) -> Result<()> {
+    project.validate()?;
+    atomic(path, overwrite, |file| {
+        let mut buf = BufWriter::new(file.as_file_mut());
+        serde_json::to_writer(&mut buf, project)?;
+        buf.flush()?;
+        ensure!(
+            buf.get_ref().metadata()?.len() <= MAX_BYTES,
+            "Project exceeds file size limit"
+        );
+        Ok(())
+    })
+}
+
+fn check_input(path: &Path) -> Result<()> {
+    let meta = path
+        .symlink_metadata()
+        .with_context(|| format!("Can't find {}", path.display()))?;
+    ensure!(
+        meta.is_file() && meta.len() <= MAX_BYTES,
+        "Use a regular file up to 160 MiB"
+    );
+    Ok(())
+}
+
+fn load(path: &Path) -> Result<Project> {
+    check_input(path)?;
+    let bytes = fs::read(path)?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).context("Not a valid Cadence file")?;
+    ensure!(
+        value.get("version").is_some() && value.get("tracks").is_some(),
+        "Not a Cadence session"
+    );
+    let project: Project = serde_json::from_value(value)?;
+    project.validate()?;
+    Ok(project)
+}
+
+pub fn run(root: &Path, job: Job, project: &Arc<Project>) -> Result<Done> {
+    if let Job::Listen {
+        start,
+        beats,
+        audio,
+        variation,
+    } = job
+    {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let report = cadence_audio::listen(project, start, beats, audio)?;
+        let mut answer = serde_json::json!({"analysis":report.analysis,
+            "variation":variation.map(|(side,label)|serde_json::json!({"side":side,"label":label}))});
+        if let Some(wav) = report.wav {
+            answer["wav_base64"] = STANDARD.encode(wav).into();
+        }
+        return Ok(Done::Heard(answer));
+    }
+    let projects = root.join("projects");
+    let imports = root.join("imports");
+    let exports = root.join("exports");
+    let patches = root.join("patches");
+    for path in [root, &projects, &imports, &exports, &patches] {
+        directory(path)?;
+    }
+    let recovery = root.join(RECOVERY);
+    match job {
+        Job::Listen { .. } => unreachable!(),
+        Job::Files => Ok(Done::Files(Catalog {
+            root: root.to_owned(),
+            projects: list(&projects, &["cadence"])?,
+            patches: list(&patches, &["cadence-patch"])?,
+            imports: list(&imports, &["wav", "mid", "midi"])?,
+            exports: list(&exports, &["wav", "mid"])?,
+            recovery: recovery.symlink_metadata().is_ok_and(|m| m.is_file()),
+        })),
+        Job::Open(name) => {
+            let path = named_file(&projects, &name, "cadence")?;
+            Ok(Done::Opened(load(&path)?, Some(name)))
+        }
+        Job::Recover => Ok(Done::Opened(load(&recovery)?, None)),
+        Job::Backup => {
+            if let Ok(m) = recovery.symlink_metadata() {
+                ensure!(m.is_file(), "Unsafe recovery path");
+            }
+            save(project, &recovery, true)?;
+            Ok(Done::BackedUp)
+        }
+        Job::Save { name, overwrite } => {
+            let path = named_file(&projects, &name, "cadence")?;
+            save(project, &path, overwrite)?;
+            Ok(Done::Saved(path))
+        }
+        Job::SavePatch {
+            name,
+            track,
+            overwrite,
+        } => {
+            let path = named_file(&patches, &name, "cadence-patch")?;
+            let t = project.track(track).context("No such track")?;
+            let sound = Sound {
+                version: FORMAT_VERSION,
+                name: name.trim_end_matches(".cadence-patch").into(),
+                patch: t.patch.clone(),
+                inserts: t.inserts.clone(),
+                reverb: t.reverb,
+                delay: t.delay,
+            };
+            atomic(&path, overwrite, |f| {
+                let mut buf = BufWriter::new(f.as_file_mut());
+                serde_json::to_writer(&mut buf, &sound)?;
+                buf.flush()?;
+                Ok(())
+            })?;
+            Ok(Done::PatchSaved(path))
+        }
+        Job::RecallPatch {
+            name,
+            track,
+            propose,
+        } => {
+            let path = named_file(&patches, &name, "cadence-patch")?;
+            check_input(&path)?;
+            let sound: Sound = serde_json::from_slice(&fs::read(path)?)?;
+            ensure!(sound.version == FORMAT_VERSION, "Unsupported sound version");
+            check_name(&sound.name)?;
+            sound.patch.validate()?;
+            Ok(Done::PatchLoaded(Box::new(sound), track, propose))
+        }
+        Job::Export {
+            name,
+            format,
+            sample_rate,
+            overwrite,
+        } => {
+            let path = named_file(
+                &exports,
+                &name,
+                if format == Format::Wav { "wav" } else { "mid" },
+            )?;
+            match format {
+                Format::Wav => atomic(&path, overwrite, |f| {
+                    cadence_audio::export_wav(project, f.path(), sample_rate)
+                })?,
+                Format::Midi => {
+                    atomic(&path, overwrite, |f| midi::write(project, f.as_file_mut()))?
+                }
+            }
+            Ok(Done::Exported(path))
+        }
+        Job::Import {
+            name,
+            track,
+            beat,
+            next_id,
+        } => {
+            let (_, ext) = name
+                .rsplit_once('.')
+                .context("Use a .wav, .mid or .midi file")?;
+            ensure!(
+                matches!(ext.to_ascii_lowercase().as_str(), "wav" | "mid" | "midi"),
+                "Unsupported import type"
+            );
+            import(
+                project,
+                &named_file(&imports, &name, ext)?,
+                track,
+                beat,
+                next_id,
+            )
+        }
+        Job::Drop {
+            path,
+            beat,
+            next_id,
+        } => {
+            if path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("cadence"))
+            {
+                Ok(Done::Opened(load(&path)?, None))
+            } else {
+                import(project, &path, None, beat, next_id)
+            }
+        }
+    }
+}
+
+fn import(
+    project: &Arc<Project>,
+    path: &Path,
+    track: Option<u64>,
+    beat: f64,
+    next_id: u64,
+) -> Result<Done> {
+    check_input(path)?;
+    let name: String = path
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or("Imported")
+        .chars()
+        .take(52)
+        .collect();
+    let ext = path
+        .extension()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let (song, focus) = match ext.as_str() {
+        "wav" => {
+            let sample = read_wav(path, &name)?;
+            add_sample(project, sample, track, beat, next_id)?
+        }
+        "mid" | "midi" => {
+            ensure!(track.is_none(), "MIDI files create new tracks");
+            midi::read(project, &fs::read(path)?, beat, next_id)?
+        }
+        _ => bail!("Drop a WAV, MIDI or Cadence file"),
+    };
+    Ok(Done::Imported(song, format!("Import {name}"), focus))
+}
+
+fn read_wav(path: &Path, name: &str) -> Result<Arc<Sample>> {
+    let mut wav = hound::WavReader::new(BufReader::new(File::open(path)?))?;
+    let spec = wav.spec();
+    ensure!((1..=2).contains(&spec.channels), "Use a mono or stereo WAV");
+    ensure!(
+        (8000..=192000).contains(&spec.sample_rate),
+        "Unsupported sample rate"
+    );
+    ensure!(
+        wav.duration() as usize <= MAX_SAMPLE_FRAMES,
+        "WAV exceeds {MAX_SAMPLE_FRAMES} frames"
+    );
+    ensure!(
+        (8..=32).contains(&spec.bits_per_sample),
+        "Unsupported PCM width"
+    );
+    let divisor = (1u64 << (spec.bits_per_sample - 1)) as f32;
+    let values = match spec.sample_format {
+        hound::SampleFormat::Float => wav.samples::<f32>().collect::<Result<Vec<_>, _>>()?,
+        hound::SampleFormat::Int => wav
+            .samples::<i32>()
+            .map(|s| s.map(|s| s as f32 / divisor))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    ensure!(
+        values.iter().all(|v| v.is_finite() && v.abs() <= 4.),
+        "Invalid sample data"
+    );
+    let frames = values
+        .chunks_exact(spec.channels as usize)
+        .map(|c| [c[0], c[c.len() - 1]])
+        .collect();
+    Ok(Arc::new(Sample {
+        name: name.into(),
+        sample_rate: spec.sample_rate,
+        frames,
+    }))
+}
+
+pub fn add_sample(
+    project: &Project,
+    sample: Arc<Sample>,
+    track: Option<u64>,
+    beat: f64,
+    next_id: u64,
+) -> Result<(Project, u64)> {
+    let mut song = project.clone();
+    let mut id = next_id.max(song.next_id());
+    let seconds = sample.frames.len() as f64 / sample.sample_rate as f64;
+    let span = (seconds * song.bpm / 60.).max(MIN_BEAT);
+    let name: String = sample.name.chars().take(56).collect();
+    if track.is_none() {
+        song.tracks.push(Track {
+            id,
+            name: name.clone(),
+            color: song.tracks.len() as u8 % COLOR_COUNT,
+            gain: 0.8,
+            reverb: 0.,
+            ..Track::default()
+        });
+        id += 1;
+    }
+    let t = song.track_mut(track.unwrap_or(id - 1))?;
+    let focus = t.id;
+    t.patch = Patch {
+        instrument: Instrument::Sampler,
+        sample: Some(sample),
+        tone: 1.,
+        sustain: 1.,
+        attack: 0.,
+        decay: 0.,
+        release: 0.01,
+        fm: 0.,
+        motion: 0.,
+        width: 1.,
+        ..Patch::default()
+    };
+    t.clips.push(Clip {
+        id,
+        name,
+        start: beat,
+        length: span,
+        muted: false,
+        notes: vec![Note {
+            id: id + 1,
+            start: 0.,
+            length: span,
+            pitch: 60,
+            velocity: 1.,
+        }],
+    });
+    t.clips.sort_by(|a, b| a.start.total_cmp(&b.start));
+    song.length = song.length.max(((beat + span) / 4.).ceil() * 4.);
+    song.validate()?;
+    Ok((song, focus))
+}

@@ -60,7 +60,13 @@ choices!(EffectKind {
     Chorus,
     Delay,
     Reverb,
-    Compressor
+    Compressor,
+    BellEq,
+    LowCut,
+    Tape,
+    Pump,
+    AutoPan,
+    Phaser
 });
 choices!(Param {
     Gain,
@@ -83,7 +89,7 @@ pub struct Modulation {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
+#[serde(from = "EffectInput")]
 pub struct Effect {
     pub kind: EffectKind,
     pub bypass: bool,
@@ -95,13 +101,55 @@ pub struct Effect {
 
 impl Default for Effect {
     fn default() -> Self {
+        Self::new(EffectKind::Drive)
+    }
+}
+
+impl Effect {
+    pub fn new(kind: EffectKind) -> Self {
+        use EffectKind::*;
+        let [mix, amount, tone, time] = match kind {
+            BellEq => [1., 0.5666667, 0.6666667, 0.4],
+            LowCut => [1., 0.25, 0.2857143, 1.],
+            Tape => [1., 0.32, 0.68, 0.12],
+            Pump => [1., 0.55, 0.5, 0.5],
+            AutoPan => [1., 0.58, 0.15, 0.5],
+            Phaser => [0.5, 0.45, 0.55, 0.45],
+            _ => [0.35, 0.4, 0.55, 0.5],
+        };
         Self {
-            kind: EffectKind::Drive,
+            kind,
             bypass: false,
-            mix: 0.35,
-            amount: 0.4,
-            tone: 0.55,
-            time: 0.5,
+            mix,
+            amount,
+            tone,
+            time,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EffectInput {
+    kind: EffectKind,
+    #[serde(default)]
+    bypass: bool,
+    mix: Option<f32>,
+    amount: Option<f32>,
+    tone: Option<f32>,
+    time: Option<f32>,
+}
+
+impl From<EffectInput> for Effect {
+    fn from(raw: EffectInput) -> Self {
+        let init = Self::new(raw.kind);
+        Self {
+            kind: raw.kind,
+            bypass: raw.bypass,
+            mix: raw.mix.unwrap_or(init.mix),
+            amount: raw.amount.unwrap_or(init.amount),
+            tone: raw.tone.unwrap_or(init.tone),
+            time: raw.time.unwrap_or(init.time),
         }
     }
 }
@@ -110,13 +158,53 @@ impl Default for Effect {
 pub struct Sample {
     pub name: String,
     pub sample_rate: u32,
+    #[serde(with = "pcm", rename = "pcm_f32le")]
     pub frames: Vec<[f32; 2]>,
+}
+
+mod pcm {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(frames: &[[f32; 2]], s: S) -> Result<S::Ok, S::Error> {
+        let bytes: Vec<_> = frames
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'a, D: Deserializer<'a>>(d: D) -> Result<Vec<[f32; 2]>, D::Error> {
+        let encoded = String::deserialize(d)?;
+        if encoded.len() > crate::MAX_SAMPLE_FRAMES * 8 * 4 / 3 + 4 {
+            return Err(D::Error::custom("Sample too large"));
+        }
+        let bytes = STANDARD.decode(encoded).map_err(D::Error::custom)?;
+        if !bytes.len().is_multiple_of(8) {
+            return Err(D::Error::custom("Incomplete stereo frame"));
+        }
+        bytes
+            .chunks_exact(8)
+            .map(|b| {
+                let left = f32::from_le_bytes(b[0..4].try_into().unwrap());
+                let right = f32::from_le_bytes(b[4..8].try_into().unwrap());
+                if left.abs() <= 4. && right.abs() <= 4. {
+                    Ok([left, right])
+                } else {
+                    Err(D::Error::custom("Invalid sample amplitude"))
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Patch {
     pub instrument: Instrument,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graph: Option<Arc<cadence_grid::Graph>>,
     pub layer: Option<Instrument>,
     pub layer_mix: f32,
     pub layer_semitones: i8,
@@ -136,6 +224,8 @@ pub struct Patch {
     pub release: f32,
     pub lfo_rate: f32,
     pub mods: Vec<Modulation>,
+    pub sample_start: f32,
+    pub sample_end: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     pub sample: Option<Arc<Sample>>,
@@ -145,6 +235,7 @@ impl Default for Patch {
     fn default() -> Self {
         Self {
             instrument: Instrument::Keys,
+            graph: None,
             layer: None,
             layer_mix: 0.35,
             layer_semitones: 0,
@@ -164,6 +255,8 @@ impl Default for Patch {
             release: 0.32,
             lfo_rate: 2.,
             mods: vec![],
+            sample_start: 0.,
+            sample_end: 1.,
             sample: None,
         }
     }

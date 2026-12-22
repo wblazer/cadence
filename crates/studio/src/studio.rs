@@ -1,0 +1,436 @@
+use crate::{
+    storage::{self, Catalog},
+    ui,
+};
+use anyhow::{Context, Result, ensure};
+use cadence_audio::{Engine, Status};
+use cadence_bridge::{Call, Server};
+use cadence_core::*;
+use rune::Waker;
+use serde::Serialize;
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock, mpsc},
+    time::{Duration, Instant},
+};
+
+pub(crate) fn songs() -> &'static [Project] {
+    static SONGS: OnceLock<Vec<Project>> = OnceLock::new();
+    SONGS.get_or_init(library::songs)
+}
+
+pub(crate) fn presets() -> &'static [(String, Patch)] {
+    static PRESETS: OnceLock<Vec<(String, Patch)>> = OnceLock::new();
+    PRESETS.get_or_init(library::presets)
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(crate) struct Selection {
+    pub track: Option<u64>,
+    pub clip: Option<u64>,
+    pub notes: Vec<u64>,
+    pub panel: Panel,
+}
+
+impl Selection {
+    pub fn first(project: &Project) -> Self {
+        let t = project.tracks.first();
+        Self {
+            track: t.map(|t| t.id),
+            clip: t.and_then(|t| t.clips.first()).map(|c| c.id),
+            ..Default::default()
+        }
+    }
+}
+
+pub(crate) struct Held {
+    pub start_beat: f64,
+    pub down: Instant,
+    pub velocity: f32,
+    pub release: Option<Instant>,
+}
+
+pub(crate) struct Recording {
+    pub author: Author,
+    pub track: u64,
+    pub clip: u64,
+    pub notes: Vec<NoteInput>,
+}
+
+pub(crate) struct Work {
+    pub job: storage::Job,
+    pub revision: u64,
+    pub snapshot: Arc<Project>,
+    pub author: Author,
+    pub call: Option<Call>,
+}
+
+pub(crate) struct Completion {
+    pub done: Result<storage::Done>,
+    pub revision: u64,
+    pub snapshot: Arc<Project>,
+    pub author: Author,
+    pub call: Option<Call>,
+}
+
+pub(crate) struct Services {
+    pub server: Option<Server>,
+    pub submit: mpsc::SyncSender<Work>,
+    pub complete: mpsc::Receiver<Completion>,
+    pub wake: Waker,
+}
+
+pub(crate) struct Studio {
+    pub session: Session,
+    pub selection: Selection,
+    pub compare_selection: Option<Selection>,
+    pub ui: ui::Ui,
+    pub grid: crate::grid_editor::Editor,
+    pub preview: Option<Arc<Project>>,
+    pub status: Status,
+    pub engine: Option<Engine>,
+    pub services: Option<Services>,
+    pub held: HashMap<(u64, u8), Held>,
+    pub recording: Option<Recording>,
+    pub catalog: Catalog,
+    pub saved_name: Option<String>,
+    pub autosave: Option<Instant>,
+    pub busy: usize,
+    pub notice: Option<(String, Instant, bool)>,
+    pub silent: bool,
+    pub bridge_error: Option<String>,
+}
+
+impl Studio {
+    pub fn new() -> Self {
+        let song = songs()
+            .first()
+            .cloned()
+            .unwrap_or_else(|| Project::blank("Untitled"));
+        let selection = Selection::first(&song);
+        let ui = ui::Ui::new(&song);
+        let session = Session::new(song).expect("Factory project must be valid");
+        Self {
+            session,
+            selection,
+            ui,
+            grid: Default::default(),
+            compare_selection: None,
+            preview: None,
+            status: Status {
+                playing: false,
+                beat: 0.,
+                device: None,
+                sample_rate: 48000,
+                master: [0.; 2],
+                tracks: vec![],
+            },
+            services: None,
+            engine: None,
+            held: HashMap::new(),
+            recording: None,
+            catalog: Catalog::default(),
+            autosave: None,
+            busy: 0,
+            saved_name: None,
+            notice: None,
+            silent: true,
+            bridge_error: None,
+        }
+    }
+
+    pub fn start(&mut self, silent: bool, wake: Waker) -> Result<()> {
+        if self.services.is_some() {
+            return Ok(());
+        }
+        self.silent = silent;
+        let (submit, work) = mpsc::sync_channel::<Work>(8);
+        let (results, complete) = mpsc::channel();
+        let waker = wake.clone();
+        std::thread::Builder::new()
+            .name("cadence-files".into())
+            .spawn(move || {
+                let root = storage::home();
+                for work in work {
+                    let done = storage::run(&root, work.job, &work.snapshot);
+                    let item = Completion {
+                        done,
+                        revision: work.revision,
+                        snapshot: work.snapshot,
+                        author: work.author,
+                        call: work.call,
+                    };
+                    if results.send(item).is_err() {
+                        break;
+                    }
+                    waker();
+                }
+            })?;
+        let bridge_wake = wake.clone();
+        let server = match cadence_bridge::listen(move || bridge_wake()) {
+            Ok(server) => Some(server),
+            Err(e) => {
+                self.bridge_error = Some(format!("{e:#}"));
+                None
+            }
+        };
+        self.services = Some(Services {
+            server,
+            submit,
+            complete,
+            wake,
+        });
+        self.start_engine();
+        self.schedule(storage::Job::Files, Author::You, None);
+        Ok(())
+    }
+
+    pub fn start_engine(&mut self) {
+        let mut engine = Engine::new(self.session.project().clone(), self.silent);
+        engine.seek(self.status.beat);
+        if self.status.playing {
+            engine.play();
+        }
+        self.status = engine.status();
+        self.engine = Some(engine);
+    }
+
+    pub fn serve() -> Result<()> {
+        let mut studio = Self::new();
+        let current = std::thread::current();
+        studio.start(true, Arc::new(move || current.unpark()))?;
+        if let Some(error) = &studio.bridge_error {
+            anyhow::bail!("{error}");
+        }
+        loop {
+            studio.pump();
+            if let Some(delay) = studio.next_poll() {
+                std::thread::park_timeout(delay);
+            } else {
+                std::thread::park();
+            }
+        }
+    }
+
+    pub fn project(&self) -> &Project {
+        self.preview
+            .as_deref()
+            .unwrap_or_else(|| self.session.project())
+    }
+
+    pub fn track(&self) -> Option<&Track> {
+        self.project().track(self.selection.track?)
+    }
+
+    pub fn clip(&self) -> Option<&Clip> {
+        self.project().clip(self.selection.clip?).map(|(_, c)| c)
+    }
+
+    pub fn message(&mut self, text: impl Into<String>) {
+        self.notice = Some((
+            text.into(),
+            Instant::now() + Duration::from_millis(3000),
+            false,
+        ));
+    }
+
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.notice = Some((text.into(), Instant::now() + Duration::from_secs(6), true));
+    }
+
+    pub fn install_preview(&mut self, project: Arc<Project>) {
+        if let Some(engine) = &mut self.engine {
+            engine.update(project.clone());
+        }
+        self.preview = Some(project);
+    }
+
+    pub fn cancel_preview(&mut self) {
+        if self.preview.take().is_some()
+            && let Some(engine) = &mut self.engine
+        {
+            engine.update(self.session.project().clone());
+        }
+    }
+
+    pub fn update_engine(&mut self) {
+        self.preview = None;
+        if let Some(engine) = &mut self.engine {
+            engine.update(self.session.project().clone());
+            if self.status.beat > self.session.project().length {
+                engine.seek(0.);
+                self.status.beat = 0.;
+            }
+        }
+    }
+
+    pub fn normalize_selection(&mut self) {
+        let p = self.session.project();
+        let s = &mut self.selection;
+        if s.track.and_then(|id| p.track(id)).is_none() {
+            s.track = p.tracks.first().map(|t| t.id);
+        }
+        if let Some(t) = s.track.and_then(|id| p.track(id)) {
+            if !t.clips.iter().any(|c| Some(c.id) == s.clip) {
+                s.clip = t.clips.first().map(|c| c.id);
+            }
+        } else {
+            s.clip = None;
+        }
+        if let Some((_, c)) = s.clip.and_then(|id| p.clip(id)) {
+            s.notes.retain(|id| c.notes.iter().any(|n| n.id == *id));
+        } else {
+            s.notes.clear();
+        }
+        self.ui.normalize(p, s);
+    }
+
+    pub fn changed(&mut self) {
+        self.compare_selection = None;
+        self.normalize_selection();
+        self.update_engine();
+        self.autosave = Some(Instant::now() + Duration::from_millis(950));
+    }
+
+    pub fn select(
+        &mut self,
+        track: Option<u64>,
+        clip: Option<u64>,
+        notes: Option<Vec<u64>>,
+        panel: Option<Panel>,
+    ) -> Result<()> {
+        let p = self.session.project();
+        let mut s = self.selection.clone();
+        if let Some(id) = track {
+            let t = p.track(id).with_context(|| format!("No track {id}"))?;
+            if s.track != track {
+                s.track = track;
+                s.clip = t.clips.first().map(|c| c.id);
+                s.notes.clear();
+            }
+        }
+        if let Some(id) = clip {
+            let (t, _) = p.clip(id).with_context(|| format!("No clip {id}"))?;
+            ensure!(
+                track.is_none_or(|want| want == t.id),
+                "Clip belongs to another track"
+            );
+            s.track = Some(t.id);
+            if s.clip != clip {
+                s.notes.clear();
+            }
+            s.clip = clip;
+        }
+        if let Some(notes) = notes {
+            let (_, c) = s
+                .clip
+                .and_then(|id| p.clip(id))
+                .context("Select a clip first")?;
+            let all: std::collections::HashSet<_> = c.notes.iter().map(|n| n.id).collect();
+            ensure!(
+                notes.iter().all(|n| all.contains(n)),
+                "Some notes are not in this clip"
+            );
+            s.notes = notes;
+            s.notes.sort_unstable();
+            s.notes.dedup();
+        }
+        if let Some(panel) = panel {
+            s.panel = panel;
+        }
+        if s.clip != self.selection.clip {
+            self.ui.focus_clip(p, &s);
+        }
+        self.selection = s;
+        self.normalize_selection();
+        Ok(())
+    }
+
+    pub fn next_poll(&self) -> Option<Duration> {
+        if self.status.playing
+            || !self.held.is_empty()
+            || self.recording.is_some()
+            || self.ui.meter_active
+        {
+            return Some(Duration::from_millis(16));
+        }
+        let instant = Instant::now();
+        [
+            self.autosave,
+            self.notice.as_ref().map(|(_, until, _)| *until),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|deadline| deadline.saturating_duration_since(instant))
+    }
+
+    pub fn pump(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(engine) = &self.engine {
+            let status = engine.status();
+            changed |= status.playing != self.status.playing || status.device != self.status.device;
+            self.status = status;
+        }
+        let now = Instant::now();
+        if self
+            .notice
+            .as_ref()
+            .is_some_and(|(_, until, _)| *until <= now)
+        {
+            self.notice = None;
+            changed = true;
+        }
+        if self.autosave.is_some_and(|due| due <= now) {
+            self.autosave = None;
+            if self.services.is_some() {
+                self.schedule(storage::Job::Backup, Author::You, None);
+                changed = true;
+            }
+        }
+        let release: Vec<_> = self
+            .held
+            .iter()
+            .filter(|(_, key)| {
+                key.release.is_some_and(|deadline| deadline <= now)
+                    || now.duration_since(key.down).as_secs() > 60
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for (t, p) in release {
+            self.release(t, p);
+            changed = true;
+        }
+        if !self.status.playing && self.recording.is_some() {
+            if let Err(e) = self.finish_recording() {
+                self.error(format!("{e:#}"));
+            }
+            changed = true;
+        }
+        while let Some(completion) = self
+            .services
+            .as_ref()
+            .and_then(|s| s.complete.try_recv().ok())
+        {
+            self.finish(completion);
+            changed = true;
+        }
+        for i in 0..24 {
+            let Some(call) = self
+                .services
+                .as_ref()
+                .and_then(|s| s.server.as_ref())
+                .and_then(|s| s.try_recv())
+            else {
+                break;
+            };
+            changed |= self.remote(call);
+            if i == 23
+                && let Some(s) = &self.services
+            {
+                (s.wake)();
+            }
+        }
+        changed
+    }
+}

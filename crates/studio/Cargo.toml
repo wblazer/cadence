@@ -6,6 +6,13 @@ publish.workspace = true
 
 [dependencies]
 cadence-core.workspace = true
+cadence-audio.workspace = true
+cadence-bridge.workspace = true
+cadence-grid.workspace = true
+tempfile = "3"
+midly = { version = "0.5.3", default-features = false, features = ["std"] }
+hound = "3.5"
+base64 = "0.22"
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

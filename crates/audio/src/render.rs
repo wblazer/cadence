@@ -4,6 +4,7 @@ use crate::{
     voice::{Color, Trigger, Voice},
 };
 use cadence_core::{Instrument, MAX_TRACKS, Param, Project, Track};
+use cadence_grid::Program;
 use std::sync::Arc;
 
 const POLYPHONY: usize = 96;
@@ -41,14 +42,27 @@ impl Score {
                     }
                     let seed = note.id.wrapping_mul(0x9e3779b97f4a7c15) >> 32;
                     let hit = Trigger {
-                        track: i, note: Some(note.id), pitch: note.pitch, velocity: note.velocity,
-                        off, seed: seed as u32, elapsed: 0.,
+                        track: i,
+                        note: Some(note.id),
+                        pitch: note.pitch,
+                        velocity: note.velocity,
+                        off,
+                        seed: seed as u32,
+                        elapsed: 0.,
                     };
-                    events.push(Event { start, hit, last_off: 0. });
+                    events.push(Event {
+                        start,
+                        hit,
+                        last_off: 0.,
+                    });
                 }
             }
         }
-        events.sort_unstable_by(|a, b| a.start.total_cmp(&b.start).then(a.hit.note.cmp(&b.hit.note)));
+        events.sort_unstable_by(|a, b| {
+            a.start
+                .total_cmp(&b.start)
+                .then(a.hit.note.cmp(&b.hit.note))
+        });
         let mut last_off: f64 = 0.;
         let mut by_id = Vec::with_capacity(events.len());
         for (i, event) in events.iter_mut().enumerate() {
@@ -61,7 +75,10 @@ impl Score {
     }
 
     fn find(&self, note_id: u64) -> Option<Event> {
-        let i = self.by_id.binary_search_by_key(&note_id, |pair| pair.0).ok()?;
+        let i = self
+            .by_id
+            .binary_search_by_key(&note_id, |pair| pair.0)
+            .ok()?;
         Some(self.events[self.by_id[i].1])
     }
 
@@ -99,11 +116,13 @@ impl Controls {
 }
 
 struct Strip {
+    program: Option<Program>,
     rack: Rack,
     params: Controls,
     target: Controls,
     audible: bool,
     meter: Frame,
+    last: Frame,
 }
 
 impl Strip {
@@ -111,20 +130,31 @@ impl Strip {
         let audible = !track.muted && (!solo || track.solo);
         let params = Controls::from_track(track, 0., audible);
         Self {
-            rack: Rack::new(&track.inserts, sr, bpm), params, target: params, audible, meter: SILENCE,
+            program: track
+                .patch
+                .graph
+                .as_ref()
+                .and_then(|graph| Program::compile(graph, sr).ok()),
+            rack: Rack::new(&track.inserts, sr, bpm),
+            params,
+            target: params,
+            audible,
+            meter: SILENCE,
+            last: SILENCE,
         }
     }
 
-    fn process(&mut self, input: Frame, smooth: f32, decay: f32) -> Frame {
+    fn process(&mut self, input: Frame, beat: f64, smooth: f32, decay: f32) -> Frame {
         let p = &mut self.params;
         p.level = blend(p.level, self.target.level, smooth);
         p.delay = mix(p.delay, self.target.delay, smooth);
         p.reverb = mix(p.reverb, self.target.reverb, smooth);
-        let mut out = self.rack.process(input);
-        for i in 0..2 {
-            out[i] = clean(out[i] * p.level[i]);
-            self.meter[i] = clean(out[i].abs().max(self.meter[i] * decay));
+        let mut out = self.rack.process(input, beat);
+        for (i, v) in out.iter_mut().enumerate() {
+            *v = clean(*v * p.level[i]);
+            self.meter[i] = clean(v.abs().max(self.meter[i] * decay));
         }
+        self.last = out;
         out
     }
 }
@@ -140,11 +170,17 @@ impl Plan {
     pub fn new(project: Arc<Project>, sr: f32) -> Self {
         let bpm = project.bpm as f32;
         let solo = project.tracks.iter().any(|track| track.solo);
-        let strips = project.tracks.iter().take(MAX_TRACKS).map(|t| Strip::new(t, sr, bpm, solo)).collect();
+        let strips = project
+            .tracks
+            .iter()
+            .take(MAX_TRACKS)
+            .map(|t| Strip::new(t, sr, bpm, solo))
+            .collect();
         Self {
             score: Score::new(&project),
             master: Rack::new(&project.inserts, sr, bpm),
-            strips, project,
+            strips,
+            project,
         }
     }
 }
@@ -192,9 +228,12 @@ pub struct Renderer {
     voices: Vec<Voice>,
     returns: Returns,
     guard: Guard,
+    pub guard_input_peak: f32,
     click: Click,
     pub playing: bool,
     pub beat: f64,
+    beat_error: f64,
+    fx_beat: f64,
     step: f64,
     next: usize,
     tick: u64,
@@ -214,12 +253,30 @@ impl Renderer {
         let bpm = plan.project.bpm;
         let gain = plan.project.master;
         Self {
-            sr, plan, offline, voices: Vec::with_capacity(POLYPHONY),
-            returns: Returns::new(sr, bpm as f32), guard: Guard::new(sr), click: Click::default(),
-            playing: false, beat: 0., step: bpm / (60. * sr as f64),
-            next: 0, tick: 0, fade: 1., edge: SILENCE, last: SILENCE,
-            gain, meter: SILENCE, meter_decay: 1. - coefficient(0.31, sr),
-            smooth: coefficient(0.003, sr), quiet: u64::MAX, live_seed: 0x51cab0ba,
+            sr,
+            plan,
+            offline,
+            voices: Vec::with_capacity(POLYPHONY),
+            returns: Returns::new(sr, bpm as f32),
+            guard: Guard::new(sr),
+            guard_input_peak: 0.,
+            click: Click::default(),
+            playing: false,
+            beat: 0.,
+            beat_error: 0.,
+            fx_beat: 0.,
+            step: bpm / (60. * sr as f64),
+            next: 0,
+            tick: 0,
+            fade: 1.,
+            edge: SILENCE,
+            last: SILENCE,
+            gain,
+            meter: SILENCE,
+            meter_decay: 1. - coefficient(0.31, sr),
+            smooth: coefficient(0.003, sr),
+            quiet: u64::MAX,
+            live_seed: 0x51cab0ba,
         }
     }
 
@@ -228,12 +285,26 @@ impl Renderer {
         for (meter, strip) in tracks.iter_mut().zip(&self.plan.strips) {
             *meter = strip.meter;
         }
-        Meters { playing: self.playing, beat: self.beat, master: self.meter, len: self.plan.strips.len(), tracks }
+        Meters {
+            playing: self.playing,
+            beat: self.beat,
+            master: self.meter,
+            len: self.plan.strips.len(),
+            tracks,
+        }
+    }
+
+    pub fn track_frames(&self) -> impl Iterator<Item = Frame> + '_ {
+        self.plan.strips.iter().map(|strip| strip.last)
     }
 
     fn declick(&mut self) {
         self.edge = self.last;
-        self.fade = 0.;
+        self.fade = if self.voices.is_empty() && peak(self.last) < 1e-6 {
+            1.
+        } else {
+            0.
+        };
     }
 
     fn controls(&mut self, snap: bool) {
@@ -251,42 +322,76 @@ impl Renderer {
     pub fn replace(&mut self, incoming: &mut Plan) {
         let old = &mut self.plan;
         let mut moved = [None; MAX_TRACKS];
-        let mut edge = old.strips.len() != incoming.strips.len() || old.project.inserts.len() != incoming.project.inserts.len();
+        let mut edge = old.strips.len() != incoming.strips.len();
         for (i, track) in old.project.tracks.iter().take(MAX_TRACKS).enumerate() {
-            let Some(j) = incoming.project.tracks.iter().take(MAX_TRACKS).position(|t| t.id == track.id) else {
+            let Some(j) = incoming
+                .project
+                .tracks
+                .iter()
+                .take(MAX_TRACKS)
+                .position(|t| t.id == track.id)
+            else {
                 edge = true;
                 continue;
             };
             let new_track = &incoming.project.tracks[j];
             let a = &mut old.strips[i];
             let b = &mut incoming.strips[j];
-            b.rack.inherit(&mut a.rack);
+            edge |= b.rack.inherit(&mut a.rack);
             b.params = a.params;
             b.meter = a.meter;
-            if track.patch.instrument == new_track.patch.instrument
-                && track.patch.layer == new_track.patch.layer
-                && track.patch.layer_semitones == new_track.patch.layer_semitones
-            {
-                moved[i] = Some(j);
-            } else {
-                edge = true;
-            }
-            edge |= track.inserts.len() != new_track.inserts.len();
+            let rebuild = track.patch.instrument != new_track.patch.instrument
+                || track.patch.layer != new_track.patch.layer
+                || track.patch.layer_semitones != new_track.patch.layer_semitones
+                || track.patch.sample.as_ref().map(Arc::as_ptr)
+                    != new_track.patch.sample.as_ref().map(Arc::as_ptr)
+                || a.program.as_ref().map(Program::fingerprint)
+                    != b.program.as_ref().map(Program::fingerprint);
+            moved[i] = Some((j, rebuild));
+            edge |= rebuild
+                || track.patch.wave_a != new_track.patch.wave_a
+                || track.patch.wave_b != new_track.patch.wave_b
+                || track.patch.sample_start != new_track.patch.sample_start
+                || track.patch.sample_end != new_track.patch.sample_end;
         }
-        incoming.master.inherit(&mut old.master);
+        edge |= incoming.master.inherit(&mut old.master);
         std::mem::swap(old, incoming);
+        self.controls(false);
         self.voices.retain_mut(|voice| {
-            let Some(track) = moved[voice.hit.track] else { return false };
+            let Some((track, rebuild)) = moved[voice.hit.track] else {
+                return false;
+            };
             voice.hit.track = track;
-            if let Some(note) = voice.hit.note.filter(|_| !voice.released()) {
-                if let Some(e) = self.plan.score.find(note)
-                    && e.hit.track == track && e.hit.pitch == voice.hit.pitch
-                    && e.start < self.beat && self.beat < e.hit.off
+            let patch = &self.plan.project.tracks[track].patch;
+            if let Some(note) = voice.hit.note {
+                let Some(e) = self.plan.score.find(note) else {
+                    voice.choke();
+                    return !rebuild;
+                };
+                if e.hit.track != track
+                    || e.hit.pitch != voice.hit.pitch
+                    || (!voice.released() && e.start >= self.beat)
                 {
-                    voice.hit.off = e.hit.off;
-                } else {
-                    voice.release();
+                    voice.choke();
+                    return !rebuild;
                 }
+                voice.hit.off = e.hit.off;
+                voice.hit.velocity = e.hit.velocity;
+            }
+            if rebuild {
+                if voice.released() {
+                    return false;
+                }
+                let strip = &self.plan.strips[track];
+                *voice = Voice::new(
+                    voice.hit,
+                    patch,
+                    strip.params.color,
+                    self.sr,
+                    strip.program.as_ref(),
+                );
+            } else {
+                voice.refresh(patch, self.sr);
             }
             true
         });
@@ -296,7 +401,6 @@ impl Renderer {
         self.step = self.plan.project.bpm / (60. * self.sr as f64);
         self.returns.tempo(self.plan.project.bpm as f32);
         self.beat = self.beat.min(self.plan.project.length);
-        self.controls(false);
         self.reposition(self.beat - 0.5 * self.step, self.playing);
     }
 
@@ -314,7 +418,20 @@ impl Renderer {
 
     pub fn seek(&mut self, beat: f64) {
         self.panic();
-        self.beat = if beat.is_finite() { beat.clamp(0., self.plan.project.length) } else { 0. };
+        self.beat_error = 0.;
+        self.beat = if beat.is_finite() {
+            beat.clamp(0., self.plan.project.length)
+        } else {
+            0.
+        };
+        if self.playing
+            && self.plan.project.looping
+            && !self.offline
+            && self.beat >= self.plan.project.loop_end
+        {
+            self.beat = self.plan.project.loop_start;
+        }
+        self.fx_beat = self.beat;
         self.controls(true);
         self.reposition(self.beat, self.playing);
     }
@@ -323,7 +440,9 @@ impl Renderer {
         if self.playing {
             return;
         }
-        if self.beat >= self.plan.project.length {
+        if self.plan.project.looping && !self.offline && self.beat >= self.plan.project.loop_end {
+            self.seek(self.plan.project.loop_start);
+        } else if self.beat >= self.plan.project.length {
             self.seek(0.);
         }
         self.playing = true;
@@ -333,6 +452,7 @@ impl Renderer {
 
     pub fn pause(&mut self) {
         self.playing = false;
+        self.fx_beat = self.beat;
         self.panic();
     }
 
@@ -347,10 +467,17 @@ impl Renderer {
             if e.last_off <= from || self.voices.len() == POLYPHONY {
                 break;
             }
-            if e.hit.off <= from || self.plan.project.tracks[e.hit.track].patch.instrument == Instrument::Kit {
+            if e.hit.off <= from
+                || (self.plan.project.tracks[e.hit.track].patch.instrument == Instrument::Kit
+                    && self.plan.strips[e.hit.track].program.is_none())
+            {
                 continue;
             }
-            if self.voices.iter().any(|v| v.hit.note == e.hit.note && !v.released()) {
+            if self
+                .voices
+                .iter()
+                .any(|v| v.hit.note == e.hit.note && !v.released())
+            {
                 continue;
             }
             let mut hit = e.hit;
@@ -361,14 +488,24 @@ impl Renderer {
 
     fn strike(&mut self, hit: Trigger) {
         let patch = &self.plan.project.tracks[hit.track].patch;
-        if patch.instrument == Instrument::Kit && matches!(hit.pitch, 42 | 44 | 46) {
+        let strip = &self.plan.strips[hit.track];
+        if strip.program.is_none()
+            && patch.instrument == Instrument::Kit
+            && matches!(hit.pitch, 42 | 44 | 46)
+        {
             for voice in &mut self.voices {
                 if voice.hit.track == hit.track && matches!(voice.hit.pitch, 42 | 44 | 46) {
                     voice.choke();
                 }
             }
         }
-        let voice = Voice::new(hit, patch, self.plan.strips[hit.track].params.color, self.sr);
+        let voice = Voice::new(
+            hit,
+            patch,
+            strip.params.color,
+            self.sr,
+            strip.program.as_ref(),
+        );
         if self.voices.len() < POLYPHONY {
             self.voices.push(voice);
         } else {
@@ -390,17 +527,34 @@ impl Renderer {
         if !velocity.is_finite() || velocity <= 0. {
             return;
         }
-        let Some(track) = self.plan.project.tracks.iter().take(MAX_TRACKS).position(|t| t.id == id) else { return };
+        let Some(track) = self
+            .plan
+            .project
+            .tracks
+            .iter()
+            .take(MAX_TRACKS)
+            .position(|t| t.id == id)
+        else {
+            return;
+        };
         self.live_seed = self.live_seed.wrapping_add(0x9e3779b9);
         self.strike(Trigger {
-            track, note: None, pitch: pitch.min(127), velocity: velocity.min(1.),
-            off: f64::INFINITY, seed: self.live_seed, elapsed: 0.,
+            track,
+            note: None,
+            pitch: pitch.min(127),
+            velocity: velocity.min(1.),
+            off: f64::INFINITY,
+            seed: self.live_seed,
+            elapsed: 0.,
         });
     }
 
     pub fn note_off(&mut self, id: u64, pitch: u8) {
         for voice in &mut self.voices {
-            if voice.hit.note.is_none() && voice.hit.pitch == pitch && self.plan.project.tracks[voice.hit.track].id == id {
+            if voice.hit.note.is_none()
+                && voice.hit.pitch == pitch
+                && self.plan.project.tracks[voice.hit.track].id == id
+            {
                 voice.release();
             }
         }
@@ -409,7 +563,11 @@ impl Renderer {
     fn schedule(&mut self) {
         let project = &self.plan.project;
         let looping = project.looping && !self.offline;
-        let end = if looping { project.loop_end } else { project.length };
+        let end = if looping {
+            project.loop_end
+        } else {
+            project.length
+        };
         if self.beat + 0.5 * self.step >= end {
             for voice in &mut self.voices {
                 if voice.hit.note.is_some() {
@@ -422,8 +580,10 @@ impl Renderer {
                 return;
             }
             let start = project.loop_start;
-            self.beat = start + (self.beat - end).min(self.step);
+            let carry = self.beat - end;
+            self.beat = start + if carry.abs() <= self.step { carry } else { 0. };
             self.reposition(start, true);
+            self.controls(false);
         }
         let until = self.beat + self.step * 0.5;
         let mut fired = 0;
@@ -447,8 +607,9 @@ impl Renderer {
         }
         if self.playing {
             self.schedule();
+            self.fx_beat = self.beat;
         }
-        if self.tick % CONTROL_PERIOD == 0 {
+        if self.tick.is_multiple_of(CONTROL_PERIOD) {
             self.controls(false);
         }
         let mut buses = [SILENCE; MAX_TRACKS];
@@ -459,25 +620,33 @@ impl Renderer {
                 voice.release();
             }
             let i = voice.hit.track;
-            let v = voice.tick(&project.tracks[i].patch, self.plan.strips[i].params.color, self.sr);
+            let strip = &self.plan.strips[i];
+            let v = voice.tick(
+                &project.tracks[i].patch,
+                strip.params.color,
+                self.sr,
+                strip.program.as_ref(),
+            );
             add(&mut buses[i], v, 1.);
             !voice.done()
         });
         let (mut main, mut delay, mut reverb) = (SILENCE, SILENCE, SILENCE);
         for (strip, dry) in self.plan.strips.iter_mut().zip(buses) {
-            let out = strip.process(dry, self.smooth, self.meter_decay);
+            let out = strip.process(dry, self.fx_beat, self.smooth, self.meter_decay);
             add(&mut main, out, 1.);
             add(&mut delay, out, strip.params.delay);
             add(&mut reverb, out, strip.params.reverb);
         }
         self.returns.mix(&mut main, delay, reverb);
-        main = self.plan.master.process(main);
+        main = self.plan.master.process(main, self.fx_beat);
         if !self.offline && project.metronome && self.playing {
             let click = self.click.tick(now, self.sr);
             add(&mut main, [click; 2], 1.);
         }
         self.gain = mix(self.gain, project.master, self.smooth);
-        let mut out = self.guard.process(main.map(|x| x * self.gain));
+        main = main.map(|x| x * self.gain);
+        self.guard_input_peak = peak(main);
+        let mut out = self.guard.process(main);
         if self.fade < 1. {
             self.fade = (self.fade + 1. / (0.003 * self.sr)).min(1.);
             out = blend(self.edge, out, self.fade);
@@ -487,10 +656,19 @@ impl Renderer {
             *peak = clean(x.abs().max(*peak * self.meter_decay));
         }
         if self.playing {
-            self.beat += self.step;
+            let delta = self.step - self.beat_error;
+            let next = self.beat + delta;
+            self.beat_error = (next - self.beat) - delta;
+            self.beat = next;
+        } else {
+            self.fx_beat += self.step;
         }
         self.tick = self.tick.wrapping_add(1);
-        self.quiet = if peak(out) > 1e-6 { 0 } else { self.quiet.saturating_add(1) };
+        self.quiet = if peak(out) > 1e-6 {
+            0
+        } else {
+            self.quiet.saturating_add(1)
+        };
         out
     }
 }

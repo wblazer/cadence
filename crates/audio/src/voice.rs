@@ -1,5 +1,6 @@
 use crate::{dsp::*, kit::Kit};
 use cadence_core::{Instrument, Patch, Source, Target, Wave};
+use cadence_grid::{Controls, Program, VoiceState};
 
 #[derive(Clone, Copy)]
 pub struct Color {
@@ -41,10 +42,17 @@ impl Envelope {
         let level = if rising {
             t / attack_time
         } else {
-            mix(p.sustain, 1.0, (-4.5 * (t - attack_time) / decay_time).exp())
+            mix(
+                p.sustain,
+                1.0,
+                (-4.5 * (t - attack_time) / decay_time).exp(),
+            )
         };
         Self {
-            level, rising, sustain: p.sustain, released: false,
+            level,
+            rising,
+            sustain: p.sustain,
+            released: false,
             attack: 1.0 / (attack_time * sr),
             decay: coefficient(decay_time / 4.5, sr),
             release: coefficient(p.release.max(0.008) / 7.0, sr),
@@ -58,7 +66,7 @@ impl Envelope {
             self.level = (self.level + self.attack).min(1.0);
             self.rising = self.level < 1.0;
         } else {
-            self.level = mix(self.level, self.sustain, self.decay);
+            self.level = clean(mix(self.level, self.sustain, self.decay));
         }
         self.level
     }
@@ -95,15 +103,40 @@ fn osc(wave: Wave, phase: f32, step: f32, noise: f32, duty: f32) -> f32 {
     }
 }
 
-fn sample(patch: &Patch, position: f64) -> Option<Frame> {
-    let data = &patch.sample.as_ref()?.frames;
+fn sample(patch: &Patch, position: f64, stride: f64) -> Option<Frame> {
+    let frames = &patch.sample.as_ref()?.frames;
+    let start = (patch.sample_start as f64 * frames.len() as f64).floor() as usize;
+    let end = (patch.sample_end as f64 * frames.len() as f64).ceil() as usize;
+    let data = frames.get(start..end)?;
     let i = position as usize;
     let b = *data.get(i)?;
+    let fade_frames = (48. * stride).min(data.len() as f64 * 0.125).max(1.);
+    let fade = ((data.len() as f64 - position) / fade_frames).min(1.) as f32;
+    if stride > 1.04 {
+        let radius = (stride * 5.).ceil().clamp(8., 24.) as usize;
+        let cutoff = 0.45 / stride as f32;
+        let mut sum = SILENCE;
+        let mut weight = 0.;
+        let phase = position.fract() as f32;
+        let first = i.saturating_sub(radius - 1);
+        for (j, frame) in data.iter().enumerate().take(i + radius + 1).skip(first) {
+            let x = (j as isize - i as isize) as f32 - phase;
+            let window = 0.5 + 0.5 * sine(0.25 + x / (2. * radius as f32));
+            let sinc = if x.abs() < 0.001 {
+                2. * std::f32::consts::PI * cutoff
+            } else {
+                sine(x * cutoff) / x
+            };
+            let gain = window * sinc;
+            add(&mut sum, *frame, gain);
+            weight += gain;
+        }
+        return Some(sum.map(|v| finite(v / weight.max(1e-6)).clamp(-2., 2.) * fade));
+    }
     let c = data.get(i + 1).copied().unwrap_or(SILENCE);
     let a = data.get(i.wrapping_sub(1)).copied().unwrap_or(b);
     let d = data.get(i + 2).copied().unwrap_or(c);
     let u = position.fract() as f32;
-    let fade = ((data.len() as f64 - position) as f32 / 48.0).min(1.0);
     Some(std::array::from_fn(|i| {
         let q = -a[i] + 3.0 * b[i] - 3.0 * c[i] + d[i];
         let r = 2.0 * a[i] - 5.0 * b[i] + 4.0 * c[i] - d[i];
@@ -116,18 +149,36 @@ impl Part {
     fn new(kind: Instrument, key: i16, patch: &Patch, hit: Trigger, c: Color, sr: f32) -> Self {
         let freq = note_hz(key as f32);
         let sample_rate = patch.sample.as_ref().map_or(sr, |s| s.sample_rate as f32);
-        let ratio = (sample_rate / sr * pitch_ratio(key as f32 - 60.0)) as f64;
+        let ratio = sample_rate as f64 / sr as f64 * ((key as f64 - 60.) / 12.).exp2();
         let phase = (hit.elapsed * freq as f64).fract() as f32;
         let kit = (kind == Instrument::Kit).then(|| {
-            Kit::new(key.clamp(0, 127) as u8, hit.velocity, c.tone, c.morph, c.motion, sr)
+            Kit::new(
+                key.clamp(0, 127) as u8,
+                hit.velocity,
+                c.tone,
+                c.morph,
+                c.motion,
+                sr,
+            )
         });
         Self {
             kind,
             step: freq / sr,
-            phase: [phase, phase, phase + 0.22, phase + 0.41, phase, phase + 0.33].map(wrap),
-            filter: [Filter::default(); 2], coeffs: Coeffs::default(),
-            position: hit.elapsed * sr as f64 * ratio, ratio,
-            kit, done: kind == Instrument::Kit && hit.elapsed > 0.005,
+            phase: [
+                phase,
+                phase,
+                phase + 0.22,
+                phase + 0.41,
+                phase,
+                phase + 0.33,
+            ]
+            .map(wrap),
+            filter: [Filter::default(); 2],
+            coeffs: Coeffs::default(),
+            position: hit.elapsed * sr as f64 * ratio,
+            ratio,
+            kit,
+            done: kind == Instrument::Kit && hit.elapsed > 0.005,
         }
     }
 
@@ -142,7 +193,9 @@ impl Part {
             Instrument::Pluck => freq * 1.25 + 105.0 * (t * 6.4).exp2() * (0.3 + 2.8 * pluck),
             Instrument::Pad => freq * 0.7 + 160.0 * (t * 6.2).exp2() * (0.52 + 0.6 * env),
             Instrument::Keys | Instrument::Bell => freq * 1.4 + 375.0 * (t * 5.65).exp2(),
-            Instrument::Lead | Instrument::Synth => freq * 0.72 + 135.0 * (t * 6.9).exp2() * (0.65 + env * 0.9),
+            Instrument::Lead | Instrument::Synth => {
+                freq * 0.72 + 135.0 * (t * 6.9).exp2() * (0.65 + env * 0.9)
+            }
             Instrument::Sampler => 140.0 * (t * 7.5).exp2(),
         };
         self.coeffs = Coeffs::new(base * bright, 1.46 - 1.22 * c.resonance, sr);
@@ -179,23 +232,31 @@ impl Part {
             Instrument::Sub => {
                 ph[0] = wrap(ph[0] + step);
                 let fundamental = sine(ph[0] + fm * 0.15 * sine(ph[0] * 2.));
-                0.36 * saturate((1.4 + 1.8 * morph) * (fundamental + morph * 0.31 * sine(ph[0] * 2.)))
+                0.36 * saturate(
+                    (1.4 + 1.8 * morph) * (fundamental + morph * 0.31 * sine(ph[0] * 2.)),
+                )
             }
             Instrument::Bass => {
                 ph[0] = wrap(ph[0] + step);
                 ph[1] = wrap(ph[1] + 2.0 * step * (1.0 + 0.004 * motion));
                 let body = sine(ph[0] + fm * 0.25 * sine(ph[1]));
-                let edge = mix(saw(ph[0], step), pulse(ph[1], step * 2., 0.41 + lfo * 0.18 * motion), morph);
+                let edge = mix(
+                    saw(ph[0], step),
+                    pulse(ph[1], step * 2., 0.41 + lfo * 0.18 * motion),
+                    morph,
+                );
                 0.36 * saturate(body * 1.18 - (0.31 + 0.57 * morph) * edge)
             }
             Instrument::Pluck => {
                 let mut string = 0.;
                 for (i, phase) in ph.iter_mut().enumerate() {
                     let n = (i + 1) as f32;
-                    let increment = step * n * (1.0 + 0.00015 * morph * (n*n - 1.));
+                    let increment = step * n * (1.0 + 0.00015 * morph * (n * n - 1.));
                     *phase = wrap(*phase + increment);
                     if increment < 0.46 {
-                        let weight = if i == 0 { 1. } else {
+                        let weight = if i == 0 {
+                            1.
+                        } else {
                             let pick = sine(n * (0.185 - morph * 0.124));
                             pick * (0.72 * pluck + 0.48 * decay) * (1.0 + fm) / n
                         };
@@ -203,7 +264,8 @@ impl Part {
                     }
                 }
                 side = sine(ph[1]) * 0.012 * pluck;
-                0.26 * (string * (0.25 * decay + 0.75 * pluck) + noise * (0.15 + 0.18 * v) * transient)
+                0.26 * (string * (0.25 * decay + 0.75 * pluck)
+                    + noise * (0.15 + 0.18 * v) * transient)
             }
             Instrument::Pad => {
                 let drift = 0.0015 + 0.0065 * morph;
@@ -232,7 +294,9 @@ impl Part {
                 let b = saw(ph[1], step);
                 side = 0.051 * (a - b);
                 let edge = mix(a, b, morph);
-                0.29 * saturate(1.2 * edge + (0.41 + fm) * sine(ph[0] + 0.17 * fm * sine(ph[1] * 2.)))
+                0.29 * saturate(
+                    1.2 * edge + (0.41 + fm) * sine(ph[0] + 0.17 * fm * sine(ph[1] * 2.)),
+                )
             }
             Instrument::Bell => {
                 ph[0] = wrap(ph[0] + step);
@@ -255,18 +319,23 @@ impl Part {
                 0.304 * mix(a, b, morph)
             }
             Instrument::Sampler => {
-                let Some(frame) = sample(p, self.position) else {
+                let stride = self.ratio * m.pitch as f64;
+                let Some(frame) = sample(p, self.position, stride) else {
                     self.done = true;
                     return SILENCE;
                 };
-                self.position += self.ratio * m.pitch as f64;
+                self.position += stride;
                 side = (frame[1] - frame[0]) * 0.32;
                 (frame[0] + frame[1]) * 0.32
             }
             Instrument::Kit => return SILENCE,
         };
-        let left = self.filter[0].process(mono - side, self.coeffs)[0];
-        let right = self.filter[1].process(mono + side, self.coeffs)[0];
+        self.filtered([mono - side, mono + side], env)
+    }
+
+    fn filtered(&mut self, input: Frame, env: f32) -> Frame {
+        let left = self.filter[0].process(input[0], self.coeffs)[0];
+        let right = self.filter[1].process(input[1], self.coeffs)[0];
         [left * env, right * env]
     }
 }
@@ -284,28 +353,78 @@ pub struct Voice {
     rates: [f32; 3],
     tick: u32,
     modulation: Mod,
+    current_pan: Frame,
+    current_pitch: f32,
     gain: f32,
+    desired_gain: f32,
+    layer_mix: f32,
+    smooth: f32,
     cut: f32,
     choke: bool,
     pub level: f32,
+    grid: Option<VoiceState>,
 }
 
 impl Voice {
-    pub fn new(hit: Trigger, patch: &Patch, color: Color, sr: f32) -> Self {
+    pub fn new(
+        hit: Trigger,
+        patch: &Patch,
+        color: Color,
+        sr: f32,
+        program: Option<&Program>,
+    ) -> Self {
         let mut random = Noise(hit.seed.max(1));
         let held_random = random.sample();
         let key = hit.pitch as i16;
-        let a = Part::new(patch.instrument, key, patch, hit, color, sr);
-        let b = patch.layer.map(|inst| Part::new(inst, key + patch.layer_semitones as i16, patch, hit, color, sr));
+        let grid = program.map(|p| VoiceState::new(p, key as f32, hit.velocity, hit.seed));
+        let kind = if grid.is_some() {
+            Instrument::Synth
+        } else {
+            patch.instrument
+        };
+        let a = Part::new(kind, key, patch, hit, color, sr);
+        let b = patch.layer.map(|inst| {
+            Part::new(
+                inst,
+                key + patch.layer_semitones as i16,
+                patch,
+                hit,
+                color,
+                sr,
+            )
+        });
         let time = [0.97, 0.125 + 0.36 * patch.decay, 0.009];
         let gain = hit.velocity * (0.57 + 0.43 * hit.velocity);
         Self {
-            hit, a, b, random, held_random, env: Envelope::new(patch, sr, hit.elapsed),
-            gain, cut: 1., choke: false, tick: 0, level: 0.,
-            lfo: wrap(0.22 * color.motion * held_random + (hit.elapsed * patch.lfo_rate as f64).fract() as f32),
-            fall: time.map(|t| (- (hit.elapsed as f32) / t).exp()),
+            hit,
+            a,
+            b,
+            random,
+            held_random,
+            grid,
+            env: Envelope::new(patch, sr, hit.elapsed),
+            gain: if hit.elapsed > 0. { 0. } else { gain },
+            desired_gain: gain,
+            layer_mix: patch.layer_mix,
+            smooth: coefficient(0.002, sr),
+            current_pan: [1.; 2],
+            current_pitch: 1.,
+            cut: 1.,
+            choke: false,
+            tick: 0,
+            level: 0.,
+            lfo: wrap(
+                0.22 * color.motion * held_random
+                    + (hit.elapsed * patch.lfo_rate as f64).fract() as f32,
+            ),
+            fall: time.map(|t| (-(hit.elapsed as f32) / t).exp()),
             rates: time.map(|t| (-1.0 / (sr * t)).exp()),
-            modulation: Mod { color, pitch: 1., lfo: 0., pan: [1.; 2] },
+            modulation: Mod {
+                color,
+                pitch: 1.,
+                lfo: 0.,
+                pan: [1.; 2],
+            },
         }
     }
 
@@ -313,7 +432,18 @@ impl Voice {
         self.env.released = true;
     }
 
+    pub fn refresh(&mut self, patch: &Patch, sr: f32) {
+        let env = Envelope::new(patch, sr, 0.);
+        self.env.attack = env.attack;
+        self.env.sustain = env.sustain;
+        self.env.decay = env.decay;
+        self.env.release = env.release;
+        let v = self.hit.velocity;
+        self.desired_gain = v * (0.57 + 0.43 * v);
+    }
+
     pub fn choke(&mut self) {
+        self.env.released = true;
         self.choke = true;
     }
 
@@ -360,7 +490,9 @@ impl Voice {
         pan = pan.clamp(-1., 1.);
         amp = amp.clamp(0., 2.);
         self.modulation = Mod {
-            color: c, lfo, pitch: pitch_ratio(tune.clamp(-24., 24.)),
+            color: c,
+            lfo,
+            pitch: pitch_ratio(tune.clamp(-24., 24.)),
             pan: [(1.0 - pan).sqrt() * amp, (1.0 + pan).sqrt() * amp],
         };
         self.a.tune_filter(c, v, env, self.fall[1], sr);
@@ -369,16 +501,60 @@ impl Voice {
         }
     }
 
-    pub fn tick(&mut self, patch: &Patch, color: Color, sr: f32) -> Frame {
+    pub fn tick(
+        &mut self,
+        patch: &Patch,
+        color: Color,
+        sr: f32,
+        program: Option<&Program>,
+    ) -> Frame {
         if self.tick & 15 == 0 {
             self.control(patch, color, sr);
         }
         let env = self.env.tick();
-        let m = self.modulation;
-        let mut frame = self.a.tick(patch, m, env, self.hit.velocity, self.fall, self.random.sample());
+        let mut m = self.modulation;
+        if self.tick == 0 {
+            self.current_pan = m.pan;
+            self.current_pitch = m.pitch;
+        } else {
+            self.current_pan = blend(self.current_pan, m.pan, 0.135);
+            self.current_pitch = mix(self.current_pitch, m.pitch, 0.135);
+        }
+        m.pan = self.current_pan;
+        m.pitch = self.current_pitch;
+        self.gain = mix(self.gain, self.desired_gain, self.smooth);
+        let mut frame = if let (Some(grid), Some(program)) = (&mut self.grid, program) {
+            let c = m.color;
+            let controls = Controls {
+                tone: c.tone,
+                resonance: c.resonance,
+                motion: c.motion,
+                morph: c.morph,
+                width: c.width,
+            };
+            let signal = grid.tick(program, !self.env.released, m.pitch, controls);
+            self.a.filtered(signal, env * 0.32)
+        } else {
+            self.a.tick(
+                patch,
+                m,
+                env,
+                self.hit.velocity,
+                self.fall,
+                self.random.sample(),
+            )
+        };
         if let Some(b) = &mut self.b {
-            let layer = b.tick(patch, m, env, self.hit.velocity, self.fall, self.random.sample());
-            frame = blend(frame, layer, patch.layer_mix);
+            let layer = b.tick(
+                patch,
+                m,
+                env,
+                self.hit.velocity,
+                self.fall,
+                self.random.sample(),
+            );
+            self.layer_mix = mix(self.layer_mix, patch.layer_mix, self.smooth);
+            frame = blend(frame, layer, self.layer_mix);
         }
         for (v, rate) in self.fall.iter_mut().zip(self.rates) {
             *v = clean(*v * rate);
@@ -389,9 +565,12 @@ impl Voice {
             self.cut = (self.cut - 1.0 / (0.004 * sr)).max(0.);
         }
         let mid = (frame[0] + frame[1]) * 0.5;
-        let side = (frame[1] - frame[0]) * m.color.width;
+        let side = (frame[1] - frame[0]) * m.color.width * 0.5;
         let level = self.gain * self.cut;
-        frame = [(mid - side) * m.pan[0] * level, (mid + side) * m.pan[1] * level];
+        frame = [
+            (mid - side) * m.pan[0] * level,
+            (mid + side) * m.pan[1] * level,
+        ];
         self.level = peak(frame).max(self.level * 0.997);
         frame
     }

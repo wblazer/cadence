@@ -30,6 +30,7 @@ pub struct Server {
 pub(super) struct Ticket {
     deadline: Instant,
     client: Arc<UnixStream>,
+    accepted: mpsc::SyncSender<()>,
 }
 
 impl Ticket {
@@ -46,7 +47,7 @@ impl Ticket {
 impl Server {
     pub fn try_recv(&self) -> Option<Call> {
         while let Ok(call) = self.inbox.try_recv() {
-            if call.ticket.valid() {
+            if call.ticket.valid() && call.ticket.accepted.try_send(()).is_ok() {
                 return Some(call);
             }
         }
@@ -199,21 +200,28 @@ fn listen_at(path: &Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Ser
                     Ok(_) if !fds[1].revents().is_empty() => break,
                     Ok(_) => {}
                 }
-                let Ok((stream, _)) = listener.accept() else {
-                    continue;
+                let stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted | ErrorKind::ConnectionAborted) => continue,
+                    Err(_) => break,
                 };
                 if Arc::strong_count(&wake) > MAX_CLIENTS {
+                    let _ = stream.set_nonblocking(true);
+                    let _ = (&stream).write(b"{\"Err\":\"Studio busy; wait for an outstanding call\"}\n");
                     continue;
                 }
                 let (tx, wake) = (tx.clone(), wake.clone());
                 let _ = thread::Builder::new()
                     .name("cadence-call".into())
                     .spawn(move || {
+                        if stream.set_nonblocking(false).is_err() {
+                            return;
+                        }
                         let stream = Arc::new(stream);
                         let reply = forward(&stream, &tx, &*wake).map_err(|e| format!("{e:#}"));
                         let bytes = encode(&reply, MAX_OUTPUT).unwrap_or_else(|_| {
-                    br#"{"Err":"Reply exceeds 8 MiB; inspect a smaller section or track"}"#.to_vec()
-                });
+                            br#"{"Err":"Reply exceeds 8 MiB; inspect a smaller section or track"}"#.to_vec()
+                        });
                         let _ = write_frame(&stream, bytes);
                     });
             }
@@ -234,9 +242,11 @@ fn forward(
     let input = read_frame(stream, MAX_INPUT, IO_TIMEOUT)?;
     let request = crate::schema::parse(serde_json::from_slice(&input)?)?;
     let (reply, rx) = mpsc::sync_channel(1);
+    let (accepted, queued) = mpsc::sync_channel(1);
     let ticket = Ticket {
         deadline: Instant::now() + IO_TIMEOUT,
         client: stream.clone(),
+        accepted,
     };
     tx.try_send(Call {
         request,
@@ -245,6 +255,9 @@ fn forward(
     })
     .map_err(|_| anyhow::anyhow!("Studio queue full or closed"))?;
     wake();
+    queued
+        .recv_timeout(IO_TIMEOUT)
+        .context("Studio unavailable; request expired before dispatch")?;
     rx.recv_timeout(RESPONSE_TIMEOUT).context(RECONCILE)
 }
 
@@ -340,7 +353,10 @@ mod tests {
     use tempfile::tempdir;
 
     fn status() -> Request {
-        Request { command: Command::Status, if_revision: None }
+        Request {
+            command: Command::Status,
+            if_revision: None,
+        }
     }
 
     #[test]
@@ -348,7 +364,10 @@ mod tests {
         let tmp = tempdir().unwrap();
         let path = tmp.path().join("private/studio.sock");
         let server = listen_at(&path, || {}).unwrap();
-        assert_eq!(path.parent().unwrap().metadata().unwrap().mode() & 0o777, 0o700);
+        assert_eq!(
+            path.parent().unwrap().metadata().unwrap().mode() & 0o777,
+            0o700
+        );
         assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o600);
         assert!(listen_at(&path, || {}).is_err());
         drop(server);
@@ -403,7 +422,10 @@ mod tests {
             wait();
             cancel.stop();
             assert!(task.join().unwrap().is_err());
-            assert!(server.try_recv().is_none(), "a cancelled call must not be applied");
+            assert!(
+                server.try_recv().is_none(),
+                "a cancelled call must not be applied"
+            );
         });
         let stream = connect(&path).unwrap();
         write_frame(&stream, br#"{"command":{"op":"undo"}}"#.to_vec()).unwrap();
@@ -419,7 +441,11 @@ mod tests {
         write_frame(&left, vec![0; 12]).unwrap();
         assert!(read_frame(&right, 10, IO_TIMEOUT).is_err());
         assert!(encode(&vec![42; 10], 20).is_err());
-        let mut ticket = Ticket { deadline: Instant::now() + IO_TIMEOUT, client: Arc::new(right) };
+        let mut ticket = Ticket {
+            deadline: Instant::now() + IO_TIMEOUT,
+            client: Arc::new(right),
+            accepted: mpsc::sync_channel(1).0,
+        };
         assert!(ticket.valid());
         ticket.deadline = Instant::now();
         assert!(!ticket.valid());

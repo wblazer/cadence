@@ -1,4 +1,5 @@
 use crate::render::{Meters, Plan, Renderer};
+use anyhow::{Context, bail, ensure};
 use cadence_core::Project;
 use cpal::{
     BufferSize, Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
@@ -7,7 +8,10 @@ use cpal::{
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     cell::RefCell,
-    sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -69,24 +73,37 @@ impl Callback {
         let (keys, events) = RingBuffer::new(KEY_QUEUE);
         let (snapshot, status) = triple_buffer(&(Request::default(), renderer.meters()));
         (
-            Remote { plans, requests, desired: Request::default(), keys, status },
+            Remote {
+                plans,
+                requests,
+                desired: Request::default(),
+                keys,
+                status,
+            },
             Self {
-                plans: incoming, requests: commands, applied: Request::default(),
-                keys: events, status: snapshot, renderer,
+                plans: incoming,
+                requests: commands,
+                applied: Request::default(),
+                keys: events,
+                status: snapshot,
+                renderer,
             },
         )
     }
 
     fn begin(&mut self) {
-        if self.plans.update() && let Some(next) = self.plans.output_buffer_mut() {
+        if self.plans.update()
+            && let Some(next) = self.plans.output_buffer_mut()
+        {
             self.renderer.replace(next);
         }
         let req = *self.requests.read();
-        if req.reset_id != self.applied.reset_id {
-            self.renderer.panic();
-        }
         if req.seek_id != self.applied.seek_id {
             self.renderer.seek(req.beat);
+        } else if req.reset_id != self.applied.reset_id
+            && (req.playing || req.play_id == self.applied.play_id)
+        {
+            self.renderer.panic();
         }
         if req.play_id != self.applied.play_id {
             if req.playing {
@@ -101,7 +118,9 @@ impl Callback {
             if event.epoch > req.reset_id {
                 break;
             }
-            if let Ok(key) = self.keys.pop() && key.epoch == req.reset_id {
+            if let Ok(key) = self.keys.pop()
+                && key.epoch == req.reset_id
+            {
                 if key.velocity > 0. {
                     self.renderer.note_on(key.track, key.pitch, key.velocity);
                 } else {
@@ -156,48 +175,63 @@ impl Session {
             }
         });
         Self {
-            remote, _stream: None, failed: Arc::default(), xruns: Arc::default(), device: None,
-            rate: SILENT_RATE, heartbeat: Instant::now(),
+            remote,
+            _stream: None,
+            failed: Arc::default(),
+            xruns: Arc::default(),
+            device: None,
+            rate: SILENT_RATE,
+            heartbeat: Instant::now(),
         }
     }
 
-    fn open(project: Arc<Project>) -> Option<Self> {
+    fn open(project: Arc<Project>) -> anyhow::Result<Self> {
         let host = cpal::default_host();
-        let device = host.default_output_device()?;
-        let supported = device.default_output_config().ok()?;
+        let device = host
+            .default_output_device()
+            .context("No default audio output")?;
+        let supported = device
+            .default_output_config()
+            .context("Could not read output format")?;
         let mut config = supported.config();
-        if !(8000..=192000).contains(&config.sample_rate) || config.channels == 0 {
-            return None;
-        }
-        for buffer in [BufferSize::Fixed(BLOCK), BufferSize::Default] {
-            config.buffer_size = buffer;
-            let session = match supported.sample_format() {
-                SampleFormat::I8 => Self::build::<i8>,
-                SampleFormat::I16 => Self::build::<i16>,
-                SampleFormat::I24 => Self::build::<cpal::I24>,
-                SampleFormat::I32 => Self::build::<i32>,
-                SampleFormat::I64 => Self::build::<i64>,
-                SampleFormat::U8 => Self::build::<u8>,
-                SampleFormat::U16 => Self::build::<u16>,
-                SampleFormat::U32 => Self::build::<u32>,
-                SampleFormat::U64 => Self::build::<u64>,
-                SampleFormat::F32 => Self::build::<f32>,
-                SampleFormat::F64 => Self::build::<f64>,
-                _ => return None,
-            };
-            if let Ok(output) = session(&device, config, project.clone()) {
-                return Some(output);
-            }
-        }
-        None
+        ensure!(
+            (8000..=192000).contains(&config.sample_rate) && config.channels > 0,
+            "Unsupported audio output configuration"
+        );
+        let build = match supported.sample_format() {
+            SampleFormat::I8 => Self::build::<i8>,
+            SampleFormat::I16 => Self::build::<i16>,
+            SampleFormat::I24 => Self::build::<cpal::I24>,
+            SampleFormat::I32 => Self::build::<i32>,
+            SampleFormat::I64 => Self::build::<i64>,
+            SampleFormat::U8 => Self::build::<u8>,
+            SampleFormat::U16 => Self::build::<u16>,
+            SampleFormat::U32 => Self::build::<u32>,
+            SampleFormat::U64 => Self::build::<u64>,
+            SampleFormat::F32 => Self::build::<f32>,
+            SampleFormat::F64 => Self::build::<f64>,
+            format => bail!("Unsupported output format: {format:?}"),
+        };
+        config.buffer_size = BufferSize::Fixed(BLOCK);
+        build(&device, config, project.clone())
+            .or_else(|_| {
+                config.buffer_size = BufferSize::Default;
+                build(&device, config, project)
+            })
+            .context("Could not open the default audio output")
     }
 
     fn build<T: SizedSample + FromSample<f32>>(
-        device: &Device, config: StreamConfig, project: Arc<Project>,
+        device: &Device,
+        config: StreamConfig,
+        project: Arc<Project>,
     ) -> Result<Self, cpal::Error> {
         let channels = config.channels as usize;
         let rate = config.sample_rate;
-        let name = device.description().map(|d| d.name().to_owned()).unwrap_or_else(|_| "Default output".into());
+        let name = device
+            .description()
+            .map(|d| d.name().to_owned())
+            .unwrap_or_else(|_| "Default output".into());
         let (remote, mut callback) = Callback::pair(project, rate);
         let failed = Arc::new(AtomicBool::new(false));
         let xruns = Arc::new(AtomicU64::new(0));
@@ -208,13 +242,23 @@ impl Session {
             move |data: &mut [T], _| callback.render(data, channels),
             move |error| match error.kind() {
                 ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {}
-                ErrorKind::Xrun => { glitches.fetch_add(1, Ordering::Relaxed); }
+                ErrorKind::Xrun => {
+                    glitches.fetch_add(1, Ordering::Relaxed);
+                }
                 _ => fatal.store(true, Ordering::Release),
             },
             Some(Duration::from_millis(500)),
         )?;
         stream.play()?;
-        Ok(Self { remote, _stream: Some(stream), failed, xruns, device: Some(name), rate, heartbeat: Instant::now() })
+        Ok(Self {
+            remote,
+            _stream: Some(stream),
+            failed,
+            xruns,
+            device: Some(name),
+            rate,
+            heartbeat: Instant::now(),
+        })
     }
 
     fn status(&mut self) -> Status {
@@ -224,29 +268,81 @@ impl Session {
         let (applied, meters) = self.remote.status.output_buffer();
         let desired = self.remote.desired;
         Status {
-            playing: if desired.play_id == applied.play_id { meters.playing } else { desired.playing },
-            beat: if desired.seek_id == applied.seek_id { meters.beat } else { desired.beat },
-            sample_rate: self.rate, device: self.device.clone(),
-            master: meters.master, tracks: meters.tracks[..meters.len].to_vec(),
+            playing: if desired.play_id == applied.play_id {
+                meters.playing
+            } else {
+                desired.playing
+            },
+            beat: if desired.seek_id == applied.seek_id {
+                meters.beat
+            } else {
+                desired.beat
+            },
+            sample_rate: self.rate,
+            device: self.device.clone(),
+            master: meters.master,
+            tracks: meters.tracks[..meters.len].to_vec(),
         }
+    }
+
+    fn resume_at(&mut self, status: &Status) {
+        let request = Request {
+            playing: status.playing,
+            play_id: 1,
+            beat: status.beat,
+            seek_id: 1,
+            reset_id: 1,
+        };
+        self.remote.desired = request;
+        self.remote.requests.write(request);
     }
 }
 
 pub struct Engine {
     session: RefCell<Session>,
     project: Arc<Project>,
+    silent: bool,
 }
 
 impl Engine {
     pub fn new(project: Arc<Project>, silent: bool) -> Self {
-        let session = if silent { None } else { Session::open(project.clone()) }
-            .unwrap_or_else(|| Session::silent(project.clone()));
-        Self { session: RefCell::new(session), project }
+        let session = if silent {
+            None
+        } else {
+            Session::open(project.clone()).ok()
+        }
+        .unwrap_or_else(|| Session::silent(project.clone()));
+        Self {
+            session: RefCell::new(session),
+            project,
+            silent,
+        }
+    }
+
+    pub fn reconnect(&mut self) -> anyhow::Result<()> {
+        ensure!(!self.silent, "Audio output is disabled in silent mode");
+        if self.status().device.is_some() {
+            return Ok(());
+        }
+        let mut output = Session::open(self.project.clone())?;
+        let current = self.session.get_mut();
+        output.resume_at(&current.status());
+        output
+            .xruns
+            .fetch_add(current.xruns.load(Ordering::Relaxed), Ordering::Relaxed);
+        *current = output;
+        Ok(())
     }
 
     pub fn update(&mut self, project: Arc<Project>) {
+        if Arc::ptr_eq(&self.project, &project) {
+            return;
+        }
         let session = self.session.get_mut();
-        session.remote.plans.write(Some(Plan::new(project.clone(), session.rate as f32)));
+        session
+            .remote
+            .plans
+            .write(Some(Plan::new(project.clone(), session.rate as f32)));
         self.project = project;
     }
 
@@ -272,7 +368,11 @@ impl Engine {
     }
 
     pub fn seek(&mut self, beat: f64) {
-        let beat = if beat.is_finite() { beat.clamp(0., self.project.length) } else { 0. };
+        let beat = if beat.is_finite() {
+            beat.clamp(0., self.project.length)
+        } else {
+            0.
+        };
         self.request(|req| {
             req.beat = beat;
             req.seek_id += 1;
@@ -282,7 +382,12 @@ impl Engine {
 
     pub fn note_on(&mut self, track: u64, pitch: u8, velocity: f32) {
         let remote = &mut self.session.get_mut().remote;
-        let key = Key { track, pitch: pitch.min(127), velocity, epoch: remote.desired.reset_id };
+        let key = Key {
+            track,
+            pitch: pitch.min(127),
+            velocity,
+            epoch: remote.desired.reset_id,
+        };
         if remote.keys.push(key).is_err() {
             self.panic();
         }
@@ -302,15 +407,233 @@ impl Engine {
 
     pub fn status(&self) -> Status {
         let mut session = self.session.borrow_mut();
-        let status = session.status();
-        if session.device.is_some() && (session.failed.load(Ordering::Acquire) || session.heartbeat.elapsed() > Duration::from_secs(1)) {
+        let mut status = session.status();
+        let gap = session.heartbeat.elapsed();
+        if session.device.is_some()
+            && (session.failed.load(Ordering::Acquire) || gap > Duration::from_secs(1))
+        {
+            let applied = session.remote.status.output_buffer().0;
+            let desired = session.remote.desired;
+            if status.playing
+                && applied.play_id == desired.play_id
+                && applied.seek_id == desired.seek_id
+            {
+                status.beat += gap.as_secs_f64() * self.project.bpm / 60.;
+                if self.project.looping && status.beat >= self.project.loop_end {
+                    let span = self.project.loop_end - self.project.loop_start;
+                    status.beat = self.project.loop_start
+                        + (status.beat - self.project.loop_end).rem_euclid(span);
+                } else if status.beat >= self.project.length {
+                    status.playing = false;
+                    status.beat = self.project.length;
+                }
+            }
             let mut fallback = Session::silent(self.project.clone());
-            let request = Request { playing: status.playing, play_id: 1, beat: status.beat, seek_id: 1, reset_id: 1 };
-            fallback.remote.desired = request;
-            fallback.remote.requests.write(request);
+            fallback.xruns = session.xruns.clone();
+            fallback.resume_at(&status);
             *session = fallback;
             return session.status();
         }
         status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::project;
+    use cadence_core::{Effect, EffectKind, Instrument};
+
+    #[test]
+    fn callback_swaps_plans_without_allocating_or_deallocating() {
+        let mut project = project();
+        project.inserts = EffectKind::ALL
+            .iter()
+            .map(|&kind| Effect {
+                kind,
+                ..Default::default()
+            })
+            .collect();
+        let (mut ui, mut callback) = Callback::pair(Arc::new(project.clone()), SILENT_RATE);
+        let mut out = [0f32; 512];
+        for i in 0..12 {
+            project.bpm = 110. + i as f64;
+            project.tracks[0].patch.instrument = Instrument::ALL[i % Instrument::ALL.len()];
+            project.tracks[0].patch.graph =
+                (i >= 10).then(|| Arc::new(cadence_grid::Graph::default()));
+            ui.plans.write(Some(Plan::new(
+                Arc::new(project.clone()),
+                SILENT_RATE as f32,
+            )));
+            ui.requests.write(Request {
+                playing: true,
+                play_id: 1,
+                beat: 0.01,
+                seek_id: i as u64,
+                reset_id: 0,
+            });
+            assert!(
+                ui.keys
+                    .push(Key {
+                        track: 1,
+                        pitch: 55,
+                        velocity: 0.7,
+                        epoch: 0
+                    })
+                    .is_ok()
+            );
+            let stats = allocation_counter::measure(|| {
+                callback.render(&mut out, 2);
+                callback.render(&mut out, 1);
+                callback.render(&mut out, 6);
+            });
+            assert_eq!(stats.count_total, 0);
+            assert_eq!(stats.count_current, 0);
+            assert!(out.iter().all(|x| x.is_finite()));
+        }
+    }
+
+    #[test]
+    fn stale_keys_cannot_survive_an_emergency_stop() {
+        let (mut ui, mut callback) = Callback::pair(Arc::new(project()), SILENT_RATE);
+        for _ in 0..KEY_QUEUE {
+            assert!(
+                ui.keys
+                    .push(Key {
+                        track: 1,
+                        pitch: 60,
+                        velocity: 1.,
+                        epoch: 0
+                    })
+                    .is_ok()
+            );
+        }
+        ui.requests.write(Request {
+            reset_id: 1,
+            ..Default::default()
+        });
+        let mut out = [0f32; 512];
+        callback.render(&mut out, 2);
+        assert!(out.iter().all(|v| *v == 0.));
+        assert!(
+            ui.keys
+                .push(Key {
+                    track: 1,
+                    pitch: 60,
+                    velocity: 1.,
+                    epoch: 1
+                })
+                .is_ok()
+        );
+        callback.render(&mut out, 2);
+        assert!(out.iter().any(|v| *v != 0.));
+    }
+
+    #[test]
+    fn live_callback_and_offline_render_match_when_split_into_unusual_blocks() {
+        let mut p = project();
+        p.tracks[0].delay = 0.57;
+        p.tracks[0].reverb = 0.25;
+        p.tracks[0].patch.graph = Some(Arc::new(cadence_grid::Graph::default()));
+        p.inserts.push(Effect {
+            kind: EffectKind::Chorus,
+            ..Default::default()
+        });
+        let p = Arc::new(p);
+        let mut offline = Renderer::new(
+            Plan::new(p.clone(), SILENT_RATE as f32),
+            SILENT_RATE as f32,
+            true,
+        );
+        offline.play();
+        let (mut ui, mut callback) = Callback::pair(p, SILENT_RATE);
+        ui.requests.write(Request {
+            playing: true,
+            play_id: 1,
+            ..Default::default()
+        });
+        let mut samples = [0f32; 1024];
+        for n in [1, 76, 127, 256, 511, 31, 317]
+            .into_iter()
+            .cycle()
+            .take(400)
+        {
+            callback.render(&mut samples[..n * 2], 2);
+            for frame in samples[..n * 2].as_chunks::<2>().0 {
+                assert_eq!(*frame, offline.frame());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "release callback timing study, entirely in memory"]
+    fn callback_timing() {
+        let mut stress = project();
+        stress.length = 64.;
+        stress.tracks[0].clips[0].length = 64.;
+        stress.tracks[0].clips[0].notes[0].length = 64.;
+        stress.tracks[0].patch.instrument = Instrument::Pad;
+        stress.tracks[0].patch.layer = Some(Instrument::Keys);
+        stress.tracks[0].inserts = vec![
+            Effect::default(),
+            Effect {
+                kind: EffectKind::Chorus,
+                ..Default::default()
+            },
+        ];
+        stress.tracks = vec![stress.tracks[0].clone(); 32];
+        for (i, track) in stress.tracks.iter_mut().enumerate() {
+            track.gain = 0.18;
+            track.clips[0].notes[0].pitch = 35 + i as u8;
+        }
+        stress.name = "32 x Pad + Keys, 64 inserts".into();
+        stress.number_objects();
+        let mut projects = cadence_core::library::songs();
+        projects.push(stress.clone());
+        stress.name = "32 x Pad + Keys, 192 mixing inserts".into();
+        for t in &mut stress.tracks {
+            use EffectKind::*;
+            t.inserts = [LowCut, BellEq, Tape, Pump, AutoPan, Phaser]
+                .map(Effect::new)
+                .into();
+        }
+        projects.push(stress);
+        for p in projects {
+            let title = p.name.clone();
+            let (mut ui, mut callback) = Callback::pair(Arc::new(p), SILENT_RATE);
+            ui.requests.write(Request {
+                playing: true,
+                play_id: 1,
+                ..Default::default()
+            });
+            let mut scratch = [0f32; 512];
+            let mut samples = Vec::with_capacity(2048);
+            let mut peak = 0f32;
+            let mut sum = 0f64;
+            for _ in 0..2048 {
+                let start = Instant::now();
+                callback.render(&mut scratch, 2);
+                samples.push(start.elapsed().as_secs_f64() * 1e3);
+                for x in scratch {
+                    assert!(x.is_finite() && x.abs() <= 0.971);
+                    peak = peak.max(x.abs());
+                    sum += (x as f64).powi(2);
+                }
+            }
+            samples.sort_by(f64::total_cmp);
+            let avg = samples.iter().sum::<f64>() / samples.len() as f64;
+            let budget = 256. / 48.;
+            let rms = (sum / (2048. * 512.)).sqrt();
+            println!(
+                "{title}: avg {avg:.3} p50 {:.3} p99 {:.3} max {:.3} ms, {} over budget ({budget:.3} ms); {:.1}x realtime, peak {:.2} dBFS, RMS {:.2} dBFS",
+                samples[1024],
+                samples[2027],
+                samples[2047],
+                samples.iter().filter(|t| **t > budget).count(),
+                budget / avg,
+                20. * peak.log10(),
+                20. * rms.log10()
+            );
+        }
     }
 }

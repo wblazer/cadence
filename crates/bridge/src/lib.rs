@@ -1,6 +1,9 @@
+#![forbid(unsafe_code)]
+
 mod cli;
 mod ipc;
 mod mcp;
+mod operation;
 mod reference;
 mod schema;
 

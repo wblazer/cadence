@@ -1,0 +1,502 @@
+use super::*;
+use rune::{Shape, canvas};
+
+impl Studio {
+    pub(in crate::ui) fn new_blank(&mut self) {
+        self.ask_before(Destination::New);
+    }
+
+    pub(in crate::ui) fn request_close(&mut self, tx: &mut Tx) {
+        if self.recording.is_some() {
+            self.act(Command::Pause);
+        }
+        if self.recording.is_some() {
+            return;
+        }
+        if !self.session.dirty() && self.session.variation().is_none() && self.busy == 0 {
+            tx.close_window();
+        } else {
+            self.ask_before(Destination::Close);
+        }
+    }
+
+    pub(in crate::ui) fn drop_file(&mut self, path: PathBuf) {
+        if self.ui.dialog.waiting.is_some() {
+            return;
+        }
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cadence"))
+        {
+            self.ask_before(Destination::Drop(path));
+        } else if self.recording.is_some() || self.session.variation().is_some() {
+            self.error("Finish recording and keep or discard the current take before importing");
+        } else {
+            self.go(Destination::Drop(path), None);
+        }
+    }
+
+    fn ask_before(&mut self, dest: Destination) {
+        if self.ui.dialog.waiting.is_some() {
+            return;
+        }
+        if self.recording.is_some() {
+            self.error("Finish recording first");
+            return;
+        }
+        if self.session.dirty()
+            || self.session.variation().is_some()
+            || matches!(dest, Destination::Close)
+        {
+            self.ui.dialog.next = Some(dest);
+            self.open(Modal::Unsaved);
+        } else {
+            self.go(dest, None);
+        }
+    }
+
+    fn go(&mut self, dest: Destination, tx: Option<&mut Tx>) {
+        self.dismiss();
+        match dest {
+            Destination::New => self.act(Command::New { name: None }),
+            Destination::Song(name) => self.act(Command::Song { name }),
+            Destination::File(name) => self.act(Command::Open { name }),
+            Destination::Recover => self.schedule(Job::Recover, Author::You, None),
+            Destination::Drop(path) => self.schedule(
+                Job::Drop {
+                    path,
+                    beat: self.status.beat,
+                    next_id: self.session.next_id(),
+                },
+                Author::You,
+                None,
+            ),
+            Destination::Close => {
+                if let Some(tx) = tx {
+                    tx.close_window();
+                }
+            }
+        }
+    }
+
+    pub(in crate::ui) fn continue_after_save(&mut self, tx: &mut Tx) {
+        let Some(revision) = self.ui.dialog.waiting else {
+            return;
+        };
+        if self.busy != 0 {
+            return;
+        }
+        self.ui.dialog.waiting = None;
+        if self.session.revision() != revision
+            || self.session.dirty()
+            || self.session.variation().is_some()
+        {
+            if self.notice.as_ref().is_none_or(|(_, _, err)| !*err) {
+                self.error("Song changed while saving. Review your changes first.");
+            }
+        } else if let Some(next) = self.ui.dialog.next.take() {
+            self.go(next, Some(tx));
+        } else {
+            self.dismiss();
+        }
+    }
+
+    pub(in crate::ui) fn save(&mut self) {
+        if self.recording.is_some() || self.session.variation().is_some() {
+            self.error("Finish recording and keep or discard the current take first");
+            return;
+        }
+        if self.saved_name.is_some() {
+            self.act(Command::Save {
+                name: None,
+                overwrite: true,
+            });
+            if self.ui.dialog.next.is_some() && self.busy > 0 {
+                self.ui.dialog.waiting = Some(self.session.revision());
+            }
+        } else {
+            self.open(Modal::Save);
+        }
+    }
+
+    pub(super) fn write_named(&mut self, m: Modal, name: &str, overwrite: bool) {
+        if self.ui.dialog.waiting.is_some() {
+            return;
+        }
+        let format = self.ui.dialog.format;
+        let (ext, names) = match m {
+            Modal::Save => (".cadence", &self.catalog.projects),
+            Modal::SavePatch => (".cadence-patch", &self.catalog.patches),
+            Modal::Export => (
+                if format == Format::Wav {
+                    ".wav"
+                } else {
+                    ".mid"
+                },
+                &self.catalog.exports,
+            ),
+            _ => return,
+        };
+        let stem = name.strip_suffix(ext).unwrap_or(name);
+        if stem.is_empty()
+            || stem.starts_with('.')
+            || stem.ends_with('.')
+            || stem.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        {
+            self.error("Use a simple name without a path.");
+            return;
+        }
+        let file = format!("{stem}{ext}");
+        if !overwrite && names.contains(&file) {
+            self.ui.dialog.replace = Some((m, file));
+            self.ui.modal = Some(Modal::Replace);
+            return;
+        }
+        if m != Modal::Export && (self.session.variation().is_some() || self.recording.is_some()) {
+            self.error("Finish recording and keep or discard the current take first");
+            return;
+        }
+        let name = stem.to_owned();
+        let cmd = match m {
+            Modal::Save => {
+                if self.project().name != name && self.saved_name.as_deref() != Some(&name) {
+                    self.edit("Rename song", vec![Edit::Rename { name: name.clone() }]);
+                    if self.project().name != name {
+                        return;
+                    }
+                }
+                Command::Save {
+                    name: Some(name),
+                    overwrite,
+                }
+            }
+            Modal::SavePatch => {
+                let Some(track) = self.selection.track else {
+                    self.error("Choose a track first");
+                    return;
+                };
+                Command::SavePatch {
+                    track,
+                    name,
+                    overwrite,
+                }
+            }
+            Modal::Export => Command::Export {
+                name: Some(name),
+                format,
+                sample_rate: Some(self.ui.dialog.rate),
+                overwrite,
+            },
+            _ => return,
+        };
+        let before = self.busy;
+        self.act(cmd);
+        if self.busy == before {
+            return;
+        }
+        if m == Modal::Save && self.ui.dialog.next.is_some() {
+            self.ui.modal = Some(Modal::Unsaved);
+            self.ui.dialog.waiting = Some(self.session.revision());
+        } else {
+            self.dismiss();
+        }
+    }
+}
+
+fn album(i: usize, color: Color) -> El {
+    let mut shape = Shape::new();
+    for j in 0..14 {
+        let mut path = Vec::with_capacity(26);
+        for x in 0..26 {
+            let phase = x as f32 * 0.24 + j as f32 * 0.075;
+            let wave = match i % 4 {
+                0 => phase.sin() * 0.6 + (phase * 2.).sin() * 0.4,
+                1 => (phase * 2.).sin().signum() * 0.6,
+                2 => (phase * 0.7).cos().abs() * 2. - 1.,
+                _ => ((phase * 0.55).sin() * (phase * 3.8).cos()) * 0.7,
+            };
+            let y = 12. + j as f32 * 1.65 + wave * 8.;
+            path.push([x as f32 * 1.85, y]);
+        }
+        shape = shape.stroke(path, 0.9, color.alpha(0.96 - j as f32 * 0.028));
+    }
+    panel(46., 46., base().mix(color, 0.09))
+        .clip_rounded(6.)
+        .radius(6.)
+        .child(canvas(shape).size(46., 46.))
+}
+
+pub(super) fn songbook(s: &Studio, w: f32) -> El {
+    let mut content = body(w)
+        .child(
+            line_of(w)
+                .child(
+                    titled(
+                        "new-song",
+                        "New blank",
+                        &PLUS,
+                        124.,
+                        ink(),
+                        Studio::new_blank,
+                    )
+                    .fill(accent()),
+                )
+                .child(
+                    titled("choose-import", "Import", &OPEN, 102., main(), |s| {
+                        s.open(Modal::Import)
+                    })
+                    .fill(raised()),
+                )
+                .child(el().grow(1.))
+                .child(tool("song-options", "Song settings", &TUNE, main(), |s| {
+                    s.open(Modal::SongSettings)
+                }))
+                .child(
+                    titled("save-as", "Save as", &SAVE, 98., main(), |s| {
+                        s.open(Modal::Save)
+                    })
+                    .fill(raised()),
+                ),
+        )
+        .child(divider(w))
+        .child(heading("From the studio"));
+    let mut list = col().gap(4.);
+    for (i, p) in songs().iter().enumerate() {
+        let name = p.name.clone();
+        let color = lane([0, 4, 1, 2][i % 4]);
+        let label = format!(
+            "{:.0} BPM   ·   {} tracks   ·   {} bars",
+            p.bpm,
+            p.tracks.len(),
+            (p.length / 4.).ceil() as u64
+        );
+        let song = action(format!("song-{i}"), &name, w, 59.)
+            .px(8.)
+            .gap(14.)
+            .child(album(i, color))
+            .child(
+                col()
+                    .gap(4.)
+                    .w(w - 116.)
+                    .child(txt(&name, 15., 660., main()))
+                    .child(txt(label, 12., 500., sub())),
+            )
+            .child(el().grow(1.))
+            .child(glyph(&NEXT, 17., dim()))
+            .on_press(move |s: &mut Studio| s.ask_before(Destination::Song(name.clone())));
+        list = list.child(song);
+    }
+    content = content
+        .child(list)
+        .child(divider(w))
+        .child(heading("Your songs"));
+    let mut files = col().gap(2.);
+    if s.catalog.recovery {
+        files = files.child(command_row(
+            "recover",
+            "Recover last session",
+            &HISTORY,
+            accent(),
+            w,
+            |s| s.ask_before(Destination::Recover),
+        ));
+    }
+    for (i, name) in s.catalog.projects.iter().enumerate() {
+        let target = name.clone();
+        files = files.child(command_row(
+            format!("open-{i}"),
+            name.trim_end_matches(".cadence"),
+            &OPEN,
+            main(),
+            w,
+            move |s| s.ask_before(Destination::File(target.clone())),
+        ));
+    }
+    if s.catalog.projects.is_empty() && !s.catalog.recovery {
+        files = files.child(info(
+            "Your saved songs will appear here. You can also drop a .cadence file on the window.",
+            w,
+        ));
+    }
+    content
+        .child(files)
+        .child(copy_path("project-path", root(s).join("projects"), w))
+}
+
+pub(super) fn imports(s: &Studio, w: f32) -> El {
+    let mut content=body(w)
+        .child(info("Drop a WAV or MIDI file anywhere on the editor, or copy it into this folder and refresh the list.",w))
+        .child(copy_path("import-path",root(s).join("imports"),w))
+        .child(line_of(w).child(heading(format!("Add at {} · New tracks",stamp(s.status.beat))))
+            .child(el().grow(1.)).child(chip("refresh","Refresh",78.,raised(),main(),|s|s.act(Command::Files))));
+    for (i, name) in s.catalog.imports.iter().enumerate() {
+        let target = name.clone();
+        let icon = if name.to_lowercase().ends_with(".wav") {
+            &SOUND
+        } else {
+            &NOTES
+        };
+        content = content.child(
+            command_row(format!("import-{i}"), name, icon, main(), w, move |s| {
+                s.dismiss();
+                s.act(Command::Import {
+                    name: target.clone(),
+                    track: None,
+                    beat: Some(s.status.beat),
+                });
+            })
+            .fill(raised()),
+        );
+    }
+    if s.catalog.imports.is_empty() {
+        content = content.child(info("No files in the import folder yet.", w));
+    }
+    content.child(chip(
+        "import-back",
+        "Songbook",
+        100.,
+        raised(),
+        main(),
+        |s| s.open(Modal::Songbook),
+    ))
+}
+
+pub(super) fn save_form(s: &Studio, m: Modal, w: f32) -> El {
+    let (title, folder) = match m {
+        Modal::Export => ("Export", "exports"),
+        Modal::SavePatch => ("Save sound", "patches"),
+        _ => ("Save song", "projects"),
+    };
+    let mut form = body(w).child(entry(s, w, "Name"));
+    if m == Modal::Export {
+        let wav = s.ui.dialog.format == Format::Wav;
+        form = form.child(
+            line_of(w)
+                .child(option("wav", "WAV", 90., wav, accent(), |s| {
+                    s.ui.dialog.format = Format::Wav
+                }))
+                .child(option("midi", "MIDI", 90., !wav, accent(), |s| {
+                    s.ui.dialog.format = Format::Midi
+                })),
+        );
+        if wav {
+            let mut rates = line_of(w);
+            for (rate, name) in [(44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz")] {
+                rates = rates.child(option(
+                    format!("rate-{rate}"),
+                    name,
+                    91.,
+                    s.ui.dialog.rate == rate,
+                    accent(),
+                    move |s| s.ui.dialog.rate = rate,
+                ));
+            }
+            form = form.child(rates).child(info(
+                "Stereo · 24-bit PCM · Complete song with effect tails",
+                w,
+            ));
+        } else {
+            form=form.child(info("One MIDI track per instrument. Sound design, samples and effects stay in your Cadence song.",w));
+        }
+        if let Some(v) = s.session.variation() {
+            form = form.child(heading(format!(
+                "Exporting side {:?} · {}",
+                v.side, v.entry.label
+            )));
+        }
+    } else if m == Modal::SavePatch {
+        form=form.child(info("Saves the instrument, sample, modulation, inserts and sends. Notes, automation and channel balance stay in the song.",w));
+    } else {
+        form = form.child(info(
+            "A self-contained .cadence session, including samples and your sound settings.",
+            w,
+        ));
+    }
+    form.child(copy_path("save-dir", root(s).join(folder), w))
+        .child(
+            line_of(w)
+                .child(el().grow(1.))
+                .child(chip(
+                    "cancel-save",
+                    "Cancel",
+                    84.,
+                    clear(),
+                    sub(),
+                    Studio::dismiss,
+                ))
+                .child(primary("confirm-save", title, 120., Studio::submit_dialog)),
+        )
+}
+
+pub(super) fn replace(s: &Studio, w: f32) -> El {
+    let Some((m, name)) = s.ui.dialog.replace.clone() else {
+        return el();
+    };
+    body(w)
+        .child(info(
+            format!("“{name}” already exists. Replacing it cannot be undone."),
+            w,
+        ))
+        .child(
+            line_of(w)
+                .child(el().grow(1.))
+                .child(chip(
+                    "replace-back",
+                    "Go back",
+                    94.,
+                    raised(),
+                    main(),
+                    move |s| s.ui.modal = Some(m),
+                ))
+                .child(primary("overwrite", "Replace", 108., move |s| {
+                    s.write_named(m, &name, true)
+                })),
+        )
+}
+
+pub(super) fn unsaved(s: &Studio, w: f32) -> El {
+    if s.ui.dialog.waiting.is_some() {
+        return body(w).child(info("Saving your changes…", w));
+    }
+    if let Some(v) = s.session.variation() {
+        return body(w).child(info(format!("“{}” is still being compared. Keep or discard the take before switching songs.",v.entry.label),w))
+            .child(line_of(w).child(el().grow(1.))
+                .child(chip("cancel-unsaved","Cancel",82.,clear(),sub(),Studio::dismiss))
+                .child(chip("discard-take","Discard take",111.,raised(),main(),|s|s.act(Command::Discard)))
+                .child(primary("keep-take","Keep take",109.,|s|s.act(Command::Keep))));
+    }
+    let dirty = s.session.dirty();
+    let mut row = line_of(w).child(el().grow(1.)).child(chip(
+        "cancel-unsaved",
+        "Cancel",
+        77.,
+        clear(),
+        sub(),
+        Studio::dismiss,
+    ));
+    let saving = s.busy > 0 && matches!(s.ui.dialog.next, Some(Destination::Close));
+    let prompt = if saving {
+        "Please wait for file operations to finish.".into()
+    } else if dirty {
+        format!("Save your changes to “{}”?", s.project().name)
+    } else {
+        "Ready to continue.".into()
+    };
+    if !saving {
+        let label = if dirty { "Don’t save" } else { "Continue" };
+        row = row.child(
+            action("skip-save", label, 113., 33.)
+                .fill(raised())
+                .child(txt(label, 12.5, 600., main()))
+                .on_press(|s: &mut Studio, tx: &mut Tx| {
+                    if let Some(dest) = s.ui.dialog.next.take() {
+                        s.go(dest, Some(tx));
+                    }
+                }),
+        );
+        if dirty {
+            row = row.child(primary("save-before", "Save", 85., Studio::save));
+        }
+    }
+    body(w).child(info(prompt, w)).child(row)
+}

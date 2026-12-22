@@ -1,0 +1,283 @@
+use anyhow::{Context, Result, bail, ensure};
+use cadence_core::{
+    Clip, Instrument, MAX_BEATS, MAX_NOTES, MAX_TRACKS, Note, Patch, Project, Track,
+};
+use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+const TPQ: u32 = 960;
+
+fn program(i: Instrument) -> u8 {
+    match i {
+        Instrument::Keys => 4,
+        Instrument::Bass => 33,
+        Instrument::Sub => 38,
+        Instrument::Pluck => 25,
+        Instrument::Pad => 89,
+        Instrument::Lead => 80,
+        Instrument::Bell => 10,
+        Instrument::Synth => 81,
+        Instrument::Kit | Instrument::Sampler => 0,
+    }
+}
+
+fn sound(p: u8, channel: u8) -> Instrument {
+    if channel == 9 {
+        return Instrument::Kit;
+    }
+    match p {
+        8..=15 => Instrument::Bell,
+        24..=31 | 104..=111 => Instrument::Pluck,
+        32..=37 => Instrument::Bass,
+        38..=39 => Instrument::Sub,
+        40..=55 | 88..=103 => Instrument::Pad,
+        56..=80 => Instrument::Lead,
+        81..=87 => Instrument::Synth,
+        _ => Instrument::Keys,
+    }
+}
+
+fn tick(beat: f64) -> u32 {
+    (beat * TPQ as f64).round() as u32
+}
+
+pub fn write(project: &Project, out: impl std::io::Write) -> Result<()> {
+    project.validate()?;
+    let mut smf = Smf::new(Header::new(
+        Format::Parallel,
+        Timing::Metrical((TPQ as u16).into()),
+    ));
+    let tempo = (60_000_000. / project.bpm).round() as u32;
+    smf.tracks.push(vec![
+        TrackEvent {
+            delta: 0.into(),
+            kind: TrackEventKind::Meta(MetaMessage::TrackName(project.name.as_bytes())),
+        },
+        TrackEvent {
+            delta: 0.into(),
+            kind: TrackEventKind::Meta(MetaMessage::Tempo(tempo.into())),
+        },
+        TrackEvent {
+            delta: 0.into(),
+            kind: TrackEventKind::Meta(MetaMessage::TimeSignature(4, 2, 24, 8)),
+        },
+        TrackEvent {
+            delta: tick(project.length).into(),
+            kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+        },
+    ]);
+    let soloing = project.tracks.iter().any(|t| t.solo);
+    let mut melodic = 0u8;
+    for t in &project.tracks {
+        if t.muted || (soloing && !t.solo) {
+            continue;
+        }
+        let channel = if t.patch.instrument == Instrument::Kit {
+            9
+        } else {
+            let ch = melodic % 15;
+            melodic += 1;
+            ch + u8::from(ch >= 9)
+        };
+        let mut out_track = vec![
+            TrackEvent {
+                delta: 0.into(),
+                kind: TrackEventKind::Meta(MetaMessage::TrackName(t.name.as_bytes())),
+            },
+            TrackEvent {
+                delta: 0.into(),
+                kind: TrackEventKind::Midi {
+                    channel: channel.into(),
+                    message: MidiMessage::ProgramChange {
+                        program: program(t.patch.instrument).into(),
+                    },
+                },
+            },
+        ];
+        let mut events = Vec::new();
+        for c in t.clips.iter().filter(|c| !c.muted) {
+            for n in c.notes.iter().filter(|n| n.velocity > 0.) {
+                let start = tick(c.start + n.start);
+                let end = tick(c.start + n.start + n.length).max(start + 1);
+                let velocity = (n.velocity * 127.).round().clamp(1., 127.) as u8;
+                events.push((start, true, n.pitch, velocity));
+                events.push((end, false, n.pitch, 0));
+            }
+        }
+        events.sort_unstable();
+        let mut last = 0;
+        for (at, on, pitch, velocity) in events {
+            let message = if on {
+                MidiMessage::NoteOn {
+                    key: pitch.into(),
+                    vel: velocity.into(),
+                }
+            } else {
+                MidiMessage::NoteOff {
+                    key: pitch.into(),
+                    vel: 0.into(),
+                }
+            };
+            out_track.push(TrackEvent {
+                delta: (at - last).into(),
+                kind: TrackEventKind::Midi {
+                    channel: channel.into(),
+                    message,
+                },
+            });
+            last = at;
+        }
+        out_track.push(TrackEvent {
+            delta: tick(project.length).saturating_sub(last).into(),
+            kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+        });
+        smf.tracks.push(out_track);
+    }
+    smf.write_std(out)?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct Part {
+    program: u8,
+    held: HashMap<u8, VecDeque<(u64, u8)>>,
+    notes: Vec<Note>,
+}
+
+impl Part {
+    fn release(&mut self, key: u8, tick: u64, tpq: f64) {
+        if let Some((start, vel)) = self.held.entry(key).or_default().pop_front() {
+            self.notes.push(Note {
+                id: 0,
+                start: start as f64 / tpq,
+                length: (tick - start).max(1) as f64 / tpq,
+                pitch: key,
+                velocity: vel as f32 / 127.,
+            });
+        }
+    }
+}
+
+pub fn read(project: &Project, bytes: &[u8], beat: f64, mut id: u64) -> Result<(Project, u64)> {
+    ensure!(bytes.len() <= 16 * 1024 * 1024, "MIDI file exceeds 16 MiB");
+    let smf = Smf::parse(bytes).context("Invalid MIDI file")?;
+    ensure!(
+        smf.header.format != Format::Sequential,
+        "Use MIDI type 0 or 1"
+    );
+    let Timing::Metrical(tpq) = smf.header.timing else {
+        bail!("SMPTE timecode is not supported")
+    };
+    let tpq = f64::from(tpq.as_int());
+    ensure!(tpq > 0., "MIDI file has no tick resolution");
+    let mut song = project.clone();
+    let mut first = None;
+    let mut tempo = None;
+    let mut note_count = project.note_count();
+    for track in smf.tracks {
+        let mut tick = 0u64;
+        let mut title = String::new();
+        let mut parts: BTreeMap<u8, Part> = BTreeMap::new();
+        for event in track {
+            tick += u64::from(event.delta.as_int());
+            ensure!(
+                tick as f64 / tpq + beat <= MAX_BEATS + 0.01,
+                "MIDI file exceeds song limit"
+            );
+            match event.kind {
+                TrackEventKind::Meta(MetaMessage::TrackName(name)) => {
+                    title = String::from_utf8_lossy(name)
+                        .trim()
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(52)
+                        .collect();
+                }
+                TrackEventKind::Meta(MetaMessage::Tempo(value))
+                    if tempo.is_none() && value.as_int() > 0 =>
+                {
+                    tempo = Some(60_000_000. / value.as_int() as f64);
+                }
+                TrackEventKind::Midi { channel, message } => {
+                    let part = parts.entry(channel.as_int()).or_default();
+                    match message {
+                        MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
+                            note_count += 1;
+                            ensure!(note_count <= MAX_NOTES, "MIDI file contains too many notes");
+                            part.held
+                                .entry(key.as_int())
+                                .or_default()
+                                .push_back((tick, vel.as_int()));
+                        }
+                        MidiMessage::NoteOff { key, .. } | MidiMessage::NoteOn { key, .. } => {
+                            part.release(key.as_int(), tick, tpq)
+                        }
+                        MidiMessage::ProgramChange { program } => part.program = program.as_int(),
+                        _ => (),
+                    }
+                }
+                _ => (),
+            }
+        }
+        for (ch, mut part) in parts {
+            for key in part.held.keys().copied().collect::<Vec<_>>() {
+                while !part.held[&key].is_empty() {
+                    part.release(key, tick, tpq);
+                }
+            }
+            if part.notes.is_empty() {
+                continue;
+            }
+            ensure!(
+                song.tracks.len() < MAX_TRACKS,
+                "MIDI file would exceed {MAX_TRACKS} tracks"
+            );
+            part.notes
+                .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
+            let instrument = sound(part.program, ch);
+            let name = if title.is_empty() {
+                format!("{} MIDI", instrument.name())
+            } else {
+                title.clone()
+            };
+            let track_id = id;
+            first.get_or_insert(track_id);
+            id += 2;
+            let mut end = 0f64;
+            for n in &mut part.notes {
+                n.id = id;
+                id += 1;
+                n.length = n.length.max(cadence_core::MIN_BEAT);
+                end = end.max(n.start + n.length);
+            }
+            let length = (end / 4.).ceil() * 4.;
+            song.tracks.push(Track {
+                id: track_id,
+                name: name.clone(),
+                color: song.tracks.len() as u8 % cadence_core::COLOR_COUNT,
+                patch: Patch {
+                    instrument,
+                    ..Default::default()
+                },
+                clips: vec![Clip {
+                    id: track_id + 1,
+                    name,
+                    start: beat,
+                    length,
+                    muted: false,
+                    notes: part.notes,
+                }],
+                ..Default::default()
+            });
+            song.length = song.length.max(beat + length);
+        }
+    }
+    if project.note_count() == 0
+        && beat == 0.
+        && let Some(bpm) = tempo.filter(|bpm| (30. ..=300.).contains(bpm))
+    {
+        song.bpm = bpm;
+    }
+    song.validate()?;
+    Ok((song, first.context("MIDI file has no playable notes")?))
+}

@@ -535,12 +535,23 @@ fn set<T: Clone>(dest: &mut T, value: &Option<T>) {
 
 impl PatchUpdate {
     fn apply_to(&self, p: &mut Patch) -> Result<()> {
+        if self.clear_graph == Some(true) {
+            ensure!(
+                self.graph.is_none(),
+                "Choose a graph or clear one, not both"
+            );
+            p.graph = None;
+        } else if let Some(graph) = &self.graph {
+            p.graph = Some(Arc::new(graph.clone()));
+        }
         macro_rules! merge {
             ($($field:ident),+) => { $(set(&mut p.$field, &self.$field);)+ };
         }
         merge!(
             instrument,
             layer_mix,
+            sample_start,
+            sample_end,
             layer_semitones,
             wave_a,
             wave_b,

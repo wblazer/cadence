@@ -1,6 +1,12 @@
 use crate::dsp::*;
 use cadence_core::{Effect, EffectKind};
+use mixers::{Bell, LowCut, Motion, Phaser, Tape};
 use std::f32::consts::TAU;
+
+mod mixers;
+
+#[cfg(test)]
+mod tests;
 
 struct Line {
     data: Box<[f32]>,
@@ -10,7 +16,11 @@ struct Line {
 
 impl Line {
     fn new(n: usize) -> Self {
-        Self { data: vec![0.; n + 2].into_boxed_slice(), index: 0, valid: 0 }
+        Self {
+            data: vec![0.; n + 2].into_boxed_slice(),
+            index: 0,
+            valid: 0,
+        }
     }
 
     fn reset(&mut self) {
@@ -31,7 +41,11 @@ impl Line {
         if n > self.valid {
             return 0.;
         }
-        let i = if n <= self.index { self.index - n } else { self.index + self.data.len() - n };
+        let i = if n <= self.index {
+            self.index - n
+        } else {
+            self.index + self.data.len() - n
+        };
         self.data[i]
     }
 
@@ -54,7 +68,8 @@ impl Space {
             .map(|n| (n * sr / 48000.).round() as usize | 1);
         Self {
             lines: lengths.map(Line::new),
-            lengths, damped: [0.; 8],
+            lengths,
+            damped: [0.; 8],
             diffuse: [173., 317., 109., 269.].map(|n| Line::new((n * sr / 48000.) as usize)),
         }
     }
@@ -90,7 +105,10 @@ impl Space {
             self.lines[i].write(send[i] + feedback * (sum * 0.25 - y[(i + 3) & 7]));
         }
         let level = 0.29 + 0.21 * p.amount;
-        [(y[0] + y[2] - y[4] + y[5]) * level, (y[1] + y[3] - y[6] + y[7]) * level]
+        [
+            (y[0] + y[2] - y[4] + y[5]) * level,
+            (y[1] + y[3] - y[6] + y[7]) * level,
+        ]
     }
 }
 
@@ -110,12 +128,14 @@ impl Params {
     fn new(effect: &Effect, sr: f32, bpm: f32) -> Self {
         let tone = effect.tone;
         let time = effect.time;
-        let eighths = [0.125, 1.0/6.0, 0.25, 1.0/3.0, 0.5, 0.75, 1.0, 1.5, 2.0];
+        let eighths = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0];
         let beats = eighths[(time.clamp(0., 1.) * 8.0).round() as usize];
         let hz = 540. * (tone * 4.66).exp2();
         Self {
             mix: if effect.bypass { 0. } else { effect.mix },
-            amount: effect.amount, time, tone,
+            amount: effect.amount,
+            time,
+            tone,
             low: 1. - (-TAU * hz / sr).exp(),
             delay: sr * (beats * 60.0 / bpm).min(2.0),
             attack: coefficient(0.0007 + 0.038 * tone * tone, sr),
@@ -142,6 +162,12 @@ enum Processor {
     Chorus([Line; 2], f32),
     Delay([Line; 2], Frame, Frame),
     Reverb(Box<Space>),
+    BellEq(Bell),
+    LowCut(LowCut),
+    Tape(Box<Tape>),
+    Pump(Motion),
+    AutoPan(Motion),
+    Phaser(Phaser),
 }
 
 struct Insert {
@@ -160,13 +186,31 @@ impl Insert {
             EffectKind::Drive => Processor::Drive(SILENCE),
             EffectKind::Filter => Processor::Filter([Filter::default(); 2], Coeffs::default()),
             EffectKind::Compressor => Processor::Compressor(0.),
-            EffectKind::Chorus => Processor::Chorus(std::array::from_fn(|_| Line::new((sr * 0.05) as usize)), 0.),
-            EffectKind::Delay => Processor::Delay(std::array::from_fn(|_| Line::new((sr * 2.) as usize)), SILENCE, SILENCE),
+            EffectKind::Chorus => {
+                Processor::Chorus(std::array::from_fn(|_| Line::new((sr * 0.05) as usize)), 0.)
+            }
+            EffectKind::Delay => Processor::Delay(
+                std::array::from_fn(|_| Line::new((sr * 2.) as usize)),
+                SILENCE,
+                SILENCE,
+            ),
             EffectKind::Reverb => Processor::Reverb(Box::new(Space::new(sr))),
+            EffectKind::BellEq => Processor::BellEq(Bell::default()),
+            EffectKind::LowCut => Processor::LowCut(LowCut::default()),
+            EffectKind::Tape => Processor::Tape(Box::new(Tape::new(sr))),
+            EffectKind::Pump => Processor::Pump(Motion::new(sr)),
+            EffectKind::AutoPan => Processor::AutoPan(Motion::new(sr)),
+            EffectKind::Phaser => Processor::Phaser(Phaser::default()),
         };
         let params = Params::new(effect, sr, bpm);
         Self {
-            kind: effect.kind, processor, params, goal: params, smooth: coefficient(0.009, sr), sr, phase: 0,
+            kind: effect.kind,
+            processor,
+            params,
+            goal: params,
+            smooth: coefficient(0.009, sr),
+            sr,
+            phase: 0,
         }
     }
 
@@ -187,6 +231,11 @@ impl Insert {
                 *high = SILENCE;
             }
             Processor::Reverb(reverb) => reverb.reset(),
+            Processor::BellEq(eq) => *eq = Bell::default(),
+            Processor::LowCut(filter) => *filter = LowCut::default(),
+            Processor::Tape(tape) => tape.reset(),
+            Processor::Pump(motion) | Processor::AutoPan(motion) => motion.reset(),
+            Processor::Phaser(phaser) => *phaser = Phaser::default(),
         }
     }
 
@@ -196,14 +245,19 @@ impl Insert {
         self.phase = old.phase;
     }
 
-    fn process(&mut self, x: Frame) -> Frame {
+    fn process(&mut self, x: Frame, beat: f64) -> Frame {
+        if self.goal.mix == 0. && self.params.mix == 0. {
+            return x;
+        }
         self.params.glide(self.goal, self.smooth);
         let p = self.params;
         let a = p.amount;
         if self.goal.mix == 0. && p.mix < 0.00001 {
+            self.reset();
             return x;
         }
         let sr = self.sr;
+        let update = self.phase & 15 == 0;
         let wet = match &mut self.processor {
             Processor::Drive(state) => {
                 let bias = (p.time - 0.5) * 0.78;
@@ -217,17 +271,25 @@ impl Insert {
                 })
             }
             Processor::Filter(filters, coeffs) => {
-                if self.phase & 15 == 0 {
+                if update {
                     *coeffs = Coeffs::new(35. * (p.tone * 9.0).exp2(), 1.6 - 1.38 * a, sr);
                 }
                 std::array::from_fn(|i| {
                     let [lp, bp, hp] = filters[i].process(x[i], *coeffs);
-                    if p.time < 0.5 { mix(lp, bp, p.time * 2.) } else { mix(bp, hp, p.time * 2. - 1.) }
+                    if p.time < 0.5 {
+                        mix(lp, bp, p.time * 2.)
+                    } else {
+                        mix(bp, hp, p.time * 2. - 1.)
+                    }
                 })
             }
             Processor::Compressor(env) => {
                 let level = peak(x);
-                *env = clean(mix(*env, level, if level > *env { p.attack } else { p.release }));
+                *env = clean(mix(
+                    *env,
+                    level,
+                    if level > *env { p.attack } else { p.release },
+                ));
                 let threshold = 0.048 + 0.78 * (1. - a).powi(3);
                 let reduction = threshold / env.max(threshold);
                 let gain = mix(1.0, reduction, 0.55 + 0.4 * a) * (1.0 + 0.9 * a);
@@ -255,6 +317,28 @@ impl Insert {
                 repeats
             }
             Processor::Reverb(reverb) => reverb.process(x, p),
+            Processor::BellEq(eq) => eq.process(x, p, sr, update),
+            Processor::LowCut(filter) => filter.process(x, p, sr, update),
+            Processor::Tape(tape) => tape.process(x, p, sr, update),
+            Processor::Pump(motion) => motion.pump(
+                x,
+                Params {
+                    time: self.goal.time,
+                    ..p
+                },
+                beat,
+                update,
+            ),
+            Processor::AutoPan(motion) => motion.pan(
+                x,
+                Params {
+                    time: self.goal.time,
+                    ..p
+                },
+                beat,
+                update,
+            ),
+            Processor::Phaser(phaser) => phaser.process(x, p, sr, update),
         };
         self.phase = self.phase.wrapping_add(1);
         blend(x, wet, p.mix).map(|v| finite(v).clamp(-16., 16.))
@@ -265,24 +349,34 @@ pub struct Rack(Vec<Insert>);
 
 impl Rack {
     pub fn new(effects: &[Effect], sr: f32, bpm: f32) -> Self {
-        Self(effects.iter().take(cadence_core::MAX_INSERTS).map(|fx| Insert::new(fx, sr, bpm)).collect())
+        Self(
+            effects
+                .iter()
+                .take(cadence_core::MAX_INSERTS)
+                .map(|fx| Insert::new(fx, sr, bpm))
+                .collect(),
+        )
     }
 
     pub fn reset(&mut self) {
         self.0.iter_mut().for_each(Insert::reset);
     }
 
-    pub fn inherit(&mut self, old: &mut Self) {
+    pub fn inherit(&mut self, old: &mut Self) -> bool {
+        let mut changed = self.0.len() != old.0.len();
         for (current, old) in self.0.iter_mut().zip(&mut old.0) {
             if current.kind == old.kind {
                 current.inherit(old);
+            } else {
+                changed = true;
             }
         }
+        changed
     }
 
-    pub fn process(&mut self, mut x: Frame) -> Frame {
+    pub fn process(&mut self, mut x: Frame, beat: f64) -> Frame {
         for effect in &mut self.0 {
-            x = effect.process(x);
+            x = effect.process(x, beat);
         }
         x
     }
@@ -295,9 +389,26 @@ pub struct Returns {
 
 impl Returns {
     pub fn new(sr: f32, bpm: f32) -> Self {
-        let delay = Effect { kind: EffectKind::Delay, mix: 1., amount: 0.55, tone: 0.63, time: 0.625, bypass: false };
-        let reverb = Effect { kind: EffectKind::Reverb, mix: 1., amount: 0.83, tone: 0.61, time: 0.74, bypass: false };
-        Self { delay: Insert::new(&delay, sr, bpm), reverb: Insert::new(&reverb, sr, bpm) }
+        let delay = Effect {
+            kind: EffectKind::Delay,
+            mix: 1.,
+            amount: 0.55,
+            tone: 0.63,
+            time: 0.625,
+            bypass: false,
+        };
+        let reverb = Effect {
+            kind: EffectKind::Reverb,
+            mix: 1.,
+            amount: 0.83,
+            tone: 0.61,
+            time: 0.74,
+            bypass: false,
+        };
+        Self {
+            delay: Insert::new(&delay, sr, bpm),
+            reverb: Insert::new(&reverb, sr, bpm),
+        }
     }
 
     pub fn tempo(&mut self, bpm: f32) {
@@ -310,10 +421,10 @@ impl Returns {
     }
 
     pub fn mix(&mut self, out: &mut Frame, delay: Frame, mut reverb: Frame) {
-        let echo = self.delay.process(delay);
+        let echo = self.delay.process(delay, 0.);
         add(&mut reverb, echo, 0.24);
         add(out, echo, 0.58);
-        add(out, self.reverb.process(reverb), 0.67);
+        add(out, self.reverb.process(reverb, 0.), 0.67);
     }
 }
 
@@ -326,7 +437,12 @@ pub struct Guard {
 
 impl Guard {
     pub fn new(sr: f32) -> Self {
-        Self { dc: SILENCE, level: 0., dc_cut: coefficient(1.0 / (TAU * 11.0), sr), release: coefficient(0.13, sr) }
+        Self {
+            dc: SILENCE,
+            level: 0.,
+            dc_cut: coefficient(1.0 / (TAU * 11.0), sr),
+            release: coefficient(0.13, sr),
+        }
     }
 
     pub fn process(&mut self, mut x: Frame) -> Frame {
@@ -336,12 +452,20 @@ impl Guard {
             *v -= *dc;
         }
         let level = peak(x);
-        let speed = if level > self.level { 0.022 } else { self.release };
+        let speed = if level > self.level {
+            0.022
+        } else {
+            self.release
+        };
         self.level = clean(mix(self.level, level, speed));
         let gain = 0.76 / self.level.max(0.76);
         x.map(|v| {
             let z = v * gain;
-            if z.abs() <= 0.76 { z } else { z.signum() * (0.76 + 0.21 * saturate((z.abs() - 0.76) / 0.21)) }
+            if z.abs() <= 0.76 {
+                z
+            } else {
+                z.signum() * (0.76 + 0.21 * saturate((z.abs() - 0.76) / 0.21))
+            }
         })
     }
 }

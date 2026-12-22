@@ -1,4 +1,5 @@
 mod edit;
+pub mod ideas;
 pub mod library;
 mod model;
 mod protocol;

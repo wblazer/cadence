@@ -1,23 +1,33 @@
-use crate::{ipc, schema};
+use crate::{ipc, operation::Operation, schema};
 use anyhow::{Context, Result, bail, ensure};
-use cadence_core::Request;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 
 const HELP: &str = r#"Cadence • play the running studio
 
-  cadence ctl status                     Live revision, transport and IDs
+  cadence ctl inspect                    Current selection, transport, revision
+  cadence ctl status                     Arrangement and IDs
+  cadence ctl inspect track=1            Sound, mix and clip index (no notes)
   cadence ctl clip clip=42               Read one phrase; use a real clip ID
   cadence ctl describe                   Commands and batch edit vocabulary
   cadence ctl describe patch             Fields for one edit
+  cadence ctl describe graph.osc         Modular oscillator sockets and ranges
+  cadence ctl describe effects           Insert controls and defaults by kind
+  cadence ctl describe recipes           Example arrangements and sounds
   cadence ctl schema                     Full JSON Schema for a request
 
+  cadence ctl idea answer clip=42 style=drift seed=73 --if-revision 7
   cadence ctl propose --if-revision 7 --label "Pocket" humanize clip=42 timing=0.02 velocity=0.05 seed=5
   cadence ctl variation                  Inspect before accepting
+  cadence ctl listen start=0 beats=4     Analyze the active take without playback
+  cadence ctl listen --wav > take.wav    Short offline WAV on stdout
   cadence ctl compare side=a             Original; side=b auditions the proposal
   cadence ctl keep --if-revision 8        Commit as one undo (or use discard)
 
   cadence ctl edit --if-revision 9 --label "Break" '[{"op":"tempo","bpm":108}]'
+  cadence ctl save_patch track=1 name=Starlight
+  cadence ctl recall_patch track=2 name=Starlight propose=true --if-revision 10
   cadence ctl '{"command":{"op":"status"}}'
   cadence ctl -                          Read a request as JSON from stdin
 
@@ -32,7 +42,7 @@ pub fn run_ctl(args: &[String]) -> Result<()> {
         Action::Help => writeln!(io::stdout().lock(), "{HELP}")?,
         Action::Local(v, pretty) => print(&v, pretty)?,
         Action::Send(req, pretty) => {
-            let response = ipc::send(&req, &ipc::Cancel::default())?;
+            let response = req.run(&ipc::Cancel::default())?;
             print(&response, pretty)?;
             if !response.ok {
                 bail!(
@@ -43,6 +53,25 @@ pub fn run_ctl(args: &[String]) -> Result<()> {
                         .unwrap_or("Studio rejected command")
                 );
             }
+        }
+        Action::Wav(req) => {
+            ensure!(
+                !io::stdout().is_terminal(),
+                "Redirect listen --wav to a file or a pipe"
+            );
+            let response = req.run(&ipc::Cancel::default())?;
+            if !response.ok {
+                bail!("{}", response.error.as_deref().unwrap_or("Listen failed"));
+            }
+            let audio = response.data["wav_base64"]
+                .as_str()
+                .context("No WAV in listen response")?;
+            let wav = STANDARD.decode(audio)?;
+            ensure!(
+                wav.starts_with(b"RIFF") && wav.get(8..12) == Some(b"WAVE"),
+                "Invalid WAV from studio"
+            );
+            io::stdout().lock().write_all(&wav)?;
         }
     }
     Ok(())
@@ -62,11 +91,13 @@ fn print(value: &impl serde::Serialize, pretty: bool) -> Result<()> {
 enum Action {
     Help,
     Local(Value, bool),
-    Send(Request, bool),
+    Send(Operation, bool),
+    Wav(Operation),
 }
 
 fn action(args: &[String], stdin: impl Read) -> Result<Action> {
     let mut pretty = false;
+    let mut wav = false;
     let mut flags = Map::new();
     let mut words = Vec::new();
     let mut args = args.iter().map(String::as_str);
@@ -74,6 +105,7 @@ fn action(args: &[String], stdin: impl Read) -> Result<Action> {
         match arg {
             "-h" | "--help" => return Ok(Action::Help),
             "--pretty" => pretty = true,
+            "--wav" => wav = true,
             "--if-revision" => {
                 let n = args.next().context("--if-revision needs a number")?;
                 insert(
@@ -92,9 +124,16 @@ fn action(args: &[String], stdin: impl Read) -> Result<Action> {
         }
     }
     let Some((&name, fields)) = words.split_first() else {
-        ensure!(flags.is_empty(), "Missing command");
+        ensure!(flags.is_empty() && !wav, "Missing command");
         return Ok(Action::Help);
     };
+    if wav {
+        ensure!(
+            name == "listen" && !pretty,
+            "Use --wav only with listen and without --pretty"
+        );
+        insert(&mut flags, "audio", json!(true))?;
+    }
     match name {
         "help" if fields.is_empty() => return Ok(Action::Help),
         "help" | "describe" | "schema" => {
@@ -102,15 +141,10 @@ fn action(args: &[String], stdin: impl Read) -> Result<Action> {
                 fields.len() <= 1 && flags.is_empty(),
                 "Usage: cadence ctl {name} [operation]"
             );
-            let value = if name == "schema" && fields.is_empty() {
-                schema::full()
-            } else {
-                let detail = schema::describe(fields.first().copied())?;
-                if name == "schema" {
-                    detail["schema"].clone()
-                } else {
-                    detail
-                }
+            let value = match (name, fields.first().copied()) {
+                ("schema", None) => schema::full(),
+                ("schema", Some(op)) => schema::exact(op)?,
+                (_, op) => schema::describe(op)?,
             };
             return Ok(Action::Local(value, pretty));
         }
@@ -142,6 +176,10 @@ fn action(args: &[String], stdin: impl Read) -> Result<Action> {
                 parse_fields(&mut batch_item, tail)?;
                 insert(&mut obj, "edits", json!([batch_item]))?;
             }
+            [kind, tail @ ..] if name == "idea" && !kind.contains('=') => {
+                insert(&mut obj, "kind", json!(kind))?;
+                parse_fields(&mut obj, tail)?;
+            }
             _ => parse_fields(&mut obj, fields)?,
         }
         Value::Object(obj)
@@ -152,7 +190,12 @@ fn action(args: &[String], stdin: impl Read) -> Result<Action> {
     for (key, value) in flags {
         insert(obj, &key, value)?;
     }
-    Ok(Action::Send(schema::request(command)?, pretty))
+    let op = Operation::parse(command)?;
+    Ok(if wav {
+        Action::Wav(op)
+    } else {
+        Action::Send(op, pretty)
+    })
 }
 
 fn read_json(token: &str, stdin: impl Read) -> Result<Value> {
@@ -201,7 +244,7 @@ mod tests {
     fn parse(args: &[&str], stdin: &str) -> Result<Value> {
         let args = args.iter().map(ToString::to_string).collect::<Vec<_>>();
         match action(&args, stdin.as_bytes())? {
-            Action::Send(req, _) => Ok(json!(req)),
+            Action::Send(op, _) | Action::Wav(op) => Ok(json!(op.request)),
             Action::Local(v, _) => Ok(v),
             Action::Help => Ok(json!(HELP)),
         }
@@ -211,26 +254,85 @@ mod tests {
     fn quickstart_shorthand_and_json_agree() {
         let status = parse(&["status"], "").unwrap();
         assert_eq!(status, parse(&[r#"{"op":"status"}"#], "").unwrap());
-        assert_eq!(status, parse(&["-"], r#"{"command":{"op":"status"}}"#).unwrap());
-        let batch = parse(&["propose", "--label", "Loop", "--if-revision", "8", "tempo", "bpm=105"], "").unwrap();
+        assert_eq!(
+            status,
+            parse(&["-"], r#"{"command":{"op":"status"}}"#).unwrap()
+        );
+        let batch = parse(
+            &[
+                "propose",
+                "--label",
+                "Loop",
+                "--if-revision",
+                "8",
+                "tempo",
+                "bpm=105",
+            ],
+            "",
+        )
+        .unwrap();
         assert_eq!(batch["if_revision"], 8);
         assert_eq!(batch["command"]["label"], "Loop");
         assert_eq!(batch["command"]["edits"][0]["bpm"], 105.0);
-        assert_eq!(batch, parse(&["propose","--if-revision","8","-","--label","Loop"], r#"[{"op":"tempo","bpm":105}]"#).unwrap());
-        assert_eq!(parse(&["compare","side=b"], "").unwrap()["command"]["side"], "b");
-        assert_eq!(parse(&["describe","clip"], "").unwrap()["kind"], "edit");
-        assert_eq!(parse(&["describe","cadence_clip"], "").unwrap()["kind"], "command");
+        assert_eq!(
+            batch,
+            parse(
+                &["propose", "--if-revision", "8", "-", "--label", "Loop"],
+                r#"[{"op":"tempo","bpm":105}]"#
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            parse(&["compare", "side=b"], "").unwrap()["command"]["side"],
+            "b"
+        );
+        assert_eq!(parse(&["describe", "clip"], "").unwrap()["kind"], "edit");
+        assert_eq!(
+            parse(&["describe", "cadence_clip"], "").unwrap()["kind"],
+            "command"
+        );
+    }
+
+    #[test]
+    fn idea_shortcut_and_patch_recall_preserve_typed_defaults() {
+        let answer = parse(&["idea", "answer", "clip=8", "--if-revision", "42"], "").unwrap();
+        assert_eq!(
+            answer["command"],
+            json!({"op":"idea","kind":"answer","clip":8,"style":"pocket","seed":0})
+        );
+        assert_eq!(
+            answer,
+            parse(
+                &["idea", "kind=answer", "clip=8", "--if-revision", "42"],
+                ""
+            )
+            .unwrap()
+        );
+        let recall = parse(
+            &[
+                "recall_patch",
+                "track=1",
+                "name=Moon relay",
+                "propose=true",
+                "--if-revision",
+                "43",
+            ],
+            "",
+        )
+        .unwrap();
+        assert_eq!(recall["command"]["propose"], true);
+        assert_eq!(recall["command"]["name"], "Moon relay");
     }
 
     #[test]
     fn malformed_or_ambiguous_flags_fail() {
         for args in [
-            vec!["status","op=undo"],
-            vec!["-","oops"],
-            vec!["undo","--if-revision","7","if_revision=9"],
-            vec!["edit","tempo","bpm=110"],
-            vec!["edit","--if-revision","1","tempo","bad=108"],
-            vec!["edit","--if-revision","1","--label"],
+            vec!["status", "op=undo"],
+            vec!["-", "oops"],
+            vec!["undo", "--if-revision", "7", "if_revision=9"],
+            vec!["edit", "tempo", "bpm=110"],
+            vec!["edit", "--if-revision", "1", "tempo", "bad=108"],
+            vec!["edit", "--if-revision", "1", "--label"],
         ] {
             assert!(parse(&args, "").is_err(), "{args:?}");
         }

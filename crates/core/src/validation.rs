@@ -46,6 +46,13 @@ impl Param {
 
 impl Patch {
     pub fn validate(&self) -> Result<()> {
+        if let Some(graph) = &self.graph {
+            graph.validate()?;
+        }
+        ensure!(
+            self.sample_start >= 0. && self.sample_start < self.sample_end && self.sample_end <= 1.,
+            "Sample trim must satisfy 0 ≤ start < end ≤ 1"
+        );
         for (v, name) in [
             (self.layer_mix, "Layer blend"),
             (self.morph, "Morph"),

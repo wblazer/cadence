@@ -1,6 +1,6 @@
-use crate::{ipc, schema};
+use crate::{ipc, operation::Operation, schema};
 use anyhow::{Context, Result, ensure};
-use cadence_core::Request;
+use cadence_core::{Command, Response};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
@@ -20,7 +20,7 @@ pub fn run_mcp() -> Result<()> {
 fn serve(mut input: impl BufRead, out: impl Write + Send) -> Result<()> {
     let output = Mutex::new(out);
     let pending = Mutex::new(HashMap::<String, Arc<ipc::Cancel>>::new());
-    let mut initialized = false;
+    let mut legacy = None;
     thread::scope(|scope| {
         let output = &output;
         let pending = &pending;
@@ -72,9 +72,23 @@ fn serve(mut input: impl BufRead, out: impl Write + Send) -> Result<()> {
                 continue;
             }
             let modern = message["params"]["_meta"].get(VERSION_KEY).is_some();
-            match dispatch(&message, &mut initialized) {
+            match dispatch(&message, &mut legacy) {
                 Dispatch::Now(reply) => write(output, &reply)?,
                 Dispatch::Live(req) => {
+                    let audio = matches!(req.request.command, Command::Listen { audio: true, .. });
+                    if audio && !modern && legacy == Some("2024-11-05") {
+                        write(
+                            output,
+                            &success(
+                                id,
+                                tool_error(
+                                    "Audio content requires MCP 2025-03-26 or later. Omit audio for metrics.",
+                                ),
+                                false,
+                            ),
+                        )?;
+                        continue;
+                    }
                     let cancel = Arc::new(ipc::Cancel::default());
                     {
                         let mut active = pending.lock().unwrap();
@@ -94,8 +108,8 @@ fn serve(mut input: impl BufRead, out: impl Write + Send) -> Result<()> {
                     thread::Builder::new()
                         .name("cadence-mcp".into())
                         .spawn_scoped(scope, move || {
-                            let result = match ipc::send(&req, &cancel) {
-                                Ok(response) => tool_text(json!(response), !response.ok),
+                            let result = match req.run(&cancel) {
+                                Ok(response) => tool_response(response, audio),
                                 Err(e) => tool_error(&format!("{e:#}")),
                             };
                             let mut active = pending.lock().unwrap();
@@ -137,12 +151,30 @@ fn tool_error(message: &str) -> Value {
     tool_text(json!({"ok":false,"error":message}), true)
 }
 
-enum Dispatch {
-    Now(Value),
-    Live(Request),
+fn tool_response(mut response: Response, audio: bool) -> Value {
+    let wav = response
+        .data
+        .as_object_mut()
+        .and_then(|obj| obj.remove("wav_base64"));
+    let mut result = tool_text(json!(response), !response.ok);
+    if audio && response.ok {
+        let Some(Value::String(data)) = wav else {
+            return tool_error("Studio did not supply an audio preview");
+        };
+        result["content"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"audio","mimeType":"audio/wav","data":data}));
+    }
+    result
 }
 
-fn dispatch(message: &Value, initialized: &mut bool) -> Dispatch {
+enum Dispatch {
+    Now(Value),
+    Live(Operation),
+}
+
+fn dispatch(message: &Value, legacy: &mut Option<&'static str>) -> Dispatch {
     let id = &message["id"];
     let method = message["method"].as_str().unwrap();
     let params = &message["params"];
@@ -172,18 +204,18 @@ fn dispatch(message: &Value, initialized: &mut bool) -> Dispatch {
             let Some(requested) = params["protocolVersion"].as_str() else {
                 return fail(-32602, "Expected protocolVersion");
             };
-            let negotiated = if LEGACY.contains(&requested) {
-                requested
-            } else {
-                LEGACY[0]
-            };
-            *initialized = true;
+            let negotiated = LEGACY
+                .iter()
+                .copied()
+                .find(|v| *v == requested)
+                .unwrap_or(LEGACY[0]);
+            *legacy = Some(negotiated);
             ok(json!({
                 "protocolVersion":negotiated,"capabilities":capabilities,
                 "serverInfo":info,"instructions":schema::INSTRUCTIONS
             }))
         }
-        _ if !modern && !*initialized => fail(
+        _ if !modern && legacy.is_none() => fail(
             -32600,
             "Initialize first or supply per-request MCP protocol metadata",
         ),
@@ -198,7 +230,7 @@ fn dispatch(message: &Value, initialized: &mut bool) -> Dispatch {
             else {
                 return fail(-32602, "Expected a Cadence tool name; use tools/list");
             };
-            if op != "describe" && !schema::commands().contains(&op) {
+            if !matches!(op, "describe" | "inspect") && !schema::commands().contains(&op) {
                 return fail(-32602, "Unknown tool; use tools/list");
             }
             match prepare(
@@ -237,7 +269,7 @@ fn prepare(op: &str, mut args: Value) -> Result<Dispatch> {
         "Tool arguments are the fields only, not an op or command envelope"
     );
     obj.insert("op".into(), json!(op));
-    Ok(Dispatch::Live(schema::request(args)?))
+    Ok(Dispatch::Live(Operation::parse(args)?))
 }
 
 #[cfg(test)]
@@ -247,12 +279,49 @@ mod tests {
     fn transcript(text: &str) -> Vec<Value> {
         let mut out = Vec::new();
         serve(text.as_bytes(), &mut out).unwrap();
-        std::str::from_utf8(&out).unwrap().lines().map(|s| serde_json::from_str(s).unwrap()).collect()
+        std::str::from_utf8(&out)
+            .unwrap()
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn audio_is_separate_and_only_for_explicit_requests() {
+        let fixture =
+            Response::success(5, json!({"analysis":{"frames":1},"wav_base64":"UklGRg=="}));
+        let text = tool_response(fixture.clone(), false);
+        assert_eq!(text["content"].as_array().unwrap().len(), 1);
+        assert!(!text.to_string().contains("UklGRg"));
+        let audio = tool_response(fixture, true);
+        assert_eq!(audio["content"][0], text["content"][0]);
+        assert_eq!(
+            audio["content"][1],
+            json!({"type":"audio","mimeType":"audio/wav","data":"UklGRg=="})
+        );
+    }
+
+    #[test]
+    fn old_clients_get_an_actionable_audio_fallback() {
+        let lines = transcript(
+            r#"
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cadence_listen","arguments":{"audio":true}}}
+"#,
+        );
+        assert_eq!(lines[1]["result"]["isError"], true);
+        assert!(
+            lines[1]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Omit audio")
+        );
     }
 
     #[test]
     fn offline_legacy_handshake_tools_and_recovery() {
-        let lines = transcript(r#"
+        let lines = transcript(
+            r#"
 {"jsonrpc":"2.0","id":0,"method":"tools/list"}
 {"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"test","version":"1"},"capabilities":{}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
@@ -264,13 +333,19 @@ mod tests {
 {"jsonrpc":"2.0","id":6,"method":"no/method"}
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"cadence_undo"}}
 {"jsonrpc":"2.0","id":8,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}
-"#);
+"#,
+        );
         assert_eq!(lines.len(), 9);
         assert_eq!(lines[0]["error"]["code"], -32600);
         assert_eq!(lines[1]["id"], "a");
         assert_eq!(lines[1]["result"]["protocolVersion"], "2025-06-18");
         assert!(lines[2]["result"]["tools"].as_array().unwrap().len() > 20);
-        assert!(lines[3]["result"]["content"][0]["text"].as_str().unwrap().contains("bpm"));
+        assert!(
+            lines[3]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("bpm")
+        );
         assert_eq!(lines[4]["result"]["isError"], true);
         assert_eq!(lines[5]["error"]["code"], -32602);
         assert_eq!(lines[6]["error"]["code"], -32601);
@@ -280,12 +355,14 @@ mod tests {
 
     #[test]
     fn modern_discovery_and_inline_calls_are_stateless() {
-        let lines = transcript(r#"
+        let lines = transcript(
+            r#"
 {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}
 {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099"}}}
 {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"},"name":"cadence_describe"}}
 {"jsonrpc":"2.0","id":4,"method":"tools/list"}
-"#);
+"#,
+        );
         assert_eq!(lines[0]["result"]["supportedVersions"][0], MODERN);
         assert_eq!(lines[0]["result"]["_meta"][SERVER_KEY]["name"], "cadence");
         assert_eq!(lines[1]["error"]["code"], -32022);
@@ -296,7 +373,10 @@ mod tests {
 
     #[test]
     fn bad_frames_do_not_desynchronize_stdio() {
-        let text = format!("not JSON\n[]\n{}\n{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}}\n", "x".repeat(ipc::MAX_INPUT + 40));
+        let text = format!(
+            "not JSON\n[]\n{}\n{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}}\n",
+            "x".repeat(ipc::MAX_INPUT + 40)
+        );
         let lines = transcript(&text);
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0]["error"]["code"], -32700);

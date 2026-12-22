@@ -1,12 +1,19 @@
 [package]
 name = "cadence-audio"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
 cadence-core.workspace = true
+cadence-grid.workspace = true
 cpal = "0.18.2"
 hound = "3.5.1"
 rtrb = "0.4.1"
+serde_json.workspace = true
 triple_buffer = "9.0.1"
+
+[dev-dependencies]
+allocation-counter = "0.8.1"
+tempfile = "3"

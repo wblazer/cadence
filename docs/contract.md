@@ -104,6 +104,16 @@ locations; use simple names only, never paths. WAV + MIDI import, WAV or MIDI
 export, default 48 kHz stereo. The live workspace lives at `CADENCE_HOME` or
 `$XDG_DATA_HOME/cadence-studio` (`~/.local/share/cadence-studio` on Linux).
 
+To hear/measure without speakers or files, send
+`{"command":{"op":"listen","start":0,"beats":8,"audio":false}}`.
+This takes a snapshot of the active take, renders it on a worker, and returns
+`data.revision`, `data.variation` (null or `{side,label}` at dispatch), and
+`data.analysis` (exact rendered extent, levels, stereo
+and balance); request `audio:true` to additionally receive `data.wav_base64`
+(mono 24 kHz PCM16 WAV). Bounded to song end and 12 s, or 6 s with audio.
+Default start is selected clip start or 0, default length 8 beats. Playback,
+history, revision and project files are untouched.
+
 For every command, a supplied `if_revision` must match; it is required on
 `new`, `song`, `open`, `import`, `edit`, `propose`, `keep`, `discard`, `undo`,
 `redo`, `record`, and `save`/`export` when overwrite is true. Inspect status
@@ -162,3 +172,22 @@ delays odd sixteenths by at most 0.15 beats. Tempo 30..300 BPM. Track colors
 is not a wildcard. Omitting `notes` on transpose, quantize, reverse, velocity
 or humanize affects the full clip. Split takes a project beat. Music owner
 exports `library::songs()` (flagship first) and `library::presets()`.
+
+Patch `graph` replaces the primary source with a validated, acyclic modular
+instrument, leaving envelopes, layer, modulation and inserts intact. Use
+`clear_graph:true` to return. Inspect `library.graphs` for editable examples.
+`sample_start` and `sample_end` are normalized waveform trim points with
+`0 <= start < end <= 1`; import WAV to supply a sampler source.
+
+`idea` stages an ordinary named B, without any external service. It requires
+`if_revision`, `kind` (`start` for an empty song, `answer` to respond to a
+clip, `next` to develop a clip or loop into a new section) and supports optional
+`style` (pocket, drive, drift), `seed` (default 0), `clip` (selected clip for
+answer, loop for next). It focuses the result without starting playback.
+
+`save_patch { track, name, overwrite? }` saves the patch, embedded sample,
+Grid, inserts and reverb/delay sends to `patches/<name>.cadence-patch`;
+overwrite requires `if_revision`. `files` lists `patches`.
+`recall_patch { track, name, propose? }` requires `if_revision`, replaces
+those fields only (not gain/pan/clips or automation), and is one undo.
+`propose:true` stages the sound as B instead of committing.

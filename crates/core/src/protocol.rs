@@ -47,6 +47,7 @@ pub enum Panel {
     Mix,
     Automation,
     History,
+    Grid,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -78,6 +79,12 @@ pub enum Command {
     },
     Library,
     Files,
+    Listen {
+        start: Option<f64>,
+        beats: Option<f64>,
+        #[serde(default)]
+        audio: bool,
+    },
     History,
     Variation,
     New {
@@ -93,6 +100,18 @@ pub enum Command {
         name: Option<String>,
         #[serde(default)]
         overwrite: bool,
+    },
+    SavePatch {
+        track: u64,
+        name: String,
+        #[serde(default)]
+        overwrite: bool,
+    },
+    RecallPatch {
+        track: u64,
+        name: String,
+        #[serde(default)]
+        propose: bool,
     },
     Export {
         name: Option<String>,
@@ -114,6 +133,14 @@ pub enum Command {
     Propose {
         label: String,
         edits: Vec<Edit>,
+    },
+    Idea {
+        kind: ideas::IdeaKind,
+        #[serde(default)]
+        style: ideas::IdeaStyle,
+        #[serde(default)]
+        seed: u64,
+        clip: Option<u64>,
     },
     Compare {
         side: Side,
@@ -170,8 +197,14 @@ impl Command {
                 | Self::Song { .. }
                 | Self::Open { .. }
                 | Self::Import { .. }
+                | Self::RecallPatch { .. }
+                | Self::SavePatch {
+                    overwrite: true,
+                    ..
+                }
                 | Self::Edit { .. }
                 | Self::Propose { .. }
+                | Self::Idea { .. }
                 | Self::Keep
                 | Self::Discard
                 | Self::Undo
@@ -193,6 +226,8 @@ impl Command {
 #[serde(default, deny_unknown_fields)]
 pub struct PatchUpdate {
     pub instrument: Option<Instrument>,
+    pub graph: Option<cadence_grid::Graph>,
+    pub clear_graph: Option<bool>,
     pub layer: Option<Instrument>,
     pub clear_layer: Option<bool>,
     pub layer_mix: Option<f32>,
@@ -213,6 +248,8 @@ pub struct PatchUpdate {
     pub release: Option<f32>,
     pub lfo_rate: Option<f32>,
     pub mods: Option<Vec<Modulation>>,
+    pub sample_start: Option<f32>,
+    pub sample_end: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]

@@ -1,13 +1,17 @@
 use crate::{Automation, Clip, Effect, EffectKind, Note, Param, Patch, Point, Project, Track};
 
+mod circuits;
+mod moth;
 mod patches;
+mod porch;
 mod radio;
 mod vox;
+mod yard;
 
 pub use patches::presets;
 
 pub fn songs() -> Vec<Project> {
-    vec![radio::song()]
+    vec![radio::song(), porch::song(), yard::song(), moth::song()]
 }
 
 fn songbook_entry(name: &str, bpm: f64, bars: u8, swing: f32, tracks: Vec<Track>) -> Project {
@@ -22,8 +26,10 @@ fn songbook_entry(name: &str, bpm: f64, bars: u8, swing: f32, tracks: Vec<Track>
         ..Project::default()
     };
     for track in &mut project.tracks {
+        track.clips.sort_by(|a, b| a.start.total_cmp(&b.start));
         for clip in &mut track.clips {
-            clip.notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
+            clip.notes
+                .sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
         }
     }
     project.number_objects();
@@ -44,13 +50,26 @@ fn track(name: &str, color: u8, patch: Patch, gain: f32, pan: f32, sends: [f32; 
 }
 
 fn effect(kind: EffectKind, mix: f32, amount: f32, tone: f32, time: f32) -> Effect {
-    Effect { kind, mix, amount, tone, time, bypass: false }
+    Effect {
+        kind,
+        mix,
+        amount,
+        tone,
+        time,
+        bypass: false,
+    }
 }
 
 fn curve(param: Param, bars: &[(f64, f32)]) -> Automation {
     Automation {
         param,
-        points: bars.iter().map(|&(bar, value)| Point { beat: bar * 4., value }).collect(),
+        points: bars
+            .iter()
+            .map(|&(bar, value)| Point {
+                beat: bar * 4.,
+                value,
+            })
+            .collect(),
     }
 }
 
@@ -104,4 +123,13 @@ fn hits(clip: &mut Clip, bar: u8, pitch: u8, pattern: &str) {
         step += 1;
     }
     assert_eq!(step, 16, "{pattern}");
+}
+
+fn lay_back(track: &mut Track, pitch: u8, beats: f64) {
+    for clip in &mut track.clips {
+        for hit in clip.notes.iter_mut().filter(|hit| hit.pitch == pitch) {
+            hit.start += beats;
+            hit.length = hit.length.min(clip.length - hit.start);
+        }
+    }
 }

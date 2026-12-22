@@ -50,11 +50,26 @@ impl Kit {
             _ => Wood,
         };
         let (freq, d, low, band) = match drum {
-            Kick => (if pitch == 35 { 43.0 } else { 50.0 }, [0.124, 0.018, 0.0032], 1600., 3800.),
-            Snare => (if pitch == 40 { 215. } else { 176. }, [0.062, 0.084, 0.005], 1100., 3700.),
+            Kick => (
+                if pitch == 35 { 43.0 } else { 50.0 },
+                [0.124, 0.018, 0.0032],
+                1600.,
+                3800.,
+            ),
+            Snare => (
+                if pitch == 40 { 215. } else { 176. },
+                [0.062, 0.084, 0.005],
+                1100.,
+                3700.,
+            ),
             Rim => (478., [0.019, 0.012, 0.0025], 900., 5200.),
             Clap => (0., [0.086, 0.016, 0.003], 700., 1230.),
-            Tom => (note_hz(pitch as f32 + 1.), [0.135, 0.038, 0.005], 1800., 2600.),
+            Tom => (
+                note_hz(pitch as f32 + 1.),
+                [0.135, 0.038, 0.005],
+                1800.,
+                2600.,
+            ),
             Closed => (1., [0.029, 0.012, 0.004], 6100., 9400.),
             Open => (1., [0.156, 0.051, 0.009], 5100., 8000.),
             Crash => (0.72, [0.465, 0.14, 0.004], 3500., 6900.),
@@ -145,14 +160,21 @@ impl Kit {
             }
             Closed | Open | Ride | Crash => {
                 let mut metal = 0.0;
-                for (phase, hz) in p.iter_mut().zip([3258., 4387., 5431., 6994., 8118., 10613.]) {
+                for (phase, hz) in p
+                    .iter_mut()
+                    .zip([3258., 4387., 5431., 6994., 8118., 10613.])
+                {
                     let step = (hz * f * self.dt).min(0.465);
                     *phase = wrap(*phase + step);
                     metal += pulse(*phase, step, 0.46);
                 }
                 let ride = self.drum == Ride;
                 let cymbal = ride || self.drum == Crash;
-                let tip = if ride { sine(p[1] + 0.25 * sine(p[2])) * wire } else { 0. };
+                let tip = if ride {
+                    sine(p[1] + 0.25 * sine(p[2])) * wire
+                } else {
+                    0.
+                };
                 let air = bright * (0.68 + 0.28 * tone) + band * 0.54;
                 let hiss = air * (body + 0.48 * strike);
                 let ring = metal * (0.11 + 0.19 * morph) * (body + wire);
