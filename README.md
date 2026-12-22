@@ -92,7 +92,9 @@ for script controls, updates and live agent tools.
   it. **Grid** filters the list to patches with editable signal routing.
 - Try **Sound → Modulation** to make velocity open the filter. **Ctrl+G**
   opens the instrument Grid; **Ctrl+Shift+G** opens the stereo FX Grid.
-  Try a patch, drag cables, bypass an insert or automate a parameter.
+  [Try Starling](docs/grid-rhythm.md) to turn one held note into a rhythm
+  that follows tempo and meter changes. Drag cables, bypass an insert or
+  automate a parameter.
   [Audio and routing](crates/audio/README.md) describes the signal path.
 - **Sound → Plug-ins** hosts [Linux instruments and effects](docs/plugins.md).
   Drop a trusted `.clap` file or `.vst3` bundle, review it, then insert it

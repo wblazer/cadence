@@ -1,8 +1,10 @@
 # Play the clock
 
-**Ctrl+G → Instrument → sound name → Starling**. On a narrow blank Grid, click **Sounds**. If you see a preview, choose **Try B** to compare with your original sound, then **Keep** to edit. On an already installed instrument, picking a sound is one undoable replacement. **C4** plays a 2½-second note on a rhythmic Grid. For a longer pattern, hold a key. A short or silent sustain on the surrounding patch will still fade it out.
+On a blank track press **Ctrl+G**. Choose **Starling** under **Starting points** on the right. If the list is hidden, click **Sounds** or the sound name to open it. Choose **Try as take B** (**Try B** in a narrow window) to compare with the original, then **Keep** to edit. If the track already has a Grid instrument, click its name to pick a replacement. That change takes one Undo.
 
-- **Starling** plays two slightly different bell strings. The mod wheel fills gaps in a five-hit rhythm. Select **Pulse** and click a cell to move the first hit. In **Lane 02**, drag a pitch up an octave. **Lane 07** sets five accent levels across the current *measure*. Hold samples one at each strike, so the brightness and volume move together. Change the meter while a note sounds.
+**Play C4** (**C4** in a narrow window) plays a 2½-second note on a rhythmic Grid. For a longer pattern, hold a key. A short or silent sustain on the surrounding patch will still fade it out.
+
+- **Starling** plays two slightly different bell strings. The mod wheel fills gaps in a five-hit rhythm. Select **04 Pulse** below the wiring and click a cell to move the first hit. In **02 Lane**, drag a pitch up an octave. **07 Lane** sets five accent levels across the current *measure*. Hold samples one at each strike, so the brightness and volume move together. Change the meter while a note sounds.
 - **Undertow** runs six steps in two quarter notes from each key press. Play two notes a little apart. Channel pressure adds hits and brightens the reed; the wheel shifts the row one place. To align the two hands instead, change **Phase** from **Note** to **Song**.
 
 ## Make your own
