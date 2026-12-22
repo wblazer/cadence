@@ -339,7 +339,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
                 projects: list(&projects, &["cadence"])?,
                 patches: list(&patches, &["cadence-patch"])?,
                 imports: list(&imports, source::EXTENSIONS)?,
-                exports: list(&exports, &["wav", "mid", "zip"])?,
+                exports: list(&exports, &["wav", "flac", "mid", "zip"])?,
                 recovery: !recovery_slots.is_empty(),
                 recovery_slots,
             }))
@@ -431,6 +431,7 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             let mut manifest = None;
             atomic(&path, overwrite, |f| match format {
                 Format::Wav => cadence_audio::export_wav(project, f.path(), sample_rate),
+                Format::Flac => cadence_audio::export_flac(project, f.as_file_mut(), sample_rate),
                 Format::Midi => midi::write(project, f.as_file_mut()),
                 Format::Stems => {
                     manifest = Some(cadence_audio::export_stems(

@@ -75,6 +75,8 @@ def notices(packages, dest):
             texts.append(dirs["memchr"] / "UNLICENSE")
         if name == "dasp_sample":
             texts.append(docs / "licenses/Apache-2.0.txt")
+        if name == "crc-catalog":
+            texts.extend(sorted((crate / "LICENSES").glob("*.txt")))
         if not texts:
             raise ValueError(f"Review missing license text for {name}")
         parts.extend(f.read_text().strip() for f in texts)

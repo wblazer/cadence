@@ -484,13 +484,14 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32, short: bool) -> El {
         let mut formats = line_of(w);
         for (kind, title) in [
             (Format::Wav, "WAV"),
+            (Format::Flac, "FLAC"),
             (Format::Stems, "Stems ZIP"),
             (Format::Midi, "MIDI"),
         ] {
             formats = formats.child(option(
                 kind.extension(),
                 title,
-                (w - 14.) / 3.,
+                (w - 21.) / 4.,
                 kind == format,
                 accent(),
                 move |s| s.ui.dialog.format = kind,
@@ -536,6 +537,11 @@ pub(super) fn save_form(s: &Studio, m: Modal, w: f32, short: bool) -> El {
                     "Stereo tracks and shared effects before mastering. Import all 32-bit float WAVs together at bar 1."
                 };
                 form = form.child(info(hint, w)).child(size);
+            } else if format == Format::Flac {
+                form = form.child(info(
+                    format!("Full song · {time} with tails · Stereo 24-bit lossless"),
+                    w,
+                ));
             } else {
                 form = form.child(info(
                     format!("Full song · {time} with tails · Stereo 24-bit PCM"),

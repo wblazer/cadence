@@ -2,6 +2,7 @@
 
 mod capture;
 mod dsp;
+mod flac;
 mod fx;
 mod kit;
 mod listen;
@@ -18,6 +19,7 @@ mod wav;
 mod tests;
 
 pub use capture::{Recorder, RecordingStatus};
+pub use flac::export_flac;
 pub use listen::{Listen, listen};
 pub use media::MediaWriter;
 pub use output::{Engine, Status};

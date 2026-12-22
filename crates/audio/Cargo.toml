@@ -10,6 +10,7 @@ cadence-core.workspace = true
 cadence-grid.workspace = true
 cpal = "0.18.2"
 hound = "3.5.1"
+flacenc = { version = "=0.5.1", default-features = false }
 rtrb = "0.4.1"
 serde_json.workspace = true
 triple_buffer = "9.0.1"

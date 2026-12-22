@@ -195,7 +195,7 @@ fn description(op: &str) -> &'static str {
             "Recall a saved sound on a track. Use propose=true to stage take B; default commits directly as one undo. Clips, gain and pan stay intact."
         }
         "export" => {
-            "Export a stereo mix (wav), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
+            "Export a stereo 24-bit mix (wav or lossless flac up to 96 kHz), aligned float WAVs with effects, master and manifest (stems ZIP), or notes (midi). Overwrite only with approval and if_revision."
         }
         "import" => {
             "Use a name from cadence_files.imports, never a path. Add mono/stereo WAV, FLAC, MP3, AIFF or Ogg Vorbis at beat (default 0); track keeps its patch and clips. Or set sampler=true for a new playable sampler. Or pass alongside=[other audio names] to stack stems on new tracks as one Undo. MIDI creates new tracks. With missing_media, audio only relinks exact matches."

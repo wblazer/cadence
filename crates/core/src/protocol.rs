@@ -63,6 +63,7 @@ pub enum Side {
 pub enum Format {
     #[default]
     Wav,
+    Flac,
     Midi,
     Stems,
 }
@@ -71,6 +72,7 @@ impl Format {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Wav => "wav",
+            Self::Flac => "flac",
             Self::Midi => "mid",
             Self::Stems => "zip",
         }

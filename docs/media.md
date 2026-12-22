@@ -104,6 +104,12 @@ The studio decodes packets on the file worker into the same bounded media
 writer as recording. It neither launches an external converter nor installs
 system codecs.
 
+**Export → FLAC** or `export` with `format=flac` uses unmodified
+[flacenc 0.5.1](https://crates.io/crates/flacenc/0.5.1) (Apache-2.0).
+It compresses the same stereo 24-bit master as WAV, including the effects
+tail, in 4,096-frame blocks. Choose 44.1, 48 or 96 kHz in the studio.
+The API supports FLAC at 8–96 kHz; choose WAV above that.
+
 `status` reports `missing_media` when needed and transport counters
 `media_late_frames` and `media_read_errors`. A take in progress or in
 review reports `transport.audio_take.interrupted` and `dropped_frames`.

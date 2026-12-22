@@ -1,6 +1,55 @@
 use super::*;
 
 #[test]
+fn lossless_flac_is_identical_to_the_24_bit_wav_down_to_a_one_frame_tail() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("input.flac");
+    fs::write(&source, fixture("flac")).unwrap();
+    let base = Project {
+        bpm: 60.,
+        ..Project::default()
+    };
+    let sample = Source::Chosen(source)
+        .load(root, &base, &Progress::default())
+        .unwrap()
+        .sample;
+    let (mut p, _) = add_sample(&base, sample, None, 0., 1).unwrap();
+    p.length = 36865. / 8000. - 4.;
+    p.loop_end = p.length;
+    p.metronome = true;
+    let p = Arc::new(p);
+    let mut recovery = Recovery::default();
+    for rate in [8000, 44100, 96000] {
+        let mut export = |format| {
+            let job = Job::Export {
+                name: format!("render-{rate}"),
+                format,
+                sample_rate: rate,
+                overwrite: false,
+            };
+            let Done::Exported(path, _) = run(root, &mut recovery, job, &p).unwrap() else {
+                panic!()
+            };
+            Source::Chosen(path)
+                .load(root, &p, &Progress::default())
+                .unwrap()
+                .sample
+        };
+        let wav = export(Format::Wav);
+        let flac = export(Format::Flac);
+        assert_eq!(
+            flac.frame_count() as u64,
+            cadence_audio::export_frames(&p, rate)
+        );
+        assert!(flac.frames.iter().any(|f| f[0].abs() > 0.1));
+        assert_eq!(flac.frames.len(), wav.frames.len());
+        assert!(flac.frames == wav.frames);
+    }
+    assert!(cadence_audio::export_flac(&p, &mut tempfile::tempfile().unwrap(), 192000).is_err());
+}
+
+#[test]
 fn stack_rejects_excessive_overlap_before_decoding_any_sources() {
     let dir = tempfile::tempdir().unwrap();
     let empty = Project::default();
