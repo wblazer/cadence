@@ -15,6 +15,10 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl describe graph.osc         Modular oscillator sockets and ranges
   cadence ctl describe effects           Insert controls and defaults by kind
   cadence ctl describe recipes           Example arrangements and sounds
+  cadence ctl describe cadenza           Author a sandboxed creative tool
+  cadence ctl extensions refresh=true    Discover bundled and local tools
+  cadence ctl extension id=cadence.orbit Read source, controls and selection
+  cadence ctl check_extension -          Dry-run JSON {source,params?,seed?}
   cadence ctl files                      Project names and available recovery slots
   cadence ctl recover slot=1 --if-revision 7
   cadence ctl schema                     Full JSON Schema for a request

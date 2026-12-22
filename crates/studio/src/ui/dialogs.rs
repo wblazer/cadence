@@ -1,4 +1,5 @@
 mod agent;
+mod extensions;
 mod guide;
 mod input;
 mod song;
@@ -217,6 +218,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Clip if s.audio_clip() => ("Audio clip", &MIC, 502.),
         Modal::Clip => ("Clip & notes", &NOTES, 502.),
         Modal::Ideas => ("Ideas", &MAGIC, 524.),
+        Modal::Extensions => ("Extensions", &GRID, 752.),
         Modal::Chords => ("Chords", &KEYS, 710.),
         Modal::Form => ("Form", &FORM, 822.),
         Modal::Melody => ("Melody", &NOTES, 504.),
@@ -246,6 +248,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Clip => tools::clip(s, w),
         Modal::Snap => tools::snap(s, w),
         Modal::Ideas => guide::ideas(s, w),
+        Modal::Extensions => extensions::view(s, w, l.h),
         Modal::Chords => super::chords::view(s, w),
         Modal::Form => super::form::view(s, w),
         Modal::Melody => guide::melody(s, w),
@@ -257,7 +260,12 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     };
     let color = if matches!(
         m,
-        Modal::Agent | Modal::Ideas | Modal::Chords | Modal::Melody | Modal::Form
+        Modal::Agent
+            | Modal::Ideas
+            | Modal::Chords
+            | Modal::Melody
+            | Modal::Form
+            | Modal::Extensions
     ) {
         lilac()
     } else {
@@ -274,6 +282,9 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
     let browser = matches!(m, Modal::Presets | Modal::AddTrack);
     if browser {
         head = head.child(sound::search(s, m, (w - 240.).clamp(144., 218.)));
+    }
+    if m == Modal::Extensions && !s.extensions.details {
+        head = head.child(extensions::search(s, (w - 240.).clamp(144., 218.)));
     }
     let head = head.child(tool(
         "dialog-close",

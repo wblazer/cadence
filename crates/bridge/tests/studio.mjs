@@ -12,6 +12,7 @@ import { checkBank, checkIdeas, checkPatches } from "./ideas-and-patches.mjs";
 import { checkChords, checkRegions } from "./chords-and-regions.mjs";
 import { checkMelody } from "./melody.mjs";
 import { checkForm } from "./form.mjs";
+import { checkExtensions } from "./extensions.mjs";
 
 const exe = resolve(process.argv[2] ?? "./cadence");
 const root = mkdtempSync(join(tmpdir(), "cadence-test-"));
@@ -409,6 +410,7 @@ try {
     await checkIdeas(call, cli);
     await checkBank(call, cli);
     await checkPatches(call, cli);
+    await checkExtensions(call, cli, home);
     assert.deepEqual([...covered].sort(), names.sort());
     console.log(`Every advertised tool (${covered.size}) returned a successful result`);
   }, env);
