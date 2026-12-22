@@ -70,6 +70,7 @@ pub enum Modal {
     Form,
     Melody,
     Snap,
+    Roll,
     SavePatch,
     Unsaved,
     Replace,
@@ -91,6 +92,7 @@ pub struct Ui {
     pub split: f32,
     pub note_start: f64,
     pub note_beats: f64,
+    roll: piano::Settings,
     pub beat_editor: beats::Editor,
     pub chords: chords::State,
     pub form: form::State,
@@ -130,6 +132,7 @@ impl Ui {
                 Modal::Find
                     | Modal::Track
                     | Modal::Midi
+                    | Modal::Roll
                     | Modal::Clip
                     | Modal::Phrases
                     | Modal::SongSettings
@@ -159,6 +162,7 @@ impl Ui {
             split: 0.57,
             note_start: 0.,
             note_beats: 16.,
+            roll: Default::default(),
             beat_editor: Default::default(),
             chords: Default::default(),
             form: Default::default(),
@@ -208,6 +212,7 @@ impl Ui {
             }
         }
         if let Some((t, c)) = s.clip.and_then(|id| p.clip(id)) {
+            self.roll.reset();
             self.note_start = 0.;
             self.note_beats = c.length.min(16.);
             let mut pitches: Vec<_> = c.notes.iter().map(|n| i32::from(n.pitch)).collect();
@@ -229,7 +234,11 @@ impl Ui {
         self.normalize(p, s);
     }
 
-    pub fn normalize(&mut self, p: &Project, _: &Selection) {
+    pub fn normalize(&mut self, p: &Project, s: &Selection) {
+        if let Some((_, c)) = s.clip.and_then(|id| p.clip(id)) {
+            self.note_beats = self.note_beats.clamp(MIN_BEAT, c.length);
+            self.note_start = self.note_start.clamp(0., c.length - self.note_beats);
+        }
         self.beats = self.beats.clamp(0.25, p.length);
         self.start = self.start.clamp(0., (p.length - self.beats).max(0.));
         self.track_offset.set(
@@ -380,6 +389,7 @@ fn poll(s: &mut Studio, _: f64, tx: &mut Tx) -> bool {
     changed |= phrases::poll(s, tx);
     changed |= chords::poll(s);
     changed |= form::poll(s);
+    changed |= piano::poll(s, tx);
     if s.ui.follow
         && s.status.playing
         && !s.input.take.as_ref().is_some_and(|t| t.audition)
