@@ -963,11 +963,15 @@ impl Studio {
     fn view_state(&self) -> Value {
         let ui = &self.ui;
         let layout = ui.live.layout.get();
-        json!({
+        let mut view = json!({
             "start":ui.start, "beats":ui.beats, "grid":ui.grid, "record_snap":ui.record_snap,
             "param":ui.param, "octave":ui.octave, "follow":ui.follow,
             "track_offset":layout.offset(self), "visible_tracks":layout.visible,
-        })
+        });
+        if let Some(roll) = self.roll_status() {
+            view["roll"] = roll;
+        }
+        view
     }
 
     pub fn summary(&self) -> Value {
@@ -1006,9 +1010,6 @@ impl Studio {
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),
             "variation":self.session.variation().map(|v|json!({"label":v.entry.label,"side":v.side,"author":v.entry.author})),
         });
-        if let Some(roll) = self.roll_status() {
-            status["view"]["roll"] = roll;
-        }
         if self.ui.editing_dialog() {
             status["editing_dialog"] = true.into();
         }
