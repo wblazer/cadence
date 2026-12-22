@@ -25,7 +25,7 @@ If the mix breaks up, launch normally with `./cadence`.
 
 **Space** plays or pauses *Apricot Radio*. **Home** goes back to the
 beginning. Click a clip to see its notes, drag a velocity stem to change
-its feel, or press **M** on a track strip to hear what it contributes by
+its feel, or click **M** on a track strip to hear what it contributes by
 taking it out. Drag the ruler to loop a passage. The small overview below
 the tracks shows where you are in the whole song.
 
@@ -43,8 +43,10 @@ written through the agent bridge. The built-ins are never overwritten.
 
 **Ctrl+P** or the magnifying glass finds commands, tracks, clips and
 positions. Type `mixer`, a track name, or a clip name and use Up/Down and
-Enter. A clip result frames that clip in the timeline. Type `31.3.2` to
-move the playhead to bar 31, pulse 3, subdivision 2. Or click the position
+Enter. Use `track 7` for the seventh row or `track #18` and `clip #25`
+for IDs shared with an agent. A clip result frames it in the timeline.
+Type `31.3.2` to move the playhead to bar 31, pulse 3, subdivision 2.
+Or click the position
 readout in the transport and type a bar. Numbering starts at 1; each
 pulse has four subdivisions. Esc closes without choosing.
 

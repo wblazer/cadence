@@ -35,6 +35,10 @@ pub(super) fn help(w: f32) -> El {
                     "Over clips: pan time. Over headers: scroll tracks.",
                 ),
                 ("Middle-drag", "Pan in either direction, even over a clip"),
+                (
+                    "Search by number",
+                    "Type track 7 for a row or clip #25 for an ID",
+                ),
                 ("Shift + wheel", "Pan time from anywhere in the arrangement"),
                 ("Ctrl + wheel / pinch", "Zoom around the pointer"),
                 ("− / +", "Zoom out / in"),

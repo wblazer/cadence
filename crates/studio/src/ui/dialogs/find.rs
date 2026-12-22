@@ -380,6 +380,29 @@ fn matches(s: &Studio) -> Vec<Hit> {
         return hits;
     }
     let terms: Vec<_> = query.split_whitespace().collect();
+    match terms.as_slice() {
+        ["track", number] if number.bytes().all(|c| c.is_ascii_digit()) => {
+            return number
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|i| p.tracks.get(i))
+                .map(|t| Hit::Track(t.id))
+                .into_iter()
+                .collect();
+        }
+        [kind @ ("track" | "clip"), number] if number.starts_with('#') => {
+            if let Ok(id) = number[1..].parse() {
+                if *kind == "track" && p.track(id).is_some() {
+                    hits.push(Hit::Track(id));
+                } else if *kind == "clip" && p.clip(id).is_some() {
+                    hits.push(Hit::Clip(id));
+                }
+            }
+            return hits;
+        }
+        _ => {}
+    }
     let mut related = Vec::new();
     for item in ACTIONS {
         if matches!(item.target, Target::Open(Modal::Melody)) && !s.audio_clip() {
@@ -561,8 +584,15 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         let p = s.project();
         let (name, detail, icon, color) = match result {
             Hit::Track(id) => {
-                let Some(t) = p.track(id) else { continue };
-                (t.name.clone(), "Track".to_owned(), &MIX, lane(t.color))
+                let Some((i, t)) = p.tracks.iter().enumerate().find(|(_, t)| t.id == id) else {
+                    continue;
+                };
+                (
+                    t.name.clone(),
+                    format!("Track {} · #{id}", i + 1),
+                    &MIX,
+                    lane(t.color),
+                )
             }
             Hit::Clip(id) => {
                 let Some((t, clip)) = p.clip(id) else {
@@ -570,7 +600,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
                 };
                 (
                     clip.name.clone(),
-                    format!("{} · {}", t.name, p.stamp(clip.start)),
+                    format!("{} · #{id} · {}", p.stamp(clip.start), t.name),
                     &NOTES,
                     lane(t.color),
                 )
@@ -591,7 +621,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
         let active = i == selected;
         let fg = if active { main() } else { sub() };
         list = list.child(
-            action(format!("find-{i}"), &name, w, 38.)
+            action(format!("find-{i}"), &format!("{name}  {detail}"), w, 38.)
                 .fill(if active {
                     accent().alpha(0.13)
                 } else {
@@ -613,7 +643,7 @@ pub(super) fn view(s: &Studio, w: f32, h: f32) -> El {
     }
     if len == 0 {
         return body(w).child(input).child(info(
-            "No matches. Try a track name, “Mixer” or a bar like 3.2.",
+            "No matches. Try “Mixer”, “track 2”, an ID like “clip #25” or a bar like 3.2.",
             w,
         ));
     }

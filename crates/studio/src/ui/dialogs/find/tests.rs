@@ -22,6 +22,24 @@ fn bar_lookup_honors_meter_changes_and_rejects_positions_outside_the_bar() {
 }
 
 #[test]
+fn track_rows_and_stable_agent_ids_reach_the_same_result() {
+    let mut s = Studio::new();
+    let track = &s.project().tracks[6];
+    let id = track.id;
+    let clip = track.clips[0].id;
+    for query in ["track 7".to_owned(), format!("Track #{id}")] {
+        s.ui.dialog.input = TextEdit::new(query);
+        assert!(matches!(matches(&s)[..], [Hit::Track(found)] if found == id));
+    }
+    s.ui.dialog.input = TextEdit::new(format!("clip #{clip}"));
+    assert!(matches!(matches(&s)[..], [Hit::Clip(found)] if found == clip));
+    for query in ["track 0", "track 99999999999999999999999999", "clip #0"] {
+        s.ui.dialog.input = TextEdit::new(query.to_owned());
+        assert!(matches(&s).is_empty());
+    }
+}
+
+#[test]
 fn clock_selects_the_position_and_never_runs_a_matching_command() {
     let mut rt = Runtime::new(
         Studio::new(),
