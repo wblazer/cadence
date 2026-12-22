@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod audio_setup;
 mod capture;
 mod cue;
 mod grid_editor;

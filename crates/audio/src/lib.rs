@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+pub mod devices;
 mod dsp;
 mod flac;
 mod fx;
@@ -23,7 +24,7 @@ pub use capture::{Recorder, RecordingStatus};
 pub use flac::export_flac;
 pub use listen::{Listen, listen};
 pub use media::MediaWriter;
-pub use output::{Engine, Status};
+pub use output::{Engine, OutputInfo, PreparedOutput, Status};
 pub use render::plugins::{Health as PluginHealth, print_plugins};
 pub use stems::{export_stems, stem_bytes_upper_bound};
 pub use stretch::Stretch;

@@ -81,6 +81,7 @@ pub enum Modal {
     SongSettings,
     Conductor,
     Input,
+    AudioSetup,
     Midi,
     Capture,
     Pick(sound::Pick),
@@ -137,6 +138,7 @@ impl Ui {
                     | Modal::Midi
                     | Modal::Roll
                     | Modal::Routing
+                    | Modal::AudioSetup
                     | Modal::Clip
                     | Modal::Phrases
                     | Modal::Stretch
@@ -326,6 +328,7 @@ pub fn run(args: &[String]) {
             ("settings", |s: &mut Studio| s.open(Modal::SongSettings)),
             ("conductor", Studio::open_conductor),
             ("inputs", |s: &mut Studio| s.open(Modal::Input)),
+            ("audio-setup", |s: &mut Studio| s.open(Modal::AudioSetup)),
             ("midi", |s: &mut Studio| s.open(Modal::Midi)),
             ("capture", |s: &mut Studio| s.open(Modal::Capture)),
             ("history", |s: &mut Studio| {
@@ -363,6 +366,7 @@ pub fn run(args: &[String]) {
             s.cancel_pan();
             s.cancel_arrangement();
             s.ui.navigation.hovered = false;
+            s.audio.stop_check();
             chords::stop(s);
             form::stop(s);
             s.release_all();
@@ -418,7 +422,9 @@ fn key_down(s: &mut Studio, k: &KeyEvent, tx: &mut Tx) -> bool {
     if tx.key_repeat()
         && matches!(
             s.ui.modal,
-            None | Some(Modal::Input | Modal::Capture | Modal::Chords | Modal::Form)
+            None | Some(
+                Modal::Input | Modal::AudioSetup | Modal::Capture | Modal::Chords | Modal::Form
+            )
         )
         && matches!(
             k.key,

@@ -1,12 +1,16 @@
-use crate::dsp::{Frame, SILENCE, finite};
+use crate::{
+    devices::{self, Input, Profile},
+    dsp::{Frame, SILENCE, finite},
+};
 use anyhow::{Context, Result, bail, ensure};
 use cadence_core::{MAX_SAMPLE_FRAMES, Sample, WAV_FRAMES};
 use cpal::{
     Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+    traits::{DeviceTrait, StreamTrait},
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
+    cell::Cell,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
@@ -21,6 +25,9 @@ pub struct RecordingStatus {
     pub full: bool,
     pub failed: bool,
     pub dropped_frames: u64,
+    pub channels: u16,
+    pub sample_rate: u32,
+    pub block_frames: u32,
 }
 
 #[derive(Default)]
@@ -30,6 +37,7 @@ struct Levels {
     peak: [AtomicU32; 2],
     failed: AtomicBool,
     dropped: AtomicU64,
+    block: AtomicU32,
 }
 
 struct Capture {
@@ -37,6 +45,8 @@ struct Capture {
     levels: Arc<Levels>,
     rate: u32,
     remaining: usize,
+    indices: [usize; 2],
+    meter_only: bool,
 }
 
 impl Capture {
@@ -44,20 +54,30 @@ impl Capture {
     where
         f32: FromSample<T>,
     {
-        if self.remaining == 0 || self.levels.failed.load(Ordering::Relaxed) {
+        if self.remaining == 0
+            || self.levels.failed.load(Ordering::Relaxed)
+            || self.levels.stop.load(Ordering::Acquire)
+        {
             return;
         }
+        self.levels
+            .block
+            .store((samples.len() / channels) as u32, Ordering::Relaxed);
         let wanted = (samples.len() / channels).min(self.remaining);
-        let count = wanted.min(self.ring.slots());
+        let count = if self.meter_only {
+            wanted
+        } else {
+            wanted.min(self.ring.slots())
+        };
         let mut peak = SILENCE;
         for frame in samples.chunks_exact(channels).take(count) {
             let mut pair = SILENCE;
             for i in 0..2 {
-                let raw = frame[i.min(channels - 1)].to_sample::<f32>();
+                let raw = frame[self.indices[i].min(channels - 1)].to_sample::<f32>();
                 pair[i] = finite(raw).clamp(-1., 1.);
                 peak[i] = peak[i].max(pair[i].abs());
             }
-            if self.ring.push(pair).is_err() {
+            if !self.meter_only && self.ring.push(pair).is_err() {
                 self.levels.dropped.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -86,6 +106,15 @@ pub struct Recorder {
     levels: Arc<Levels>,
     rate: u32,
     limit: usize,
+    channels: u16,
+    progress: Cell<Option<(usize, Instant)>>,
+}
+
+#[derive(Clone, Copy)]
+enum Mode {
+    Memory,
+    Stream,
+    Meter,
 }
 
 impl Recorder {
@@ -96,25 +125,71 @@ impl Recorder {
     }
 
     pub fn prepare(max_seconds: f64, max_frames: usize) -> Result<Self> {
-        Self::configure(max_seconds, max_frames.min(MAX_SAMPLE_FRAMES), false)
+        Self::configure(
+            max_seconds,
+            max_frames.min(MAX_SAMPLE_FRAMES),
+            Mode::Memory,
+            &Input::default(),
+            None,
+        )
     }
 
     pub fn prepare_stream(max_seconds: f64, max_frames: usize) -> Result<Self> {
-        Self::configure(max_seconds, max_frames.min(WAV_FRAMES), true)
+        Self::configure(
+            max_seconds,
+            max_frames.min(WAV_FRAMES),
+            Mode::Stream,
+            &Input::default(),
+            None,
+        )
     }
 
-    fn configure(max_seconds: f64, max_frames: usize, stream: bool) -> Result<Self> {
+    pub fn prepare_input(
+        max_seconds: f64,
+        max_frames: usize,
+        input: &Input,
+        profile: Profile,
+    ) -> Result<Self> {
+        Self::configure(
+            max_seconds,
+            max_frames.min(WAV_FRAMES),
+            Mode::Stream,
+            input,
+            Some(profile),
+        )
+    }
+
+    pub fn meter(input: &Input, profile: Profile) -> Result<Self> {
+        Self::configure(8., WAV_FRAMES, Mode::Meter, input, Some(profile))
+    }
+
+    fn configure(
+        max_seconds: f64,
+        max_frames: usize,
+        mode: Mode,
+        input: &Input,
+        profile: Option<Profile>,
+    ) -> Result<Self> {
         ensure!(
             max_seconds > 0. && max_seconds.is_finite() && max_frames > 0,
             "Set a positive recording duration"
         );
-        let device = cpal::default_host()
-            .default_input_device()
-            .context("No default audio input")?;
-        let supported = device
+        let required = input.channels.required()?;
+        let device = devices::resolve(input.port.as_ref(), true)?;
+        let mut supported = device
             .default_input_config()
-            .context("Unable to read the default input format")?;
+            .context("Unable to read the input format")?;
+        if supported.channels() < required {
+            supported = devices::choose_format(device.supported_input_configs()?, required, None)
+                .with_context(|| {
+                format!(
+                    "{} unavailable. Choose Auto or a lower channel.",
+                    input.channels.label()
+                )
+            })?;
+        }
         let config = supported.config();
+        let indices = input.channels.indices(config.channels)?;
         ensure!(
             (8000..=192000).contains(&config.sample_rate) && config.channels > 0,
             "Unsupported input format"
@@ -135,12 +210,18 @@ impl Recorder {
         };
         let limit = ((max_seconds * config.sample_rate as f64) as usize).min(max_frames);
         ensure!(limit > 0, "No space left for an audio take");
-        build(&device, config, limit, stream)
+        let open = |config| build(&device, config, limit, mode, indices);
+        match profile {
+            Some(profile) => devices::open(&supported, profile, open),
+            None => open(config),
+        }
+        .context("Unable to open the audio input")
     }
 
     pub fn begin(&self) -> Result<()> {
         if let Some(stream) = &self.stream {
             stream.play().context("Unable to start recording")?;
+            self.progress.set(Some((0, Instant::now())));
         }
         Ok(())
     }
@@ -165,6 +246,8 @@ impl Recorder {
             levels: levels.clone(),
             rate,
             remaining: limit,
+            indices: [0, 1],
+            meter_only: false,
         };
         (
             Self {
@@ -174,6 +257,8 @@ impl Recorder {
                 levels,
                 rate,
                 limit,
+                channels: 2,
+                progress: Cell::default(),
             },
             capture,
         )
@@ -183,25 +268,35 @@ impl Recorder {
         device: &Device,
         config: StreamConfig,
         limit: usize,
-        stream: bool,
-    ) -> Result<Self>
+        mode: Mode,
+        indices: [usize; 2],
+    ) -> Result<Self, cpal::Error>
     where
         f32: FromSample<T>,
     {
-        let (mut recorder, mut capture) = Self::buffered(limit, config.sample_rate, stream);
+        let capacity = if matches!(mode, Mode::Meter) {
+            1
+        } else {
+            limit
+        };
+        let (mut recorder, mut capture) =
+            Self::buffered(capacity, config.sample_rate, matches!(mode, Mode::Stream));
+        recorder.limit = limit;
+        recorder.channels = config.channels;
+        capture.remaining = limit;
+        capture.meter_only = matches!(mode, Mode::Meter);
+        capture.indices = indices;
         let channels = config.channels as usize;
         let levels = recorder.levels.clone();
-        let stream = device
-            .build_input_stream(
-                config,
-                move |data: &[T], _| capture.accept(data, channels),
-                move |error| match error.kind() {
-                    ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {}
-                    _ => levels.failed.store(true, Ordering::Release),
-                },
-                Some(Duration::from_millis(500)),
-            )
-            .context("Unable to open the audio input")?;
+        let stream = device.build_input_stream(
+            config,
+            move |data: &[T], _| capture.accept(data, channels),
+            move |error| match error.kind() {
+                ErrorKind::RealtimeDenied => {}
+                _ => levels.failed.store(true, Ordering::Release),
+            },
+            Some(Duration::from_millis(500)),
+        )?;
         recorder.stream = Some(stream);
         Ok(recorder)
     }
@@ -256,6 +351,13 @@ impl Recorder {
 
     pub fn status(&self) -> RecordingStatus {
         let n = self.levels.captured.load(Ordering::Acquire) as usize;
+        if let Some((last, when)) = self.progress.get() {
+            if n != last {
+                self.progress.set(Some((n, Instant::now())));
+            } else if n < self.limit && when.elapsed() > Duration::from_millis(1500) {
+                self.levels.failed.store(true, Ordering::Release);
+            }
+        }
         RecordingStatus {
             seconds: n as f64 / self.rate as f64,
             full: n == self.limit,
@@ -264,6 +366,9 @@ impl Recorder {
             }),
             failed: self.levels.failed.load(Ordering::Acquire),
             dropped_frames: self.levels.dropped.load(Ordering::Relaxed),
+            channels: self.channels,
+            sample_rate: self.rate,
+            block_frames: self.levels.block.load(Ordering::Relaxed),
         }
     }
 
@@ -326,6 +431,52 @@ mod long_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_channels_drive_both_wav_and_meters_without_allocating() {
+        let data = [0.99, -0.25, 0.125, -0.75, 0.9, 0.5, -0.6, 0.1];
+        for (channels, expected) in [
+            (devices::Channels::Mono(2), [[-0.25; 2], [0.5; 2]]),
+            (devices::Channels::Stereo(3), [[0.125, -0.75], [-0.6, 0.1]]),
+        ] {
+            let (recorder, mut capture) = Recorder::pair(2, 48_000);
+            capture.indices = channels.indices(4).unwrap();
+            let stats = allocation_counter::measure(|| capture.accept(&data, 4));
+            assert_eq!(stats.count_total, 0);
+            let status = recorder.status();
+            assert_eq!(status.block_frames, 2);
+            assert!(status.full && !status.failed);
+            assert_eq!(
+                status.peak,
+                std::array::from_fn(|i| f32::abs(expected[0][i]).max(expected[1][i].abs()))
+            );
+            assert_eq!(recorder.finish("take".into()).unwrap().frames, expected);
+        }
+    }
+
+    #[test]
+    fn check_has_a_hard_stop_and_never_queues_pcm() {
+        let (recorder, mut capture) = Recorder::pair(2, 48_000);
+        capture.meter_only = true;
+        capture.accept(&[0.5, 0.25, 0., 0., 1., 1.], 2);
+        capture.accept(&[1., 1.], 2);
+        assert!(recorder.status().full);
+        assert_eq!(recorder.status().peak, [0.5, 0.25]);
+        assert_eq!(recorder.ring.slots(), 0);
+        assert!(recorder.finish("meter".into()).is_err());
+    }
+
+    #[test]
+    fn stalled_input_finishes_the_contiguous_partial_take() {
+        let (recorder, mut capture) = Recorder::pair(2, 48_000);
+        capture.accept(&[0.2, 0.8], 2);
+        recorder
+            .progress
+            .set(Some((1, Instant::now() - Duration::from_secs(2))));
+        assert!(recorder.status().failed);
+        capture.accept(&[0.7, 0.1], 2);
+        assert_eq!(recorder.finish("take".into()).unwrap().frames, [[0.2, 0.8]]);
+    }
 
     #[test]
     fn mono_capture_is_bounded_and_allocation_free_and_recovers_partial_takes() {

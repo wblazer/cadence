@@ -1,4 +1,5 @@
 mod agent;
+mod audio_setup;
 mod conductor;
 mod extensions;
 mod find;
@@ -91,6 +92,17 @@ impl Studio {
         if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }
+        if m == Modal::AudioSetup && self.recording.is_some() {
+            self.error("Finish recording before changing audio setup");
+            return;
+        }
+        if self.ui.modal == Some(Modal::AudioSetup) {
+            self.audio.stop_check();
+        }
+        if m == Modal::AudioSetup {
+            self.init_audio_panel();
+            self.audio.input_tab = self.ui.modal == Some(Modal::Capture);
+        }
         if self.ui.modal == Some(Modal::Import) {
             self.close_sources();
         }
@@ -178,6 +190,12 @@ impl Studio {
         }
         if self.ui.modal == Some(Modal::Form) {
             super::form::stop(self);
+        }
+        if self.ui.modal == Some(Modal::AudioSetup) {
+            self.audio.stop_check();
+            if self.audio.picker.take().is_some() {
+                return;
+            }
         }
         if self.ui.modal == Some(Modal::Stretch)
             && let Some((job, _, Author::You)) = self.stretch.progress()
@@ -278,6 +296,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::SongSettings => ("Song settings", &TUNE, 470.),
         Modal::Conductor => ("Tempo & meter", &CLOCK, 680.),
         Modal::Input => ("Play & record", &KEYS, 510.),
+        Modal::AudioSetup => ("Audio setup", &SOUND, 552.),
         Modal::Midi => ("MIDI performance", &KEYS, 560.),
         Modal::Capture => ("Record audio", &MIC, 516.),
         Modal::Pick(p) => (p.title(), &TUNE, p.width()),
@@ -310,6 +329,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::SongSettings => tools::settings(s, w),
         Modal::Conductor => conductor::view(s, w),
         Modal::Input => input::options(s, w),
+        Modal::AudioSetup => audio_setup::view(s, w, l.h),
         Modal::Midi => midi::view(s, w),
         Modal::Capture => input::capture(s, w),
         Modal::Pick(p) => super::sound::picker(s, p, w),

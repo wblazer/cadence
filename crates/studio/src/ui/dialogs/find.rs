@@ -76,6 +76,13 @@ const ACTIONS: &[Action] = &[
         Target::Open(Modal::Input),
     ),
     item(
+        "Audio setup · Devices, channels & latency",
+        "",
+        "preferences settings buffer sound card microphone speakers headphones interface output input sample rate",
+        &SOUND,
+        Target::Open(Modal::AudioSetup),
+    ),
+    item(
         "Mixer",
         "",
         "master volume gain pan levels sends",

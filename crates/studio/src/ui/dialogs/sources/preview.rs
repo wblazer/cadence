@@ -86,6 +86,10 @@ impl Studio {
             self.stop_source();
             return;
         }
+        if let Err(problem) = self.ensure_audio_ready() {
+            self.error(problem.to_string());
+            return;
+        }
         if self.recording.is_some()
             || self.input.take.is_some()
             || self.session.variation().is_some()
