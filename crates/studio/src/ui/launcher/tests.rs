@@ -2,6 +2,38 @@ use super::*;
 use rune::{Env, Runtime};
 
 #[test]
+fn songbook_launcher_shares_the_toolbar_at_both_window_sizes() {
+    for size in [(480., 360.), (1280., 800.)] {
+        let mut s = Studio::new();
+        s.start_engine();
+        s.open(crate::ui::Modal::Songbook);
+        let revision = s.session.revision();
+        let mut rt = Runtime::new(s, crate::ui::view, size, Env::new(true, 1.));
+        rt.frame(0.);
+        let mut last = 0.;
+        let y = rt.find("new-song").unwrap().1;
+        for key in [
+            "new-song",
+            "choose-import",
+            "song-launch",
+            "song-input",
+            "song-options",
+            "save-as",
+        ] {
+            let (x, row) = rt.find(key).unwrap();
+            assert_eq!(row, y);
+            assert!(last < x && x < size.0);
+            last = x;
+        }
+        rt.click("song-launch");
+        rt.frame(0.02);
+        assert!(rt.state.launcher.active());
+        assert!(!rt.state.status.playing);
+        assert_eq!(rt.state.session.revision(), revision);
+    }
+}
+
+#[test]
 fn launcher_and_an_automation_drag_cannot_replace_each_others_edits() {
     use cadence_core::{Edit, Param, Point};
     let mut s = Studio::new();

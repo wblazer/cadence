@@ -236,48 +236,51 @@ fn album(i: usize, size: f32) -> El {
 }
 
 pub(super) fn songbook(s: &Studio, w: f32) -> El {
-    let mut content = body(w)
+    let narrow = w < 520.;
+    let save = |s: &mut Studio| s.open(Modal::Save);
+    let toolbar = line_of(w)
         .child(
-            line_of(w)
-                .child(
-                    titled(
-                        "new-song",
-                        "New blank",
-                        &PLUS,
-                        124.,
-                        ink(),
-                        Studio::new_blank,
-                    )
-                    .fill(accent()),
-                )
-                .child(
-                    titled("choose-import", "Import", &OPEN, 102., main(), |s| {
-                        s.open(Modal::Import)
-                    })
-                    .fill(raised()),
-                )
-                .child(el().grow(1.))
-                .child(tool("song-input", "Play & record", &KEYS, main(), |s| {
-                    s.open(Modal::Input)
-                }))
-                .child(tool("song-options", "Song settings", &TUNE, main(), |s| {
-                    s.open(Modal::SongSettings)
-                }))
-                .child(
-                    titled("save-as", "Save as", &SAVE, 98., main(), |s| {
-                        s.open(Modal::Save)
-                    })
-                    .fill(raised()),
-                ),
+            titled(
+                "new-song",
+                if narrow { "New" } else { "New blank" },
+                &PLUS,
+                if narrow { 70. } else { 110. },
+                ink(),
+                Studio::new_blank,
+            )
+            .fill(accent())
+            .help("Start a blank song · Ctrl N"),
         )
-        .child(divider(w))
         .child(
-            command_row("song-launch", "Clip launcher", &GRID, mint(), w, |s| {
+            titled("choose-import", "Import", &OPEN, 81., main(), |s| {
+                s.open(Modal::Import)
+            })
+            .fill(raised())
+            .help("Browse samples or import audio and MIDI"),
+        )
+        .child(
+            titled("song-launch", "Clip launcher", &GRID, 122., mint(), |s| {
                 s.dismiss();
                 s.open_launcher();
             })
-            .fill(raised()),
+            .fill(mint().alpha(0.12))
+            .help("Perform clips and scenes, then try the arrangement as B"),
         )
+        .child(el().grow(1.))
+        .child(tool("song-input", "Play & record", &KEYS, main(), |s| {
+            s.open(Modal::Input)
+        }))
+        .child(tool("song-options", "Song settings", &TUNE, main(), |s| {
+            s.open(Modal::SongSettings)
+        }))
+        .child(if narrow {
+            tool("save-as", "Save as", &SAVE, main(), save)
+        } else {
+            titled("save-as", "Save as", &SAVE, 98., main(), save).fill(raised())
+        });
+    let mut content = body(w)
+        .child(toolbar)
+        .child(divider(w))
         .child(heading("From the studio"));
     let compact = s.ui.live.layout.get().h < 620.;
     let width = if compact { (w - 4.) / 2. } else { w };
