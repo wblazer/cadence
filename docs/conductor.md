@@ -2,7 +2,7 @@
 
 ## Give the chorus a lift
 
-1. Open **Songbook → Song settings → Tempo & meter changes**. Select the
+1. Click the arrow next to **BPM** or type `conductor` in **Ctrl P**. Select the
    opening row, enter `100` BPM and **Apply**. The tempo knob in song
    settings also sets this opening value.
 2. Choose **New**. Enter `#5` and `128`, choose **Ramp**, then **Insert**.
@@ -13,7 +13,8 @@
    partway through a bar ends it early, useful for pickups.
 4. Cue a row with its play button. The click marks each denominator
    pulse; the higher click marks the first pulse. The position reads
-   bar, pulse and quarter-pulse, all counted from one.
+   bar, pulse and quarter-pulse, all counted from one. Click the position
+   to enter a destination such as `6.3.4`.
 
 Click a row or a graph point to select it. Edit the position to move
 it; drag horizontally for time or vertically for BPM. **Apply** or Enter

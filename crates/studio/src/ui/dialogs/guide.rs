@@ -12,6 +12,8 @@ pub(super) fn help(w: f32) -> El {
                 ("R", "Record into the pinned or selected clip"),
                 ("Ctrl I", "MIDI routing, Learn, output and audio recording"),
                 ("Shift L", "Toggle loop"),
+                ("Clock", "Click to jump to a bar, pulse or subdivision"),
+                ("Arrow beside BPM", "Edit tempo changes, ramps and meters"),
                 ("Ctrl K", "Play and arrange chords"),
                 ("Ctrl F", "Hear, repeat and rearrange sections in Form"),
                 (

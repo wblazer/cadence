@@ -261,8 +261,10 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         .max()
         .unwrap_or(1);
     let digits = bar_digits + pulse_digits + 1;
-    let extra = digits.saturating_sub(5) as f32 * 7.;
-    let extra = if space >= 291. + extra { extra } else { 0. };
+    let wanted = digits.saturating_sub(5) as f32 * 7.;
+    let stacked = space >= 291. && space < 291. + wanted;
+    let space = if stacked { space + 28. } else { space };
+    let extra = wanted.min((space - 291.).max(0.));
     let space = space - extra;
     let large = space >= 397.;
     let full = space >= 432.;
@@ -404,7 +406,13 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
             pos_w,
         );
     }
-    let tempo_w = if large { 83. } else { 64. };
+    let tempo_w = if large {
+        83.
+    } else if stacked {
+        36.
+    } else {
+        64.
+    };
     let bpm = txt(
         format!("{:.0}", p.bpm),
         if large { 15. } else { 13. },
@@ -417,13 +425,13 @@ fn transport(s: &Studio, space: f32) -> (El, f32) {
         bpm.w(if large { 32. } else { 27. })
             .live_text(&s.ui.live.tempo)
     };
-    let tempo = row()
+    let tempo = if stacked { col() } else { row() }
         .key("tempo")
         .size(tempo_w, 32.)
         .radius(6.)
         .fill(base())
         .center()
-        .gap(4.)
+        .gap(if stacked { 0. } else { 4. })
         .hover(raised())
         .child(bpm)
         .child(txt("BPM", 10.5, 600., sub()));
