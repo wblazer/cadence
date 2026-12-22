@@ -87,8 +87,9 @@ fn graph(kind: Option<&str>) -> Result<Value> {
     );
     Ok(json!({
         "kind":"graph",
-        "description":"patch.graph replaces the primary oscillator. patch.fx_graph processes track audio before inserts, with fx_wet from 0 (bypass) to 1 (default). Inspect library.graphs or library.fx_graphs for examples. Connect 1–32 nodes by positive local IDs (no feedback). Omit right for mono. Use clear_graph:true or clear_fx_graph:true to remove one.",
+        "description":"patch.graph replaces the primary oscillator. patch.fx_graph processes track audio before inserts, with fx_wet from 0 (bypass) to 1 (default). Inspect library.graphs or library.fx_graphs for examples. Connect 1–32 nodes by positive local IDs (no feedback). Omit right for mono. Use clear_graph:true or clear_fx_graph:true to remove one. For a held groove inspect graph.phase, graph.lane, graph.pulse and graph.control. See Starling (wheel fills) and Undertow (pressure triplets). Steps/LFO are fixed Hz.",
         "example":crate::reference::spark(),
+        "rhythm_example":crate::reference::groove(),
         "schema":defined(source["Graph"].clone(),source,defs)
     }))
 }
@@ -851,6 +852,25 @@ mod tests {
         ] {
             assert!(request(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn rhythmic_example_is_a_complete_and_undoable_patch() {
+        use cadence_core::{Author, Project, Session, Side};
+        let mut session = Session::new(Project::blank("Original")).unwrap();
+        let op = graph(None).unwrap()["rhythm_example"].take();
+        let patch = serde_json::from_value(op).unwrap();
+        session
+            .propose("Pulse", Author::Agent, vec![patch], &[])
+            .unwrap();
+        session.compare(Side::A).unwrap();
+        assert!(session.project().tracks[0].patch.graph.is_none());
+        session.keep().unwrap();
+        let g = session.project().tracks[0].patch.graph.as_ref().unwrap();
+        assert_eq!(g.name, "Five in the air");
+        assert_eq!(g.nodes.len(), 7);
+        session.undo().unwrap();
+        assert!(session.project().tracks[0].patch.graph.is_none());
     }
 
     #[test]

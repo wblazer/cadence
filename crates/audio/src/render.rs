@@ -2,12 +2,14 @@ use crate::{
     dsp::*,
     fx::{Guard, Rack, Returns},
     stream::{Cache, Reader},
-    voice::{Color, Trigger, Voice},
+    voice::{Color, Trigger, Voice, VoiceTime},
 };
 use cadence_core::{Instrument, Param, Project, Track};
 use cadence_grid::{Effect as GridEffect, Program};
 use std::sync::Arc;
 
+#[cfg(test)]
+mod grid_tests;
 pub(crate) mod launcher;
 mod mix;
 pub(crate) mod plugins;
@@ -748,6 +750,7 @@ impl Renderer {
                     return !rebuild;
                 }
                 voice.hit.off = e.hit.off;
+                voice.origin = e.start;
                 if voice.hit.clip.is_some() && e.hit.clip.is_none() {
                     voice.expression = Default::default();
                 }
@@ -762,6 +765,7 @@ impl Renderer {
                 let expression = voice.expression;
                 *voice = Voice::new(
                     voice.hit,
+                    voice.origin,
                     patch,
                     strip.params.color,
                     self.sr,
@@ -831,6 +835,7 @@ impl Renderer {
             self.seek(0.);
         }
         self.playing = true;
+        self.shift_live_origins(self.beat - self.fx_beat);
         self.quiet = 0;
         self.reposition(self.beat, true);
     }
@@ -878,12 +883,31 @@ impl Renderer {
             }
             let mut hit = e.hit;
             hit.elapsed = e.elapsed(&self.plan.project, from);
-            self.strike(hit);
+            self.strike_at(hit, e.start);
         }
         self.preload();
     }
 
     fn strike(&mut self, hit: Trigger) {
+        self.strike_at(
+            hit,
+            if self.playing {
+                self.beat
+            } else {
+                self.fx_beat
+            },
+        );
+    }
+
+    fn shift_live_origins(&mut self, delta: f64) {
+        for voice in &mut self.voices {
+            if voice.hit.note.is_none() {
+                voice.origin += delta;
+            }
+        }
+    }
+
+    fn strike_at(&mut self, hit: Trigger, origin: f64) {
         if self.plan.mix.parked(hit.track) {
             return;
         }
@@ -906,6 +930,7 @@ impl Renderer {
         }
         let voice = Voice::new(
             hit,
+            origin,
             patch,
             strip.params.color,
             self.sr,
@@ -1032,6 +1057,7 @@ impl Renderer {
                 let carry = self.beat - end;
                 self.beat = start + if carry.abs() <= self.step { carry } else { 0. };
             }
+            self.shift_live_origins(start - end);
             self.reposition(start, true);
             self.controls(false);
         }
@@ -1048,7 +1074,7 @@ impl Renderer {
                 self.next = self.plan.score.events.partition_point(|e| e.start <= until);
                 break;
             }
-            self.strike(event.hit);
+            self.strike_at(event.hit, event.start);
             fired += 1;
             self.next += 1;
         }
@@ -1116,6 +1142,8 @@ impl Renderer {
         } else {
             self.plan.regions.mix_tail(project, &mut self.reader, buses);
         }
+        let song = self.fx_beat + self.step * 0.5;
+        let mut bar = None;
         self.voices.retain_mut(|voice| {
             if now >= voice.hit.off {
                 voice.release();
@@ -1128,9 +1156,22 @@ impl Renderer {
                 }
                 _ => self.beat,
             };
+            let position = VoiceTime {
+                expression: voice_beat,
+                half_step: self.step * 0.5,
+                song,
+                bar: if strip.program.as_ref().is_some_and(Program::uses_meter) {
+                    *bar.get_or_insert_with(|| {
+                        let m = project.measure(song);
+                        m.index as f64 + (song - m.start) / (m.end - m.start)
+                    })
+                } else {
+                    0.
+                },
+            };
             let v = voice.tick(
                 &project.tracks[i],
-                voice_beat,
+                position,
                 strip.params.color,
                 self.sr,
                 strip.program.as_ref(),

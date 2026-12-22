@@ -61,6 +61,9 @@ impl Jack {
                 match (&mut node.unit, port) {
                     (Osc { pitch, .. }, "pitch") => *pitch = source,
                     (Osc { phase, .. }, "phase") => *phase = source,
+                    (Lane { phase, .. } | Pulse { phase, .. }, "phase") => *phase = required()?,
+                    (Lane { shift, .. }, "shift") => *shift = source,
+                    (Pulse { fill, .. }, "fill") => *fill = source,
                     (Envelope { gate, .. }, "gate") => *gate = source,
                     (Mix { modulation, .. }, "modulation") => *modulation = source,
                     (Filter { cutoff, .. }, "cutoff") => *cutoff = source,
@@ -101,8 +104,10 @@ fn validate_as(original: &Graph, candidate: &Graph) -> Result<()> {
 }
 
 pub(super) fn splice(unit: Unit, effect: bool) -> bool {
-    !matches!(unit, Unit::Follower { .. })
-        && !(effect && matches!(unit, Unit::Hold { .. }))
+    !matches!(
+        unit,
+        Unit::Follower { .. } | Unit::Lane { .. } | Unit::Pulse { .. }
+    ) && !(effect && matches!(unit, Unit::Hold { .. }))
         && unit.ports().iter().any(|p| !p.optional)
 }
 
@@ -347,6 +352,54 @@ pub(super) fn palette(input: Id) -> Vec<Unit> {
     ]
 }
 
+pub(super) fn rhythm(input: Id) -> [Unit; 3] {
+    [
+        Unit::Phase {
+            sync: Default::default(),
+            cycles: 1,
+            span: 2,
+            offset: 0.,
+        },
+        Unit::Lane {
+            phase: input,
+            shift: None,
+            mode: Default::default(),
+            length: 8,
+            values: [0., 12., 7., 15., 19., 7., 14., 10.],
+        },
+        Unit::Pulse {
+            phase: input,
+            fill: None,
+            steps: 8,
+            hits: 5,
+            rotate: 0,
+            width: 0.5,
+        },
+    ]
+}
+
+pub(super) fn sync_steps(graph: &Graph, id: Id) -> Result<Graph> {
+    let mut g = graph.clone();
+    let phase = append(&mut g, rhythm(id)[0])?;
+    let node = g
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == id)
+        .context("Select a step bank")?;
+    let Unit::Steps { values, .. } = node.unit else {
+        bail!("Select a step bank")
+    };
+    node.unit = Unit::Lane {
+        phase,
+        shift: None,
+        mode: Default::default(),
+        length: 8,
+        values,
+    };
+    g.validate()?;
+    Ok(g)
+}
+
 pub(super) fn title(unit: Unit) -> &'static str {
     use Unit::*;
     match unit {
@@ -357,6 +410,9 @@ pub(super) fn title(unit: Unit) -> &'static str {
             channel: cadence_grid::Channel::Right,
         } => "Input R",
         Beat { .. } => "Beat",
+        Phase { .. } => "Phase",
+        Lane { .. } => "Lane",
+        Pulse { .. } => "Pulse",
         Follower { .. } => "Follower",
         Osc { .. } => "Oscillator",
         Lfo { .. } => "LFO",
@@ -398,6 +454,32 @@ pub(super) fn hint(unit: Unit, effect: bool) -> &'static str {
         Slew { .. } if effect => "Smooth jumps in a modulator, or roll off the highs in audio.",
         Input { .. } => "One channel of track audio, after the instrument and before inserts.",
         Beat { .. } => "A wave locked to the song. Set how many beats make one cycle.",
+        Phase { .. } => {
+            "Send this ramp to Lane and Pulse. Song counts beats; Note restarts on each key. Bar fits the meter."
+        }
+        Lane { .. } => {
+            "One row per Phase cycle. Send to pitch or use as accents. Shift adds whole steps."
+        }
+        Pulse { .. } => {
+            "Space hits evenly. Send to Envelope gate. Fill samples each step: +1 adds every hit, −1 mutes."
+        }
+        Control {
+            source: Source::Wheel,
+        } => "Mod wheel · CC1 · 0–1. Patch to Pulse fill to bring the missing hits back.",
+        Control {
+            source: Source::Pressure,
+        } => {
+            "Channel pressure · 0–1. Try Pulse fill or filter cutoff. Use Slew for a softer touch."
+        }
+        Control {
+            source: Source::Brightness,
+        } => "Brightness · CC74 · 0–1. Starts at 64/127. Try controlling a mix.",
+        Control {
+            source: Source::Expression,
+        } => "Expression · CC11 · 0–1. Starts at full. Also sets the voice volume.",
+        Control {
+            source: Source::Bend,
+        } => "Pitch wheel · −1 to +1. Scale by 7 into Lane shift. Normal pitch bend still applies.",
         Follower { .. } => "Turn loudness into movement. Try the output on a filter’s cutoff.",
         Osc { .. } => "Follow the note. Pitch adds semitones; phase bends the wave.",
         Lfo { .. } => "A repeating wave that starts with each note.",
