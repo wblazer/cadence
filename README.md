@@ -53,8 +53,10 @@ pulse has four subdivisions. Esc closes without choosing.
 Select a clip and click **Extensions** in the footer, right-click the clip,
 or use **Ctrl+P → Extensions**. Audition a Cadenza script as take B.
 **Discard** leaves the original untouched. **Keep** makes one undoable
-edit. See [the author guide](skills/cadence/references/extensions.md) for
-the managed folder, Refresh, script controls and live agent tools.
+edit. Drop a `.cadenza` file to review its source, or use **Ctrl+P → Add
+a Cadenza tool** to edit a template. **Add & reload** saves a local copy;
+it doesn't run the script. See [the author guide](skills/cadence/references/extensions.md)
+for script controls, updates and live agent tools.
 
 ## Make something from silence
 
@@ -221,7 +223,7 @@ values for isolation.
   For longer audio, **keep the song and its matching `.cadence.media`
   folder together**. The folder contains independent stereo WAVs; the
   originals are never moved or edited. Rename both if renaming by hand.
-  If audio is missing, drop the original WAV or choose it in Import, then
+  If audio is missing, drop the original audio or collected WAV, then
   use Save As to collect a fresh copy. [Audio storage](docs/media.md)
   covers recovery, space and portability.
   **Ctrl+Shift+S** saves a copy. **Ctrl+O** reopens it. On Linux, projects,

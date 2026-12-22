@@ -170,7 +170,7 @@ impl Project {
     pub fn require_audio(&self) -> Result<()> {
         if let Some(sample) = self.sources().find(|s| s.missing()) {
             anyhow::bail!(
-                "Missing audio: {} · Drop the original WAV to relink, then Save As",
+                "Missing audio: {} · Drop the original audio or collected WAV to relink, then Save As",
                 sample.name
             )
         }
@@ -446,7 +446,7 @@ impl Source {
         let now = Stamp::read(self.file.metadata()?)?;
         ensure!(
             now.len == self.stamp.len && now.modified == self.stamp.modified,
-            "Audio changed on disk. Reopen and relink the original WAV"
+            "Audio changed on disk. Reopen and relink the original audio or collected WAV"
         );
         Ok(())
     }

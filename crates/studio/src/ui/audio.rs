@@ -560,7 +560,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                         .max_w((w - 175.).max(1.)),
                 )
                 .child(
-                    titled("relink-audio", "Relink WAV", &OPEN, 130., ink(), |s| {
+                    titled("relink-audio", "Relink audio", &OPEN, 130., ink(), |s| {
                         s.open(Modal::Import)
                     })
                     .fill(accent()),

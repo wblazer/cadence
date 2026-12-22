@@ -895,7 +895,7 @@ impl Studio {
                     self.replace(project, "Open session", author, name)?;
                     let missing = self.project().sources().find(|s| s.missing()).map(|s| s.name.clone());
                     if let Some(name) = missing {
-                        self.error(format!("Missing audio · {name} · Drop its WAV or open Import to relink"));
+                        self.error(format!("Missing audio · {name} · Drop the original or open Import to relink"));
                     }
                     self.summary()
                 }
@@ -1092,7 +1092,7 @@ impl Studio {
         if !missing.is_empty() {
             status["missing_media"] = missing.into();
             status["relink"] = json!(
-                "Import a matching original WAV for each missing source, then save under a new name."
+                "Import the matching original audio or collected WAV for each missing source, then save under a new name."
             );
         }
         status

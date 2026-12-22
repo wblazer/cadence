@@ -46,7 +46,7 @@ pub(super) fn gather<'a>(
         let Some(disk) = &sample.disk else { continue };
         ensure!(
             disk.online(),
-            "Missing audio: {} · Drop the matching WAV to relink before saving",
+            "Missing audio: {} · Drop the original audio or collected WAV to relink before saving",
             sample.name
         );
         if !created {
