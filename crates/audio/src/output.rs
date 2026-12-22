@@ -1,10 +1,12 @@
-use crate::render::{Meters, Plan, Renderer};
-use anyhow::{Context, bail, ensure};
-use cadence_core::Project;
-use cpal::{
-    BufferSize, Device, ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
+mod device;
+use crate::{
+    devices,
+    render::{Meters, Plan, Renderer},
 };
+use anyhow::ensure;
+use cadence_core::Project;
+use cpal::{FromSample, SizedSample};
+pub use device::{OutputInfo, PreparedOutput};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::{
     cell::RefCell,
@@ -146,15 +148,21 @@ impl Callback {
 
 struct Session {
     remote: Remote,
-    _stream: Option<Stream>,
+    output: Option<PreparedOutput>,
     failed: Arc<AtomicBool>,
     xruns: Arc<AtomicU64>,
+    previous_xruns: u64,
     device: Option<String>,
     rate: u32,
     heartbeat: Instant,
 }
 
 impl Session {
+    fn total_xruns(&self) -> u64 {
+        self.previous_xruns
+            .saturating_add(self.xruns.load(Ordering::Relaxed))
+    }
+
     fn silent(project: Arc<Project>) -> Self {
         let (remote, mut callback) = Callback::pair(project, SILENT_RATE);
         thread::spawn(move || {
@@ -174,102 +182,14 @@ impl Session {
         });
         Self {
             remote,
-            _stream: None,
+            output: None,
             failed: Arc::default(),
             xruns: Arc::default(),
+            previous_xruns: 0,
             device: None,
             rate: SILENT_RATE,
             heartbeat: Instant::now(),
         }
-    }
-
-    fn open(project: Arc<Project>) -> anyhow::Result<Self> {
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .context("No default audio output")?;
-        let supported = device
-            .default_output_config()
-            .context("Could not read output format")?;
-        let mut config = supported.config();
-        ensure!(
-            (8000..=192000).contains(&config.sample_rate) && config.channels > 0,
-            "Unsupported audio output configuration"
-        );
-        let build = match supported.sample_format() {
-            SampleFormat::I8 => Self::build::<i8>,
-            SampleFormat::I16 => Self::build::<i16>,
-            SampleFormat::I24 => Self::build::<cpal::I24>,
-            SampleFormat::I32 => Self::build::<i32>,
-            SampleFormat::I64 => Self::build::<i64>,
-            SampleFormat::U8 => Self::build::<u8>,
-            SampleFormat::U16 => Self::build::<u16>,
-            SampleFormat::U32 => Self::build::<u32>,
-            SampleFormat::U64 => Self::build::<u64>,
-            SampleFormat::F32 => Self::build::<f32>,
-            SampleFormat::F64 => Self::build::<f64>,
-            format => bail!("Unsupported output format: {format:?}"),
-        };
-        #[cfg(target_os = "linux")]
-        if matches!(config.sample_rate, 44_100 | 48_000)
-            && config.channels <= 2
-            && let cpal::SupportedBufferSize::Range { min, max } = *supported.buffer_size()
-            && (min..=max).contains(&128)
-            && std::env::var("CADENCE_LOW_LATENCY").as_deref() == Ok("1")
-        {
-            config.buffer_size = BufferSize::Fixed(128);
-            match build(&device, config, project.clone()) {
-                Err(err) if err.kind() == ErrorKind::UnsupportedConfig => {}
-                result => return result.context("Could not open the default audio output"),
-            }
-        }
-        config.buffer_size = BufferSize::Fixed(BLOCK);
-        build(&device, config, project.clone())
-            .or_else(|_| {
-                config.buffer_size = BufferSize::Default;
-                build(&device, config, project)
-            })
-            .context("Could not open the default audio output")
-    }
-
-    fn build<T: SizedSample + FromSample<f32>>(
-        device: &Device,
-        config: StreamConfig,
-        project: Arc<Project>,
-    ) -> Result<Self, cpal::Error> {
-        let channels = config.channels as usize;
-        let rate = config.sample_rate;
-        let name = device
-            .description()
-            .map(|d| d.name().to_owned())
-            .unwrap_or_else(|_| "Default output".into());
-        let (remote, mut callback) = Callback::pair(project, rate);
-        let failed = Arc::new(AtomicBool::new(false));
-        let xruns = Arc::new(AtomicU64::new(0));
-        let fatal = failed.clone();
-        let glitches = xruns.clone();
-        let stream = device.build_output_stream(
-            config,
-            move |data: &mut [T], _| callback.render(data, channels),
-            move |error| match error.kind() {
-                ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied => {}
-                ErrorKind::Xrun => {
-                    glitches.fetch_add(1, Ordering::Relaxed);
-                }
-                _ => fatal.store(true, Ordering::Release),
-            },
-            Some(Duration::from_millis(500)),
-        )?;
-        stream.play()?;
-        Ok(Self {
-            remote,
-            _stream: Some(stream),
-            failed,
-            xruns,
-            device: Some(name),
-            rate,
-            heartbeat: Instant::now(),
-        })
     }
 
     fn status(&mut self) -> Status {
@@ -320,7 +240,12 @@ impl Engine {
         let session = if silent {
             None
         } else {
-            Session::open(project.clone()).ok()
+            PreparedOutput::open(&devices::Output {
+                profile: devices::Profile::environment(),
+                ..Default::default()
+            })
+            .and_then(|output| output.attach(project.clone()))
+            .ok()
         }
         .unwrap_or_else(|| Session::silent(project.clone()));
         Self {
@@ -335,14 +260,48 @@ impl Engine {
         if self.status().device.is_some() {
             return Ok(());
         }
-        let mut output = Session::open(self.project.clone())?;
+        self.switch_output(PreparedOutput::open(&devices::Output {
+            profile: devices::Profile::environment(),
+            ..Default::default()
+        })?)
+    }
+
+    pub fn waiting(project: Arc<Project>) -> Self {
+        Self {
+            session: RefCell::new(Session::silent(project.clone())),
+            project,
+            silent: false,
+        }
+    }
+
+    pub fn output_info(&self) -> Option<OutputInfo> {
+        self.session
+            .borrow()
+            .output
+            .as_ref()
+            .map(PreparedOutput::info)
+    }
+
+    pub fn switch_output(&mut self, ready: PreparedOutput) -> anyhow::Result<()> {
+        ensure!(!self.silent, "Audio output is disabled in silent mode");
+        let mut output = ready.attach(self.project.clone())?;
         let current = self.session.get_mut();
-        output.resume_at(&current.status());
-        output
-            .xruns
-            .fetch_add(current.xruns.load(Ordering::Relaxed), Ordering::Relaxed);
+        let status = current.status();
+        output.previous_xruns = current.total_xruns();
+        drop(current.output.take());
+        output.resume_at(&status);
         *current = output;
         Ok(())
+    }
+
+    pub fn disconnect_output(&mut self) {
+        let current = self.session.get_mut();
+        if current.output.is_some() {
+            let mut silent = Session::silent(self.project.clone());
+            silent.previous_xruns = current.total_xruns();
+            silent.resume_at(&current.status());
+            *current = silent;
+        }
     }
 
     pub fn update(&mut self, project: Arc<Project>) {
@@ -413,7 +372,7 @@ impl Engine {
     }
 
     pub fn xruns(&self) -> u64 {
-        self.session.borrow().xruns.load(Ordering::Relaxed)
+        self.session.borrow().total_xruns()
     }
 
     pub fn media_status(&self) -> (u64, u64) {
@@ -445,7 +404,7 @@ impl Engine {
                 }
             }
             let mut fallback = Session::silent(self.project.clone());
-            fallback.xruns = session.xruns.clone();
+            fallback.previous_xruns = session.total_xruns();
             fallback.resume_at(&status);
             *session = fallback;
             return session.status();
@@ -459,6 +418,24 @@ mod tests {
     use super::*;
     use crate::tests::project;
     use cadence_core::{Effect, EffectKind, Instrument};
+
+    #[test]
+    fn failed_stream_keeps_transport_and_cumulative_dropouts_on_a_silent_clock() {
+        let mut engine = Engine::new(Arc::new(project()), true);
+        engine.seek(1.);
+        engine.play();
+        let session = engine.session.get_mut();
+        session.device = Some("Test endpoint".into());
+        session.previous_xruns = 3;
+        session.xruns.store(4, Ordering::Relaxed);
+        session.failed.store(true, Ordering::Release);
+        let status = engine.status();
+        assert!(status.device.is_none() && status.playing);
+        assert!(status.beat >= 1.);
+        assert_eq!(engine.xruns(), 7);
+        assert!(engine.output_info().is_none());
+        assert!(engine.reconnect().is_err());
+    }
 
     #[test]
     fn stereo_grid_effects_process_and_swap_without_callback_allocations() {

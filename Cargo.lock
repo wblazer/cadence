@@ -127,6 +127,7 @@ dependencies = [
  "getrandom",
  "hound",
  "rtrb",
+ "serde",
  "serde_json",
  "tempfile",
  "triple_buffer",

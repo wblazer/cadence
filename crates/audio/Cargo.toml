@@ -11,6 +11,7 @@ cadence-grid.workspace = true
 cpal = "0.18.2"
 hound = "3.5.1"
 rtrb = "0.4.1"
+serde.workspace = true
 serde_json.workspace = true
 triple_buffer = "9.0.1"
 tempfile = "3"
