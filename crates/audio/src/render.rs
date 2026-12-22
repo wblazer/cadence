@@ -399,6 +399,7 @@ pub struct Renderer {
     prime_frames: u32,
     sr: f32,
     offline: bool,
+    bounce_end: Option<(u64, f64)>,
     voices: Vec<Voice>,
     returns: Returns,
     guard: Guard,
@@ -438,6 +439,7 @@ impl Renderer {
             reader: Reader::new(offline),
             prime_frames: 0,
             offline,
+            bounce_end: None,
             returns: Returns::new(sr, bpm as f32),
             guard: Guard::new(sr),
             guard_input_peak: 0.,
@@ -922,6 +924,11 @@ impl Renderer {
         }
     }
 
+    pub(crate) fn release_at(&mut self, frame: u64, beat: f64) {
+        debug_assert!(self.offline);
+        self.bounce_end = Some((frame, beat));
+    }
+
     fn schedule(&mut self) {
         let project = &self.plan.project;
         let looping = project.looping && !self.offline && !self.after_loop;
@@ -930,7 +937,11 @@ impl Renderer {
         } else {
             project.length
         };
-        if self.beat + 0.5 * self.step >= end {
+        let (end, finished) = match self.bounce_end {
+            Some((frame, at)) => (at, self.tick >= frame),
+            None => (end, self.beat + 0.5 * self.step >= end),
+        };
+        if finished {
             if let Some(board) = &mut self.plan.plugins {
                 board.release_score();
             }
@@ -1014,6 +1025,18 @@ impl Renderer {
                 .time
                 .as_ref()
                 .map_or((self.beat, now), |t| (t.seconds, t.seconds + t.half_sample));
+            let until = if let Some((frame, end)) = self.bounce_end
+                && self.tick + 1 == frame
+            {
+                let edge = if self.time.is_some() {
+                    project.seconds_at(end)
+                } else {
+                    end
+                };
+                until.min(edge.next_down())
+            } else {
+                until
+            };
             self.plan
                 .regions
                 .mix(project, position, until, &mut self.reader, buses);

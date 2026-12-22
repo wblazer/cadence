@@ -1,5 +1,6 @@
 mod conductor;
 mod edit;
+mod export;
 pub mod form;
 pub mod harmony;
 pub mod ideas;
@@ -17,6 +18,7 @@ mod validation;
 
 pub use conductor::*;
 pub use edit::*;
+pub use export::*;
 pub use media::*;
 pub use midi::*;
 pub use model::*;

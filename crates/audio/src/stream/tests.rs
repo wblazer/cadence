@@ -284,6 +284,33 @@ fn listen_master_and_stems_are_byte_identical_to_embedded() {
 }
 
 #[test]
+fn bounced_disk_and_embedded_crops_are_identical_across_pages() {
+    let (disk, embedded) = pair(true, 1.208, true);
+    let span = ExportSpan {
+        start: 0.856,
+        end: 1.89903,
+    };
+    let rate = 44100;
+    let render = |p, span| {
+        let mut pcm = vec![];
+        crate::Bounce::new(p, rate, span, ExportTail::Exact)
+            .unwrap()
+            .render_mix(|pair| {
+                pcm.push(pair);
+                Ok(())
+            })
+            .unwrap();
+        pcm
+    };
+    let full = render(&embedded, ExportSpan::song(&embedded));
+    let crop = render(&disk, span);
+    assert!(
+        crop == full
+            [disk.sample_at(span.start, rate) as usize..disk.sample_at(span.end, rate) as usize]
+    );
+}
+
+#[test]
 fn damaged_file_cannot_silently_export_as_a_successful_mix() {
     let (mut p, _) = pair(false, 1., false);
     let dir = tempfile::tempdir().unwrap();

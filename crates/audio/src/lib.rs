@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod bounce;
 mod capture;
 mod dsp;
 mod flac;
@@ -19,6 +20,7 @@ mod wav;
 #[cfg(test)]
 mod tests;
 
+pub use bounce::Bounce;
 pub use capture::{Recorder, RecordingStatus};
 pub use flac::export_flac;
 pub use listen::{Listen, listen};
