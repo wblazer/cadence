@@ -283,6 +283,13 @@ const ACTIONS: &[Action] = &[
         Target::Open(Modal::Ideas),
     ),
     item(
+        "Stretch & pitch",
+        "",
+        "fit loop audio bars beats tempo transpose semitones warp pins",
+        &FIT,
+        Target::Open(Modal::Stretch),
+    ),
+    item(
         "Melody",
         "Ctrl M",
         "pitch audio to midi notes",
@@ -448,7 +455,7 @@ fn matches(s: &Studio) -> Vec<Hit> {
         {
             continue;
         }
-        if matches!(item.target, Target::Open(Modal::Melody)) && !s.audio_clip() {
+        if matches!(item.target, Target::Open(Modal::Melody | Modal::Stretch)) && !s.audio_clip() {
             continue;
         }
         if matches!(item.target, Target::FrameClip | Target::Open(Modal::Clip))

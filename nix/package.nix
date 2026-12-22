@@ -67,6 +67,8 @@ rustPlatform.buildRustPackage {
       ../skills/cadence/references/extensions.md
       ../skills/cadence/references/arranging.md
       (lib.fileset.fileFilter (file: file.name == "Cargo.toml" || file.hasExt "rs") ../crates)
+      ../crates/stretch/stereo.cpp
+      ../crates/stretch/vendor
       (lib.fileset.fileFilter (file: file.hasExt "cadence") ../crates/core/src/library)
       (lib.fileset.fileFilter (file: file.hasExt "cadenza") ../crates/extensions)
       (lib.fileset.fileFilter (file: file.hasExt "png" || file.hasExt "svg") ../crates/studio/assets)
@@ -95,6 +97,8 @@ rustPlatform.buildRustPackage {
     mkdir -p "$out/libexec" "$out/share/applications"
     mv "$out/bin/cadence" "$out/libexec/cadence-studio"
     cp -r skills "$out/libexec/"
+    install -Dm644 crates/stretch/vendor/LICENSE.txt "$out/share/licenses/cadence/stretch.txt"
+    install -Dm644 crates/stretch/vendor/signalsmith-linear/LICENSE.txt "$out/share/licenses/cadence/linear.txt"
     makeBinaryWrapper "$out/libexec/cadence-studio" "$out/bin/cadence-studio" \
       --prefix LD_LIBRARY_PATH : "${libraries}" \
       --set-default FONTCONFIG_FILE "${fonts}" \

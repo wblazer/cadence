@@ -360,7 +360,7 @@ pub fn toolbar(mut t: El, s: &Studio, x: f32, mut end: f32, y: f32) -> El {
 fn tools(s: &Studio, r: Region, w: f32) -> El {
     let id = r.id;
     let color = accent_for(s);
-    let compact = w < 620.;
+    let compact = w < 740.;
     let mut tools = row().size(w, 30.).gap(6.).center_y();
     for (control, key, size) in [
         (Control::ClipGain(id), "audio-gain", 117.),
@@ -402,13 +402,13 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
         )
         .help("Play the source window backwards"),
     );
-    if let Some((name, speed)) = r.fit(s.project())
-        && (!compact || name.len() < 11)
+    if w >= 612.
+        && let Some((name, speed)) = r.fit(s.project())
     {
         tools = tools.child(
             chip(
                 "audio-fit",
-                &name,
+                "Tape fit",
                 if compact { 79. } else { 100. },
                 raised(),
                 main(),
@@ -425,7 +425,9 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
                     );
                 },
             )
-            .help("Match the nearest musical length · Varispeed also changes pitch"),
+            .help(format!(
+                "{name} · Varispeed changes pitch as well as length"
+            )),
         );
     }
     tools = tools
@@ -468,7 +470,7 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
             .h(28.),
         );
     tools = tools.child(el().grow(1.));
-    if w >= 740. {
+    if w >= 865. {
         if w >= 1010. {
             let msg = format!(
                 "{:.3} – {:.3} s   ·   {}   ·   {:.1} kHz",
@@ -477,7 +479,7 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
                 time(r.seconds),
                 r.rate / 1000.
             );
-            tools = tools.child(label(msg, 11.5, sub()).max_w(w - 742.));
+            tools = tools.child(label(msg, 11.5, sub()).max_w(w - 865.));
         }
         tools = tools.child(
             titled("audio-midi", "Add notes", &KEYS, 116., main(), add_notes)
@@ -485,6 +487,21 @@ fn tools(s: &Studio, r: Region, w: f32) -> El {
                 .help("Layer an editable MIDI phrase over this audio clip"),
         );
     }
+    tools = tools.child(
+        chip(
+            "audio-stretch",
+            if compact {
+                "Stretch"
+            } else {
+                "Stretch & pitch"
+            },
+            if compact { 68. } else { 112. },
+            mint().alpha(0.12),
+            mint(),
+            |s| s.open(Modal::Stretch),
+        )
+        .help("Fit bars without changing pitch · Transpose without changing length"),
+    );
     let melody = if compact {
         chip(
             "audio-melody",

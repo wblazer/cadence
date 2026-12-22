@@ -79,6 +79,9 @@ def notices(packages, dest):
             raise ValueError(f"Review missing license text for {name}")
         parts.extend(f.read_text().strip() for f in texts)
     parts.extend(f"Rune: {f}\n\n{(rune / f).read_text().strip()}" for f in files)
+    vendor = dirs["cadence-stretch"] / "vendor"
+    for name, path in [("Stretch", vendor), ("Linear", vendor / "signalsmith-linear")]:
+        parts.append(f"Signalsmith {name}\n\n{(path / 'LICENSE.txt').read_text().strip()}")
     (dest / "Third-party.txt").write_text("\n\n".join(parts) + "\n")
 
 

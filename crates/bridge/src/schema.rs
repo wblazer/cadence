@@ -150,6 +150,8 @@ fn revision_required(op: &str) -> bool {
             | "chords"
             | "form"
             | "melody"
+            | "stretch"
+            | "cancel_stretch"
             | "cue"
             | "recall_patch"
             | "keep"
@@ -255,6 +257,12 @@ fn description(op: &str) -> &'static str {
         }
         "melody" => {
             "Try a single hum, whistle or lead from an existing audio clip (up to 30 s) as editable instrument notes in B. Only that source clip is muted in B. No mic, cloud or autoplay. Check analysis.uncertain (zero-based note indices) by ear; confidence is clarity, not probability."
+        }
+        "stretch" => {
+            "Stage an audio clip as take B, without autoplay. Set bars or beats to follow the tempo map, seconds for constant stretch, or just semitones for pitch only. Returns a job: read status.stretch until ready, cancelled or failed. On ready inspect again for the new revision."
+        }
+        "cancel_stretch" => {
+            "Cancel your running stretch by job ID from status.stretch. Does not touch the original or discard an existing take."
         }
         "compare" => "Audition the original (a) or proposed variation (b) without seeking.",
         "cue" => {
@@ -369,6 +377,21 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
             result["scope"] = json!(
                 "Reads audio after trim, direction, speed, gain and fades but before track effects. Use a short solo phrase, not a mix. Read the created clip for exact note IDs and timing. Compare A/B with listen before asking whether to keep."
             );
+        }
+        "stretch" => {
+            result["examples"] = json!([
+                {"op":"stretch","clip":42,"semitones":-3.5},
+                {"op":"stretch","bars":2,"mode":"drums"},
+                {"op":"stretch","seconds":1.825},
+                {"op":"stretch","beats":4,"anchors":[{"seconds":0.53,"beat":1}]},
+                {"op":"stretch","clip":42,"restore":true}
+            ]);
+            result["scope"] = json!(
+                "Target one trimmed clip; omit clip for selection. Pitch is relative to what you hear. Timing pins are ordered pairs of input seconds and output quarter beats, both relative to the clip. Use one length unit, ¼×–4× including each segment. Music favors tonal material; drums preserves attacks. Output is ordinary audio, not a live tempo follower. Restore by itself stages the entire first pre-stretch window at this start, even after a cut. A changed selection or revision cancels a pending render."
+            );
+        }
+        "cancel_stretch" => {
+            result["examples"] = json!([{"op":"cancel_stretch","job":1}]);
         }
         "idea" => {
             use cadence_core::ideas::{IdeaKind, IdeaStyle};
@@ -524,6 +547,20 @@ fn tool_input(op: &str) -> Value {
         v["properties"]["snap"]["description"] = json!(
             "Default false preserves timing. True nudges toward nearby sixteenths by at most 25 ms."
         );
+    }
+    if op == "stretch" {
+        let p = &mut v["properties"];
+        p["clip"] = json!({"type":"integer","minimum":1,"description":"Audio clip ID. Default: selection."});
+        p["bars"] = json!({"type":"integer","minimum":1,"description":"End on the Nth barline after the clip starts."});
+        p["beats"] = json!({"type":"number","exclusiveMinimum":0,"description":"Length in quarter-note beats."});
+        p["seconds"] = json!({"type":"number","exclusiveMinimum":0,"description":"Length in seconds, ignoring tempo changes."});
+        p["semitones"] = json!({"type":"number","minimum":-24,"maximum":24,"description":"Independent shift, including fractional semitones."});
+        p["anchors"] = json!({"type":"array","maxItems":cadence_core::MAX_POINTS,"description":"Ordered clip-relative input seconds → output beats. Requires beats or bars.",
+        "items":{"type":"object","additionalProperties":false,"required":["seconds","beat"],"properties":{
+            "seconds":{"type":"number","exclusiveMinimum":0},"beat":{"type":"number","exclusiveMinimum":0}
+        }}});
+        p["restore"]["description"] =
+            json!("Restore the entire original window as B. No other edits.");
     }
     v
 }

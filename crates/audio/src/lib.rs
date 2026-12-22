@@ -11,6 +11,7 @@ mod output;
 mod render;
 mod stems;
 mod stream;
+mod stretch;
 mod voice;
 mod wav;
 
@@ -23,4 +24,5 @@ pub use media::MediaWriter;
 pub use output::{Engine, Status};
 pub use render::plugins::{Health as PluginHealth, print_plugins};
 pub use stems::{export_stems, stem_bytes_upper_bound};
+pub use stretch::Stretch;
 pub use wav::{export_wav, frames as export_frames};

@@ -116,6 +116,7 @@ pub(crate) struct Studio {
     pub autosave: Option<Instant>,
     pub busy: usize,
     pub melody_busy: bool,
+    pub stretch: crate::stretch::State,
     pub notice: Option<(String, Instant, bool)>,
     pub silent: bool,
     pub bridge_error: Option<String>,
@@ -168,6 +169,7 @@ impl Studio {
             autosave: None,
             busy: 0,
             melody_busy: false,
+            stretch: Default::default(),
             saved: None,
             opened_at: 0,
             notice: None,
@@ -454,6 +456,8 @@ impl Studio {
             self.grid.cancel_wire();
         }
         self.selection = s;
+        self.stretch
+            .selected(self.selection.track, self.selection.clip);
         self.normalize_selection();
         Ok(())
     }
@@ -466,6 +470,9 @@ impl Studio {
             || self.ui.meter_active
         {
             return Some(Duration::from_millis(16));
+        }
+        if self.stretch.active() {
+            return Some(Duration::from_millis(60));
         }
         if self.watching_plugins() {
             return Some(Duration::from_millis(180));
@@ -509,6 +516,7 @@ impl Studio {
         changed |= self.pump_plugins();
         changed |= self.pump_midi();
         changed |= self.pump_output();
+        changed |= self.pump_stretch();
         let now = Instant::now();
         if self
             .notice

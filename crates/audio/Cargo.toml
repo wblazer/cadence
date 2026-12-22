@@ -9,6 +9,7 @@ anyhow.workspace = true
 cadence-core.workspace = true
 cadence-clap = { path = "../clap" }
 cadence-grid.workspace = true
+cadence-stretch = { path = "../stretch" }
 cpal = "0.18.2"
 hound = "3.5.1"
 rtrb = "0.4.1"

@@ -8,6 +8,7 @@ mod midi;
 mod midi_input;
 mod plugins;
 mod storage;
+mod stretch;
 mod studio;
 mod transport;
 mod ui;

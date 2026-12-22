@@ -195,6 +195,8 @@ pub struct Media {
 #[serde(default, deny_unknown_fields)]
 pub struct AudioRegion {
     pub source: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<crate::StretchSource>,
     pub offset: f64,
     pub speed: f64,
     pub gain: f32,
@@ -215,6 +217,7 @@ impl Default for AudioRegion {
     fn default() -> Self {
         Self {
             source: 0,
+            original: None,
             offset: 0.,
             speed: 1.,
             gain: 1.,
@@ -661,6 +664,11 @@ impl Project {
                     && let Some(new_id) = map.get(&a.source)
                 {
                     a.source = *new_id;
+                    if let Some(o) = &mut a.original
+                        && let Some(id) = map.get(&o.source)
+                    {
+                        o.source = *id;
+                    }
                 }
             }
         }

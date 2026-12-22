@@ -57,6 +57,7 @@ impl ClipBundle {
             .map(|(row, c)| {
                 if let Some(a) = c.audio {
                     sources.insert(a.source);
+                    sources.extend(a.original.map(|o| o.source));
                 }
                 Item {
                     row,
@@ -136,6 +137,10 @@ impl ClipBundle {
                 a.source = *remap
                     .get(&a.source)
                     .context("The source audio is unavailable")?;
+                a.original = a.original.and_then(|mut o| {
+                    o.source = *remap.get(&o.source)?;
+                    (o.source != a.source).then_some(o)
+                });
             }
             project.place_clip(
                 row + (item.row - first),

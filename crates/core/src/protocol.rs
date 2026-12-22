@@ -225,6 +225,10 @@ pub enum Command {
         #[serde(default)]
         snap: bool,
     },
+    Stretch(crate::StretchRequest),
+    CancelStretch {
+        job: u64,
+    },
     Compare {
         side: Side,
     },
@@ -305,6 +309,8 @@ impl Command {
                 | Self::Chords { .. }
                 | Self::Form { .. }
                 | Self::Melody { .. }
+                | Self::Stretch(_)
+                | Self::CancelStretch { .. }
                 | Self::Cue { .. }
                 | Self::Keep
                 | Self::Discard
@@ -388,6 +394,8 @@ impl From<Note> for NoteInput {
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioUpdate {
+    #[serde(skip)]
+    pub original: Option<crate::StretchSource>,
     pub source: Option<u64>,
     pub offset: Option<f64>,
     pub speed: Option<f64>,
@@ -402,6 +410,7 @@ pub struct AudioUpdate {
 impl AudioUpdate {
     pub fn from_region(region: AudioRegion) -> Self {
         Self {
+            original: region.original,
             source: Some(region.source),
             offset: Some(region.offset),
             speed: Some(region.speed),

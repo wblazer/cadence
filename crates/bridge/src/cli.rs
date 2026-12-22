@@ -31,6 +31,9 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl form 'order=[{"start":0,"beats":16},{"start":0,"beats":16}]' --if-revision 7
   cadence ctl chords clip=42 key=Bb 'degrees=[1,5,6,4]' feel=ripple --if-revision 7
   cadence ctl melody clip=42 snap=false --if-revision 7
+  cadence ctl stretch clip=42 bars=2 semitones=-3 --if-revision 7
+  cadence ctl status                     Check stretch.state before A/B
+  cadence ctl cancel_stretch job=1 --if-revision 7
   cadence ctl propose --if-revision 7 --label "Pocket" humanize clip=42 timing=0.02 velocity=0.05 seed=5
   cadence ctl variation                  Inspect before accepting
   cadence ctl listen start=0 beats=4     Analyze the active take without playback

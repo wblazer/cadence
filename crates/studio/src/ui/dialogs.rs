@@ -7,6 +7,7 @@ mod input;
 mod midi;
 mod song;
 mod sound;
+mod stretch;
 mod tools;
 pub(super) use input::keybed;
 
@@ -48,6 +49,7 @@ pub struct State {
     kind: IdeaKind,
     seed: u64,
     snap_melody: bool,
+    stretch: stretch::Editor,
     task: agent::Task,
     copied: Option<&'static str>,
     midi: midi::State,
@@ -71,6 +73,7 @@ impl Default for State {
             kind: IdeaKind::Start,
             seed: 0,
             snap_melody: false,
+            stretch: Default::default(),
             task: agent::Task::Answer,
             copied: None,
             midi: Default::default(),
@@ -125,6 +128,9 @@ impl Studio {
             };
         }
         self.ui.modal = Some(m);
+        if m == Modal::Stretch {
+            stretch::open(self);
+        }
         if m == Modal::Chords {
             super::chords::init(self);
         }
@@ -161,6 +167,11 @@ impl Studio {
         }
         if self.ui.modal == Some(Modal::Form) {
             super::form::stop(self);
+        }
+        if self.ui.modal == Some(Modal::Stretch)
+            && let Some((job, _, Author::You)) = self.stretch.progress()
+        {
+            let _ = self.cancel_stretch(job, Author::You);
         }
         self.ui.focus_tip = None;
         self.ui.modal = None;
@@ -239,6 +250,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Form => ("Form", &FORM, 822.),
         Modal::Melody => ("Melody", &NOTES, 504.),
         Modal::Roll => ("Piano roll", &NOTES, 532.),
+        Modal::Stretch => ("Stretch & pitch", &FIT, 618.),
         Modal::Snap => ("Snap to grid", &ROLL, 460.),
         Modal::SavePatch => ("Save sound", &SAVE, 458.),
         Modal::Unsaved => ("Before you go", &SAVE, 468.),
@@ -276,6 +288,7 @@ pub fn view(s: &Studio, l: Layout, m: Modal) -> El {
         Modal::Form => super::form::view(s, w),
         Modal::Melody => guide::melody(s, w),
         Modal::Roll => super::piano::guides(s, w),
+        Modal::Stretch => stretch::view(s, w, l.h < 506.),
         Modal::SongSettings => tools::settings(s, w),
         Modal::Conductor => conductor::view(s, w),
         Modal::Input => input::options(s, w),

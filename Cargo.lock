@@ -135,6 +135,7 @@ dependencies = [
  "cadence-clap",
  "cadence-core",
  "cadence-grid",
+ "cadence-stretch",
  "cpal",
  "getrandom",
  "hound",
@@ -206,6 +207,14 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "cadence-stretch"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
 ]
 
 [[package]]

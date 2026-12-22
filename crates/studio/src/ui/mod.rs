@@ -70,6 +70,7 @@ pub enum Modal {
     Chords,
     Form,
     Melody,
+    Stretch,
     Snap,
     Roll,
     SavePatch,
@@ -136,6 +137,7 @@ impl Ui {
                     | Modal::Roll
                     | Modal::Clip
                     | Modal::Phrases
+                    | Modal::Stretch
                     | Modal::SongSettings
                     | Modal::Conductor
                     | Modal::Pick(_)

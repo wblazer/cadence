@@ -281,6 +281,17 @@ impl Project {
                     );
                     let seconds = self.duration(c.start, c.length);
                     let sample = media.get(&a.source).context("Unknown audio source")?;
+                    if let Some(original) = a.original {
+                        let source = media
+                            .get(&original.source)
+                            .context("Missing pre-stretch source")?;
+                        ensure!(
+                            original.source != a.source,
+                            "Stretch cannot reference itself"
+                        );
+                        original.validate(source)?;
+                        used.insert(original.source);
+                    }
                     ensure!((0.25..=4.).contains(&a.speed), "Audio speed must be 0.25–4");
                     ensure!((0. ..=2.).contains(&a.gain), "Audio gain must be 0–2");
                     ensure!(

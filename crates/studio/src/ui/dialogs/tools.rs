@@ -388,6 +388,12 @@ pub(super) fn clip(s: &Studio, w: f32) -> El {
         && let Some(sample) = s.project().sample(a.source)
     {
         content = content.child(
+            command_row("tools-stretch", "Stretch & pitch", &FIT, mint(), w, |s| {
+                s.open(Modal::Stretch)
+            })
+            .help("Fit to bars, pin attacks to the grid or change key without changing speed"),
+        );
+        content = content.child(
             line_of(w)
                 .child(command_row(
                     "tools-melody",

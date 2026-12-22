@@ -11,6 +11,7 @@ mod plugins;
 mod protocol;
 mod resources;
 mod session;
+mod stretch;
 mod validation;
 
 pub use conductor::*;
@@ -21,4 +22,5 @@ pub use model::*;
 pub use plugins::*;
 pub use protocol::*;
 pub use session::*;
+pub use stretch::*;
 pub use validation::*;

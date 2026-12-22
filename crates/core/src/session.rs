@@ -193,6 +193,20 @@ impl Session {
             "Keep or discard the current take first"
         );
         let change = self.stage(&edits, presets)?;
+        self.install_take(label, author, edits, change)
+    }
+
+    pub(crate) fn install_take(
+        &mut self,
+        label: &str,
+        author: Author,
+        edits: Vec<Edit>,
+        change: Change,
+    ) -> Result<()> {
+        ensure!(
+            self.pending.is_none(),
+            "Keep or discard the current take first"
+        );
         ensure!(change.project != self.document, "Take B is identical to A");
         let entry = Entry::new(
             &self.document,

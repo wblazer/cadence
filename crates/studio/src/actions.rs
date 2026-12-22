@@ -472,6 +472,11 @@ impl Studio {
                     implicit: clip.is_none(),
                 }));
             }
+            Command::Stretch(request) => {
+                self.no_pending()?;
+                self.start_stretch(request, author)?
+            }
+            Command::CancelStretch { job } => self.cancel_stretch(job, author)?,
             Command::Compare { side } => {
                 let previous = self.session.variation().map(|v| v.side);
                 self.session.compare(side)?;
@@ -1019,6 +1024,7 @@ impl Studio {
             "next_id":self.session.next_id().max(p.next_id()), "tracks":tracks,
             "selection":selection, "selected_note_count":selected, "dragging":self.hand_editing() || self.midi_input.performing(),
             "melody_busy":self.melody_busy,
+            "stretch":self.stretch.status(self.session.revision()),
             "transport":self.transport_state(),
             "view":self.view_state(),
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),

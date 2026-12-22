@@ -204,6 +204,11 @@ impl Project {
             let first = regions.next();
             used.extend(first);
             used.extend(regions);
+            used.extend(
+                t.clips
+                    .iter()
+                    .filter_map(|c| Some(c.audio?.original?.source)),
+            );
             if !t.plays_samples() || t.patch.sample.is_some() {
                 t.sample_source = None;
                 continue;
@@ -464,6 +469,9 @@ impl Project {
                     let existing = c.audio.is_some();
                     let info = c.audio.get_or_insert_with(AudioRegion::default);
                     let original = info.offset + original_seconds * info.speed;
+                    if update.source.is_some_and(|id| id != info.source) {
+                        info.original = update.original;
+                    }
                     set(&mut info.source, &update.source);
                     set(&mut info.speed, &update.speed);
                     set(&mut info.gain, &update.gain);
