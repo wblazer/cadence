@@ -306,9 +306,10 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         };
         let seconds = p.seconds_at(p.length).round() as usize;
         let time = format!("{}:{:02}", seconds / 60, seconds % 60);
+        let credit = if original { "Agent original · " } else { "" };
         let mut song = action(
             format!("song-{i}"),
-            &format!("{name} · {label} · {time}"),
+            &format!("{credit}{name} · {label} · {time}"),
             width,
             if compact { 53. } else { 59. },
         )
@@ -324,9 +325,7 @@ pub(super) fn songbook(s: &Studio, w: f32) -> El {
         )
         .child(el().grow(1.));
         if original {
-            song = song
-                .child(glyph(&AGENT, 15., lilac()))
-                .help(format!("Agent original · {name} · {label} · {time}"));
+            song = song.child(glyph(&AGENT, 15., lilac()));
         } else if !compact {
             song = song
                 .child(txt(time, 12., 540., sub()))
