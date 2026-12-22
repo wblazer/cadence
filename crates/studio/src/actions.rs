@@ -1024,6 +1024,9 @@ impl Studio {
             "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),
             "variation":self.session.variation().map(|v|json!({"label":v.entry.label,"side":v.side,"author":v.entry.author})),
         });
+        if let Some(roll) = self.roll_status() {
+            status["view"]["roll"] = roll;
+        }
         if self.ui.editing_dialog() {
             status["editing_dialog"] = true.into();
         }

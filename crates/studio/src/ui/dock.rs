@@ -194,7 +194,8 @@ fn toolbar(s: &Studio, l: Layout) -> El {
                     .absolute(end, y),
                 );
             }
-            if end - x > 79. {
+            let guides = !s.using_steps() && s.clip().is_some();
+            if end - x > if guides { 146. } else { 79. } {
                 end -= 76.;
                 t = t.child(
                     action("grid-resolution", "Snap to grid", 73., 28.)
@@ -206,6 +207,11 @@ fn toolbar(s: &Studio, l: Layout) -> El {
                         .on_press(|s: &mut Studio| s.open(Modal::Snap))
                         .absolute(end, y + 2.),
                 );
+            }
+            if guides && end - x > 68. {
+                let width = (end - x - 4.).min(91.);
+                end -= width + 4.;
+                t = t.child(piano::guide_button(s, width).absolute(end, y + 2.));
             }
             if end - x > 40. {
                 end -= 36.;
@@ -250,6 +256,8 @@ fn toolbar(s: &Studio, l: Layout) -> El {
                 let take = s.recording.as_ref().filter(|take| take.clip == clip.id);
                 let name = if let Some(take) = take {
                     format!("Take · {}", note_count(take.notes.len()))
+                } else if guides && !s.ui.clip_focus && !s.selection.notes.is_empty() {
+                    format!("{} selected  ·  {}", s.selection.notes.len(), clip.name)
                 } else if end - x > 188. {
                     format!("{}  ·  {}", clip.name, note_count(clip.notes.len()))
                 } else {
@@ -532,24 +540,14 @@ impl Studio {
             .iter()
             .map(|n| n.start + n.length)
             .fold(0f64, f64::max);
-        let shift = ((end - lo) / self.ui.grid).ceil() * self.ui.grid;
-        let mut edits = vec![];
-        if end + shift > c.length {
-            edits.push(super::controls::clip_move(
-                c.id,
-                None,
-                None,
-                Some(((end + shift) / 4.).ceil() * 4.),
-            ));
-        }
+        let shift = ((end - lo) / self.ui.grid - 1e-9).ceil().max(1.) * self.ui.grid;
         for n in &mut notes {
             n.id = 0;
             n.start += shift;
         }
-        edits.push(Edit::AddNotes {
-            clip: c.id,
-            notes: notes.into_iter().map(Into::into).collect(),
-        });
-        self.edit("Duplicate notes", edits);
+        self.add_note_group(
+            "Duplicate notes",
+            notes.into_iter().map(Into::into).collect(),
+        );
     }
 }

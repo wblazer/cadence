@@ -155,22 +155,10 @@ fn paste(s: &mut Studio) -> Result<()> {
             ensure!(clip.audio.is_none(), "Choose a MIDI clip to paste notes");
             let start = (at - clip.start).max(0.);
             let mut notes = copy.clone();
-            let mut end = 0f64;
             for n in &mut notes {
                 n.start += start;
-                end = end.max(n.start + n.length);
             }
-            let mut edits = Vec::new();
-            if end > clip.length {
-                edits.push(clip_move(clip.id, None, None, Some((end / 4.).ceil() * 4.)));
-            }
-            edits.push(Edit::AddNotes {
-                clip: clip.id,
-                notes,
-            });
-            s.edit("Paste notes", edits);
-            s.ui.clip_focus = false;
-            reveal_notes(s);
+            s.add_note_group("Paste notes", notes);
         }
         Copied::Phrase(_) => s.paste_phrase()?,
         Copied::Clip(bundle) => {
@@ -288,18 +276,7 @@ fn selected_note(s: &Studio) -> Option<Note> {
 }
 
 fn reveal_notes(s: &mut Studio) {
-    if let Some(n) = selected_note(s) {
-        let pitch = i32::from(n.pitch);
-        if (s.ui.center_pitch - pitch).abs() > 5 {
-            s.ui.center_pitch = pitch;
-        }
-        if n.start < s.ui.note_start || n.start >= s.ui.note_start + s.ui.note_beats {
-            let last = s
-                .clip()
-                .map_or(0., |c| (c.length - s.ui.note_beats).max(0.));
-            s.ui.note_start = ((n.start / 4.).floor() * 4.).clamp(0., last);
-        }
-    }
+    s.reveal_notes();
 }
 
 #[cfg(test)]

@@ -7,25 +7,55 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone)]
-pub enum Gesture {
-    Draw {
-        id: u64,
-        start: f64,
-        pitch: u8,
-    },
-    Change {
-        selected: Arc<HashSet<u64>>,
-        at: u8,
-        sounding: u8,
-        resize: bool,
-        copy: bool,
-    },
-    Velocity {
-        ids: Vec<u64>,
-    },
-    Select,
-    Key(u8),
+mod guide;
+mod ruler;
+mod touch;
+mod viewport;
+
+#[cfg(test)]
+mod tests;
+
+use guide::Guide;
+pub(super) use guide::{guide_button, guides};
+pub(crate) use touch::Gesture;
+#[cfg(test)]
+use viewport::follow;
+pub(super) use viewport::poll;
+use viewport::{Roll, Rows, Window};
+
+pub(super) struct Settings {
+    guide: Guide,
+    rows: Option<Rows>,
+    restore: Option<Window>,
+    follow: bool,
+    large_velocity: bool,
+    edge: Option<(Drag, std::time::Instant)>,
+    ramp: Option<[f32; 4]>,
+    hover: Option<(u64, bool)>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            guide: Guide::default(),
+            rows: None,
+            restore: None,
+            follow: true,
+            large_velocity: false,
+            edge: None,
+            ramp: None,
+            hover: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn reset(&mut self) {
+        *self = Self {
+            large_velocity: self.large_velocity,
+            ..Default::default()
+        };
+    }
 }
 
 pub(super) fn shifted(
@@ -37,8 +67,13 @@ pub(super) fn shifted(
     copy: bool,
 ) -> (Edit, f64, i16) {
     let chosen = |n: &&Note| selected.contains(&n.id);
-    if !resize {
-        for n in clip.notes.iter().filter(chosen) {
+    for n in clip.notes.iter().filter(chosen) {
+        if resize {
+            delta = delta.clamp(
+                MIN_BEAT - n.length,
+                (clip.length - n.start - n.length).max(0.),
+            );
+        } else {
             shift = shift.clamp(-(n.pitch as i16), 127 - n.pitch as i16);
             delta = delta.clamp(-n.start, (clip.length - n.start - n.length).max(0.));
         }
@@ -88,367 +123,6 @@ pub(super) fn shifted(
     (edit, delta, shift)
 }
 
-#[derive(Clone)]
-struct Roll {
-    w: f32,
-    h: f32,
-    keys: f32,
-    ruler: f32,
-    velocities: f32,
-    pitches: Vec<u8>,
-    clip: u64,
-    length: f64,
-    start: f64,
-    span: f64,
-    grid: f64,
-    kit: bool,
-}
-
-impl Roll {
-    fn new(s: &Studio, clip: &Clip, w: f32, h: f32) -> Self {
-        let kit = s
-            .track()
-            .is_some_and(|t| t.patch.instrument == Instrument::Kit);
-        let ruler = if h < 173. { 19. } else { 24. };
-        let velocities = if h < 155. {
-            0.
-        } else {
-            (h * 0.18).clamp(30., 59.).round()
-        };
-        let usable = h - ruler - velocities;
-        let pitches = if kit {
-            let mut rows = vec![49, 46, 42, 41, 39, 38, 37, 36];
-            for n in &clip.notes {
-                if !rows.contains(&n.pitch) {
-                    rows.push(n.pitch);
-                }
-            }
-            if usable > 156. {
-                rows.extend([75, 70, 51]);
-            }
-            rows.sort_unstable_by(|a, b| b.cmp(a));
-            rows.dedup();
-            rows
-        } else {
-            let span = clip
-                .notes
-                .iter()
-                .map(|n| n.pitch)
-                .max()
-                .unwrap_or(0)
-                .saturating_sub(clip.notes.iter().map(|n| n.pitch).min().unwrap_or(0));
-            let n = ((usable / 15.).floor() as i32)
-                .clamp(8, 40)
-                .max((span as i32 + 3).min((usable / 8.).floor() as i32));
-            let low = (s.ui.center_pitch - n / 2).clamp(0, 128 - n);
-            (low..low + n).rev().map(|p| p as u8).collect()
-        };
-        let span = s.ui.note_beats.min(clip.length).max(MIN_BEAT);
-        Self {
-            w,
-            h,
-            ruler,
-            velocities,
-            keys: if kit { 68. } else { 52. },
-            pitches,
-            clip: clip.id,
-            length: clip.length,
-            start: s.ui.note_start.min((clip.length - span).max(0.)).max(0.),
-            span,
-            grid: s.ui.grid.min(clip.length),
-            kit,
-        }
-    }
-
-    fn width(&self) -> f32 {
-        self.w - self.keys
-    }
-    fn height(&self) -> f32 {
-        self.h - self.ruler - self.velocities
-    }
-    fn row(&self) -> f32 {
-        self.height() / self.pitches.len() as f32
-    }
-    fn x(&self, beat: f64) -> f32 {
-        ((beat - self.start) / self.span) as f32 * self.width()
-    }
-    fn time(&self, x: f32) -> f64 {
-        self.start + f64::from(x / self.width()) * self.span
-    }
-    fn pitch(&self, y: f32) -> u8 {
-        self.pitches[((y / self.row()).floor().max(0.) as usize).min(self.pitches.len() - 1)]
-    }
-    fn y(&self, pitch: u8) -> Option<f32> {
-        self.pitches
-            .iter()
-            .position(|p| *p == pitch)
-            .map(|i| i as f32 * self.row())
-    }
-    fn hit(&self, c: &Clip, x: f32, y: f32) -> Option<Note> {
-        let pitch = self.pitch(y);
-        c.notes
-            .iter()
-            .rev()
-            .find(|n| {
-                n.pitch == pitch
-                    && self.x(n.start) - 1. <= x
-                    && self.x(n.start + n.length).max(self.x(n.start) + 3.) + 1. >= x
-            })
-            .copied()
-    }
-
-    fn update_drag(&self, s: &mut Studio, d: &Drag) {
-        let pitch = self.pitch(d.y);
-        let time = self.time(d.x);
-        let at = (time / self.grid).floor() * self.grid;
-        let at = at.clamp(0., (self.length - self.grid).max(0.));
-        let id = self.clip;
-        match d.phase {
-            Phase::Down => {
-                s.ui.clip_focus = false;
-                let Some((_, clip)) = s.session.project().clip(id) else {
-                    return;
-                };
-                if let Some(note) = self.hit(clip, d.x, d.y) {
-                    if d.clicks >= 2 {
-                        s.edit(
-                            "Remove note",
-                            vec![Edit::RemoveNotes {
-                                clip: id,
-                                notes: vec![note.id],
-                            }],
-                        );
-                        return;
-                    }
-                    if d.press_mods.shift || d.press_mods.cmd {
-                        if s.selection.notes.contains(&note.id) {
-                            s.selection.notes.retain(|n| *n != note.id);
-                            return;
-                        }
-                        s.selection.notes.push(note.id);
-                    } else if !s.selection.notes.contains(&note.id) {
-                        s.selection.notes = vec![note.id];
-                    }
-                    let width = self.x(note.start + note.length) - self.x(note.start);
-                    let resize =
-                        self.x(note.start + note.length) - d.x < (width * 0.33).clamp(2., 8.);
-                    s.ui.piano_drag = Some(Gesture::Change {
-                        selected: Arc::new(s.selection.notes.iter().copied().collect()),
-                        at: note.pitch,
-                        sounding: note.pitch,
-                        resize,
-                        copy: d.press_mods.alt && !resize,
-                    });
-                    s.audition(pitch);
-                    s.ui.value_tip = Some(format!(
-                        "{}   ·   {:.2} beats   ·   velocity {:.0}%",
-                        pitch_name(pitch),
-                        note.length,
-                        note.velocity * 100.
-                    ));
-                } else if d.press_mods.shift || d.press_mods.cmd {
-                    s.ui.piano_drag = Some(Gesture::Select);
-                    s.selection.notes.clear();
-                } else {
-                    let next = s.session.next_id();
-                    s.ui.piano_drag = Some(Gesture::Draw {
-                        id: next,
-                        start: at,
-                        pitch,
-                    });
-                    let notes = vec![NoteInput {
-                        id: next,
-                        start: at,
-                        length: self.grid,
-                        pitch,
-                        velocity: 0.82,
-                    }];
-                    s.trial(&[Edit::AddNotes { clip: id, notes }]);
-                    if s.preview.is_some() {
-                        s.selection.notes = vec![next];
-                    }
-                    s.audition(pitch);
-                }
-            }
-            Phase::Move => {
-                let Some(mode) = s.ui.piano_drag.clone() else {
-                    return;
-                };
-                match mode {
-                    Gesture::Draw {
-                        id: note,
-                        start,
-                        pitch: first,
-                    } => {
-                        let end = ((time / self.grid).floor() + 1.) * self.grid;
-                        let length = (end - start).max(self.grid).min(self.length - start);
-                        let p = if d.dy.abs() > self.row() * 0.65 {
-                            pitch
-                        } else {
-                            first
-                        };
-                        let note = NoteInput {
-                            id: note,
-                            start,
-                            length,
-                            pitch: p,
-                            velocity: 0.82,
-                        };
-                        self.preview_pitch(s, p);
-                        s.trial(&[Edit::AddNotes {
-                            clip: id,
-                            notes: vec![note],
-                        }]);
-                        s.ui.value_tip = Some(format!("{}   ·   {length:.2} beats", pitch_name(p)));
-                    }
-                    Gesture::Change {
-                        selected,
-                        at,
-                        sounding,
-                        resize,
-                        copy,
-                    } => {
-                        if d.dx.abs().max(d.dy.abs()) < 2. {
-                            s.cancel_preview();
-                            return;
-                        }
-                        let delta = self.time(d.x) - self.time(d.start_x);
-                        let delta = (delta / self.grid).round() * self.grid;
-                        let Some((_, clip)) = s.session.project().clip(id) else {
-                            return;
-                        };
-                        let (edit, offset, shift) = shifted(
-                            clip,
-                            &selected,
-                            delta,
-                            pitch as i16 - at as i16,
-                            resize,
-                            copy,
-                        );
-                        let pitch = (at as i16 + shift) as u8;
-                        if !resize && sounding != pitch {
-                            s.audition(pitch);
-                            if let Some(Gesture::Change { sounding, .. }) = &mut s.ui.piano_drag {
-                                *sounding = pitch;
-                            }
-                        }
-                        s.trial(&[edit]);
-                        s.ui.value_tip = Some(if resize {
-                            format!("Length   {delta:+.2} beats")
-                        } else {
-                            format!("{}   ·   {offset:+.2} beats", pitch_name(pitch))
-                        });
-                    }
-                    Gesture::Select => {
-                        let (x0, x1) = (d.x.min(d.start_x), d.x.max(d.start_x));
-                        let (y0, y1) = (d.y.min(d.start_y), d.y.max(d.start_y));
-                        s.ui.marquee = Some([x0, y0, x1 - x0, y1 - y0]);
-                        if let Some(c) = s.clip() {
-                            s.selection.notes = c
-                                .notes
-                                .iter()
-                                .filter(|n| {
-                                    self.x(n.start) < x1
-                                        && self.x(n.start + n.length) > x0
-                                        && self
-                                            .y(n.pitch)
-                                            .is_some_and(|y| y < y1 && y + self.row() > y0)
-                                })
-                                .map(|n| n.id)
-                                .collect();
-                        }
-                    }
-                    _ => (),
-                }
-            }
-            Phase::Up => {
-                s.ui.marquee = None;
-                let mode = s.ui.piano_drag.take();
-                let label = match &mode {
-                    Some(Gesture::Draw { .. }) => "Draw note",
-                    Some(Gesture::Change { resize: true, .. }) => "Resize notes",
-                    Some(Gesture::Change { copy: true, .. }) => "Copy notes",
-                    _ => "Move notes",
-                };
-                let next = s.session.next_id();
-                let changed = s.preview.is_some() && !d.cancelled();
-                s.end_trial(label, d);
-                if changed
-                    && let Some(Gesture::Change {
-                        copy: true,
-                        selected,
-                        ..
-                    }) = mode
-                {
-                    s.selection.notes = (next..next + selected.len() as u64).collect();
-                }
-                s.normalize_selection();
-            }
-        }
-    }
-
-    fn preview_pitch(&self, s: &mut Studio, pitch: u8) {
-        if let Some(id) = s.selection.notes.first()
-            && s.clip()
-                .and_then(|c| c.notes.iter().find(|n| n.id == *id))
-                .is_some_and(|n| n.pitch != pitch)
-        {
-            s.audition(pitch);
-        }
-    }
-
-    fn velocity(&self, s: &mut Studio, d: &Drag) {
-        if d.phase == Phase::Down {
-            let Some(c) = s.clip() else {
-                return;
-            };
-            let Some(n) = c.notes.iter().min_by(|a, b| {
-                (self.x(a.start) - d.x)
-                    .abs()
-                    .total_cmp(&(self.x(b.start) - d.x).abs())
-            }) else {
-                return;
-            };
-            let note = n.id;
-            if !s.selection.notes.contains(&note) {
-                s.selection.notes = vec![note];
-            }
-            s.ui.piano_drag = Some(Gesture::Velocity {
-                ids: s.selection.notes.clone(),
-            });
-            s.ui.clip_focus = false;
-        }
-        if d.phase == Phase::Up {
-            s.ui.piano_drag = None;
-            s.end_trial("Change velocity", d);
-        } else if let Some(Gesture::Velocity { ids }) = &s.ui.piano_drag {
-            let velocity = (1. - d.y / d.h).clamp(0.01, 1.);
-            s.trial(&[Edit::Velocity {
-                clip: self.clip,
-                notes: Some(ids.clone()),
-                velocity,
-            }]);
-            s.ui.value_tip = Some(format!("Velocity   {:.0}%", velocity * 100.));
-        }
-    }
-
-    fn keys(&self, s: &mut Studio, d: &Drag) {
-        let pitch = self.pitch(d.y);
-        if let Some(Gesture::Key(prev)) = s.ui.piano_drag {
-            if prev == pitch && d.phase != Phase::Up {
-                return;
-            }
-            s.key_up(prev);
-        }
-        if d.phase == Phase::Up {
-            s.ui.piano_drag = None;
-        } else {
-            s.key_down(pitch, 0.82);
-            s.ui.piano_drag = Some(Gesture::Key(pitch));
-        }
-    }
-}
-
 pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let Some(clip) = s.clip() else {
         return empty(s, w, h);
@@ -457,147 +131,113 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
     let color = accent_for(s);
     let width = spec.width();
     let height = spec.height();
-    let mut roll = panel(w, h, c(0x1e1e23)).key("roll").clip_rounded(0.);
     s.ui.live.roll_width.set(width);
     let dr = spec.clone();
     let erase = spec.clone();
-    let scroll = spec.clone();
+    let hover = spec.clone();
     let mut area = el()
         .key("note-grid")
         .size(width, height)
         .clip_rounded(0.)
         .role("group")
         .label("Piano roll · Draw, drag and resize notes")
-        .cursor(Cursor::Crosshair)
+        .help("Shift selects · Ctrl bypasses snap · Middle-drag to pan")
+        .cursor(match s.ui.roll.hover {
+            Some((_, true)) => Cursor::ResizeEw,
+            Some(_) => Cursor::Grab,
+            None => Cursor::Crosshair,
+        })
+        .on_hover_change(|s: &mut Studio, inside, _| {
+            if !inside {
+                s.ui.roll.hover = None
+            }
+        })
+        .on_pointer_move_local(move |s: &mut Studio, e, tx| {
+            if s.ui.piano_drag.is_some() {
+                tx.live_only();
+                return;
+            }
+            let hit = s
+                .clip()
+                .and_then(|c| hover.hit(c, e.x, e.y))
+                .map(|n| (n.id, hover.resize_hit(&n, e.x)));
+            if hit == s.ui.roll.hover {
+                tx.live_only();
+            } else {
+                s.ui.roll.hover = hit;
+            }
+        })
         .on_drag(move |s: &mut Studio, d, tx| {
             tx.instant();
-            dr.update_drag(s, d);
-        })
-        .on_secondary_press_local(move |s: &mut Studio, e, _| {
-            if let Some(c) = s.clip()
-                && let Some(n) = erase.hit(c, e.x, e.y)
-            {
-                s.edit(
-                    "Erase note",
-                    vec![Edit::RemoveNotes {
-                        clip: c.id,
-                        notes: vec![n.id],
-                    }],
-                );
+            dr.drag(s, d, false);
+            if s.ui.roll.edge.is_some() {
+                tx.wake_after(touch::INTERVAL);
             }
         })
-        .on_wheel(move |s: &mut Studio, e, tx| {
-            tx.instant();
-            if e.mods.cmd || e.mods.ctrl {
-                let span = (scroll.span * if e.dy > 0. { 0.8 } else { 1.25 })
-                    .clamp(scroll.length.min(1.), scroll.length);
-                s.ui.note_start = (scroll.start
-                    + (scroll.span - span) * (e.x / scroll.width()) as f64)
-                    .clamp(0., (scroll.length - span).max(0.));
-                s.ui.note_beats = span;
-            } else if e.mods.shift || e.dx.abs() > e.dy.abs() {
-                let delta = if e.mods.shift { e.dy } else { e.dx };
-                s.ui.note_start = (scroll.start - scroll.span * (delta / scroll.width()) as f64)
-                    .clamp(0., (scroll.length - scroll.span).max(0.));
-            } else if !scroll.kit {
-                s.ui.center_pitch = (s.ui.center_pitch + e.dy.signum() as i32 * 2).clamp(0, 127);
-            }
-            true
-        });
+        .on_secondary_press_local(move |s: &mut Studio, e, _| erase.erase(s, e.x, e.y));
     let mut background = Shape::new();
     let rh = spec.row();
-    for (i, &pitch) in spec.pitches.iter().enumerate() {
-        let y = i as f32 * rh;
+    let guide = s.ui.roll.guide;
+    for (i, pitch, y) in spec.visible() {
         let dark = if spec.kit { i % 2 == 1 } else { black(pitch) };
+        let degree = guide.degree(pitch);
         let fill = if s
             .held
             .contains_key(&(s.selection.track.unwrap_or(0), pitch))
         {
-            base().mix(color, 0.15)
+            base().mix(color, 0.22)
+        } else if !spec.kit && guide.active() {
+            match degree {
+                Some(0) => base().mix(mint(), 0.15),
+                Some(_) => c(0x25272c),
+                None => c(0x18181e),
+            }
         } else if dark {
             c(0x1b1b21)
         } else {
             c(0x232329)
         };
-        background = background.rect([0., y, width, rh], fill).rect(
-            [0., y + rh - 0.75, width, 0.75],
-            if pitch % 12 == 0 && !spec.kit {
-                c(0x47454c)
-            } else {
-                c(0x2d2d34)
-            },
-        );
-    }
-    let mut ticks = panel(width, spec.ruler, c(0x202026))
-        .key("note-ruler")
-        .clip_rounded(0.)
-        .cursor(Cursor::Pointer)
-        .on_drag({
-            let r = spec.clone();
-            move |s: &mut Studio, d, tx| {
-                tx.instant();
-                if d.phase == Phase::Up {
-                    return;
-                }
-                if let Some(c) = s.clip() {
-                    let beat =
-                        c.start + ((r.time(d.x) / r.grid).round() * r.grid).clamp(0., c.length);
-                    s.act(Command::Seek { beat });
-                }
-            }
-        });
-    let step = spec.grid.max(spec.span / 1024.);
-    let from = (spec.start / step).floor() as usize;
-    let to = ((spec.start + spec.span) / step).ceil() as usize;
-    for i in from..=to {
-        let b = i as f64 * step;
-        let x = spec.x(b).round();
-        if spec.x(spec.start + step) > 5. {
-            background = background.rect([x, 0., 1., height], c(0x2d2d34));
-        }
-    }
-    let mut last_label = -100.;
-    for tick in super::music_grid::ticks(
-        s.timeline(),
-        clip.start + spec.start,
-        spec.span,
-        8. * spec.span / width as f64,
-    ) {
-        let x = spec.x(tick.beat - clip.start).round();
-        let bar = tick.pulse == 0;
-        background = background.rect(
-            [x, 0., 1., height],
-            if bar { c(0x55535a) } else { c(0x414148) },
-        );
-        let pulse = s.timeline().measure(tick.beat).pulse();
-        if x >= 0.
-            && x < width - 14.
-            && x - last_label > 32.
-            && (bar || spec.x(spec.start + pulse) > 43.)
-        {
-            last_label = x;
-            let number = if bar {
-                format!("{}", tick.bar + 1)
-            } else {
-                format!("{}.{}", tick.bar + 1, tick.pulse + 1)
-            };
-            ticks = ticks.child(
-                txt(
-                    number,
-                    10.5,
-                    if bar { 680. } else { 480. },
-                    if bar { main() } else { dim() },
-                )
-                .absolute(x + 4., (spec.ruler - 14.) / 2.),
+        background = background.rect([0., y, width, rh], fill);
+        if rh >= 4. || pitch % 12 == 0 {
+            background = background.rect(
+                [0., y + rh - 0.75, width, 0.75],
+                if degree == Some(0) {
+                    mint().alpha(0.36)
+                } else if pitch % 12 == 0 && !spec.kit {
+                    c(0x47454c)
+                } else {
+                    c(0x2d2d34)
+                },
             );
         }
     }
+    let (ticks, background) = ruler::draw(s, &spec, clip, background);
     area = area.child(
         canvas(background)
             .size(width, height)
             .absolute(0., 0.)
             .inert(),
     );
+    if let Some(t) = guide.reference.and_then(|id| s.project().track(id)) {
+        let mut ghost = Shape::new();
+        let tint = lane(t.color);
+        for n in guide.ghosts(s, clip) {
+            if n.start + n.length <= spec.start || n.start >= spec.start + spec.span {
+                continue;
+            }
+            if let Some(y) = spec.y(n.pitch) {
+                let x = spec.x(n.start).max(0.);
+                let w = (spec.x(n.start + n.length).min(width) - x).max(1.);
+                let h = (rh - 4.).max(1.);
+                let y = y + (rh - h) * 0.5;
+                ghost = ghost
+                    .rect([x, y, w, h], tint.alpha(0.17))
+                    .rect([x, y, w, 1.], tint.alpha(0.53))
+                    .rect([x, y + h - 1., w, 1.], tint.alpha(0.53));
+            }
+        }
+        area = area.child(canvas(ghost).size(width, height).absolute(0., 0.).inert());
+    }
     if let Some(v) = s.session.variation()
         && v.side == Side::B
         && let Some((_, baseline)) = s.session.original().clip(clip.id)
@@ -612,7 +252,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             if let Some(y) = spec.y(n.pitch) {
                 let x = spec.x(n.start);
                 ghost = ghost.rounded_rect(
-                    [x, y + 1., spec.x(n.start + n.length) - x, rh - 2.],
+                    [
+                        x,
+                        y + 1.,
+                        (spec.x(n.start + n.length) - x).max(1.),
+                        (rh - 2.).max(1.),
+                    ],
                     2.,
                     lilac().alpha(0.24),
                 );
@@ -621,6 +266,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         area = area.child(canvas(ghost).size(width, height).absolute(0., 0.).inert());
     }
     let mut velocities = Shape::new();
+    let mut selected_stems = Shape::new();
     let stems = spec.velocities;
     let selection: HashSet<_> = s.selection.notes.iter().copied().collect();
     let tentative = s
@@ -630,14 +276,17 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
         .map(|c| &c.tentative);
     let mut notes = Shape::new();
     let mut names = Vec::new();
+    let mut label_end = [0.; 128];
+    let mut in_view = false;
     for n in &clip.notes {
-        if n.start + n.length < spec.start || n.start >= spec.start + spec.span {
+        if n.start + n.length <= spec.start || n.start >= spec.start + spec.span {
             continue;
         }
         let chosen = selection.contains(&n.id);
         let check = tentative.is_some_and(|ids| ids.contains(&n.id));
-        let x = spec.x(n.start).round();
-        let note_w = (spec.x(n.start + n.length) - x - 1.5).max(2.5);
+        let origin = spec.x(n.start).round();
+        let x = origin.max(0.);
+        let note_w = (spec.x(n.start + n.length).min(width) - x - 1.5).max(2.5);
         let fill = if chosen {
             main()
         } else if check {
@@ -646,9 +295,18 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
             base().mix(color, 0.36 + 0.64 * n.velocity)
         };
         if let Some(y) = spec.y(n.pitch) {
-            let nh = (rh - 2.5).max(2.);
-            notes = notes.rounded_rect([x + 1., y + 1.2, note_w, nh], 2.3, fill);
-            if note_w >= 13.0 && (chosen || note_w > 32.) {
+            in_view = true;
+            let nh = (rh - 2.5).max(1.);
+            let hover = s.ui.roll.hover.is_some_and(|(id, _)| id == n.id);
+            notes = notes.rounded_rect(
+                [x + 0.7, y + (rh - nh) * 0.5, note_w, nh],
+                2.3f32.min(nh * 0.3),
+                if hover { fill.mix(main(), 0.21) } else { fill },
+            );
+            if spec.x(n.start + n.length) <= width
+                && note_w >= 8.
+                && (chosen || hover || note_w > 32.)
+            {
                 notes = notes.rect(
                     [x + note_w - 2., y + rh * 0.29, 1.2, rh * 0.42],
                     ink().alpha(0.38),
@@ -662,7 +320,12 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 );
             } else if check && note_w >= 7. {
                 notes = notes.rounded_rect([x + 3., y + rh * 0.5 - 1.5, 3., 3.], 1.5, ink());
-            } else if chosen && note_w >= 37. && nh >= 13. && names.len() < 256 {
+            } else if (chosen || hover || note_w >= 55.)
+                && note_w >= 34.
+                && nh >= 12.
+                && x >= label_end[n.pitch as usize]
+            {
+                label_end[n.pitch as usize] = x + 34.;
                 names.push(
                     txt(pitch_name(n.pitch), 10.5, 640., ink())
                         .absolute(x + 4., y + rh * 0.5 - 6.)
@@ -670,11 +333,17 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 );
             }
         }
-        if stems > 0. {
-            let vh = (stems - 8.) * n.velocity;
-            velocities = velocities
-                .rect([x + 2., stems - vh, 2., vh], fill.alpha(0.9))
-                .rounded_rect([x, stems - vh - 2., 6., 4.], 2., fill);
+        if origin >= 0. {
+            let top = spec.velocity_y(n.velocity);
+            let stem = |st: Shape| {
+                st.rect([origin + 1., top, 2., stems - top], fill.alpha(0.85))
+                    .rounded_rect([origin - 1., top - 2., 6., 5.], 2., fill)
+            };
+            if chosen {
+                selected_stems = stem(selected_stems);
+            } else {
+                velocities = stem(velocities);
+            }
         }
     }
     if let Some(take) = &s.recording
@@ -687,7 +356,7 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                         spec.x(n.start),
                         y + 1.,
                         (spec.x(n.start + n.length) - spec.x(n.start)).max(2.),
-                        rh - 2.,
+                        (rh - 2.).max(1.),
                     ],
                     2.,
                     red(),
@@ -707,57 +376,118 @@ pub fn view(s: &Studio, w: f32, h: f32) -> El {
                 .inert(),
         );
     }
-    if clip.notes.is_empty() && s.recording.is_none() {
+    if clip.notes.is_empty() && s.recording.is_none() && guide.reference.is_none() {
         area = area.child(
             txt("Click anywhere to draw a note", 13.5, 560., sub())
                 .absolute((width - 194.) * 0.5, (height - 17.) * 0.5)
                 .inert(),
         );
+    } else if !in_view
+        && !clip.notes.is_empty()
+        && s.ui.piano_drag.is_none()
+        && s.recording.is_none()
+    {
+        area = area.child(
+            panel(274., 26., base().alpha(0.9))
+                .radius(6.)
+                .center()
+                .child(txt(
+                    "Notes outside view · Fit or middle-drag",
+                    12.,
+                    560.,
+                    sub(),
+                ))
+                .absolute((width - 274.) / 2., (height - 26.) / 2.)
+                .inert(),
+        );
     }
-    let key_area = keyboard(s, &spec, color);
-    roll = roll
+    let mut roll = panel(w, h, c(0x1e1e23))
+        .key("roll")
+        .clip_rounded(0.)
         .child(area.absolute(spec.keys, spec.ruler))
         .child(ticks.absolute(spec.keys, 0.))
-        .child(key_area.absolute(0., spec.ruler))
+        .child(keyboard(s, &spec, color).absolute(0., spec.ruler))
         .child(
-            action("pitch-fit", "Center notes", spec.keys, spec.ruler)
-                .child(glyph(&SCAN, 13., sub()))
-                .on_press(|s: &mut Studio| s.ui.focus_clip(s.session.project(), &s.selection))
-                .absolute(0., 0.),
-        );
-    if stems > 0. {
-        let r = spec.clone();
-        roll = roll
-            .child(
-                panel(width, stems, c(0x1b1b20))
-                    .key("velocity")
-                    .cursor(Cursor::ResizeNs)
-                    .on_drag(move |s: &mut Studio, d, tx| {
-                        tx.instant();
-                        r.velocity(s, d);
-                    })
-                    .child(
-                        canvas(velocities)
-                            .size(width, stems)
-                            .absolute(0., 0.)
-                            .inert(),
-                    )
-                    .absolute(spec.keys, h - stems),
+            action(
+                "pitch-fit",
+                "Fit clip and pitches · Click again to restore",
+                spec.keys,
+                spec.ruler,
             )
-            .child(rule(0., h - stems, w, 1.))
-            .child(
-                panel(spec.keys, stems, surface())
-                    .center()
-                    .child(label("Vel", 11., sub()))
-                    .absolute(0., h - stems),
-            );
+            .gap(3.)
+            .child(glyph(&FIT, 13., sub()))
+            .child(txt(
+                if s.ui.roll.restore.is_some() {
+                    "Back"
+                } else {
+                    "Fit"
+                },
+                11.,
+                620.,
+                main(),
+            ))
+            .on_press(Studio::fit_roll)
+            .absolute(0., 0.),
+        );
+    let velocity = spec.clone();
+    if let Some([ax, ay, bx, by]) = s.ui.roll.ramp {
+        selected_stems = selected_stems.stroke(vec![[ax, ay], [bx, by]], 1.5, mint());
     }
-    roll.child(
-        el().size(width, h)
-            .absolute(spec.keys, 0.)
-            .clip_rounded(0.)
-            .inert()
-            .child(live::cursor(h, &s.ui.live.piano, false)),
+    let mut lane = panel(width, stems, c(0x1b1b20))
+        .key("velocity")
+        .clip_rounded(0.)
+        .help("Drag a stem for velocity · Shift-drag draws a ramp · Ctrl for fine control")
+        .cursor(Cursor::ResizeNs)
+        .on_drag(move |s: &mut Studio, d, tx| {
+            tx.instant();
+            velocity.drag(s, d, true);
+        });
+    for level in [0.25, 0.5, 0.75] {
+        if stems >= 55. || level == 0.5 {
+            lane = lane.child(
+                panel(width, 1., c(0x303037))
+                    .absolute(0., spec.velocity_y(level))
+                    .inert(),
+            );
+        }
+    }
+    for part in [velocities, selected_stems] {
+        lane = lane.child(canvas(part).size(width, stems).absolute(0., 0.).inert());
+    }
+    let expand = action(
+        "velocity-size",
+        "Expand or reduce velocity lane",
+        spec.keys,
+        30.,
+    )
+    .fill(surface())
+    .gap(3.)
+    .child(label("Vel", 11., sub()))
+    .child(glyph(
+        if s.ui.roll.large_velocity { &DOWN } else { &UP },
+        12.,
+        sub(),
+    ))
+    .on_press(|s: &mut Studio| s.ui.roll.large_velocity = !s.ui.roll.large_velocity);
+    let mut button =
+        panel(spec.keys, stems, surface()).child(expand.absolute(0., (stems - 30.) * 0.5));
+    if s.ui.roll.large_velocity && stems > 68. {
+        for (value, y) in [("100%", 5.), ("0%", stems - 18.)] {
+            button = button.child(txt(value, 10., 510., dim()).absolute(10., y));
+        }
+    }
+    roll = roll
+        .child(lane.absolute(spec.keys, h - stems))
+        .child(button.absolute(0., h - stems))
+        .child(rule(0., h - stems, w, 1.));
+    spec.navigable(
+        roll.child(
+            el().size(width, h)
+                .absolute(spec.keys, 0.)
+                .clip_rounded(0.)
+                .inert()
+                .child(live::cursor(h, &s.ui.live.piano, true)),
+        ),
     )
 }
 
@@ -772,16 +502,16 @@ fn keyboard(s: &Studio, r: &Roll, color: Color) -> El {
     let events = r.clone();
     let mut keys = panel(w, h, if r.kit { surface() } else { c(0xccc9c4) })
         .key("keys")
+        .help("Play a key · Shift-click selects its row · Wheel pans pitch · Ctrl + wheel zooms")
         .clip_rounded(0.)
         .cursor(Cursor::Pointer)
         .on_drag(move |s: &mut Studio, d, tx| {
             tx.instant();
             events.keys(s, d)
         });
-    for (i, &p) in r.pitches.iter().enumerate() {
-        let y = i as f32 * rh;
+    for (_, p, y) in r.visible() {
         let held = s.held.contains_key(&(s.selection.track.unwrap_or(0), p));
-        if r.kit {
+        if r.kit && rh >= 12. {
             let fill = if held { color } else { raised() };
             keys = keys.child(
                 panel(w, rh - 1., fill)
@@ -794,6 +524,22 @@ fn keyboard(s: &Studio, r: &Roll, color: Color) -> El {
                     ))
                     .absolute(0., y),
             );
+        } else if r.kit || s.ui.roll.guide.folded() {
+            let scale = s.ui.roll.guide.degree(p);
+            let tint = if held {
+                color
+            } else if scale == Some(0) {
+                mint()
+            } else if scale.is_some() {
+                c(0xc3c3c9)
+            } else {
+                c(0x787681)
+            };
+            let mut key = panel(w, (rh - 1.).max(0.5), tint);
+            if rh >= 11. || (scale == Some(0) && rh >= 2.) {
+                key = key.center().child(txt(pitch_name(p), 10.5, 630., ink()));
+            }
+            keys = keys.child(key.absolute(0., y));
         } else if black(p) {
             keys = keys
                 .child(
@@ -809,12 +555,15 @@ fn keyboard(s: &Studio, r: &Roll, color: Color) -> El {
             if matches!(p % 12, 0 | 5) {
                 keys = keys.child(panel(w, 0.8, c(0x777679)).absolute(0., y + rh - 0.5));
             }
-            if p % 12 == 0 || (rh >= 15. && p % 12 == 5) {
+            if (p % 12 == 0 && rh >= 1.2) || (rh >= 15. && p % 12 == 5) {
                 keys = keys.child(
                     txt(pitch_name(p), 10., 660., c(0x333238))
                         .absolute(w - 20., y + (rh - 12.) * 0.5),
                 );
             }
+        }
+        if !r.kit && !s.ui.roll.guide.folded() && s.ui.roll.guide.degree(p) == Some(0) {
+            keys = keys.child(panel(4., rh, mint()).absolute(w - 4., y));
         }
     }
     keys
@@ -842,7 +591,7 @@ fn empty(s: &Studio, w: f32, h: f32) -> El {
                             id: None,
                             name: None,
                             start: 0.,
-                            length: 16.,
+                            length: s.project().bar_start(4),
                             notes: vec![],
                         }],
                     );

@@ -9,6 +9,8 @@ enum Target {
     Open(Modal),
     Panel(Panel),
     Run(fn(&mut Studio)),
+    Roll(fn(&mut Studio)),
+    FocusNotes,
     FrameClip,
 }
 
@@ -202,6 +204,27 @@ const ACTIONS: &[Action] = &[
         "piano roll drum steps notes waveform audio",
         &NOTES,
         Target::Panel(Panel::Notes),
+    ),
+    item(
+        "Piano roll guides",
+        "",
+        "notes ghost reference fold scale chords",
+        &KEYS,
+        Target::Roll(Studio::roll_guides),
+    ),
+    item(
+        "Fit piano roll / restore zoom",
+        "",
+        "notes pitch time",
+        &FIT,
+        Target::Roll(Studio::fit_roll),
+    ),
+    item(
+        "Fit selected notes",
+        "",
+        "piano roll zoom focus selection",
+        &FIT,
+        Target::FocusNotes,
     ),
     item(
         "Sound editor",
@@ -415,7 +438,16 @@ fn matches(s: &Studio) -> Vec<Hit> {
         _ => {}
     }
     let mut related = Vec::new();
+    let roll = s.selection.panel == Panel::Notes
+        && !s.using_steps()
+        && s.clip().is_some_and(|c| c.audio.is_none());
     for item in ACTIONS {
+        if (matches!(item.target, Target::Roll(_)) && !roll)
+            || (matches!(item.target, Target::FocusNotes)
+                && (!roll || s.selection.notes.is_empty()))
+        {
+            continue;
+        }
         if matches!(item.target, Target::Open(Modal::Melody)) && !s.audio_clip() {
             continue;
         }
@@ -461,7 +493,8 @@ fn activate(s: &mut Studio, target: Hit) {
         Hit::Command(action) => match action.target {
             Target::Open(m) => s.open(m),
             Target::Panel(p) => s.show_panel(p),
-            Target::Run(f) => f(s),
+            Target::Run(f) | Target::Roll(f) => f(s),
+            Target::FocusNotes => s.focus_notes(),
             Target::FrameClip => {
                 if let Some(id) = s.selection.clip {
                     activate(s, Hit::Clip(id));
