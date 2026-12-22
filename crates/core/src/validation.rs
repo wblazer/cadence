@@ -105,7 +105,7 @@ impl Patch {
                 (8000..=192000).contains(&sample.sample_rate),
                 "Unsupported sample rate"
             );
-            ensure!(!sample.frames.is_empty(), "Empty sample");
+            sample.validate_storage()?;
         }
         Ok(())
     }
@@ -217,7 +217,7 @@ impl Project {
                 (8000..=192000).contains(&sample.sample_rate),
                 "Unsupported audio source rate"
             );
-            ensure!(!sample.frames.is_empty(), "Empty audio source");
+            sample.validate_storage()?;
             media.insert(source.id, sample);
         }
         let mut used = HashSet::new();

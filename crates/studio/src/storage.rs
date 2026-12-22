@@ -521,6 +521,7 @@ fn read_wav(path: &Path, name: &str) -> Result<Arc<Sample>> {
         .map(|c| [c[0], c[c.len() - 1]])
         .collect();
     Ok(Arc::new(Sample {
+        disk: None,
         name: name.into(),
         sample_rate: spec.sample_rate,
         frames,

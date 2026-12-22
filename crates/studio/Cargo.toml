@@ -23,3 +23,6 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "fb80ea9f505a50d3e0dfc
     "metal-backend", "partial-damage", "png", "retained-paint", "svg",
     "text-edit", "tooling", "wayland-csd-title", "wgsl-compiler", "x11",
 ] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["fs"] }

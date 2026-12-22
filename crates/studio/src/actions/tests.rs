@@ -5,6 +5,7 @@ use std::path::Path;
 fn with_phrase() -> Studio {
     let mut s = Studio::startup(true);
     let sample = Arc::new(Sample {
+        disk: None,
         name: "Guide".into(),
         sample_rate: 24000,
         frames: (0..24000)

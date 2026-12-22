@@ -158,8 +158,15 @@ impl From<EffectInput> for Effect {
 pub struct Sample {
     pub name: String,
     pub sample_rate: u32,
-    #[serde(with = "pcm", rename = "pcm_f32le")]
+    #[serde(
+        default,
+        with = "pcm",
+        rename = "pcm_f32le",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub frames: Vec<[f32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<crate::DiskAudio>,
 }
 
 impl PartialEq for Sample {
@@ -167,13 +174,14 @@ impl PartialEq for Sample {
         std::ptr::eq(self, other)
             || (self.sample_rate == other.sample_rate
                 && self.name == other.name
+                && self.disk == other.disk
                 && self.frames == other.frames)
     }
 }
 
 impl Sample {
     pub fn seconds(&self) -> f64 {
-        self.frames.len() as f64 / self.sample_rate as f64
+        self.frame_count() as f64 / self.sample_rate as f64
     }
 }
 

@@ -12,6 +12,7 @@ fn project(sr: u32, length: f64, mut sound: impl FnMut(f32) -> [f32; 2]) -> Proj
     p.media.push(Media {
         id: 3,
         sample: Arc::new(Sample {
+            disk: None,
             name: "Test".into(),
             sample_rate: sr,
             frames,

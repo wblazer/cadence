@@ -29,6 +29,7 @@ fn tape(reverse: bool) -> Project {
     p.media.push(Media {
         id: 3,
         sample: Arc::new(Sample {
+            disk: None,
             name: "Lake".into(),
             sample_rate: SR as u32,
             frames: (0..48000)

@@ -13,7 +13,9 @@ hound = "3.5.1"
 rtrb = "0.4.1"
 serde_json.workspace = true
 triple_buffer = "9.0.1"
+tempfile = "3"
+getrandom = "0.4.4"
+bytemuck = "1.25.2"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
-tempfile = "3"

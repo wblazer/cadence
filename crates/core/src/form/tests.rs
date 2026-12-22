@@ -301,6 +301,7 @@ fn automation_is_rebased_with_a_step_at_jumps_not_a_new_ramp() {
 fn tape(reverse: bool) -> Project {
     let mut p = held();
     let sample = Arc::new(Sample {
+        disk: None,
         name: "Tape".into(),
         sample_rate: 8000,
         frames: vec![[0.25, 0.7]; 48000],

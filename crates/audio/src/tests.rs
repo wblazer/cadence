@@ -285,6 +285,7 @@ fn sampler_native_rate_transposition_and_stereo() {
     patch.instrument = Instrument::Sampler;
     patch.width = 1.;
     patch.sample = Some(Arc::new(Sample {
+        disk: None,
         name: "test signal".into(),
         sample_rate: 24000,
         frames: (0..24_000)
@@ -308,6 +309,7 @@ fn sampler_trim_uses_only_the_selected_native_frames() {
     patch.sample_end = 0.5;
     patch.width = 1.;
     patch.sample = Some(Arc::new(Sample {
+        disk: None,
         name: "cropped".into(),
         sample_rate: 24000,
         frames: (0..24_000)
@@ -335,6 +337,7 @@ fn sampler_rejects_above_nyquist_content_when_transposed_up() {
     t.clips[0].notes[0].pitch = 72;
     t.patch.instrument = Instrument::Sampler;
     t.patch.sample = Some(Arc::new(Sample {
+        disk: None,
         name: "ultrasonic".into(),
         sample_rate: 48000,
         frames: (0..48_000)

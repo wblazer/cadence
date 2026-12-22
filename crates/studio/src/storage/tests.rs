@@ -102,6 +102,7 @@ fn first_midi_covers_all_bars_but_midi_after_audio_keeps_the_audio_tempo() {
         (120., 0., 28.)
     );
     let sample = Arc::new(Sample {
+        disk: None,
         name: "Wave".into(),
         sample_rate: 24000,
         frames: vec![[0.2, -0.1]; 24000],

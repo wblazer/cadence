@@ -224,6 +224,7 @@ impl Recorder {
             }
         }
         Ok(Arc::new(Sample {
+            disk: None,
             name,
             sample_rate: self.rate,
             frames,
@@ -258,6 +259,7 @@ mod tests {
     #[test]
     fn fixture_preserves_stereo_without_input_hardware() {
         let sample = Arc::new(Sample {
+            disk: None,
             name: "virtual".into(),
             sample_rate: 44100,
             frames: vec![[0.2, -0.7]; 2205],
