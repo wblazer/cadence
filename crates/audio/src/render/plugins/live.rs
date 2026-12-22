@@ -94,6 +94,7 @@ pub(super) struct Link {
 pub(super) struct Endpoint {
     input: Producer<(u64, Block)>,
     output: Consumer<(u64, Frames)>,
+    first_block: Option<u64>,
 }
 
 impl Link {
@@ -129,7 +130,11 @@ impl Link {
             stop: AtomicBool::new(false),
             error: Mutex::new(None),
             missed: AtomicU64::new(0),
-            handoff: Mutex::new(Some(Endpoint { input, output })),
+            handoff: Mutex::new(Some(Endpoint {
+                input,
+                output,
+                first_block: None,
+            })),
         });
         if latency.is_none() {
             link.fail(EXCESS_LATENCY.into());
@@ -196,6 +201,9 @@ impl Link {
     }
 
     pub(super) fn read(&self, port: &mut Endpoint, seq: u64) -> Option<Frames> {
+        if port.first_block.is_none_or(|first| seq < first) {
+            return None;
+        }
         for _ in 0..port.output.slots() {
             if port.output.peek().is_ok_and(|(id, _)| *id > seq) {
                 break;
@@ -216,6 +224,30 @@ impl Link {
 
 impl Endpoint {
     pub(super) fn submit(&mut self, seq: u64, block: &Block) -> bool {
+        self.first_block.get_or_insert(seq);
         self.input.push((seq, *block)).is_ok()
     }
+}
+
+#[test]
+fn a_fresh_rack_only_owes_responses_for_its_own_blocks() {
+    let link = Link::start(&[], 48000, 0, None);
+    let mut port = link.take_endpoint().unwrap();
+    let (mut send, output) = RingBuffer::new(4);
+    port.output = output;
+    link.ready.store(true, Ordering::Release);
+    let block = Block::default();
+    let wet = [[0.25, -0.25]; BLOCK];
+    let usage = allocation_counter::measure(|| {
+        assert!(port.submit(41, &block));
+        send.push((41, wet)).unwrap();
+        assert!(link.read(&mut port, 39).is_none());
+        assert!(port.submit(42, &block));
+        assert!(link.read(&mut port, 40).is_none());
+        assert_eq!(link.missed.load(Ordering::Relaxed), 0);
+        assert_eq!(link.read(&mut port, 41), Some(wet));
+        assert!(link.read(&mut port, 42).is_none());
+        assert_eq!(link.missed.load(Ordering::Relaxed), 1);
+    });
+    assert_eq!(usage.count_total, 0);
 }
