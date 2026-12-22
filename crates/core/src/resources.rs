@@ -11,6 +11,8 @@ const FX_BYTES_AT_48K: usize = 160 * MIB;
 pub(crate) struct Resources {
     pub score: usize,
     fx: usize,
+    aligned: bool,
+    alignment_bytes: usize,
 }
 
 impl Resources {
@@ -33,6 +35,15 @@ impl Resources {
             size_of::<Track>() + track.name.len() + size_of_val(track.patch.mods.as_slice());
         self.score +=
             size_of_val(track.clips.as_slice()) + size_of_val(track.automation.as_slice());
+        self.score += size_of_val(track.plugins.as_slice());
+        for slot in &track.plugins {
+            self.score += slot.id.len() + slot.name.len() + size_of_val(slot.params.as_slice());
+        }
+        self.alignment_bytes += 6400;
+        if !track.muted && track.plugins.iter().any(|slot| !slot.bypass) {
+            self.aligned = true;
+            self.fx += 160 * 1024;
+        }
         for clip in &track.clips {
             self.score += clip.name.len() + size_of_val(clip.notes.as_slice());
         }
@@ -58,7 +69,13 @@ impl Resources {
             "Score exceeds 32 MiB in memory. Thin dense automation or split the song."
         );
         ensure!(
-            self.fx <= FX_BYTES_AT_48K,
+            self.fx
+                + if self.aligned {
+                    self.alignment_bytes
+                } else {
+                    0
+                }
+                <= FX_BYTES_AT_48K,
             "Rack memory exceeds 160 MiB at 48 kHz. Remove unused time effects or use the shared Delay and Space sends."
         );
         Ok(())

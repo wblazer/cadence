@@ -283,7 +283,13 @@ fn toolbar(s: &Studio, l: Layout) -> El {
         }
         Panel::Sound => {
             if end - x > 200. {
-                let sending = s.track().map(|t| t.inserts.len()).unwrap_or(0);
+                let sending = s.track().map_or(0, |t| {
+                    t.inserts.len()
+                        + t.plugins
+                            .iter()
+                            .filter(|p| p.kind == PluginKind::Effect)
+                            .count()
+                });
                 let text = format!(
                     "{}  ·  {sending} FX",
                     s.track().map_or("Master", |t| t.name.as_str())

@@ -44,7 +44,10 @@ pub(super) struct Mix {
 }
 
 fn continuous(track: &Track) -> bool {
-    !track.inserts.is_empty() || track.patch.fx_graph.is_some() || !track.automation.is_empty()
+    !track.inserts.is_empty()
+        || track.patch.fx_graph.is_some()
+        || !track.automation.is_empty()
+        || (!track.muted && track.plugins.iter().any(|s| !s.bypass))
 }
 
 impl Mix {
@@ -85,6 +88,13 @@ impl Mix {
         self.activate(i);
         self.buses[i].fed = true;
         add(&mut self.buses[i].input, frame, 1.);
+    }
+
+    pub fn process_inputs(&mut self, mut process: impl FnMut(usize, &mut Frame) -> bool) {
+        for &i in &self.active {
+            let bus = &mut self.buses[i];
+            bus.fed |= process(i, &mut bus.input);
+        }
     }
 
     pub fn process(

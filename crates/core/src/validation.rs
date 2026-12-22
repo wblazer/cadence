@@ -239,6 +239,7 @@ impl Project {
                 p.check(t.base(*p))?;
             }
             inserts(&t.inserts)?;
+            validate_plugins(&t.plugins).with_context(|| t.name.clone())?;
             let mut targets = HashSet::new();
             for line in &t.automation {
                 ensure!(

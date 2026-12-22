@@ -49,6 +49,7 @@ struct Key {
 }
 
 struct Remote {
+    plugins: crate::render::plugins::Pool,
     plans: Input<Option<Plan>>,
     requests: Input<Request>,
     desired: Request,
@@ -77,7 +78,8 @@ struct Callback {
 
 impl Callback {
     fn pair(project: Arc<Project>, sr: u32) -> (Remote, Self) {
-        let plan = Plan::new(project, sr as f32);
+        let mut plugins = crate::render::plugins::Pool::default();
+        let plan = Plan::live(project, sr, &mut plugins);
         let voice_warning = plan.voice_warning();
         let renderer = Renderer::new(plan, sr as f32, false);
         let (plans, incoming) = TripleBuffer::<Option<Plan>>::default().split();
@@ -86,6 +88,7 @@ impl Callback {
         let (snapshot, status) = triple_buffer(&(Request::default(), renderer.meters()));
         (
             Remote {
+                plugins,
                 plans,
                 requests,
                 desired: Request::default(),
@@ -363,11 +366,22 @@ impl Engine {
         if Arc::ptr_eq(&self.project, &project) {
             return;
         }
-        let session = self.session.get_mut();
-        session
-            .remote
-            .update(Plan::new(project.clone(), session.rate as f32));
         self.project = project;
+        self.refresh_plugins();
+    }
+
+    pub fn refresh_plugins(&mut self) {
+        let session = self.session.get_mut();
+        let plan = Plan::live(
+            self.project.clone(),
+            session.rate,
+            &mut session.remote.plugins,
+        );
+        session.remote.update(plan);
+    }
+
+    pub fn plugin_health(&self, track: u64) -> Option<crate::PluginHealth> {
+        self.session.borrow().remote.plugins.status(track)
     }
 
     fn request(&mut self, f: impl FnOnce(&mut Request)) {

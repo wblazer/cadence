@@ -25,7 +25,9 @@ impl Studio {
         if self.ui.dialog.waiting.is_some() || self.input.take.is_some() {
             return;
         }
-        if path
+        if path.extension().is_some_and(|ext| ext == "clap") {
+            self.review_plugin(path);
+        } else if path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("cadence"))
         {

@@ -14,6 +14,7 @@ mod layout;
 mod live;
 mod mixer;
 mod piano;
+pub(crate) mod plugins;
 mod shell;
 mod shortcuts;
 mod sound;
@@ -227,6 +228,7 @@ pub enum SoundPage {
     Voice,
     Motion,
     Effects,
+    Plugins,
 }
 
 pub fn run(args: &[String]) {

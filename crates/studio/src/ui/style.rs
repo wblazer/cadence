@@ -183,6 +183,12 @@ pub fn kit_name(n: u8) -> &'static str {
 }
 
 pub fn voice_name(t: &Track) -> &str {
+    if let Some(voice) = t.plugins.first()
+        && !voice.bypass
+        && voice.kind == cadence_core::PluginKind::Instrument
+    {
+        return &voice.name;
+    }
     if let Some(graph) = &t.patch.graph {
         return &graph.name;
     }

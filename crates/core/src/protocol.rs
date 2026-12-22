@@ -93,6 +93,14 @@ pub enum Command {
         clip: u64,
     },
     Library,
+    Plugins {
+        id: Option<String>,
+        offset: Option<usize>,
+        limit: Option<usize>,
+    },
+    PrintPlugins {
+        track: u64,
+    },
     Files,
     Listen {
         start: Option<f64>,
@@ -245,6 +253,7 @@ impl Command {
                 | Self::Open { .. }
                 | Self::Recover { .. }
                 | Self::Import { .. }
+                | Self::PrintPlugins { .. }
                 | Self::RecallPatch { .. }
                 | Self::SavePatch {
                     overwrite: true,
@@ -431,6 +440,10 @@ pub enum Edit {
     Inserts {
         track: Option<u64>,
         effects: Vec<Effect>,
+    },
+    PluginRack {
+        track: u64,
+        plugins: Vec<Plugin>,
     },
     Automate {
         track: u64,

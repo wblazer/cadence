@@ -123,6 +123,7 @@ fn read_only(op: &str) -> bool {
             | "chord_palette"
             | "form_chart"
             | "library"
+            | "plugins"
             | "history"
             | "variation"
             | "files"
@@ -137,6 +138,7 @@ fn revision_required(op: &str) -> bool {
             | "open"
             | "recover"
             | "import"
+            | "print_plugins"
             | "edit"
             | "propose"
             | "idea"
@@ -174,6 +176,12 @@ fn description(op: &str) -> &'static str {
         "track" => "Inspect the sound recipe, mix, automation and clips for one track ID.",
         "clip" => {
             "Read timing and MIDI notes or audio region controls plus source metadata (no PCM) for one clip ID."
+        }
+        "print_plugins" => {
+            "Print one track through its CLAP rack to an editable audio track and mute the source, as one undo. Includes the song span before Grid and internal effects, retains the live mixer. Inspect first."
+        }
+        "plugins" => {
+            "List musician-approved CLAP plug-ins and live track health. Pass an approved id for parameter IDs, names, defaults, ranges and stepping. Page by offset/limit (1–256). Use plugin_rack edits; no path, discovery or trust operations."
         }
         "library" => {
             "Find songs, instrument presets by name/family, Grid node counts, paired FX names and editable starter graphs."

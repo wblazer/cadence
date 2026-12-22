@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 cadence-core.workspace = true
 cadence-audio.workspace = true
+cadence-clap = { path = "../clap" }
 cadence-bridge.workspace = true
 cadence-grid.workspace = true
 tempfile = "3"

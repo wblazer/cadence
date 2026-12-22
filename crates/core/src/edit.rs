@@ -344,7 +344,17 @@ impl Project {
                     .iter()
                     .find(|(n, _)| n.eq_ignore_ascii_case(name))
                     .with_context(|| format!("Unknown preset “{name}”"))?;
-                self.track_mut(*track)?.patch = p.clone();
+                let t = self.track_mut(*track)?;
+                t.patch = p.clone();
+                if let Some(slot) = t.plugins.first_mut()
+                    && slot.kind == PluginKind::Instrument
+                {
+                    slot.bypass = true;
+                }
+            }
+            Edit::PluginRack { track, plugins } => {
+                validate_plugins(plugins)?;
+                self.track_mut(*track)?.plugins.clone_from(plugins);
             }
             Edit::Inserts { track, effects } => {
                 if let Some(id) = track {
