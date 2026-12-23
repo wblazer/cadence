@@ -27,15 +27,18 @@ scratch workspace before each compile and passes other arguments to `blood`.
 
 ## NixOS
 
-From the repository root in a Git checkout, with flakes enabled:
+From the root of the extracted source or Git checkout, with flakes enabled:
 
 ```sh
-nix run ./blood/platform
+./cadence-blood
 ```
 
-For an extracted source tarball with no `.git`, run
-`nix run "path:$PWD?dir=blood/platform"` instead. The flake needs the files
-at the repository root too.
+This launches the Blood desktop with Blood Grid. Use `CADENCE_GRID_DSP=rust`
+to select Rust Grid. To run Nix directly, use `nix run ./blood/platform#blood-sound`
+in Git or `nix run "path:$PWD?dir=blood/platform#blood-sound"` at an extracted
+source root. The flake needs the entire source tree. If the path contains
+spaces, use the launcher or `nix run 'path:.?dir=blood/platform#blood-sound'`
+from the extracted source root.
 
 The flake builds the window, engine and helper from this checkout using
 nixpkgs libraries, and adds a desktop entry when installed. To iterate on the
@@ -65,16 +68,17 @@ mkdir "$HOME/Cadence sketch" &&
 On NixOS, start at the source root (Git checkout or unpacked source):
 
 ```sh
-app=$(nix build --no-link --print-out-paths "path:$PWD?dir=blood/platform#blood-sound") &&
-  mkdir "$HOME/Cadence sketch" &&
-  install -m 600 "$app/share/cadence/Example.score" "$HOME/Cadence sketch/Song.score" &&
-  CADENCE_BLOOD_PROJECT="$HOME/Cadence sketch/Song.score" "$app/bin/cadence-blood"
+mkdir "$HOME/Cadence sketch" &&
+  install -m 600 blood/score/Example.score "$HOME/Cadence sketch/Song.score" &&
+  CADENCE_BLOOD_PROJECT="$HOME/Cadence sketch/Song.score" ./cadence-blood
 ```
 
 Change `E5` to `C5` on the `change 21` line and save. Only bar 6 changes.
 Reload external edits in the text editor. Keep any `.score.cadence` companion
 with its score. To check a copy, run `./cadence score check "$HOME/Cadence sketch/Song.score"`,
-or on NixOS, `"$app/bin/cadence" score check "$HOME/Cadence sketch/Song.score"`.
+or on NixOS, build the app with
+`app=$(nix build --no-link --print-out-paths 'path:.?dir=blood/platform#blood-sound')`
+and run `"$app/bin/cadence" score check "$HOME/Cadence sketch/Song.score"`.
 
 ## Release archive
 

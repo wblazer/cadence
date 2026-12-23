@@ -17,6 +17,15 @@ Requirements
   A Wayland or X11 session with fontconfig, libxkbcommon and a Vulkan
   driver. The Blood window cannot open without Vulkan; ./cadence can.
   ALSA (libasound.so.2) for sound.
-  On NixOS build from source instead: nix run ./blood/platform
 
 This is an early build of a new desktop. ./cadence remains the fallback.
+
+NixOS
+  Use the source archive or Git checkout instead of this binary folder.
+  With flakes enabled, open the source root. The first run builds the app.
+    Blood desktop:  ./cadence-blood
+    Rust desktop:   nix run .
+
+  To invoke the Blood flake directly from the source root:
+    Source archive: nix run 'path:.?dir=blood/platform#blood-sound'
+    Git checkout:   nix run ./blood/platform#blood-sound

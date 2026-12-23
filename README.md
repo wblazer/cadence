@@ -7,9 +7,12 @@ takes at the same beat and undo a change without leaving the studio.
 
 ## Choose a desktop
 
-**To launch Blood**, extract the Linux download and run `./cadence-blood`
-inside `Cadence-Blood/`. Keep the folder together. The window starts its
-own engine. You need Linux x86-64 with AVX2, Vulkan and glibc 2.39 or newer.
+**Run `./cadence-blood`** to start the Blood desktop and its engine.
+On NixOS, run it from the root of the source archive or Git checkout with
+flakes enabled. The first run builds the app. On other Linux systems, run it
+inside the extracted `Cadence-Blood/` binary folder and keep that folder
+together. Both need x86-64 with AVX2 and Vulkan; the binary download also
+needs glibc 2.39 or newer.
 
 Blood runs the native desktop, editors and score notation. In the experimental
 download, Blood also processes Grid instruments and effects. The Rust engine
@@ -20,8 +23,12 @@ Close one before editing the same song in the other.
 | Starting from | Blood desktop with the experimental Grid kernel | Original Rust desktop and Grid |
 | --- | --- | --- |
 | Extracted Linux binary download, inside `Cadence-Blood/` | `./cadence-blood` | `CADENCE_GRID_DSP=rust ./cadence` |
-| Git checkout on NixOS, at the repository root | `nix run ./blood/platform#blood-sound` | `nix run .` |
-| Source archive on NixOS, at the extracted root | `nix run "path:$PWD?dir=blood/platform#blood-sound"` | `nix run .` |
+| NixOS, at the extracted source or Git root | `./cadence-blood` | `nix run .` |
+
+To run Nix directly from a Git checkout: `nix run ./blood/platform#blood-sound`.
+From an extracted source root without Git use
+`nix run "path:$PWD?dir=blood/platform#blood-sound"` instead. The launcher
+also handles paths containing spaces.
 
 To keep the Blood window but use the original Grid sound code, set
 `CADENCE_GRID_DSP=rust` before the Blood command. The ordinary `./cadence`
