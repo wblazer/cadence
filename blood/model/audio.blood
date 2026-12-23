@@ -1,0 +1,70 @@
+namespace host
+
+priv const MODEL_AUDIO: str = "{\"source\":0,\"offset\":0.0,\"speed\":1.0,\"reverse\":false,\"gain\":1.0,\"fade_in\":0.0,\"fade_out\":0.0}"
+
+priv fn model_audio_edit(body: str, clip: str, changed: str, edit: str) -> str fails { ModelError } {
+    let update = model_or(edit,"audio","{}")
+    model_keys(update,"source offset speed gain reverse fade_in fade_out fade_in_range fade_out_range")?
+    let old = model_or(clip,"audio",MODEL_AUDIO)
+    let existing = model_some(clip,"audio")
+    let original_seconds = model_duration(body,j_f64(clip,"start"),j_f64(clip,"length"))
+    let original_end = j_f64(old,"offset")+original_seconds*j_f64(old,"speed")
+    let audio = model_fields(old,update,"source speed gain reverse")
+    if j_u64(old,"source") != j_u64(audio,"source") {
+        model_assert(!model_some(clip,"takes"),"Print the comp before replacing its lead source")?
+        audio = j_set(j_set(audio,"original",""),"print_end","")
+    }
+    model_range(audio,"speed",0.25,4.0)?
+    let speed = j_f64(audio,"speed")
+    let start = j_f64(changed,"start")
+    let length = j_f64(clip,"length")
+    if model_some(edit,"length") {
+        length = model_number(edit,"length")?
+        if j_bool(audio,"reverse") && !model_some(update,"offset") {
+            let offset = original_end-model_duration(body,start,length)*speed
+            audio = j_set(audio,"offset",if offset.abs() < 1e-9 { "0.0" } else { model_num(offset) })
+        }
+    } else if existing && model_some(update,"speed") {
+        length = model_span(body,start,(original_end-j_f64(old,"offset"))/speed)
+    } else if existing && model_some(edit,"start") && !j_items(j_get(j_get(body,"conductor"),"tempos")).is_empty() {
+        length = model_span(body,start,original_seconds)
+    }
+    audio = model_fields(audio,update,"offset")
+    let seconds = model_duration(body,start,length)
+    for key in ["fade_in","fade_out"] {
+        if model_some(update,key) {
+            audio = j_set(audio,key,j_get(update,key))
+            audio = j_set(audio,"${key}_range","")
+        } else if j_f64(audio,key) > seconds {
+            audio = j_set(audio,key,model_num(seconds))
+        }
+    }
+    audio = model_fields(audio,update,"fade_in_range fade_out_range")
+    j_set(j_set(changed,"audio",audio),"length",model_num(length))
+}
+
+priv fn model_fade_slice(audio: str, field: str, start: f64, end: f64) -> str {
+    let seconds = j_f64(audio,field)
+    let key = "${field}_range"
+    let range = std.json.decode<Vec<f64>>(j_get(audio,key)) ?? []
+    let lo = if range.len() == 2 { range[0] } else { 0.0 }
+    let hi = if range.len() == 2 { range[1] } else { 1.0 }
+    if seconds <= 0.0 || (start >= seconds && hi == 1.0) {
+        return j_set(j_set(audio,field,"0.0"),key,"")
+    }
+    let active = if start >= seconds { end-start } else { seconds.min(end)-start }
+    let a = if start >= seconds { hi } else { lo+(hi-lo)*(start/seconds).max(0.0) }
+    let b = if end >= seconds { hi } else { lo+(hi-lo)*(end/seconds).max(0.0) }
+    let levels = if a == 0.0 && b == 1.0 { "" } else { "[${model_num(a)},${model_num(b)}]" }
+    j_set(j_set(audio,field,model_num(active)),key,levels)
+}
+
+pub fn model_audio_slice(audio: str, start: f64, end: f64, duration: f64) -> str {
+    let tail = (duration-end).max(0.0)
+    let before = if j_bool(audio,"reverse") { tail } else { start }
+    let speed = std.json.decode<f64>(j_get(audio,"speed")) ?? 1.0
+    let offset = j_f64(audio,"offset")+before*speed
+    let result = j_set(audio,"offset",model_num(offset))
+    result = model_fade_slice(result,"fade_in",start,end)
+    model_fade_slice(result,"fade_out",tail,duration-start)
+}

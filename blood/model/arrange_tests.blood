@@ -1,0 +1,49 @@
+namespace host
+
+test "isolate splits sustained notes with fresh IDs and carries expression" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let setup = "[{\"op\":\"add_notes\",\"clip\":2,\"notes\":[{\"start\":0,\"length\":8,\"pitch\":60}]},{\"op\":\"performance\",\"clip\":2,\"points\":[{\"beat\":0.5,\"state\":{\"bend\":125}},{\"beat\":5,\"state\":{\"bend\":0}}]},{\"op\":\"midi_route\",\"channel\":1,\"track\":1,\"clip\":2}]"
+        let p = model_edit(model_new("Cut"),3,setup)
+        assert p.error.is_empty()
+        let r = model_apply(p.data,20,"[{\"op\":\"arrange\",\"clips\":[2],\"action\":{\"kind\":\"isolate\",\"start\":2,\"end\":6}}]")
+        assert r.error.is_empty()
+        let t = j_find(j_get(r.data,"tracks"),1)
+        let clips = j_items(j_get(t,"clips"))
+        assert clips.len() == 3 && j_u64(clips[1],"id") == 22
+        assert j_f64(clips[1],"length") == 4.0
+        assert j_f64(j_find(j_get(clips[1],"notes"),23),"length") == 4.0
+        let points = j_items(j_get(clips[1],"performance"))
+        assert points.len() == 2 && j_f64(points[0],"beat") == 0.0 && j_f64(points[1],"beat") == 3.0
+        let moved = model_edit(r.data,24,"[{\"op\":\"add_track\",\"id\":24},{\"op\":\"arrange\",\"clips\":[2,22],\"action\":{\"kind\":\"move\",\"beats\":1,\"rows\":1}}]")
+        assert moved.error.is_empty() && j_get(j_get(moved.data,"midi"),"clip") == "null"
+        assert j_items(j_get(j_find(j_get(moved.data,"tracks"),24),"clips")).len() == 2
+    }
+}
+
+test "MIDI brush restores the original lane after a held range" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let req = "[{\"op\":\"midi_learn\",\"channel\":2,\"cc\":74,\"param\":\"gain\",\"track\":1},{\"op\":\"performance_range\",\"clip\":2,\"controller\":\"bend\",\"start\":3,\"end\":6,\"points\":[{\"beat\":3,\"value\":-100},{\"beat\":4,\"value\":50}]}]"
+        let r = model_edit(model_new("Brush"),3,req)
+        assert r.error.is_empty()
+        let t = j_find(j_get(r.data,"tracks"),1)
+        let points = j_items(j_get(j_find(j_get(t,"clips"),2),"performance"))
+        assert points.len() == 3 && j_f64(points[2],"beat") == 6.0
+        assert j_f64(j_get(points[0],"state"),"bend") == -100.0
+        assert j_f64(j_get(points[2],"state"),"bend") == 0.0
+        let bad = model_edit(r.data,3,"[{\"op\":\"midi_learn\",\"channel\":1,\"cc\":64}]")
+        assert !bad.error.is_empty()
+    }
+}
+
+test "source bounds and bad PCM cannot enter a project" {
+    let pcm = "{\"name\":\"Stereo\",\"sample_rate\":8000,\"pcm_f32le\":\"AAAAAAAAAAA=\"}"
+    let sample = model_sample(pcm) ?? ModelSample { rate: 0, frames: 0, linked: false }
+    assert sample.frames == 1
+    let bad = model_sample(j_set(pcm,"pcm_f32le","\"AACAfwAAAAA=\"")) ?? ModelSample { rate: 0, frames: 0, linked: false }
+    assert bad.frames == 0
+    let media = "[{\"id\":3,\"sample\":$pcm}]"
+    let p = j_set(model_new("Trim"),"media",media)
+    let clip = "{\"id\":2,\"name\":\"Audio\",\"start\":0,\"length\":16,\"muted\":false,\"notes\":[],\"audio\":${j_set(MODEL_AUDIO,"source","3")}}"
+    let track = j_set(j_find(j_get(p,"tracks"),1),"clips","[$clip]")
+    assert !model_validate(j_set(p,"tracks","[$track]")).error.is_empty()
+}

@@ -1,0 +1,274 @@
+namespace host
+
+pub struct ModelChange { error: str = "", data: str = "null", created: str = "null" }
+priv struct ModelError { reason: str }
+priv const MODEL_MAX_ID: u64 = 9000000000000000
+priv const MODEL_MIN_BEAT: f64 = 1.0 / 3840.0
+priv const MODEL_INSTRUMENTS: str = "keys kit bass sub pluck pad lead bell synth sampler"
+priv const MODEL_PARAMS: str = "gain pan tone resonance morph motion width reverb delay"
+priv const MODEL_PATCH: str = "{\"instrument\":\"keys\",\"layer\":null,\"layer_mix\":0.35,\"layer_semitones\":0,\"wave_a\":\"saw\",\"wave_b\":\"triangle\",\"detune\":7.0,\"interval\":0,\"morph\":0.3,\"fm\":0.08,\"tone\":0.65,\"resonance\":0.12,\"motion\":0.15,\"width\":0.35,\"attack\":0.004,\"decay\":0.35,\"sustain\":0.6,\"release\":0.32,\"lfo_rate\":2.0,\"mods\":[],\"sample_start\":0.0,\"sample_end\":1.0}"
+
+priv struct ModelTrack {
+    id: u64 = 0
+    body: str = ""
+    clips: Vec<str> = []
+    dirty: bool = false
+}
+
+priv struct ModelDoc {
+    body: str = ""
+    tracks: Vec<ModelTrack> = []
+    media: str = ""
+    samples: Map<u64,ModelSample> = Map.new()
+}
+
+@derive(std.Json)
+priv struct ModelCreated { tracks: Vec<u64> = [], clips: Vec<u64> = [], notes: Vec<u64> = [] }
+priv struct ModelIds { next: u64 = 1, created: ModelCreated = ModelCreated {} }
+
+priv fn model_assert(ok: bool, reason: str) fails { ModelError } {
+    if !ok { fail ModelError { reason: reason.clone() } }
+}
+
+priv fn model_in(word: str, choices: str) -> bool {
+    !word.is_empty() && !word.contains(" ") && " $choices ".contains(" $word ")
+}
+
+priv fn model_some(obj: str, key: str) -> bool {
+    let value = j_get(obj,key)
+    !value.is_empty() && value != "null"
+}
+
+priv fn model_or(obj: str, key: str, fallback: str) -> str {
+    let value = j_get(obj,key)
+    if value.is_empty() || value == "null" { return fallback.clone() }
+    value
+}
+
+priv fn model_keys(obj: str, allowed: str) fails { ModelError } {
+    model_assert(obj.starts_with("{"),"Expected an object")?
+    for k in j_keys(obj) {
+        if !model_in(k,allowed) { fail ModelError { reason: "Unknown field '$k'" } }
+    }
+}
+
+priv fn model_fields(body: str, edit: str, keys: str) -> str {
+    let result = body.clone()
+    for k in keys.split(" ") {
+        let v = j_get(edit,k)
+        if v != "" && v != "null" { result = j_set(result,k,v) }
+    }
+    result
+}
+
+priv fn model_number(obj: str, key: str) -> f64 fails { ModelError } {
+    let v = std.json.decode<f64>(j_get(obj,key)) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Expected number '$key'" } },
+    }
+    if !v.is_finite() { fail ModelError { reason: "Invalid number '$key'" } }
+    v
+}
+
+priv fn model_range(obj: str, key: str, lo: f64, hi: f64) fails { ModelError } {
+    let v = model_number(obj,key)?
+    if v < lo || v > hi { fail ModelError { reason: "$key must be between $lo and $hi" } }
+}
+
+priv fn model_integer(obj: str, key: str) -> u64 fails { ModelError } {
+    std.json.decode<u64>(j_get(obj,key)) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Expected unsigned integer '$key'" } },
+    }
+}
+
+priv fn model_bool(obj: str, key: str) fails { ModelError } {
+    let raw = j_get(obj,key)
+    if raw != "true" && raw != "false" { fail ModelError { reason: "Expected boolean '$key'" } }
+}
+
+priv fn model_num(v: f64) -> str { std.json.encode<f64>(v) }
+
+priv fn model_list(obj: str, key: str) -> Vec<str> fails { ModelError } {
+    let raw = j_get(obj,key)
+    if !raw.starts_with("[") { fail ModelError { reason: "Expected array '$key'" } }
+    j_items(raw)
+}
+
+priv fn model_name(name: str) fails { ModelError } {
+    model_assert(!name.trim().is_empty(),"Enter a name")?
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos < name.len() {
+        let ch = std.text.scalar_at(name,pos)
+        model_assert(ch >= 32 && (ch < 127 || ch > 159),"Names must be printable")?
+        pos += std.text.scalar_len(name.byte(pos))
+        count += 1
+        model_assert(count <= 64,"Names are limited to 64 characters")?
+    }
+}
+
+priv fn model_track_body(id: u64, name: str, color: u64, instrument: str) -> str {
+    let patch = j_set(MODEL_PATCH,"instrument",j_quote(instrument))
+    "{\"id\":$id,\"name\":${j_quote(name)},\"color\":$color,\"patch\":$patch,\"gain\":0.7,\"pan\":0.0,\"muted\":false,\"solo\":false,\"reverb\":0.1,\"delay\":0.0,\"inserts\":[],\"automation\":[]}"
+}
+
+pub fn model_new(name: str) -> str {
+    let first = "{\"id\":2,\"name\":\"First phrase\",\"start\":0.0,\"length\":16.0,\"muted\":false,\"notes\":[]}"
+    let track = j_set(model_track_body(1,"Keys",0,"keys"),"clips","[$first]")
+    let title = if name.is_empty() { "Untitled" } else { name.clone() }
+    "{\"version\":1,\"name\":${j_quote(title)},\"bpm\":112.0,\"length\":64.0,\"loop_start\":0.0,\"loop_end\":16.0,\"looping\":true,\"metronome\":false,\"swing\":0.0,\"master\":0.85,\"inserts\":[],\"tracks\":[$track]}"
+}
+
+priv fn model_load(project: str) -> ModelDoc fails { ModelError } {
+    model_assert(j_valid(project),"Invalid project JSON or duplicate key")?
+    let doc = ModelDoc {}
+    let tracks = model_list(project,"tracks")?
+    doc.body = j_set(project,"tracks","")
+    doc.media = j_get(doc.body,"media")
+    if !doc.media.is_empty() {
+        model_assert(doc.media.starts_with("["),"Expected media array")?
+        doc.body = j_set(doc.body,"media","")
+        let sources = j_items(doc.media)
+        model_assert(sources.len() <= 4096,"Too many audio sources")?
+        for m in sources {
+            let sample = model_sample(j_get(m,"sample"))?
+            doc.samples.insert(j_u64(m,"id"),sample)
+        }
+    }
+    for track in tracks {
+        let clips = model_list(track,"clips")?
+        doc.tracks.push(ModelTrack { id: j_u64(track,"id"), body: j_set(track,"clips",""), clips })
+    }
+    doc
+}
+
+priv fn model_pack(doc: ModelDoc) -> str {
+    let rows: Vec<str> = []
+    for t in doc.tracks { rows.push(j_set(t.body,"clips",j_array(t.clips))) }
+    let body = j_set(doc.body,"tracks",j_array(rows))
+    if doc.media.is_empty() { return body }
+    j_set(body,"media",doc.media)
+}
+
+priv fn model_track_at(doc: ModelDoc, id: u64) -> u64 fails { ModelError } {
+    for i in 0..doc.tracks.len() {
+        if doc.tracks[i].id == id { return i }
+    }
+    fail ModelError { reason: "No track $id" }
+}
+
+priv fn model_clip_at(doc: ModelDoc, id: u64) -> (u64,u64) fails { ModelError } {
+    for i in 0..doc.tracks.len() {
+        for j in 0..doc.tracks[i].clips.len() {
+            if j_u64(doc.tracks[i].clips[j],"id") == id { return (i,j) }
+        }
+    }
+    fail ModelError { reason: "No clip $id" }
+}
+
+priv fn model_register(mut seen: Set<u64>, mut next: u64, id: u64) fails { ModelError } {
+    if id == 0 || id > MODEL_MAX_ID { fail ModelError { reason: "Invalid ID $id" } }
+    if !seen.insert(id) { fail ModelError { reason: "Object ID $id is already in use" } }
+    if id >= next { next = id + 1 }
+}
+
+@derive(std.Json, Copy)
+priv struct ModelNote { id: u64, start: f64, length: f64, pitch: u64, velocity: f64 }
+
+priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
+    let p = doc.body
+    model_assert(j_u64(p,"version") == 1,"Expected .cadence version 1")?
+    model_name(j_str(p,"name"))?
+    model_range(p,"bpm",30.0,300.0)?
+    model_range(p,"length",0.25,16384.0)?
+    let length = j_f64(p,"length")
+    if !j_get(p,"conductor").is_empty() { let _ = model_map(j_get(p,"conductor"),length)? }
+    let a = model_number(p,"loop_start")?
+    let b = model_number(p,"loop_end")?
+    model_assert(a >= 0.0 && b <= length && b-a >= 0.0625,"Loop must fit the song and span at least 1/16 beat")?
+    model_bool(p,"looping")?
+    model_bool(p,"metronome")?
+    model_range(p,"swing",0.0,1.0)?
+    model_range(p,"master",0.0,2.0)?
+    model_midi_check(doc)?
+    let seen: Set<u64> = Set.new()
+    let next: u64 = 1
+    let clips: u64 = 0
+    let notes: u64 = 0
+    let frames: u64 = 0
+    let used: Set<u64> = Set.new()
+    let sources = j_items(doc.media)
+    for source in sources {
+        let id = j_u64(source,"id")
+        model_register(mut seen,mut next,id)?
+        let sample = doc.samples.lookup(id) ?? ModelSample { rate: 0, frames: 0, linked: false }
+        if !sample.linked { frames += sample.frames }
+    }
+    for t in doc.tracks {
+        model_register(mut seen,mut next,t.id)?
+        model_name(j_str(t.body,"name"))?
+        model_assert(model_integer(t.body,"color")? < 10,"Choose a color between 0 and 9")?
+        model_range(t.body,"gain",0.0,2.0)?
+        model_range(t.body,"pan",-1.0,1.0)?
+        model_range(t.body,"delay",0.0,1.0)?
+        model_range(t.body,"reverb",0.0,1.0)?
+        model_bool(t.body,"muted")?
+        model_bool(t.body,"solo")?
+        model_assert(model_in(j_str(j_get(t.body,"patch"),"instrument"),MODEL_INSTRUMENTS),"Unknown instrument")?
+        let patch = j_get(t.body,"patch")
+        if model_some(patch,"sample") {
+            let sample = model_sample(j_get(patch,"sample"))?
+            if !sample.linked { frames += sample.frames }
+        }
+        if model_some(t.body,"sample_source") {
+            let id = j_u64(t.body,"sample_source")
+            model_assert(model_sampler(t.body) && doc.samples.contains(id),"Invalid sampler source")?
+            used.insert(id)
+        }
+        clips += t.clips.len()
+        model_assert(clips <= 4096,"Up to 4096 clips per song")?
+        for clip in t.clips {
+            model_register(mut seen,mut next,j_u64(clip,"id"))?
+            model_name(j_str(clip,"name"))?
+            model_bool(clip,"muted")?
+            model_performance_check(clip)?
+            let start = model_number(clip,"start")?
+            let span = model_number(clip,"length")?
+            model_assert(start >= 0.0 && span >= MODEL_MIN_BEAT && start+span <= length+1e-8,"Clip must fit the song")?
+            if model_some(clip,"audio") {
+                let audio = j_get(clip,"audio")
+                model_audio_check(audio,model_duration(p,start,span),doc.samples)?
+                if model_some(audio,"original") {
+                    let original = j_get(audio,"original")
+                    model_assert(j_u64(original,"source") != j_u64(audio,"source"),"Stretch cannot reference itself")?
+                    model_audio_check(original,model_number(original,"seconds")?,doc.samples)?
+                    if model_some(original,"linear_pitch") { model_range(original,"linear_pitch",-24.0,24.0)? }
+                }
+                model_sources(clip,mut used)
+            }
+            let ns = std.json.decode<Vec<ModelNote>>(j_get(clip,"notes")) catch {
+                std.json.Bad { .. } => { fail ModelError { reason: "Malformed notes" } },
+            }
+            notes += ns.len()
+            model_assert(notes <= 65536,"Up to 65536 notes per song")?
+            model_assert(ns.is_empty() || !model_some(clip,"audio"),"Draw notes in a separate MIDI clip")?
+            for n in ns {
+                model_register(mut seen,mut next,n.id)?
+                model_assert(n.pitch <= 127 && n.velocity >= 0.0 && n.velocity <= 1.0,"Invalid pitch or velocity")?
+                model_assert(n.start >= 0.0 && n.length >= MODEL_MIN_BEAT && n.start+n.length <= span+1e-8,"Notes must fit the clip")?
+            }
+        }
+    }
+    model_assert(frames <= 9600000,"Samples exceed 9600000 frames")?
+    for m in sources { model_assert(used.contains(j_u64(m,"id")),"Unreferenced audio source")? }
+    next
+}
+
+pub fn model_validate(project: str) -> Reply {
+    try {
+        let doc = model_load(project)?
+        let next = model_check(doc)?
+        Reply { data: "$next" }
+    } catch {
+        ModelError { reason } => Reply { error: reason },
+    }
+}

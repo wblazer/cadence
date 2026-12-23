@@ -1,0 +1,128 @@
+namespace host
+
+@derive(Copy)
+priv struct ModelSample { rate: u64, frames: u64, linked: bool }
+
+priv fn model_pcm(bytes: [u8]) -> u64 fails { ModelError } {
+    model_assert(bytes.len <= 102400004,"Sample too large")?
+    let decoded = std.enc.base64_decode_vec(bytes,.Standard) catch {
+        std.Malformed { .. } => { fail ModelError { reason: "Invalid PCM encoding" } },
+    }
+    let raw = decoded.view_of()
+    model_assert(raw.len > 0 && raw.len%8 == 0,"Empty or incomplete stereo sample")?
+    let at: u64 = 0
+    while at < raw.len {
+        let value = std.f32.from_bits(std.bytes.load_u32_le(raw,at))
+        if !(value.abs() <= 4.0) { fail ModelError { reason: "Invalid sample amplitude" } }
+        at += 4
+    }
+    raw.len/8
+}
+
+priv fn model_sample(raw: str) -> ModelSample fails { ModelError } {
+    model_name(j_str(raw,"name"))?
+    let rate = model_integer(raw,"sample_rate")?
+    model_assert(rate >= 8000 && rate <= 192000,"Unsupported audio source rate")?
+    let disk = j_get(raw,"disk")
+    if disk != "" && disk != "null" {
+        model_assert(j_get(raw,"pcm_f32le") == "","Audio cannot be both embedded and linked")?
+        let id = j_str(disk,"id")
+        model_assert(id.len() == 32,"Invalid media ID")?
+        for i in 0..id.len() {
+            let b = id.byte(i)
+            model_assert((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'),"Invalid media ID")?
+        }
+        let frames = model_integer(disk,"frames")?
+        model_assert(frames > 0 && frames <= 536870906 && model_integer(disk,"crc32")? <= 4294967295,"Invalid disk media")?
+        return ModelSample { rate, frames, linked: true }
+    }
+    let frames = model_pcm(j_str(raw,"pcm_f32le"))?
+    ModelSample { rate, frames, linked: false }
+}
+
+priv fn model_audio_check(audio: str, seconds: f64, media: Map<u64,ModelSample>) fails { ModelError } {
+    let id = model_integer(audio,"source")?
+    let sample = match media.lookup(id) {
+        .None => { fail ModelError { reason: "Unknown audio source $id" } },
+        .Some(found) => found,
+    }
+    model_range(audio,"speed",0.25,4.0)?
+    model_range(audio,"gain",0.0,2.0)?
+    model_bool(audio,"reverse")?
+    let offset = model_number(audio,"offset")?
+    let span = j_f64(audio,"speed")*seconds
+    model_assert(span*sample.rate.to_f64() >= 1.0-1e-8,"Keep at least one frame of the recording")?
+    model_assert(offset >= 0.0 && offset+span <= sample.frames.to_f64()/sample.rate.to_f64()+1e-8,"Trim must stay inside the source recording")?
+    if model_some(audio,"print_end") {
+        let end = model_integer(audio,"print_end")?
+        model_assert(end > 0 && end <= sample.frames && sample.frames-end <= sample.rate*16,"Invalid print release")?
+    }
+    for key in ["fade_in","fade_out"] {
+        model_range(audio,key,0.0,seconds+1e-8)?
+        let raw = j_get(audio,"${key}_range")
+        if raw != "" {
+            let range = std.json.decode<Vec<f64>>(raw) ?? []
+            model_assert(range.len() == 2 && range[0] >= 0.0 && range[0] <= range[1] && range[1] <= 1.0,"Invalid fade levels")?
+            model_assert(j_f64(audio,key) > 0.0 || (range[0] == 0.0 && range[1] == 1.0),"Fade levels require an active fade")?
+        }
+    }
+}
+
+priv fn model_sampler(body: str) -> bool {
+    let patch = j_get(body,"patch")
+    (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler") && !model_some(patch,"sample")
+}
+
+priv fn model_first(t: ModelTrack) -> u64 {
+    for c in t.clips {
+        if model_some(c,"audio") { return j_u64(j_get(c,"audio"),"source") }
+    }
+    0
+}
+
+priv fn model_pins(doc: ModelDoc) -> Map<u64,u64> {
+    let pins: Map<u64,u64> = Map.new()
+    if doc.media == "" { return pins }
+    for t in doc.tracks {
+        if !model_sampler(t.body) { continue }
+        let id = if model_some(t.body,"sample_source") { j_u64(t.body,"sample_source") } else { model_first(t) }
+        if id > 0 { pins.insert(t.id,id) }
+    }
+    pins
+}
+
+priv fn model_sources(clip: str, mut used: Set<u64>) {
+    let a = j_get(clip,"audio")
+    if a == "" || a == "null" { return }
+    used.insert(j_u64(a,"source"))
+    if model_some(a,"original") { used.insert(j_u64(j_get(a,"original"),"source")) }
+    for lane in j_items(j_get(j_get(clip,"takes"),"lanes")) {
+        used.insert(j_u64(j_get(lane,"audio"),"source"))
+    }
+}
+
+priv fn model_reconcile(mut doc: ModelDoc, pins: Map<u64,u64>) {
+    if doc.media == "" { return }
+    let used: Set<u64> = Set.new()
+    for i in 0..doc.tracks.len() {
+        let t = doc.tracks[i]
+        let old = j_u64(t.body,"sample_source")
+        let wanted = if old != 0 { old } else { pins.lookup(t.id) ?? 0 }
+        let present = false
+        for c in t.clips {
+            model_sources(c,mut used)
+            if wanted != 0 && (j_u64(j_get(c,"audio"),"source") == wanted || !j_items(j_get(c,"notes")).is_empty()) { present = true }
+        }
+        let source = if present && model_sampler(t.body) && wanted != model_first(t) { wanted } else { 0u64 }
+        if source != 0 { used.insert(source) }
+        if old != source { doc.tracks[i].body = j_set(t.body,"sample_source",if source == 0 { "" } else { "$source" }) }
+    }
+    let keep: Vec<str> = []
+    let sources = j_items(doc.media)
+    for m in sources {
+        if used.contains(j_u64(m,"id")) { keep.push(m.clone()) }
+    }
+    if keep.len() != sources.len() {
+        doc.media = if keep.is_empty() { "" } else { j_array(keep) }
+    }
+}

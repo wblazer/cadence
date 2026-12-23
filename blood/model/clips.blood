@@ -1,0 +1,185 @@
+namespace host
+
+priv fn model_copy_clip(mut ids: ModelIds, source: str, request: str) -> str fails { ModelError } {
+    let id = model_id(mut ids,request,"clip")?
+    let notes = j_items(j_get(source,"notes"))
+    for i in 0..notes.len() {
+        let key = model_id(mut ids,"{}","note")?
+        notes[i] = j_set(notes[i],"id","$key")
+    }
+    j_set(j_set(source,"id","$id"),"notes",j_array(notes))
+}
+
+priv fn model_split(mut doc: ModelDoc, mut ids: ModelIds, row: u64, pos: u64, beat: f64, request: str) fails { ModelError } {
+    let clip = doc.tracks[row].clips[pos].clone()
+    let start = j_f64(clip,"start")
+    let length = j_f64(clip,"length")
+    let split = beat-start
+    model_assert(split >= MODEL_MIN_BEAT && length-split >= MODEL_MIN_BEAT,"Split inside a clip")?
+    let id = model_id(mut ids,request,"clip")?
+    let left = j_set(model_performance_slice(clip,0.0,split),"length",model_num(split))
+    let right = j_set(model_performance_slice(clip,split,length-split),"id","$id")
+    right = j_set(j_set(right,"start",model_num(beat)),"length",model_num(length-split))
+    if model_some(clip,"audio") {
+        let audio = j_get(clip,"audio")
+        let seconds = model_duration(doc.body,start,length)
+        let cut = model_duration(doc.body,start,split)
+        left = j_set(left,"audio",model_audio_slice(audio,0.0,cut,seconds))
+        right = j_set(right,"audio",model_audio_slice(audio,cut,seconds,seconds))
+    } else {
+        let a: Vec<str> = []
+        let b: Vec<str> = []
+        for note in j_items(j_get(clip,"notes")) {
+            let s = j_f64(note,"start")
+            let span = j_f64(note,"length")
+            let end = s+span
+            let n = note.clone()
+            if s+MODEL_MIN_BEAT <= split {
+                a.push(j_set(note,"length",model_num(span.min(split-s))))
+                if end-split < MODEL_MIN_BEAT { continue }
+                let fresh = model_id(mut ids,"{}","note")?
+                n = j_set(n,"id","$fresh")
+            }
+            let offset = (s-split).max(0.0)
+            let duration = end-split-offset
+            if duration >= MODEL_MIN_BEAT {
+                b.push(j_set(j_set(n,"start",model_num(offset)),"length",model_num(duration)))
+            }
+        }
+        left = j_set(left,"notes",j_array(a))
+        right = j_set(right,"notes",j_array(b))
+    }
+    doc.tracks[row].clips[pos] = left
+    model_add_clip(mut doc,row,right)?
+}
+
+priv fn model_trim(clip: str, length: f64) -> str {
+    let notes: Vec<str> = []
+    for n in j_items(j_get(clip,"notes")) {
+        let start = j_f64(n,"start")
+        if start+MODEL_MIN_BEAT > length { continue }
+        if j_f64(n,"length") <= length-start { notes.push(n.clone()) }
+        else { notes.push(j_set(n,"length",model_num(length-start))) }
+    }
+    let result = model_performance_slice(clip,0.0,length)
+    j_set(j_set(result,"length",model_num(length)),"notes",j_array(notes))
+}
+
+priv fn model_clip_edit(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) fails { ModelError } {
+    let id = j_u64(edit,"clip")
+    let (row,pos) = model_clip_at(doc,id)?
+    if op == "split" {
+        model_split(mut doc,mut ids,row,pos,model_number(edit,"beat")?,edit)?
+        return
+    }
+    let to = if model_some(edit,"track") { model_track_at(doc,j_u64(edit,"track"))? } else { row }
+    let clip = doc.tracks[row].clips[pos].clone()
+    if op == "duplicate_clip" {
+        let copy = model_copy_clip(mut ids,clip,edit)?
+        let start = if model_some(edit,"start") { model_number(edit,"start")? } else { j_f64(clip,"start")+j_f64(clip,"length") }
+        let changed = model_clip_move(doc.body,copy,start)
+        model_add_clip(mut doc,to,changed)?
+        return
+    }
+    let _ = doc.tracks[row].clips.remove(pos) ?? ""
+    doc.tracks[row].dirty = true
+    if op == "remove_clip" || to != row || model_some(edit,"audio") { model_unpin(mut doc,0,id) }
+    if op == "remove_clip" { return }
+    let changed = model_fields(clip,edit,"name start muted")
+    if model_some(clip,"audio") || model_some(edit,"audio") {
+        changed = model_audio_edit(doc.body,clip,changed,edit)?
+    } else if model_some(edit,"length") {
+        changed = model_trim(changed,model_number(edit,"length")?)
+    }
+    model_add_clip(mut doc,to,changed)?
+}
+
+priv fn model_clip_move(body: str, clip: str, start: f64) -> str {
+    let out = j_set(clip,"start",model_num(start))
+    if model_some(clip,"audio") && !j_items(j_get(j_get(body,"conductor"),"tempos")).is_empty() {
+        let seconds = model_duration(body,j_f64(clip,"start"),j_f64(clip,"length"))
+        out = j_set(out,"length",model_num(model_span(body,start,seconds)))
+    }
+    out
+}
+
+priv fn model_arrange(mut doc: ModelDoc, mut ids: ModelIds, edit: str) fails { ModelError } {
+    let action = j_get(edit,"action")
+    let kind = j_str(action,"kind")
+    let allowed = match kind {
+        "move" | "duplicate" => "kind beats rows",
+        "paste" => "kind beat track",
+        "resize" => "kind beats",
+        "mute" => "kind muted",
+        "delete" => "kind",
+        "split" => "kind beat",
+        "isolate" => "kind start end",
+        _ => { fail ModelError { reason: "Unknown arrange action" } },
+    }
+    model_keys(action,allowed)?
+    let selected = model_selection(j_get(edit,"clips"))?
+    model_assert(!selected.is_empty() && selected.len() <= 4096,"Select clips first")?
+    let clips = std.json.decode<Vec<u64>>(j_get(edit,"clips")) ?? []
+    let first: u64 = doc.tracks.len()
+    let earliest: f64 = 16384.0
+    for id in clips {
+        let (i,j) = model_clip_at(doc,id)?
+        if i < first { first = i }
+        earliest = earliest.min(j_f64(doc.tracks[i].clips[j],"start"))
+    }
+    let beats: f64 = 0.0
+    let rows: i64 = 0
+    let cuts: Vec<f64> = []
+    if kind == "paste" {
+        rows = model_track_at(doc,j_u64(action,"track"))?.to_i64()-first.to_i64()
+        beats = model_number(action,"beat")?-earliest
+    } else if kind == "move" || kind == "duplicate" || kind == "resize" {
+        if kind != "move" || j_get(action,"beats") != "" { beats = model_number(action,"beats")? }
+        if j_get(action,"rows") != "" {
+            rows = std.json.decode<i64>(j_get(action,"rows")) ?? 9223372036854775807
+            model_assert(rows >= -doc.tracks.len().to_i64() && rows <= doc.tracks.len().to_i64(),"Not enough tracks for this selection")?
+        }
+    } else if kind == "mute" { model_bool(action,"muted")? }
+    else if kind == "isolate" || kind == "split" {
+        let beat = model_number(action,if kind == "split" { "beat" } else { "start" })?
+        let length = j_f64(doc.body,"length")
+        model_assert(beat >= 0.0 && beat < length,"Choose a cut inside the song")?
+        if kind == "isolate" {
+            let end = model_number(action,"end")?
+            model_assert(end > beat && end <= length,"Choose a range inside the song")?
+            cuts.push(end)
+        }
+        cuts.push(beat)
+    }
+    let did_cut = false
+    for id in clips {
+        let (row,pos) = model_clip_at(doc,id)?
+        let c = doc.tracks[row].clips[pos].clone()
+        let start = j_f64(c,"start")
+        let length = j_f64(c,"length")
+        if !cuts.is_empty() {
+            for cut in cuts {
+                if cut > start+1e-9 && cut < start+length-1e-9 {
+                    model_split(mut doc,mut ids,row,pos,cut,"{}")?
+                    did_cut = true
+                }
+            }
+        } else if kind == "mute" {
+            doc.tracks[row].clips[pos] = j_set(c,"muted",j_get(action,"muted"))
+            doc.tracks[row].dirty = true
+        } else if kind == "resize" {
+            let request = "{\"clip\":$id,\"length\":${model_num(length+beats)}}"
+            model_clip_edit(mut doc,mut ids,request,"clip")?
+        } else if kind == "delete" {
+            model_clip_edit(mut doc,mut ids,"{\"clip\":$id}","remove_clip")?
+        } else {
+            let target = row.to_i64()+rows
+            model_assert(target >= 0 && target < doc.tracks.len().to_i64(),"Not enough tracks for this selection")?
+            let to = doc.tracks[target.to_u64()].id
+            model_assert(start+beats >= 0.0 && start+beats < 16384.0,"Move the selection inside the song")?
+            let request = "{\"clip\":$id,\"track\":$to,\"start\":${model_num(start+beats)}}"
+            model_clip_edit(mut doc,mut ids,request,if kind == "move" { "clip" } else { "duplicate_clip" })?
+        }
+    }
+    model_assert(kind != "split" || did_cut,"Place the playhead inside a selected clip")?
+}

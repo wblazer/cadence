@@ -1,0 +1,165 @@
+namespace host
+
+priv fn model_note_inputs(mut ids: ModelIds, inputs: Vec<str>) -> Vec<str> fails { ModelError } {
+    model_assert(inputs.len() <= 65536,"Too many notes")?
+    let notes: Vec<str> = []
+    for n in inputs {
+        model_keys(n,"id start length pitch velocity")?
+        let id = model_id(mut ids,n,"note")?
+        let item = j_set(n,"id","$id")
+        if j_get(item,"velocity").is_empty() { item = j_set(item,"velocity","0.8") }
+        notes.push(item)
+    }
+    notes
+}
+
+@overflow(wrap)
+priv fn model_noise(mut state: u64) -> f64 {
+    state = state * 6364136223846793005u64 + 1442695040888963407u64
+    (state >> 32).to_f64() / 4294967295.0 * 2.0 - 1.0
+}
+
+priv fn model_selection(raw: str) -> Set<u64> fails { ModelError } {
+    let ids = std.json.decode<Vec<u64>>(raw) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Expected array of IDs" } },
+    }
+    let chosen: Set<u64> = Set.new()
+    for id in ids {
+        model_assert(chosen.insert(id),"An ID was repeated")?
+    }
+    chosen
+}
+
+priv fn model_transform(clip: str, edit: str, op: str, mut ids: ModelIds) -> str fails { ModelError } {
+    model_assert(!model_some(clip,"audio"),"Use a MIDI clip for note edits")?
+    let notes = j_items(j_get(clip,"notes"))
+    if op == "add_notes" || op == "replace_notes" {
+        let new = model_note_inputs(mut ids,model_list(edit,"notes")?)?
+        if op == "replace_notes" { return j_set(clip,"notes",j_array(new)) }
+        for n in new { notes.push(n.clone()) }
+        return j_set(clip,"notes",j_array(notes))
+    }
+    let selected: Set<u64> = Set.new()
+    let subset = op == "note" || op == "remove_notes" || model_some(edit,"notes")
+    if op == "note" { selected.insert(model_integer(edit,"note")?) }
+    else if subset { selected = model_selection(j_get(edit,"notes"))? }
+    let semitones: i64 = 0
+    let strength: f64 = 1.0
+    let grid: f64 = 1.0
+    let seed: u64 = 41
+    if op == "transpose" {
+        semitones = std.json.decode<i64>(j_get(edit,"semitones")) ?? 32768
+        model_assert(semitones >= -32768 && semitones <= 32767,"Invalid semitone count")?
+    } else if op == "quantize" {
+        model_range(edit,"grid",MODEL_MIN_BEAT,16.0)?
+        grid = j_f64(edit,"grid")
+        if model_some(edit,"strength") { strength = model_number(edit,"strength")? }
+        model_assert(strength >= 0.0 && strength <= 1.0,"Invalid strength")?
+    } else if op == "humanize" {
+        model_range(edit,"timing",0.0,1.0)?
+        model_range(edit,"velocity",0.0,1.0)?
+        if model_some(edit,"seed") { seed = model_integer(edit,"seed")? }
+    } else if op == "velocity" { model_range(edit,"velocity",0.0,1.0)? }
+    let result: Vec<str> = []
+    let length = j_f64(clip,"length")
+    let count: u64 = 0
+    for n in notes {
+        if subset && !selected.contains(j_u64(n,"id")) { result.push(n.clone()); continue }
+        count += 1
+        if op == "remove_notes" { continue }
+        let start = j_f64(n,"start")
+        let last = (length-j_f64(n,"length")).max(0.0)
+        if op == "note" {
+            result.push(model_fields(n,edit,"start length pitch velocity"))
+        } else if op == "transpose" {
+            let pitch = j_u64(n,"pitch").to_i64()+semitones
+            model_assert(pitch >= 0 && pitch <= 127,"Transpose would leave MIDI range")?
+            result.push(j_set(n,"pitch","$pitch"))
+        } else if op == "quantize" {
+            let target = (start/grid).round()*grid
+            result.push(j_set(n,"start",model_num((start+(target-start)*strength).clamp(0.0,last))))
+        } else if op == "humanize" {
+            let beat = (start+model_noise(mut seed)*j_f64(edit,"timing")).clamp(0.0,last)
+            let velocity = (j_f64(n,"velocity").to_f32()+model_noise(mut seed).to_f32()*j_f64(edit,"velocity").to_f32()).clamp(0.01,1.0)
+            result.push(j_set(j_set(n,"start",model_num(beat)),"velocity",std.json.encode<f32>(velocity)))
+        } else if op == "reverse" {
+            result.push(j_set(n,"start",model_num((length-start-j_f64(n,"length")).max(0.0))))
+        } else if op == "velocity" {
+            result.push(j_set(n,"velocity",j_get(edit,"velocity")))
+        } else { fail ModelError { reason: "Unsupported note edit: $op" } }
+    }
+    model_assert(!subset || count == selected.len(),"Some notes are not in this clip")?
+    j_set(clip,"notes",j_array(result))
+}
+
+priv fn model_shift_notes(clip: str, request: str) -> str fails { ModelError } {
+    let mask = j_str(request,"mask")
+    let notes = j_items(j_get(clip,"notes"))
+    model_assert(mask.len() == notes.len() && mask.contains("1"),"Invalid note selection")?
+    let ds = model_number(request,"start")?
+    let dl = model_number(request,"length")?
+    let dp = std.json.decode<i64>(j_get(request,"pitch")) ?? 128
+    model_assert(dp >= -128 && dp <= 127,"Pitch outside MIDI range")?
+    let span = j_f64(clip,"length")
+    let tolerance = 2.384185791015625e-7 * span.max(1.0)
+    for i in 0..notes.len() {
+        if mask.byte(i) == '0' { continue }
+        model_assert(mask.byte(i) == '1',"Invalid note selection")?
+        let start = j_f64(notes[i],"start")+ds
+        let length = j_f64(notes[i],"length")+dl
+        let pitch = j_u64(notes[i],"pitch").to_i64()+dp
+        model_assert(pitch >= 0 && pitch <= 127,"Pitch outside MIDI range")?
+        model_assert(start >= -tolerance && length >= MODEL_MIN_BEAT-tolerance && start+length <= span+tolerance,"Notes must stay inside the clip")?
+        if dl != 0.0 {
+            length = length.min(span-start).max(MODEL_MIN_BEAT)
+            notes[i] = j_set(notes[i],"length",model_num(length))
+        }
+        if ds != 0.0 { notes[i] = j_set(notes[i],"start",model_num(start.min(span-length).max(0.0))) }
+        if dp != 0 { notes[i] = j_set(notes[i],"pitch","$pitch") }
+    }
+    j_set(clip,"notes",j_array(notes))
+}
+
+priv fn model_order(a: str,b: str,notes: bool) -> std.Ordering {
+    let x = j_f64(a,"start")
+    let y = j_f64(b,"start")
+    if x != y { return model_time_order(x,y) }
+    if notes {
+        let p = j_u64(a,"pitch")
+        let q = j_u64(b,"pitch")
+        if p != q { return p.cmp(q) }
+    }
+    j_u64(a,"id").cmp(j_u64(b,"id"))
+}
+
+priv fn model_sort(mut doc: ModelDoc) {
+    for i in 0..doc.tracks.len() {
+        if !doc.tracks[i].dirty { continue }
+        let clips = doc.tracks[i].clips.clone()
+        clips.sort_by { a,b => model_order(a,b,false) }
+        for j in 0..clips.len() {
+            let notes = j_items(j_get(clips[j],"notes"))
+            if notes.len() < 2 { continue }
+            notes.sort_by { a,b => model_order(a,b,true) }
+            clips[j] = j_set(clips[j],"notes",j_array(notes))
+        }
+        doc.tracks[i].clips = clips
+    }
+}
+
+pub fn model_shift(project: str, next_id: u64, request: str) -> Reply {
+    try {
+        model_assert(j_valid(request),"Invalid shift request")?
+        let doc = model_load(project)?
+        let _ = model_check(doc)?
+        let (i,j) = model_clip_at(doc,j_u64(request,"clip"))?
+        let shifted = model_shift_notes(doc.tracks[i].clips[j],request)?
+        doc.tracks[i].clips[j] = shifted
+        doc.tracks[i].dirty = true
+        model_sort(mut doc)
+        let _ = model_check(doc)?
+        Reply { data: model_pack(doc) }
+    } catch {
+        ModelError { reason } => Reply { error: reason },
+    }
+}

@@ -1,0 +1,26 @@
+namespace host
+
+test "dynamic JSON preserves nested raw values, null and escaped keys" {
+    let raw = " { \"\\u0061\":1.2300, \"b\": [ \"a,}\",null,{\"id\":9000000000000000} ],\"c\": null } "
+    assert j_valid(raw)
+    assert j_keys(raw).len() == 3
+    assert j_get(raw,"a") == "1.2300"
+    assert j_f64(raw,"a") == 1.23
+    assert j_get(raw,"c") == "null"
+    assert j_get(raw,"d") == ""
+    let b = j_get(raw,"b")
+    assert j_find(b,9000000000000000) == "{\"id\":9000000000000000}"
+    assert j_items(b).len() == 3
+    assert j_array(j_items(b)) == "[\"a,}\",null,{\"id\":9000000000000000}]"
+    let changed = j_set(j_set(j_set(raw,"b",j_quote("b\nβ")),"c",""),"d","true")
+    assert j_valid(changed)
+    assert j_str(changed,"b") == "b\nβ" && j_get(changed,"a") == "1.2300"
+    assert j_get(changed,"c") == "" && j_bool(changed,"d")
+    assert j_items(raw).is_empty() && j_keys(b).is_empty()
+}
+
+test "JSON input rejects malformed and ambiguous documents" {
+    for bad in ["", "0 1", "null,", "true false", "[1,]", "[\"\\ud800\"]", "{\"k\":{\"a\":1,\"\\u0061\":2}}", "{\"x\":01}"] {
+        assert !j_valid(bad)
+    }
+}
