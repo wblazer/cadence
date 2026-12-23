@@ -34,7 +34,7 @@ priv fn model_midi_check(doc: ModelDoc) fails { ModelError } {
 }
 
 priv fn model_midi_store(mut doc: ModelDoc, midi: str) {
-    if !model_some(midi,"channel") && !model_some(midi,"track") && !model_some(midi,"clip") && j_items(j_get(midi,"mappings")).is_empty() && j_keys(midi).len() <= 4 {
+    if !model_some(midi,"channel") && !model_some(midi,"track") && !model_some(midi,"clip") && j_items(j_get(midi,"mappings")).is_empty() && !model_extras(midi,"channel track clip mappings") {
         doc.body = j_set(doc.body,"midi","")
     } else { doc.body = j_set(doc.body,"midi",midi) }
 }
@@ -132,9 +132,14 @@ priv fn model_performance_slice(clip: str, start: f64, length: f64) -> str {
 priv fn model_performance(clip: str, edit: str, op: str) -> str fails { ModelError } {
     let brush = model_list(edit,"points")?
     if op == "performance" {
-        for point in brush {
-            model_keys(point,"beat state")?
-            model_keys(j_get(point,"state"),"bend modulation expression brightness pressure")?
+        for i in 0..brush.len() {
+            model_keys(brush[i],"beat state")?
+            let raw = j_get(brush[i],"state")
+            model_keys(raw,"bend modulation expression brightness pressure")?
+            let state = std.json.decode<ModelState>(raw) catch {
+                std.json.Bad { .. } => { fail ModelError { reason: "Malformed MIDI expression" } },
+            }
+            brush[i] = j_set(brush[i],"state",std.json.encode(state))
         }
         return model_store_list(clip,"performance",brush)
     }

@@ -1,0 +1,50 @@
+namespace host
+
+test "non-finite values, repeated keys and malformed IDs fail before changing the project" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_new("Guards")
+        for edits in [
+            "[{\"op\":\"rename\",\"name\":\"OK\",\"\\u006eame\":\"Also\"}]",
+            "[{\"op\":\"add_notes\",\"clip\":2,\"notes\":[{\"pitch\":18446744073709551615,\"length\":1,\"start\":0}]},{\"op\":\"transpose\",\"clip\":2,\"semitones\":1}]",
+            "[{\"op\":\"time_map\",\"bpm\":90,\"map\":{\"tempos\":[{\"beat\":2,\"bpm\":100,\"typo\":true}]}}]",
+            "[{\"op\":\"track\",\"track\":1,\"gain\":1e500}]",
+            "[{\"op\":\"add_track\",\"id\":9000000000000001}]",
+            "[{\"op\":\"add_clip\",\"start\":1,\"length\":1,\"track\":1,\"id\":2}]",
+            "[{\"op\":\"patch\",\"track\":1,\"patch\":{\"graph\":{\"nodes\":[{\"id\":1,\"unit\":{\"kind\":\"multiply\",\"a\":1,\"b\":1}}],\"left\":1}}}]"
+        ] {
+            let r = model_apply(p,3,edits)
+            assert r.error != "" && r.data == "null"
+        }
+        let valid = model_apply(p,9000000000000000,"[{\"op\":\"add_track\"}]")
+        assert valid.error == "" && model_validate(valid.data).data == "9000000000000001"
+        assert model_apply(valid.data,1,"[{\"op\":\"add_track\"}]").error != ""
+    }
+}
+
+test "preserve future MIDI, conductor and plug-in state when editing unrelated properties" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_new("Fields")
+        let slot = "{\"name\":\"Echo\",\"kind\":\"effect\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"state\":{\"opaque\":\"yes\"}}"
+        let track = j_set(j_find(j_get(p,"tracks"),1),"plugins","[$slot]")
+        p = j_set(j_set(j_set(p,"tracks","[$track]"),"conductor","{\"custom\":1}"),"midi","{\"extra\":\"a\"}")
+        let r = model_edit(p,3,"[{\"op\":\"tempo\",\"bpm\":98},{\"op\":\"midi_route\"},{\"op\":\"track\",\"track\":1,\"pan\":0.1}]")
+        assert r.error == ""
+        assert j_get(j_get(r.data,"conductor"),"custom") == "1" && j_str(j_get(r.data,"midi"),"extra") == "a"
+        assert j_get(j_find(j_get(r.data,"tracks"),1),"plugins") == "[$slot]"
+    }
+}
+
+test "effect memory scales with the actual inserts, not a fixed track limit" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let edits: Vec<str> = []
+        for i in 2u64..60u64 { edits.push("{\"op\":\"add_track\",\"id\":${i+1}}") }
+        let tracks = model_edit(model_new("Bus"),3,j_array(edits))
+        assert tracks.error == ""
+        let effects: Vec<str> = []
+        for _ in 0u64..6u64 { effects.push("{\"kind\":\"delay\"}") }
+        let rack: Vec<str> = []
+        for i in 3u64..60u64 { rack.push("{\"op\":\"inserts\",\"track\":$i,\"effects\":${j_array(effects)}}") }
+        let r = model_edit(tracks.data,61,j_array(rack))
+        assert r.error.contains("160 MiB")
+    }
+}

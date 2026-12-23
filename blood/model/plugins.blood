@@ -2,7 +2,7 @@ namespace host
 
 priv fn model_rack(raw: str, fill: bool) -> Vec<str> fails { ModelError } {
     model_assert(raw.starts_with("["),"Expected a plug-in rack")?
-    let plugins = j_items(raw)
+    let plugins = model_items(raw,64)?
     model_assert(plugins.len() <= 64,"Use up to 64 plug-ins per track")?
     let result: Vec<str> = []
     for i in 0..plugins.len() {

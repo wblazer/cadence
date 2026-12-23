@@ -18,7 +18,10 @@ priv fn model_id(mut ids: ModelIds, raw: str, kind: str) -> u64 fails { ModelErr
         id = ids.next
         ids.next += 1
     }
-    if kind == "note" { ids.created.notes.push(id) }
+    if kind == "note" {
+        model_assert(ids.created.notes.len() < MODEL_SCORE/8,"Too many note IDs created in one change")?
+        ids.created.notes.push(id)
+    }
     else if kind == "clip" { ids.created.clips.push(id) }
     else { ids.created.tracks.push(id) }
     id
@@ -91,6 +94,8 @@ priv fn model_wire(edit: str) -> str fails { ModelError } {
     for key in ["muted","solo","enabled","ramp","pre"] {
         if model_some(edit,key) { model_bool(edit,key)? }
     }
+    if model_some(edit,"pitch") { model_assert(j_u64(edit,"pitch") <= 127,"Pitch must be 0–127")? }
+    if op == "send" && j_get(edit,"pre") != "" { model_bool(edit,"pre")? }
     op
 }
 
@@ -216,14 +221,19 @@ priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>)
             model_assert(op != "launch_take" || batch.len() == 1,"Apply a launcher take on its own")?
             model_reserved(mut ids,edit)?
             if model_in(op,"add_clip add_notes replace_notes") {
-                for n in j_items(j_get(edit,"notes")) { model_reserved(mut ids,n)? }
+                if j_get(edit,"notes") != "" {
+                    for n in model_list(edit,"notes")? { model_reserved(mut ids,n)? }
+                }
             }
             ops.push(op)
         }
         for i in 0..batch.len() {
             index = i+1
             model_one(mut doc,mut ids,batch[i],ops[i],bank)?
+            if model_in(ops[i],"arrange split duplicate_clip duplicate_track add_clip add_notes replace_notes comp preset") { model_growth(doc)? }
         }
+        model_growth(doc)?
+        model_check_counts(doc)?
         model_sort(mut doc)
         model_reconcile(mut doc,pins)
         let _ = model_check(doc)?
@@ -234,8 +244,8 @@ priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>)
 }
 
 pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs { StorageOS, std.sys.Env } {
-    if !j_valid(edits) { return ModelChange { error: "Invalid edits JSON or duplicate key" } }
-    let batch = j_items(edits)
+    if edits.len() > 167772160 || !j_valid(edits) { return ModelChange { error: "Invalid edits JSON, duplicate key or oversized batch" } }
+    let batch = model_items(edits,1024) ?? []
     for edit in batch {
         if j_str(edit,"op") == "preset" { return model_batch(project,next_id,batch,model_bank()) }
     }
