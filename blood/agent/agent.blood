@@ -24,6 +24,11 @@ pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { Ho
 
 pub fn agent_propose(mut h: Host, label: str, edits: str, agent: bool) -> Reply needs { HostIO } {
     if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
+    for edit in j_items(edits) {
+        if j_str(edit,"op") == "plugin_rack" && !agent_type_ok(j_get(edit,"plugins"),"empty") {
+            return Reply { error: "Choose an approved plug-in shelf entry first" }
+        }
+    }
     let change = model_apply(h.project,h.next_id,edits)
     if !change.error.is_empty() { return Reply { error: change.error } }
     agent_stage(mut h,label,change.data,edits,change.created,agent)
@@ -32,10 +37,18 @@ pub fn agent_propose(mut h: Host, label: str, edits: str, agent: bool) -> Reply 
 pub fn agent_stage(mut h: Host, label: str, project: str, edits: str, created: str, agent: bool) -> Reply needs { HostIO } {
     if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
     if label.trim().is_empty() || label.len() > 256 || label.contains("\n") || label.contains("\r") { return Reply { error: "Use a short label" } }
+    let review = agent_diff(h.project,project,"{}")
+    if !review.error.is_empty() { return review }
+    if j_get(review.data,"changed") == "[]" { return Reply { error: "Take B is identical to A" } }
     let prior = h.index.clone()
+    h.agent.review = move review.data
+    h.agent.staged = h.generation+1
     let result = host_stage(mut h,project,label,agent)
-    if !result.error.is_empty() { return result }
-    h.agent.staged = h.generation
+    if !result.error.is_empty() {
+        h.agent.staged = 0
+        h.agent.review = "null"
+        return result
+    }
     h.agent.created = created.clone()
     h.agent.edits = edits.clone()
     h.agent.phrase = "null"
@@ -55,17 +68,20 @@ pub fn agent_kept(mut h: Host) {
 
 pub fn agent_review(h: Host) -> str {
     if h.side.is_empty() { return "null" }
+    if h.agent.staged == h.generation && h.agent.review != "null" { return h.agent.review.clone() }
     agent_diff(host_original(h),host_alternative(h),"{}").data
 }
 
 fn agent_variation(h: Host, cmd: str) -> Reply {
     if h.side.is_empty() { return Reply {} }
-    let diff = agent_diff(host_original(h),host_alternative(h),cmd)
+    let first = j_get(cmd,"clip").is_empty() && j_get(cmd,"offset").is_empty()
+    let diff = if first && j_get(cmd,"limit").is_empty() { Reply { data: agent_review(h) } }
+        else { agent_diff(host_original(h),host_alternative(h),cmd) }
     if !diff.error.is_empty() { return diff }
     let current = h.agent.staged == h.generation
     let entry = if current { h.agent.entry.clone() } else { j_set(j_set(agent_variation_info(h),"side",""),"revision","${h.generation}") }
     let data = "{\"entry\":$entry,\"side\":${j_quote(h.side)},\"review\":${diff.data}}"
-    if j_get(cmd,"clip").is_empty() && j_get(cmd,"offset").is_empty() {
+    if first {
         if current {
             data = j_set(data,"edits",h.agent.edits)
             data = j_set(data,"created",h.agent.created)

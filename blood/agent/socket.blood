@@ -50,6 +50,7 @@ pub struct AgentState {
     created: str = "{\"tracks\":[],\"clips\":[],\"notes\":[]}"
     edits: str = "[]"
     entry: str = "null"
+    review: str = "null"
     dispatching: bool = false
     launched: u64 = 0
     workers: u64 = 0
@@ -142,6 +143,9 @@ fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs {
         reply = host_command(mut h,cmd,true)
         h.agent.dispatching = false
         if h.agent.launched != 0 { return "" }
+        if reply.error.is_empty() && reply.data == "null" && (op == "new" || op == "song" || op == "open" || op == "recover") {
+            reply.data = agent_status(h)
+        }
     }
     agent_wire_reply(reply,h.generation)
 }
