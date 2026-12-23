@@ -1,0 +1,130 @@
+namespace host
+
+@derive(Copy)
+priv struct IdeasHand { notes: [u64;3], register: i64 }
+
+priv struct IdeasPath { cost: i64, hands: Vec<IdeasHand> }
+
+priv fn ideas_shapes(c: IdeasChord) -> Vec<IdeasHand> {
+    let result: Vec<IdeasHand> = []
+    for i in 0u64..3 {
+        for octave in 0u64..3 {
+            let notes: [u64;3] = [0;3]
+            for k in 0u64..3 { notes[k] = c.pitches[(k+i)%3]+(octave+(k+i)/3)*12-12 }
+            if notes[0] < 48 || notes[2] > 70 { continue }
+            let center = (notes[0]+notes[2]).to_i64()-120
+            result.push(IdeasHand { notes, register: center*center/16 })
+        }
+    }
+    result
+}
+
+priv fn ideas_travel(a: IdeasHand, b: IdeasHand) -> i64 {
+    let cost = 0i64
+    for i in 0u64..3 {
+        let delta = a.notes[i].to_i64()-b.notes[i].to_i64()
+        cost += delta*delta
+    }
+    cost
+}
+
+priv fn ideas_voicings(pal: IdeasPalette, degrees: Vec<u64>) -> Vec<IdeasHand> {
+    let choices: Vec<Vec<IdeasHand>> = []
+    for d in degrees { choices.push(ideas_shapes(pal.chords[d-1])) }
+    let best = IdeasPath { cost: 1000000000, hands: [] }
+    for first in choices[0] {
+        let paths: Vec<IdeasPath> = [IdeasPath { cost: first.register, hands: [first] }]
+        for i in 1u64..degrees.len() {
+            let next: Vec<IdeasPath> = []
+            for hand in choices[i] {
+                let min = 1000000000i64
+                let winner = 0u64
+                for j in 0u64..paths.len() {
+                    let cost = paths[j].cost+ideas_travel(paths[j].hands[i-1],hand)
+                    if cost < min { min = cost; winner = j }
+                }
+                let hands = paths[winner].hands.clone()
+                hands.push(hand)
+                next.push(IdeasPath { cost: min+hand.register, hands: move hands })
+            }
+            paths = move next
+        }
+        for path in paths {
+            let cost = path.cost+ideas_travel(path.hands[degrees.len()-1],first)
+            if cost < best.cost { best = IdeasPath { cost, hands: path.hands.clone() } }
+        }
+    }
+    best.hands
+}
+
+priv fn ideas_strike(mut notes: Vec<IdeasNote>, pitch: u64, start: f64, step: f64, at: f64, length: f64, velocity: f32) {
+    notes.push(IdeasNote { pitch, start: start+at, length: length.min(step-at-0.15), velocity })
+}
+
+priv fn ideas_play(hands: Vec<IdeasHand>, beats: f64, feel: str) -> Vec<IdeasNote> {
+    let step = beats/hands.len().to_f64()
+    let notes: Vec<IdeasNote> = []
+    let accents: [f32;4] = [1.0,0.92,0.97,0.89]
+    for i in 0u64..hands.len() {
+        let hand = hands[i].notes
+        let start = i.to_f64()*step
+        let accent = accents[i%4]
+        if feel == "ripple" && step >= 0.75 {
+            let count = (step*2.0).round().max(3.0).to_u64()
+            let tick = step/count.to_f64()
+            let fingers: [u64;8] = [0,1,2,1,0,2,1,2]
+            let strength: [f32;8] = [0.76,0.48,0.67,0.53,0.61,0.73,0.49,0.59]
+            for n in 0u64..count {
+                ideas_strike(mut notes,hand[fingers[n%8]],start,step,n.to_f64()*tick,tick*1.47,strength[n%8]*accent)
+            }
+        } else if feel == "pulse" {
+            let groups = (step/4.0).round().max(1.0).to_u64()
+            let length = step/groups.to_f64()
+            let offsets: Vec<f64> = [0.0,0.375,0.75]
+            let hits: Vec<f32> = [0.72,0.54,0.62]
+            if length < 1.0 { offsets = [0.0]; hits = [0.74] }
+            else if length < 2.0 { offsets = [0.0,0.5]; hits = [0.7,0.49] }
+            let strength: [f32;3] = [0.94,0.84,1.0]
+            for group in 0u64..groups {
+                for j in 0u64..offsets.len() {
+                    let at = (group.to_f64()+offsets[j])*length
+                    for k in 0u64..3 { ideas_strike(mut notes,hand[k],start,step,at,length*0.17,hits[j]*strength[k]*accent) }
+                }
+            }
+        } else {
+            let ripple = feel == "ripple"
+            let spread = if ripple { (step-0.15)*0.34 } else { (step*0.05).min(0.018) }
+            let strength: [f32;3] = if ripple { [0.73,0.5,0.64] } else { [0.65,0.52,0.71] }
+            for k in 0u64..3 {
+                let at = spread*k.to_f64()
+                let length = if ripple { step } else { step*0.94-at }
+                ideas_strike(mut notes,hand[k],start,step,at,length,strength[k]*accent)
+            }
+        }
+    }
+    notes
+}
+
+priv fn ideas_chords(p: IdeasSong, id: u64, pal: IdeasPalette, command: str) -> IdeasPlan fails { IdeasError } {
+    let invalid = "Choose 1–8 chords by degree (1–7)"
+    let degrees = std.json.decode<Vec<u64>>(j_get(command,"degrees")) ?? []
+    ideas_require(degrees.len() >= 1 && degrees.len() <= 8,invalid)?
+    let names: Vec<str> = []
+    for d in degrees {
+        ideas_require(d >= 1 && d <= 7,invalid)?
+        names.push(pal.chords[d-1].name.clone())
+    }
+    ideas_require(pal.beats >= degrees.len().to_f64()*0.25,"Choose a longer clip or fewer chords (at least ¼ beat each)")?
+    let feel = if j_get(command,"feel") == "" { "hold" } else { j_str(command,"feel") }
+    ideas_require(host_one_of(feel,pal.feels),"Choose Hold, Pulse or Ripple")?
+    ideas_require(p.master > 0.0,"Raise the master gain to hear the chords")?
+    let notes = ideas_play(ideas_voicings(pal,degrees),pal.beats,feel)
+    let title = if feel == "ripple" { "Ripple" } else if feel == "pulse" { "Pulse" } else { "Hold" }
+    let chords = std.text.join(names," ")
+    let plan = IdeasPlan { start: pal.start, beats: pal.beats,
+        label: "Chords · ${chords.replace("dim","°")} · $title",
+        summary: "$chords · $title · ${notes.len()} notes on a new track" }
+    ideas_voice(mut plan.edits,id,"Chords","Linen Tines",1,[0.64,-0.0,0.23,0.08],ideas_solo(p),false)
+    plan.edits.push(ideas_clip(id,pal.start,pal.beats,chords,notes))
+    plan
+}

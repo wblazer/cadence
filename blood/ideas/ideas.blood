@@ -1,0 +1,228 @@
+namespace host
+
+priv struct IdeasError { reason: str }
+
+priv fn ideas_require(ok: bool, reason: str) fails { IdeasError } {
+    if !ok { fail IdeasError { reason: reason.clone() } }
+}
+
+@derive(std.Json, Copy)
+priv struct IdeasNote {
+    start: f64
+    length: f64
+    pitch: u64
+    velocity: f32
+}
+
+@derive(std.Json)
+priv struct IdeasClip {
+    id: u64
+    name: str
+    start: f64
+    length: f64
+    muted: bool = false
+    notes: Vec<IdeasNote> = []
+    @std.Json(raw: true) audio: str = "null"
+    @std.Json(raw: true) takes: str = "null"
+    @std.Json(raw: true) performance: str = "[]"
+}
+
+@derive(std.Json, Copy)
+priv struct IdeasPoint { beat: f64, value: f32 }
+
+@derive(std.Json)
+priv struct IdeasLane { param: str, points: Vec<IdeasPoint> }
+
+@derive(std.Json)
+priv struct IdeasPatch {
+    instrument: str
+    @std.Json(raw: true) graph: str = "null"
+}
+
+@derive(std.Json)
+priv struct IdeasTrack {
+    id: u64
+    name: str
+    patch: IdeasPatch
+    gain: f32
+    reverb: f32
+    delay: f32
+    muted: bool
+    solo: bool
+    clips: Vec<IdeasClip> = []
+    automation: Vec<IdeasLane> = []
+    @std.Json(raw: true) routing: str = "{}"
+}
+
+@derive(std.Json)
+priv struct IdeasSong {
+    length: f64
+    bpm: f64
+    loop_start: f64
+    loop_end: f64
+    looping: bool
+    master: f32
+    swing: f32
+    tracks: Vec<IdeasTrack>
+    @std.Json(raw: true) conductor: str = "{}"
+}
+
+priv struct IdeasPlan {
+    label: str = ""
+    summary: str = ""
+    start: f64 = 0.0
+    beats: f64 = 0.0
+    edits: Vec<str> = []
+    analysis: str = ""
+}
+
+priv fn ideas_value(points: Vec<IdeasPoint>, beat: f64) -> f32 {
+    let lo = 0u64
+    let hi = points.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if points[mid].beat <= beat { lo = mid+1 } else { hi = mid }
+    }
+    if lo == 0 { return points[0].value }
+    let a = points[lo-1]
+    if lo == points.len() { return a.value }
+    let b = points[lo]
+    a.value+(b.value-a.value)*((beat-a.beat)/(b.beat-a.beat)).to_f32()
+}
+
+priv fn ideas_gain(t: IdeasTrack, beat: f64) -> f32 {
+    for line in t.automation {
+        if line.param == "gain" && !line.points.is_empty() { return ideas_value(line.points,beat) }
+    }
+    t.gain
+}
+
+priv fn ideas_solo(p: IdeasSong) -> bool {
+    for t in p.tracks { if t.solo { return true } }
+    false
+}
+
+priv fn ideas_wet(t: IdeasTrack) -> bool {
+    let delay = t.delay > 0.0
+    let reverb = t.reverb > 0.0
+    for line in t.automation {
+        if line.points.is_empty() || (line.param != "delay" && line.param != "reverb") { continue }
+        for point in line.points { if point.value > 0.0 { return true } }
+        if line.param == "delay" { delay = false } else { reverb = false }
+    }
+    delay || reverb
+}
+
+priv fn ideas_audible(p: IdeasSong) -> Vec<bool> {
+    let solo = ideas_solo(p)
+    let down: Vec<bool> = []
+    let feeds: Vec<Vec<u64>> = []
+    let direct: Vec<bool> = []
+    let index: Map<u64,u64> = Map.new()
+    for i in 0u64..p.tracks.len() {
+        index.insert(p.tracks[i].id,i)
+        down.push(!solo || p.tracks[i].solo)
+    }
+    for t in p.tracks {
+        let output = j_u64(t.routing,"output")
+        direct.push(output == 0 || ideas_wet(t))
+        let targets: Vec<u64> = []
+        if output != 0 { targets.push(index.get(output) ?? p.tracks.len()) }
+        for send in j_items(j_get(t.routing,"sends")) {
+            targets.push(index.get(j_u64(send,"target")) ?? p.tracks.len())
+        }
+        feeds.push(move targets)
+    }
+    let up = down.clone()
+    let heard = Vec.filled<bool>(p.tracks.len(),false)
+    loop {
+        let changed = false
+        for i in 0u64..p.tracks.len() {
+            if p.tracks[i].muted { continue }
+            if down[i] && direct[i] && !heard[i] { heard[i] = true; changed = true }
+            for j in feeds[i] {
+                if j >= p.tracks.len() || p.tracks[j].muted { continue }
+                if down[i] && !down[j] { down[j] = true; changed = true }
+                if up[j] && !up[i] { up[i] = true; changed = true }
+                if (down[i] || up[j]) && heard[j] && !heard[i] { heard[i] = true; changed = true }
+            }
+        }
+        if !changed { break }
+    }
+    for i in 0u64..heard.len() { heard[i] = heard[i] && up[i] }
+    heard
+}
+
+priv fn ideas_target(p: IdeasSong, id: u64) -> (u64,u64) fails { IdeasError } {
+    for i in 0u64..p.tracks.len() {
+        for k in 0u64..p.tracks[i].clips.len() {
+            if p.tracks[i].clips[k].id == id { return (i,k) }
+        }
+    }
+    fail IdeasError { reason: "No clip $id" }
+}
+
+priv fn ideas_voice(mut edits: Vec<str>, id: u64, name: str, preset: str, color: u64, mix: [f32;4], solo: bool, reuse: bool) {
+    let identity = "\"name\":${j_quote(name)},\"color\":$color,"
+    if !reuse {
+        edits.push("{${identity}\"op\":\"add_track\",\"id\":$id}")
+        identity = ""
+    }
+    edits.push("{\"op\":\"preset\",\"track\":$id,\"name\":${j_quote(preset)}}")
+    let part = if solo { "\"solo\":true," } else { "" }
+    edits.push("{${identity}${part}\"op\":\"track\",\"track\":$id,\"gain\":${std.json.encode(mix[0])},\"pan\":${std.json.encode(mix[1])},\"reverb\":${std.json.encode(mix[2])},\"delay\":${std.json.encode(mix[3])}}")
+}
+
+priv fn ideas_clip(track: u64, start: f64, beats: f64, name: str, notes: Vec<IdeasNote>) -> str {
+    "{\"op\":\"add_clip\",\"track\":$track,\"start\":${std.json.encode(start)},\"length\":${std.json.encode(beats)},\"name\":${j_quote(name)},\"notes\":${std.json.encode(notes)}}"
+}
+
+priv fn ideas_stage(mut h: Host, plan: IdeasPlan, agent: bool) -> Reply needs { HostIO } {
+    let reply = agent_propose(mut h,plan.label,j_array(plan.edits),agent)
+    if !reply.error.is_empty() { return reply }
+    host_cue_range(mut h,plan.start,(plan.start+plan.beats).min(h.cue.length))
+    let visible = j_f64(h.viewport,"beats").max(plan.beats).min(h.length)
+    h.viewport = j_set(j_set(h.viewport,"beats",std.json.encode(visible)),"start",std.json.encode(plan.start.min((h.length-visible).max(0.0))))
+    h.directed += 1
+    h.panel = "notes"
+    if !agent {
+        h.beat = plan.start.min(h.length)
+        device_seek(h.beat)
+    }
+    reply.message = plan.summary.clone()
+    reply.data = j_set(reply.data,"summary",j_quote(plan.summary))
+    reply.data = j_set(reply.data,"start",std.json.encode(plan.start))
+    reply.data = j_set(reply.data,"beats",std.json.encode(plan.beats))
+    reply.data = j_set(reply.data,"cue",host_cue_status(h))
+    if plan.analysis != "" { reply.data = j_set(reply.data,"analysis",plan.analysis) }
+    reply
+}
+
+priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } fails { IdeasError } {
+    let op = j_str(command,"op")
+    if op != "chord_palette" && op != "form_chart" {
+        ideas_require(h.side == "","Keep or discard the current take first")?
+    }
+    let p = std.json.decode<IdeasSong>(h.project) catch {
+        std.json.Bad { .. } => { fail IdeasError { reason: "Cannot read the song for Ideas" } }
+    }
+    let raw = j_get(command,"clip")
+    let id = h.clip
+    if raw != "" && raw != "null" {
+        id = j_u64(command,"clip")
+        ideas_require(id != 0,"Invalid clip")?
+    }
+    if op == "chord_palette" || op == "chords" {
+        let palette = ideas_palette(p,id,command)?
+        if op == "chord_palette" { return Reply { data: std.json.encode(palette) } }
+        let plan = ideas_chords(p,h.next_id,palette,command)?
+        return ideas_stage(mut h,plan,agent)
+    }
+    fail IdeasError { reason: "Unknown Ideas command" }
+}
+
+pub fn ideas_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    ideas_run(mut h,command,agent) catch {
+        IdeasError { reason } => Reply { error: move reason }
+    }
+}

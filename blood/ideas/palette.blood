@@ -1,0 +1,199 @@
+namespace host
+
+@derive(std.Json)
+priv struct IdeasChord {
+    degree: u64
+    name: str
+    mood: str
+    notes: Vec<str>
+    pitches: Vec<u64>
+}
+
+@derive(std.Json)
+priv struct IdeasPalette {
+    clip: Option<u64> = .None
+    start: f64 = 0.0
+    beats: f64 = 0.0
+    basis: str = "blank"
+    suggested_key: Option<str> = .None
+    key: str = ""
+    root: u64 = 0
+    minor: bool = false
+    chords: Vec<IdeasChord> = []
+    suggested: Vec<u64> = []
+    feels: Vec<str> = ["hold","pulse","ripple"]
+}
+
+@derive(Copy)
+priv struct IdeasKey { root: u64, minor: bool, letter: u64 }
+
+priv fn ideas_key(root: u64, minor: bool) -> IdeasKey {
+    let letters: [u64;12] = if minor { [0,0,1,2,2,3,3,4,4,5,6,6] } else { [0,1,1,2,2,3,3,4,5,5,6,6] }
+    IdeasKey { root, minor, letter: letters[root] }
+}
+
+priv fn ideas_pitch(key: IdeasKey, degree: u64) -> u64 {
+    let scale: [u64;7] = if key.minor { [0,2,3,5,7,8,10] } else { [0,2,4,5,7,9,11] }
+    key.root+scale[degree%7]+degree/7*12
+}
+
+priv fn ideas_spell(key: IdeasKey, degree: u64) -> str {
+    let letters = ["C","D","E","F","G","A","B"]
+    let natural: [u64;7] = [0,2,4,5,7,9,11]
+    let i = (key.letter+degree)%7
+    let delta = (ideas_pitch(key,degree)+12-natural[i])%12
+    if delta == 0 { return letters[i].clone() }
+    if delta == 11 { return "${letters[i]}b" }
+    if delta == 1 { return "${letters[i]}#" }
+    ""
+}
+
+priv fn ideas_parse_key(name: str) -> IdeasKey fails { IdeasError } {
+    let invalid = "Use a key such as C, Bb, F#m or D minor"
+    ideas_require(name.len() <= 32 && name.trim() != "",invalid)?
+    let clean = name.trim().replace("♯","#").replace("♭","b")
+    let natural: [u64;7] = [0,2,4,5,7,9,11]
+    let letter = 7u64
+    for i in 0u64..7 {
+        if clean.byte(0) == "CDEFGAB".byte(i) || clean.byte(0) == "cdefgab".byte(i) { letter = i }
+    }
+    ideas_require(letter < 7,invalid)?
+    let delta = 0u64
+    if clean.len() > 1 {
+        if clean.byte(1) == '#' { delta = 1 }
+        if clean.byte(1) == 'b' { delta = 11 }
+    }
+    let offset = if delta == 0 { 1u64 } else { 2u64 }
+    let suffix = clean[offset..clean.len()].trim()
+    let lower = std.text.lower(suffix)
+    let minor = suffix == "m" || lower == "minor" || lower == "min"
+    ideas_require(minor || suffix == "" || suffix == "M" || lower == "major" || lower == "maj",invalid)?
+    let key = IdeasKey { root: (natural[letter]+delta)%12, minor, letter }
+    for i in 0u64..7 { if ideas_spell(key,i) == "" { return ideas_key(key.root,minor) } }
+    key
+}
+
+priv fn ideas_key_name(key: IdeasKey) -> str {
+    if key.minor { "${ideas_spell(key,0)}m" } else { ideas_spell(key,0) }
+}
+
+priv fn ideas_chord(key: IdeasKey, i: u64) -> IdeasChord {
+    let moods = if key.minor { ["Home","Tense","Glow","Tender","Longing","Warm","Lift"] }
+        else { ["Home","Tender","Dreamy","Open","Lift","Wistful","Tense"] }
+    let root = ideas_pitch(key,i)
+    let third = ideas_pitch(key,i+2)-root
+    let fifth = ideas_pitch(key,i+4)-root
+    let base = 48u64+root%12
+    let suffix = if fifth == 6 { "dim" } else if third == 3 { "m" } else { "" }
+    IdeasChord { degree: i+1, name: "${ideas_spell(key,i)}$suffix", mood: moods[i].clone(),
+        notes: [ideas_spell(key,i),ideas_spell(key,i+2),ideas_spell(key,i+4)],
+        pitches: [base,base+third,base+fifth] }
+}
+
+priv fn ideas_profile(p: IdeasSong, id: u64, mut pal: IdeasPalette) -> Vec<f64> fails { IdeasError } {
+    if id != 0 {
+        let (i,k) = ideas_target(p,id)?
+        let c = p.tracks[i].clips[k]
+        pal.beats = c.length.min(32.0)
+        let first = c.length
+        for note in c.notes { if note.velocity > 0.0 { first = first.min(note.start) } }
+        if first == c.length { first = 0.0 }
+        pal.start = c.start+((first/4.0).floor()*4.0).min(c.length-pal.beats)
+        pal.clip = .Some(id)
+    } else {
+        pal.start = p.loop_start
+        pal.beats = (p.loop_end-p.loop_start).min(16.0)
+    }
+    ideas_require(pal.beats >= 0.25,"Choose a phrase at least a sixteenth note long")?
+    let count = pal.beats.floor().max(1.0).min(4.0).to_u64()
+    let step = pal.beats/count.to_f64()
+    let values = Vec.filled<f64>(count*24,0.0)
+    let heard = ideas_audible(p)
+    for i in 0u64..p.tracks.len() {
+        let t = p.tracks[i]
+        let voice = t.patch.instrument
+        if t.patch.graph == "null" && (voice == "kit" || voice == "sampler") { continue }
+        let weight = if voice == "sub" || voice == "bass" { 2.0f64 } else { 1.0f64 }
+        for c in t.clips {
+            let selected = c.id == id
+            if c.start >= pal.start+pal.beats || c.start+c.length <= pal.start || (!selected && (c.muted || !heard[i])) { continue }
+            for n in c.notes {
+                let at = c.start+n.start
+                if n.velocity <= 0.0 || at+n.length <= pal.start || at >= pal.start+pal.beats || (!selected && ideas_gain(t,at) == 0.0) { continue }
+                for j in 0u64..count {
+                    let from = pal.start+j.to_f64()*step
+                    let overlap = (at+n.length).min(from+step)-at.max(from)
+                    if overlap <= 0.0 { continue }
+                    let accent = if (at-from).abs() < 0.08 { 1.45f64 } else { 1.0f64 }
+                    let bin = j*12+n.pitch%12+(if selected { 0u64 } else { count*12 })
+                    values[bin] += n.velocity.to_f64()*weight*accent*overlap
+                }
+            }
+        }
+    }
+    let slots: Vec<f64> = []
+    for i in 0u64..count {
+        let m = 0.0f64
+        let b = 0.0f64
+        for j in 0u64..12 { m += values[i*12+j]; b += values[(count+i)*12+j] }
+        if m > 0.0 { pal.basis = "clip" }
+        else if b > 0.0 && pal.basis == "blank" { pal.basis = "song" }
+        let focus = if m == 0.0 { 0.0f64 } else if b == 0.0 { 1.0f64 } else { (m/(m+0.35*b)).max(0.42).min(0.8) }
+        for j in 0u64..12 {
+            slots.push(values[i*12+j]*focus/m.max(1e-8)+values[(count+i)*12+j]*(1.0-focus)/b.max(1e-8))
+        }
+    }
+    slots
+}
+
+priv fn ideas_guess(slots: Vec<f64>) -> IdeasKey {
+    let best = -100.0f64
+    let key = ideas_key(0,false)
+    for minor in [true,false] {
+        let weights: [f64;12] = if minor { [1.5,-1.0,0.65,1.1,-1.0,0.8,-1.0,1.2,0.8,-1.0,0.8,-1.0] }
+            else { [1.5,-1.0,0.8,-1.0,1.1,0.8,-1.0,1.2,-1.0,0.8,-1.0,0.65] }
+        for root in 0u64..12 {
+            let score = 0.0f64
+            for j in 0u64..(slots.len()/12) {
+                let value = 0.0f64
+                for i in 0u64..12 { value += slots[j*12+(i+root)%12]*weights[i] }
+                score += value
+            }
+            if score >= best { best = score; key = ideas_key(root,minor) }
+        }
+    }
+    key
+}
+
+priv fn ideas_palette(p: IdeasSong, id: u64, command: str) -> IdeasPalette fails { IdeasError } {
+    let pal = IdeasPalette {}
+    let slots = ideas_profile(p,id,mut pal)?
+    let key = ideas_key(0,false)
+    if pal.basis != "blank" {
+        key = ideas_guess(slots)
+        pal.suggested_key = .Some(ideas_key_name(key))
+    }
+    if j_get(command,"key") != "" && j_get(command,"key") != "null" { key = ideas_parse_key(j_str(command,"key"))? }
+    pal.root = key.root
+    pal.minor = key.minor
+    pal.key = ideas_key_name(key)
+    for i in 0u64..7 { pal.chords.push(ideas_chord(key,i)) }
+    let path: [u64;4] = if key.minor { [1,6,3,7] } else { [1,6,4,5] }
+    for i in 0u64..(slots.len()/12) {
+        let best = -100.0f64
+        let chosen = path[i]
+        let empty = true
+        for j in 0u64..12 { if slots[i*12+j] > 0.0 { empty = false } }
+        if !empty {
+            for c in pal.chords {
+                let fit = slots[i*12+c.pitches[0]%12]*1.12+slots[i*12+c.pitches[1]%12]+slots[i*12+c.pitches[2]%12]*0.96
+                if c.degree == path[i] { fit += 0.05 }
+                if i > 0 && c.degree == pal.suggested[i-1] { fit -= 0.12 }
+                if c.pitches[2]-c.pitches[0] == 6 { fit -= 0.24 }
+                if fit >= best { best = fit; chosen = c.degree }
+            }
+        }
+        pal.suggested.push(chosen)
+    }
+    pal
+}
