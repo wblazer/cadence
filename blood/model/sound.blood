@@ -66,9 +66,8 @@ priv fn model_patch_check(patch: str) fails { ModelError } {
     }
     for key in ["graph","fx_graph"] {
         if model_some(patch,key) {
-            let graph = j_get(patch,key)
-            let nodes = model_list(graph,"nodes")?
-            model_assert(!nodes.is_empty() && nodes.len() <= 32 && j_u64(graph,"left") != 0 && (!model_some(graph,"right") || j_u64(graph,"right") != 0),"Invalid Grid patch")?
+            let reason = catalog_graph_check(j_get(patch,key),key=="fx_graph")
+            model_assert(reason == "",reason)?
         }
     }
 }

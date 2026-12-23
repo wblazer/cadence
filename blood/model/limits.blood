@@ -1,0 +1,182 @@
+namespace host
+
+priv const MODEL_SCORE: u64 = 33554432
+priv const MODEL_RACK: u64 = 167772160
+
+priv struct ModelBudget { score: u64 = 0, fx: u64 = 0, aligned: bool = false }
+
+priv fn model_count(raw: str) -> u64 {
+    if raw == "" { return 0 }
+    let c = std.json.Cursor.new(raw)
+    let n: u64 = 0
+    while (c.next_elem() ?? .None) is .Some { n += 1 }
+    n
+}
+
+priv fn model_chain_cost(mut usage: ModelBudget, inserts: str) {
+    for effect in j_items(inserts) {
+        usage.score += 20
+        usage.fx += 512
+        usage.fx += match j_str(effect,"kind") {
+            "delay" => 768016,
+            "reverb" => 77824,
+            "chorus" => 19216,
+            "tape" => 1184,
+            _ => 0,
+        }
+    }
+}
+
+priv fn model_track_cost(mut usage: ModelBudget, track: ModelTrack, patch: str) {
+    let body = track.body
+    let routing = j_get(body,"routing")
+    let sends = model_count(j_get(routing,"sends"))
+    usage.score += 392+j_str(body,"name").len()+8*model_count(j_get(patch,"mods"))
+    usage.score += track.clips.len()*304+sends*16
+    usage.fx += sends*96
+    if model_some(routing,"output") { usage.fx += 96 }
+    if model_some(routing,"duck") { usage.fx += 192 }
+    if !j_bool(body,"muted") && model_some(body,"print_latency") { usage.aligned = true }
+    let active = false
+    for slot in j_items(j_get(body,"plugins")) {
+        usage.score += 80+j_str(slot,"id").len()+j_str(slot,"name").len()+model_count(j_get(slot,"params"))*32
+        if !j_bool(slot,"bypass") { active = true }
+    }
+    if active && !j_bool(body,"muted") { usage.aligned = true; usage.fx += 163840 }
+    for lane in j_items(j_get(body,"automation")) { usage.score += 32+16*model_count(j_get(lane,"points")) }
+    for key in ["graph","fx_graph"] {
+        if !model_some(patch,key) { continue }
+        let nodes = model_count(j_get(j_get(patch,key),"nodes"))
+        usage.score += 96*nodes
+        usage.fx += 96*nodes
+        if key == "fx_graph" { usage.fx += 2048 }
+    }
+    model_chain_cost(mut usage,j_get(body,"inserts"))
+}
+
+priv fn model_clip_cost(mut usage: ModelBudget, clip: str, notes: u64) {
+    usage.score += j_str(clip,"name").len()+notes*32+model_count(j_get(clip,"performance"))*16
+    if !model_some(clip,"takes") { return }
+    let stack = j_get(clip,"takes")
+    usage.score += 56+model_count(j_get(stack,"picks"))*24
+    for lane in j_items(j_get(stack,"lanes")) { usage.score += 240+j_str(lane,"name").len() }
+}
+
+priv fn model_growth(doc: ModelDoc) fails { ModelError } {
+    let bytes = doc.body.len()+doc.media.len()+24
+    let clips: u64 = 0
+    for t in doc.tracks {
+        bytes += t.body.len()+12
+        clips += t.clips.len()
+        for clip in t.clips { bytes += clip.len()+1 }
+    }
+    model_assert(clips <= 4096,"Up to 4096 clips per song")?
+    model_assert(bytes <= 167772160,"Project exceeds 160 MiB")?
+}
+
+priv fn model_check_counts(doc: ModelDoc) fails { ModelError } {
+    let count: u64 = 0
+    for t in doc.tracks {
+        if !t.dirty { continue }
+        for clip in t.clips {
+            count += model_count(j_get(clip,"notes"))
+            model_assert(count <= 65536,"Up to 65536 notes per song")?
+        }
+    }
+}
+
+@derive(Copy)
+priv struct ModelEdge { time: f64, add: bool, source: u64, charge: u64 }
+priv struct ModelStream {
+    edges: Vec<ModelEdge> = []
+    indices: Map<u64,u64> = Map.new()
+    pages: Vec<u64> = []
+    active: Vec<u64> = []
+    looping: bool = false
+    entry: f64 = 0.0
+    wrap: f64 = 0.0
+}
+
+priv fn model_read_edges(mut stream: ModelStream, id: u64, start: f64, end: f64) {
+    let source = stream.indices.lookup(id) ?? stream.pages.len()
+    if source == stream.pages.len() || end <= start { return }
+    stream.edges.push(ModelEdge { time: start-0.008, add: true, source, charge: 3 })
+    stream.edges.push(ModelEdge { time: end, add: false, source, charge: 3 })
+    if stream.looping && start <= stream.entry+0.008 && start < stream.wrap && end > stream.entry {
+        stream.edges.push(ModelEdge { time: stream.wrap-0.008, add: true, source, charge: 2 })
+        stream.edges.push(ModelEdge { time: stream.wrap, add: false, source, charge: 2 })
+    }
+}
+
+priv fn model_streams_check(doc: ModelDoc) fails { ModelError } {
+    let stream = ModelStream {}
+    let total: u64 = 0
+    for id in doc.sources {
+        let sample = doc.samples.lookup(id) ?? ModelSample { rate: 0, frames: 0, linked: false }
+        if !sample.linked { continue }
+        let pages = (sample.frames+8191)/8192
+        total += pages
+        stream.indices.insert(id,stream.pages.len())
+        stream.pages.push(pages)
+        stream.active.push(0)
+    }
+    let limit: u64 = 134217728/65920
+    if total <= limit { return }
+    stream.looping = j_bool(doc.body,"looping")
+    stream.entry = model_seconds_at(doc.body,j_f64(doc.body,"loop_start"))
+    stream.wrap = model_seconds_at(doc.body,j_f64(doc.body,"loop_end"))
+    let parked: Set<u64> = Set.new()
+    for t in doc.tracks {
+        if model_some(t.body,"print_source") {
+            parked.insert(t.id)
+            parked.insert(j_u64(t.body,"print_source"))
+        }
+    }
+    let seen: Set<str> = Set.new()
+    for t in doc.tracks {
+        if j_bool(t.body,"muted") && parked.contains(t.id) { continue }
+        for clip in t.clips {
+            if !model_some(clip,"audio") || j_bool(clip,"muted") { continue }
+            let audio = j_get(clip,"audio")
+            let id = j_u64(audio,"source")
+            let beat = j_f64(clip,"start")
+            let span = j_f64(clip,"length")
+            let start = model_seconds_at(doc.body,beat)
+            let end = model_seconds_at(doc.body,beat+span)
+            let speed = j_f64(audio,"speed")
+            let offset = j_f64(audio,"offset")
+            let reverse = j_bool(audio,"reverse")
+            if stream.indices.contains(id) && seen.insert("$id/${beat.to_bits()}/${span.to_bits()}/${offset.to_bits()}/${speed.to_bits()}/$reverse") {
+                model_read_edges(mut stream,id,start,end)
+            }
+            if !model_some(clip,"takes") { continue }
+            let stack = j_get(clip,"takes")
+            let lanes = j_items(j_get(stack,"lanes"))
+            let origin = if reverse { offset+(end-start)*speed } else { offset }
+            let scale = if reverse { -speed } else { speed }
+            let pad = j_f64(stack,"blend")*0.5
+            for pick in j_items(j_get(stack,"picks")) {
+                let lane = lanes[j_u64(pick,"lane")-1]
+                let source = j_u64(j_get(lane,"audio"),"source")
+                let a = start+(j_f64(pick,"from")-pad-origin)/scale
+                let b = start+(j_f64(pick,"to")+pad-origin)/scale
+                model_read_edges(mut stream,source,start.max(a.min(b)-0.12),end.min(a.max(b)))
+            }
+        }
+    }
+    stream.edges.sort_by { a,b =>
+        if a.time == b.time && a.add != b.add { if a.add { .Greater } else { .Less } }
+        else { model_time_order(a.time,b.time) }
+    }
+    let current: u64 = 0
+    for edge in stream.edges {
+        let i = edge.source
+        let n = stream.active[i]
+        let pages = stream.pages[i]
+        current -= if n < pages { n } else { pages }
+        let updated = if edge.add { n+edge.charge } else { n-edge.charge }
+        stream.active[i] = updated
+        current += if updated < pages { updated } else { pages }
+        model_assert(current <= limit,"Overlapping audio exceeds 128 MiB of disk buffers")?
+    }
+}

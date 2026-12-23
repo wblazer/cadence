@@ -132,6 +132,20 @@ priv fn model_conductor(mut doc: ModelDoc, edit: str, op: str) fails { ModelErro
         if op == "time_map" {
             raw = j_get(edit,"map")
             model_keys(raw,"tempos meters")?
+            if j_get(raw,"tempos") != "" {
+                let tempos = model_list(raw,"tempos")?
+                for i in 0..tempos.len() {
+                    model_keys(tempos[i],"beat bpm ramp")?
+                    if j_get(tempos[i],"ramp") == "" { tempos[i] = j_set(tempos[i],"ramp","false") }
+                }
+                raw = j_set(raw,"tempos",j_array(tempos))
+            }
+            if j_get(raw,"meters") != "" {
+                for point in model_list(raw,"meters")? { model_keys(point,"beat numerator denominator")? }
+            }
+            if model_extras(prior,"tempos meters") {
+                raw = j_set(j_set(prior,"tempos",model_or(raw,"tempos","[]")),"meters",model_or(raw,"meters","[]"))
+            }
         }
         model_range(edit,"bpm",30.0,300.0)?
         doc.body = j_set(doc.body,"bpm",j_get(edit,"bpm"))
@@ -167,7 +181,7 @@ priv fn model_conductor(mut doc: ModelDoc, edit: str, op: str) fails { ModelErro
         raw = j_set(raw,field,j_array(points))
     }
     let map = model_map(raw,16384.0)?
-    if !map.tempos.is_empty() || !map.meters.is_empty() || j_keys(raw).len() > 2 {
+    if !map.tempos.is_empty() || !map.meters.is_empty() || model_extras(raw,"tempos meters") {
         if !model_some(raw,"tempos") { raw = j_set(raw,"tempos","[]") }
         if !model_some(raw,"meters") { raw = j_set(raw,"meters","[]") }
         doc.body = j_set(doc.body,"conductor",raw)

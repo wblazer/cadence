@@ -53,6 +53,11 @@ priv fn model_keys(obj: str, allowed: str) fails { ModelError } {
     }
 }
 
+priv fn model_extras(obj: str, known: str) -> bool {
+    for key in j_keys(obj) { if !model_in(key,known) { return true } }
+    false
+}
+
 priv fn model_fields(body: str, edit: str, keys: str) -> str {
     let result = body.clone()
     for k in keys.split(" ") {
@@ -91,7 +96,37 @@ priv fn model_num(v: f64) -> str { std.json.encode<f64>(v) }
 priv fn model_list(obj: str, key: str) -> Vec<str> fails { ModelError } {
     let raw = j_get(obj,key)
     if !raw.starts_with("[") { fail ModelError { reason: "Expected array '$key'" } }
-    j_items(raw)
+    let limit: u64 = match key {
+        "inserts" | "effects" => 6,
+        "mods" => 8,
+        "nodes" => 32,
+        "params" => 16384,
+        "automation" => 9,
+        "clips" | "runs" => 4096,
+        "notes" => 65536,
+        "mappings" => 1920,
+        "lanes" => 139810,
+        "picks" => 1398101,
+        _ => 2097152,
+    }
+    model_items(raw,limit)?
+}
+
+priv fn model_items(raw: str, limit: u64) -> Vec<str> fails { ModelError } {
+    let cursor = std.json.Cursor.new(raw)
+    let out: Vec<str> = []
+    loop {
+        let next = cursor.next_elem() catch { std.json.Bad { .. } => { fail ModelError { reason: "Malformed JSON array" } } }
+        match next {
+            .None => break,
+            .Some(item) => {
+                if out.len() >= limit { fail ModelError { reason: "Too many entries (limit $limit)" } }
+                let bytes = item.raw() catch { std.json.Bad { .. } => { fail ModelError { reason: "Malformed JSON array" } } }
+                out.push(std.text.from_utf8_slice(bytes) ?? "")
+            },
+        }
+    }
+    out
 }
 
 priv fn model_name(name: str) fails { ModelError } {
@@ -124,6 +159,7 @@ priv fn model_unpack(project: str) -> ModelDoc fails { std.json.Bad, ModelError 
     let root = std.json.Cursor.new(project)
     let header = std.text.Builder.new()
     let tracks = false
+    let clip_count: u64 = 0
     header.push_byte('{')
     loop {
         match root.next_field()? {
@@ -151,8 +187,11 @@ priv fn model_unpack(project: str) -> ModelDoc fails { std.json.Bad, ModelError 
                         match items.next_elem()? {
                             .None => break,
                             .Some(t) => {
+                                model_assert(doc.tracks.len() < 33554432/392,"Score exceeds the 32 MiB v1 memory budget")?
                                 let track = std.text.from_utf8_slice(t.raw()?) ?? ""
                                 let clips = model_list(track,"clips")?
+                                clip_count += clips.len()
+                                model_assert(clip_count <= 4096,"Up to 4096 clips per song")?
                                 doc.tracks.push(ModelTrack { id: j_u64(track,"id"), body: j_set(track,"clips",""), clips })
                             },
                         }
@@ -250,6 +289,8 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     model_range(p,"master",0.0,2.0)?
     let _ = model_inserts(p,"inserts",false)?
     model_midi_check(doc)?
+    let budget = ModelBudget { score: 16*model_count(j_get(j_get(p,"midi"),"mappings")) }
+    model_chain_cost(mut budget,j_get(p,"inserts"))
     let seen: Set<u64> = Set.new()
     let next: u64 = 1
     let clips: u64 = 0
@@ -276,6 +317,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         model_automation_check(t.body,length)?
         let patch = j_get(t.body,"patch")
         model_patch_check(patch)?
+        model_track_cost(mut budget,t,patch)
         if model_some(patch,"sample") {
             let sample = model_sample(j_get(patch,"sample"))?
             if !sample.linked { frames += sample.frames }
@@ -311,6 +353,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
                 std.json.Bad { .. } => { fail ModelError { reason: "Malformed notes" } },
             }
             notes += ns.len()
+            model_clip_cost(mut budget,clip,ns.len())
             model_assert(notes <= 65536,"Up to 65536 notes per song")?
             model_assert(ns.is_empty() || !model_some(clip,"audio"),"Draw notes in a separate MIDI clip")?
             for n in ns {
@@ -320,8 +363,12 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
             }
         }
     }
+    if budget.aligned { budget.fx += doc.tracks.len()*6400 }
+    model_assert(budget.score <= MODEL_SCORE,"Score exceeds 32 MiB. Thin dense automation or split the song.")?
+    model_assert(budget.fx <= MODEL_RACK,"Rack memory exceeds 160 MiB at 48 kHz. Use shared returns.")?
     model_assert(frames <= 9600000,"Samples exceed 9600000 frames")?
     model_routing_check(doc)?
+    model_streams_check(doc)?
     for id in doc.sources { model_assert(used.contains(id),"Unreferenced audio source")? }
     next
 }

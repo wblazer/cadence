@@ -5,6 +5,10 @@ priv fn model_note_inputs(mut ids: ModelIds, inputs: Vec<str>) -> Vec<str> fails
     let notes: Vec<str> = []
     for n in inputs {
         model_keys(n,"id start length pitch velocity")?
+        model_assert(model_integer(n,"pitch")? <= 127,"Pitch must be 0–127")?
+        let _ = model_number(n,"start")?
+        let _ = model_number(n,"length")?
+        if j_get(n,"velocity") != "" { let _ = model_number(n,"velocity")? }
         let id = model_id(mut ids,n,"note")?
         let item = j_set(n,"id","$id")
         if j_get(item,"velocity").is_empty() { item = j_set(item,"velocity","0.8") }
@@ -120,30 +124,43 @@ priv fn model_shift_notes(clip: str, request: str) -> str fails { ModelError } {
     j_set(clip,"notes",j_array(notes))
 }
 
-priv fn model_order(a: str,b: str,notes: bool) -> std.Ordering {
-    let x = j_f64(a,"start")
-    let y = j_f64(b,"start")
-    if x != y { return model_time_order(x,y) }
-    if notes {
-        let p = j_u64(a,"pitch")
-        let q = j_u64(b,"pitch")
-        if p != q { return p.cmp(q) }
+@derive(Copy)
+priv struct ModelOrder { start: f64, pitch: u64, id: u64, index: u64 }
+
+priv fn model_order(a: ModelOrder, b: ModelOrder) -> std.Ordering {
+    if a.start != b.start { return model_time_order(a.start,b.start) }
+    if a.pitch != b.pitch { return a.pitch.cmp(b.pitch) }
+    a.id.cmp(b.id)
+}
+
+priv fn model_sorted(mut items: Vec<str>, notes: bool) -> bool {
+    if items.len() < 2 { return false }
+    let ordered = true
+    let keys: Vec<ModelOrder> = []
+    for i in 0..items.len() {
+        let item = items[i]
+        let key = ModelOrder { start: j_f64(item,"start"), pitch: if notes { j_u64(item,"pitch") } else { 0 }, id: j_u64(item,"id"), index: i }
+        if i > 0 && model_order(keys[i-1],key) is .Greater { ordered = false }
+        keys.push(key)
     }
-    j_u64(a,"id").cmp(j_u64(b,"id"))
+    if ordered { return false }
+    keys.sort_by { a,b => model_order(a,b) }
+    let out: Vec<str> = []
+    for key in keys { out.push(items.take(key.index) ?? "") }
+    items = out
+    true
 }
 
 priv fn model_sort(mut doc: ModelDoc) {
     for i in 0..doc.tracks.len() {
         if !doc.tracks[i].dirty { continue }
-        let clips = doc.tracks[i].clips.clone()
-        clips.sort_by { a,b => model_order(a,b,false) }
-        for j in 0..clips.len() {
-            let notes = j_items(j_get(clips[j],"notes"))
-            if notes.len() < 2 { continue }
-            notes.sort_by { a,b => model_order(a,b,true) }
-            clips[j] = j_set(clips[j],"notes",j_array(notes))
+        let _ = model_sorted(mut doc.tracks[i].clips,false)
+        for j in 0..doc.tracks[i].clips.len() {
+            let notes = j_items(j_get(doc.tracks[i].clips[j],"notes"))
+            if model_sorted(mut notes,true) {
+                doc.tracks[i].clips[j] = j_set(doc.tracks[i].clips[j],"notes",j_array(notes))
+            }
         }
-        doc.tracks[i].clips = clips
     }
 }
 
