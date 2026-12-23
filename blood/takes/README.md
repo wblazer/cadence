@@ -6,4 +6,12 @@ The sole C adapter (`print.c`) turns a Blood byte slice into the renderer's fram
 
 Punch alignment uses the device's captured frame clock and the project's tempo map, not hardware latency calibration. The device exposes a single input peak. Capture is archived at stop, not periodically checkpointed. No input monitoring.
 
-Run `check/stack.py` and `check/punch.py` with two arguments: the native studio executable and Salt Glass's `.cadence` file. Set `CADENCE_CATALOG` to the absolute catalog assets directory. These integration checks use private temporary homes, socket pairs, project copies and file-backed virtual ALSA only.
+## Launcher
+
+The launcher stores pad choices, not copied audio. It converts the log into the same `launch_take` model edit for live monitoring and for a final editable B. A new cue replaces only the pending event on the affected row. Pin reads just the sounding pads. The renderer follows the project conductor, with notes repeating in beats and regions repeating in seconds; the timeline loop is not used. No project mutation is committed until Keep.
+
+Monitors are prepared on the control thread up to 16 beats ahead and extended while playing, subject to ordinary project limits. The renderer is replaced on changes and extensions, not updated by an audio-thread launch queue. Preparation latency can affect immediate or late launches, and instrument/effect tails may reset at a handoff. This is not a sample-synchronous promise. Failed plans leave the previous monitor active; a failed extension finishes at the prepared limit. A shorter end can be chosen at review.
+
+## Checks
+
+Run `check/stack.py` and `check/punch.py` with two arguments: the native studio executable and Salt Glass's `.cadence` file. For `check/jam.py`, pass the executable, Low Tide and Switchyard. Set `CADENCE_CATALOG` to the absolute catalog assets directory. These integration checks use private temporary homes, socket pairs, project copies and file-backed virtual ALSA only.

@@ -78,7 +78,7 @@ fn takes_print(mut h: Host) -> Reply needs { HostIO } {
     if result.error != "" { imports_remove(cache,peaks); return result }
     imports_publish(mut h,mut peaks)
     let back = h.takes.back
-    h.takes = TakesState {}
+    h.takes = TakesState { serial: h.takes.serial }
     takes_seek(mut h,back)
     host_focus(mut h,"{\"tracks\":[],\"clips\":[${id+1}],\"notes\":[]}")
     Reply { message: "Printed dry comp · Editable source muted underneath" }

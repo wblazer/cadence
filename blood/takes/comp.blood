@@ -7,6 +7,8 @@ struct TakesRevision {
 }
 
 pub struct TakesState {
+    serial: u64 = 0
+    jam: TakesJam = TakesJam {}
     generation: u64 = 0
     back: f64 = 0.0
     draft: str = ""
@@ -30,9 +32,7 @@ pub struct TakesState {
     page: u64 = 0
 }
 
-pub fn takes_busy(h: Host) -> bool { h.takes.axis.id != 0 }
-
-pub fn takes_launcher(h: Host) -> str { "{\"active\":false,\"generation\":0}" }
+pub fn takes_busy(h: Host) -> bool { h.takes.axis.id != 0 || h.takes.jam.phase != "" }
 
 fn takes_ready(h: Host) -> bool {
     !takes_busy(h) && h.side == "" && h.device.phase == "" && !h.recording && !h.previewing && h.hand_until <= h.now && !h.imports.active
@@ -68,7 +68,7 @@ priv fn takes_open(mut h: Host, request: str) -> Reply needs { HostIO } {
     let selected = host_select(mut h,"{\"track\":${axis.track},\"clip\":$id}",false)
     if selected.error != "" { return selected }
     takes_pause(mut h)
-    h.takes = TakesState { generation: h.generation, next: h.next_id, back: h.beat, draft: h.project.clone(), axis: move axis, a, b }
+    h.takes = TakesState { serial: h.takes.serial, generation: h.generation, next: h.next_id, back: h.beat, draft: h.project.clone(), axis: move axis, a, b }
     Reply {}
 }
 
@@ -246,7 +246,7 @@ fn takes_close(mut h: Host, keep: bool, discard: bool) -> Reply needs { HostIO }
     }
     if !keep { takes_abandon(mut h) }
     let back = h.takes.back
-    h.takes = TakesState {}
+    h.takes = TakesState { serial: h.takes.serial }
     takes_seek(mut h,back)
     result
 }
@@ -311,6 +311,7 @@ fn takes_abandon(mut h: Host) needs { HostIO } {
 
 pub fn takes_tick(mut h: Host) needs { HostIO } {
     takes_punch_tick(mut h)
+    takes_jam_tick(mut h)
 }
 
 pub fn takes_stop(mut h: Host) needs { HostIO } {
@@ -324,6 +325,9 @@ pub fn takes_stop(mut h: Host) needs { HostIO } {
 }
 
 pub fn takes_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
-    if j_str(command,"op") == "takes" { return takes_describe(h,command) }
+    let op = j_str(command,"op")
+    if op == "takes" { return takes_describe(h,command) }
+    if op == "launcher" { return takes_info(h,command) }
+    if op == "launch" { return takes_launch(mut h,command,agent) }
     Reply { error: "Unsupported launcher command" }
 }
