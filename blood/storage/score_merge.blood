@@ -1,0 +1,101 @@
+namespace host
+
+priv fn storage_values(base: str, here: str, file: str, skip: str, label: str) -> str fails { StorageProblem } {
+    let result = here.clone()
+    for key in j_keys(file) {
+        if key == skip { continue }
+        let was = j_get(base,key)
+        let now = j_get(here,key)
+        let value = j_get(file,key)
+        if value == was || value == now { continue }
+        if now != was {
+            let detail = if value.len() < 48 && now.len() < 48 { " Cadence: $now; file: $value." } else { "" }
+            fail StorageProblem { message: "$label: both changed $key.$detail Choose the file or Cadence." }
+        }
+        result = j_set(result,key,value)
+    }
+    for key in j_keys(base) {
+        if key == skip || j_get(file,key) != "" || j_get(here,key) == "" { continue }
+        storage_require(j_get(base,key) == j_get(here,key),"$label: both changed $key. Choose the file or Cadence.")?
+        result = j_set(result,key,"")
+    }
+    result
+}
+
+priv fn storage_ids(rows: Vec<str>) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for row in rows { ids.push(j_u64(row,"id")) }
+    ids
+}
+
+priv fn storage_index_ids(ids: Vec<u64>) -> Map<u64,u64> {
+    let index: Map<u64,u64> = Map.new()
+    for i in 0..ids.len() { index.insert(ids[i],i) }
+    index
+}
+
+priv fn storage_join(base: str, here: str, file: str, kind: str) -> str fails { StorageProblem } {
+    if base == here || here == file { return file.clone() }
+    if base == file { return here.clone() }
+    let old = j_items(base)
+    let active = j_items(here)
+    let disk = j_items(file)
+    let before = storage_ids(old)
+    let current = storage_ids(active)
+    let incoming = storage_ids(disk)
+    let original = storage_index_ids(before)
+    let local = storage_index_ids(current)
+    let external = storage_index_ids(incoming)
+    let order = current.clone()
+    if std.json.encode(current) == std.json.encode(before) { order = incoming.clone() }
+    else {
+        for id in incoming { if !local.contains(id) && !original.contains(id) { order.push(id) } }
+    }
+    for i in 0..old.len() {
+        let id = before[i]
+        if local.contains(id) && !external.contains(id) {
+            storage_require(active[local.lookup(id) ?? 0] == old[i],"$kind $id: the file deleted an item edited here. Choose the file or Cadence.")?
+        }
+        if !local.contains(id) && external.contains(id) {
+            storage_require(disk[external.lookup(id) ?? 0] == old[i],"$kind $id: Cadence deleted an item edited in the file. Choose the file or Cadence.")?
+        }
+    }
+    let result: Vec<str> = []
+    for id in order {
+        let a = original.lookup(id) ?? old.len()
+        let b = local.lookup(id) ?? active.len()
+        let c = external.lookup(id) ?? disk.len()
+        if a == old.len() {
+            if b < active.len() && c < disk.len() {
+                storage_require(active[b] == disk[c],"$kind $id was created on both sides. Choose the file or Cadence.")?
+            }
+            if b < active.len() { result.push(active[b].clone()) } else { result.push(disk[c].clone()) }
+            continue
+        }
+        if b == active.len() || c == disk.len() { continue }
+        let was = old[a]
+        let now = active[b]
+        let changed = disk[c]
+        if changed == was || now == changed { result.push(now.clone()); continue }
+        if now == was { result.push(changed.clone()); continue }
+        let key = if kind == "Track" { "clips" } else if kind == "Clip" { "notes" } else { "" }
+        let label = if kind == "Note" { "Note $id at beat ${j_get(was,"start")}" } else { "$kind $id" }
+        let item = storage_values(was,now,changed,key,label)?
+        if key != "" {
+            let sub = if kind == "Track" { "Clip" } else { "Note" }
+            let joined = storage_join(j_get(was,key),j_get(now,key),j_get(changed,key),sub)?
+            item = j_set(item,key,joined)
+        }
+        result.push(move item)
+    }
+    if kind != "Track" { result.sort_by(|a: str,b: str| -> std.Ordering { storage_note_order(a,b) }) }
+    j_array(result)
+}
+
+priv fn storage_merge(base: str, here: str, file: str) -> str fails { StorageProblem } {
+    if base == here || here == file { return file.clone() }
+    if base == file { return here.clone() }
+    let body = storage_values(base,here,file,"tracks","Song")?
+    let tracks = storage_join(j_get(base,"tracks"),j_get(here,"tracks"),j_get(file,"tracks"),"Track")?
+    j_set(body,"tracks",tracks)
+}

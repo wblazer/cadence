@@ -8,6 +8,7 @@ priv fn storage_replace(mut h: Host, project: str, path: str, media: str, stamp:
     h.storage.stamp = stamp.clone()
     h.storage.due = 0
     h.storage.warning = ""
+    h.storage.link = StorageLink {}
     result
 }
 
@@ -105,11 +106,16 @@ pub fn storage_command(mut h: Host, command: str, agent: bool) -> Reply needs { 
 pub fn storage_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
     if h.side != "" || h.recording { return Reply { error: "Finish the take first." } }
     let path = j_str(request,"path")
+    if action == "link_score" || action == "resolve_score" || action == "unlink_score" ||
+        (action == "open" && std.text.ascii_lower_str(path).ends_with(".score")) {
+        return storage_score_action(mut h,action,request)
+    }
     if action == "new" { return storage_new(mut h,request) }
     if action == "open" { return storage_load(mut h,path,false) }
     if action == "save_as" { return storage_save(mut h,path,j_bool(request,"overwrite")) }
     if action == "save" {
         let current = h.path.clone()
+        if current == "" && !h.score_path.is_empty() { return storage_score_action(mut h,"flush",request) }
         if current == "" { return storage_command(mut h,"{\"op\":\"save\"}",false) }
         return storage_save(mut h,current,true)
     }

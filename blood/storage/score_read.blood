@@ -1,0 +1,267 @@
+namespace host
+
+priv const STORAGE_SCORE_LIMIT: u64 = 8388608
+
+priv struct StorageProblem { message: str }
+
+priv struct StorageMusic {
+    project: str = ""
+    places: Map<u64,u64> = Map.new()
+    retime: bool = false
+}
+
+@derive(Copy, std.Json)
+priv struct StorageTone {
+    id: u64 = 0
+    start: f64
+    length: f64
+    velocity: f64
+    pitch: u64
+}
+
+priv fn storage_require(ok: bool, message: str) fails { StorageProblem } {
+    if !ok { fail StorageProblem { message: message.clone() } }
+}
+
+priv fn storage_notate(mode: str, text: str, data: str) -> str fails { StorageProblem } {
+    let (value,error) = notation.storage_notation(mode,text,data)
+    storage_require(error == "",error)?
+    value
+}
+
+priv fn storage_number(value: f64) -> str { std.json.encode<f64>(value) }
+
+priv fn storage_set(obj: str, key: str, raw: str) -> str {
+    let before = j_get(obj,key)
+    if before == raw { return obj.clone() }
+    if !before.is_empty() && !raw.is_empty() {
+        let a = std.json.decode<f64>(before) ?? -1e100
+        let b = std.json.decode<f64>(raw) ?? 1e100
+        let margin: f64 = if key == "velocity" { 0.0006 } else { 0.00006 }
+        if (a - b).abs() < margin { return obj.clone() }
+    }
+    j_set(obj,key,raw)
+}
+
+priv fn storage_fields(obj: str, written: str, keys: str) -> str {
+    let result = obj.clone()
+    for key in keys.split(" ") {
+        let raw = j_get(written,key)
+        if raw != "" { result = storage_set(result,key,raw) }
+    }
+    result
+}
+
+priv fn storage_pair(old: Vec<StorageTone>, notes: Vec<StorageTone>) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..old.len() { order.push(i) }
+    order.sort_by(|a: u64,b: u64| -> std.Ordering {
+        if old[a].start < old[b].start { .Less } else if old[a].start > old[b].start { .Greater } else { a.cmp(b) }
+    })
+    let used: Set<u64> = Set.new()
+    let pairs: Vec<u64> = []
+    for _ in notes { pairs.push(old.len()) }
+    for pass in 0..4 {
+        let reach: f64 = if pass == 3 { 1.0 } else { 0.00006 }
+        for i in 0..notes.len() {
+            let n = notes[i]
+            if pairs[i] != old.len() || n.pitch > 127 { continue }
+            let lo: u64 = 0
+            let hi = order.len()
+            while lo < hi {
+                let m = (lo + hi) / 2
+                if old[order[m]].start < n.start - reach { lo = m + 1 } else { hi = m }
+            }
+            let cost: f64 = 1000.0
+            for k in lo..order.len() {
+                let j = order[k]
+                let o = old[j]
+                if o.start > n.start + reach { break }
+                if used.contains(j) || (pass != 2 && n.pitch != o.pitch) { continue }
+                if pass == 0 && ((n.velocity - o.velocity).abs() >= 0.0006 || (n.length - o.length).abs() >= 0.00006) { continue }
+                let d = if pass == 2 { (o.pitch.to_f64() - n.pitch.to_f64()).abs() } else { (o.start - n.start).abs() }
+                if d < cost { cost = d; pairs[i] = j }
+                if d == 0.0 { break }
+            }
+            if pairs[i] != old.len() { used.insert(pairs[i]) }
+        }
+    }
+    pairs
+}
+
+priv fn storage_note_order(a: str, b: str) -> std.Ordering {
+    let first = j_f64(a,"start")
+    let second = j_f64(b,"start")
+    if first < second { return .Less }
+    if first > second { return .Greater }
+    if j_u64(a,"pitch") != j_u64(b,"pitch") { return j_u64(a,"pitch").cmp(j_u64(b,"pitch")) }
+    j_u64(a,"id").cmp(j_u64(b,"id"))
+}
+
+priv fn storage_notes(before: str, clip: str, mut next: u64, mut places: Map<u64,u64>) -> str fails { StorageProblem } {
+    let old = std.json.decode<Vec<StorageTone>>(before) ?? []
+    let raw = j_items(before)
+    let written = j_get(clip,"notes")
+    let notes = std.json.decode<Vec<StorageTone>>(written) catch {
+        std.json.Bad { .. } => fail StorageProblem { message: "Cannot read clip ${j_u64(clip,"id")} notes." },
+    }
+    storage_require(raw.len() == old.len(),"Malformed notes in studio file.")?
+    let pairs = storage_pair(old,notes)
+    let rows = j_items(written)
+    let result: Vec<str> = []
+    for i in 0..notes.len() {
+        if notes[i].pitch > 127 { continue }
+        let index = pairs[i]
+        let item = "{}"
+        let id = next
+        if index < old.len() {
+            id = old[index].id
+            item = raw[index].clone()
+        } else {
+            next += 1
+            item = "{\"id\":$id}"
+        }
+        item = storage_fields(item,rows[i],"start pitch length velocity")
+        let over = j_f64(item,"start") + j_f64(item,"length") - j_f64(clip,"length")
+        if over > 0.00000001 && over <= 0.00012 { item = j_set(item,"length",storage_number(j_f64(item,"length") - over)) }
+        result.push(move item)
+        places.insert(id,i + 1)
+    }
+    result.sort_by(|a: str,b: str| -> std.Ordering { storage_note_order(a,b) })
+    if result.len() == raw.len() {
+        let same = true
+        for i in 0..raw.len() { if result[i] != raw[i] { same = false; break } }
+        if same { return before.clone() }
+    }
+    j_array(result)
+}
+
+priv fn storage_control(key: str) -> str {
+    if key == "lfo" { "lfo_rate" } else if key == "layer" { "layer_mix" } else { key.clone() }
+}
+
+priv fn storage_sound(written: str, old: str) -> str needs { StorageOS, std.sys.Env } fails { StorageProblem } {
+    let name = j_str(written,"sound")
+    let line = j_u64(written,"line")
+    let patch = if name == "" { j_get(old,"patch") } else { model_preset(name) }
+    if patch.is_empty() {
+        if name != "" { fail StorageProblem { message: "Line $line: unknown sound “$name”. Check the built-in sounds." } }
+        fail StorageProblem { message: "Line $line: no studio sound for track ${j_u64(written,"id")}. Restore the original ID or name a built-in sound." }
+    }
+    for tweak in j_items(j_get(written,"tweaks")) {
+        let key = storage_control(j_str(tweak,"key"))
+        patch = storage_set(patch,key,j_get(tweak,"value"))
+    }
+    patch
+}
+
+priv fn storage_conductor(before: str, score: str) -> str {
+    let out = if before == "" { "{}" } else { before.clone() }
+    for key in ["tempos","meters"] {
+        let points = j_items(j_get(score,key))
+        points.sort_by(|a: str,b: str| -> std.Ordering {
+            if j_f64(a,"beat") < j_f64(b,"beat") { .Less } else if j_f64(a,"beat") > j_f64(b,"beat") { .Greater } else { .Equal }
+        })
+        let old = j_items(j_get(before,key))
+        for i in 0..points.len() {
+            if i >= old.len() { break }
+            let item = old[i]
+            let keys = if key == "tempos" { "beat bpm ramp" } else { "beat numerator denominator" }
+            let updated = storage_fields(item,points[i],keys)
+            if key == "tempos" && !j_bool(updated,"ramp") && j_get(item,"ramp") == "" {
+                points[i] = j_set(updated,"ramp","")
+            } else { points[i] = updated }
+        }
+        if !points.is_empty() || j_get(out,key) != "" { out = j_set(out,key,j_array(points)) }
+    }
+    if out == "{}" { "" } else { out }
+}
+
+priv fn storage_assemble(score: str, base: str, start: u64) -> StorageMusic needs { StorageOS, std.sys.Env } fails { StorageProblem } {
+    let source = if base.is_empty() { j_set(model_new("Untitled"),"tracks","[]") } else { base.clone() }
+    let media = j_get(source,"media")
+    let native = j_set(source,"media","")
+    let old = j_items(j_get(native,"tracks"))
+    let header = j_set(native,"tracks","")
+    let body = storage_fields(header,score,"name bpm length loop_start loop_end looping swing master")
+    body = storage_set(body,"metronome",j_get(score,"click"))
+    let conductor = storage_conductor(j_get(header,"conductor"),score)
+    body = j_set(body,"conductor",conductor)
+    let tempo = j_f64(header,"bpm") != j_f64(body,"bpm") || j_get(j_get(header,"conductor"),"tempos") != j_get(conductor,"tempos")
+    let prior: Map<u64,u64> = Map.new()
+    let clips: Vec<str> = []
+    let ids: Map<u64,u64> = Map.new()
+    for i in 0..old.len() {
+        prior.insert(j_u64(old[i],"id"),i)
+        for clip in j_items(j_get(old[i],"clips")) {
+            ids.insert(j_u64(clip,"id"),clips.len())
+            clips.push(clip.clone())
+        }
+    }
+    let next = start
+    let rows = j_items(j_get(score,"tracks"))
+    for row in rows {
+        let id = j_u64(row,"id")
+        storage_require(id <= 9000000000000000,"Use a smaller track ID.")?
+        if id >= next { next = id + 1 }
+        for c in j_items(j_get(row,"clips")) {
+            let key = j_u64(c,"id")
+            storage_require(key <= 9000000000000000,"Use a smaller clip ID.")?
+            if key >= next { next = key + 1 }
+        }
+    }
+    let result = StorageMusic {}
+    let tracks: Vec<str> = []
+    let end = j_f64(body,"length")
+    for row in rows {
+        let id = j_u64(row,"id")
+        let index = prior.lookup(id) ?? old.len()
+        let before = if index < old.len() { j_set(old[index],"clips","") } else { "{\"id\":$id,\"color\":${tracks.len() % 10},\"inserts\":[],\"automation\":[]}" }
+        let track = storage_fields(before,row,"name gain pan reverb delay muted solo")
+        let patch = storage_sound(row,before)?
+        if patch != j_get(before,"patch") {
+            track = j_set(track,"patch",patch)
+            if j_str(row,"sound") != "" {
+                track = j_set(track,"sample_source","")
+                let plugins = j_items(j_get(track,"plugins"))
+                if !plugins.is_empty() && j_str(plugins[0],"kind") == "instrument" {
+                    plugins[0] = j_set(plugins[0],"bypass","true")
+                    track = j_set(track,"plugins",j_array(plugins))
+                }
+            }
+        }
+        let parts: Vec<str> = []
+        for c in j_items(j_get(row,"clips")) {
+            let key = j_u64(c,"id")
+            let k = ids.lookup(key) ?? clips.len()
+            let was = if k < clips.len() { clips[k].clone() } else { "{\"id\":$key,\"notes\":[]}" }
+            let audio = j_get(was,"audio")
+            storage_require(j_bool(c,"audio") == (audio != "" && audio != "null"),"Line ${j_u64(c,"line")}: recording mismatch. Restore the original clip ID and audio marker.")?
+            let part = storage_fields(was,c,"name start length muted")
+            if j_bool(c,"audio") {
+                if tempo && (j_f64(c,"length") - j_f64(was,"length")).abs() < 0.00006 {
+                    let at = j_f64(was,"start")
+                    let seconds = model_seconds_at(header,at + j_f64(was,"length")) - model_seconds_at(header,at)
+                    let start_at = j_f64(part,"start")
+                    let span = model_beat_at(body,model_seconds_at(body,start_at) + seconds) - start_at
+                    part = j_set(part,"length",storage_number(span))
+                    if start_at + span > end { end = start_at + span }
+                    if (span - j_f64(c,"length")).abs() >= 0.00006 { result.retime = true }
+                }
+            } else {
+                let notes = storage_notes(j_get(was,"notes"),c,mut next,mut result.places)?
+                part = j_set(part,"notes",notes)
+            }
+            parts.push(move part)
+        }
+        parts.sort_by(|a: str,b: str| -> std.Ordering { storage_note_order(a,b) })
+        tracks.push(j_set(track,"clips",j_array(parts)))
+    }
+    if end > j_f64(body,"length") { body = j_set(body,"length",storage_number(end)) }
+    body = j_set(body,"tracks",j_array(tracks))
+    if media != "" { body = j_set(body,"media",media) }
+    let valid = model_validate(body)
+    storage_require(valid.error == "",valid.error)?
+    result.project = move body
+    result
+}
