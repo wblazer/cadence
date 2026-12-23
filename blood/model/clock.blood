@@ -1,0 +1,195 @@
+namespace host
+
+@derive(std.Json, Copy)
+priv struct ModelTempo { beat: f64, bpm: f64, ramp: bool = false }
+@derive(std.Json, Copy)
+priv struct ModelMeter { beat: f64, numerator: u64, denominator: u64 }
+@derive(std.Json)
+priv struct ModelMap { tempos: Vec<ModelTempo> = [], meters: Vec<ModelMeter> = [] }
+
+priv fn model_map(raw: str, length: f64) -> ModelMap fails { ModelError } {
+    let map = std.json.decode<ModelMap>(raw) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Malformed conductor map" } },
+    }
+    let last: f64 = 0.0
+    for point in map.tempos {
+        model_assert(point.beat > last && point.beat <= length,"Tempo points must be ordered, unique and inside the song after beat zero")?
+        model_assert(point.bpm >= 30.0 && point.bpm <= 300.0,"Tempo must be 30–300 BPM")?
+        last = point.beat
+    }
+    last = -1.0
+    for point in map.meters {
+        model_assert(point.beat >= 0.0 && point.beat > last && point.beat <= length,"Meters must be ordered, unique and inside the song")?
+        let den = point.denominator
+        model_assert(point.numerator >= 1 && point.numerator <= 255 && den >= 1 && den <= 128 && (den & (den-1)) == 0,"Use a positive numerator and power-of-two denominator")?
+        last = point.beat
+    }
+    map
+}
+
+priv fn model_elapsed(a: ModelTempo, b: ModelTempo, delta: f64) -> f64 {
+    let base = delta*60.0/a.bpm
+    if b.ramp && b.bpm != a.bpm && delta > 0.0 {
+        let ratio = delta/(b.beat-a.beat)*((b.bpm-a.bpm)/a.bpm)
+        if ratio != 0.0 { return base*(ratio.log1p()/ratio) }
+    }
+    base
+}
+
+priv fn model_clock(project: str, input: f64, inverse: bool, tempo: bool) -> f64 {
+    let bpm = j_f64(project,"bpm")
+    if bpm <= 0.0 { return 0.0 }
+    let a = ModelTempo { beat: 0.0, bpm }
+    let map = std.json.decode<ModelMap>(j_get(project,"conductor")) ?? ModelMap {}
+    let elapsed: f64 = 0.0
+    let compensation: f64 = 0.0
+    for b in map.tempos {
+        let duration = model_elapsed(a,b,b.beat-a.beat)
+        if inverse && input < elapsed+duration {
+            let seconds = input-elapsed
+            let span = seconds*a.bpm/60.0
+            if b.ramp && b.bpm != a.bpm && seconds > 0.0 {
+                let exponent = (b.bpm-a.bpm)*seconds/(60.0*(b.beat-a.beat))
+                if exponent != 0.0 { return a.beat+span*(exponent.expm1()/exponent) }
+            }
+            return a.beat+span
+        }
+        if !inverse && input < b.beat {
+            if !tempo { return elapsed+model_elapsed(a,b,input-a.beat) }
+            if b.ramp && input > a.beat { return a.bpm+(b.bpm-a.bpm)*((input-a.beat)/(b.beat-a.beat)) }
+            return a.bpm
+        }
+        let delta = duration-compensation
+        let sum = elapsed+delta
+        compensation = (sum-elapsed)-delta
+        elapsed = sum
+        a = b
+    }
+    if tempo { return a.bpm }
+    if inverse { return a.beat+(input-elapsed)*a.bpm/60.0 }
+    elapsed+(input-a.beat)*60.0/a.bpm
+}
+
+pub fn model_seconds_at(project: str, beat: f64) -> f64 { model_clock(project,beat,false,false) }
+pub fn model_beat_at(project: str, seconds: f64) -> f64 { model_clock(project,seconds,true,false) }
+pub fn model_bpm_at(project: str, beat: f64) -> f64 { model_clock(project,beat,false,true) }
+
+priv fn model_duration(p: str, beat: f64, length: f64) -> f64 {
+    model_seconds_at(p,beat+length)-model_seconds_at(p,beat)
+}
+priv fn model_span(p: str, beat: f64, seconds: f64) -> f64 {
+    model_beat_at(p,model_seconds_at(p,beat)+seconds)-beat
+}
+
+priv fn model_bar_count(start: f64, end: f64, width: f64) -> u64 {
+    if end <= start || width <= 0.0 { return 0 }
+    let whole = ((end-start)/width).floor()
+    if start+whole*width < end { return whole.to_u64()+1 }
+    whole.to_u64()
+}
+
+priv fn model_bars(project: str, beat: f64, index: u64, by_index: bool) -> (u64,f64) {
+    let map = std.json.decode<ModelMap>(j_get(project,"conductor")) ?? ModelMap {}
+    let first: u64 = 0
+    let start: f64 = 0.0
+    let width: f64 = 4.0
+    for m in map.meters {
+        let n = model_bar_count(start,m.beat,width)
+        if (by_index && first+n > index) || (!by_index && m.beat > beat) { break }
+        first += n
+        start = m.beat
+        width = m.numerator.to_f64()*4.0/m.denominator.to_f64()
+    }
+    if by_index { return (index,start+(index-first).to_f64()*width) }
+    (first+model_bar_count(start,beat,width),start)
+}
+
+pub fn model_bar_start(project: str, index: u64) -> f64 {
+    let (_,start) = model_bars(project,0.0,index,true)
+    start
+}
+pub fn model_bars_until(project: str, beat: f64) -> u64 {
+    let (bars,_) = model_bars(project,beat,0,false)
+    bars
+}
+
+priv fn model_extend(mut doc: ModelDoc, end: f64) fails { ModelError } {
+    model_assert(end <= 16384.0+1e-8,"Clip extends past 16384 beats")?
+    let length = j_f64(doc.body,"length")
+    if end <= length+1e-8 { return }
+    let new_end = model_bar_start(doc.body,model_bars_until(doc.body,end)).min(16384.0)
+    if j_f64(doc.body,"loop_start") == 0.0 && j_f64(doc.body,"loop_end") == length {
+        doc.body = j_set(doc.body,"loop_end",model_num(new_end))
+    }
+    doc.body = j_set(doc.body,"length",model_num(new_end))
+}
+
+priv fn model_conductor(mut doc: ModelDoc, edit: str, op: str) fails { ModelError } {
+    let old = doc.body.clone()
+    let prior = model_or(old,"conductor","{}")
+    let raw = prior.clone()
+    if op == "time_map" || op == "tempo" {
+        if op == "time_map" {
+            raw = j_get(edit,"map")
+            model_keys(raw,"tempos meters")?
+        }
+        model_range(edit,"bpm",30.0,300.0)?
+        doc.body = j_set(doc.body,"bpm",j_get(edit,"bpm"))
+    } else {
+        let beat = model_number(edit,"beat")?
+        let remove = op.starts_with("remove_")
+        let tempo = op == "remove_tempo" || op == "tempo_point"
+        let field = if tempo { "tempos" } else { "meters" }
+        let from = if model_some(edit,"from") { model_number(edit,"from")? } else { beat }
+        let points: Vec<str> = []
+        let prev = ""
+        for point in j_items(j_get(raw,field)) {
+            if j_f64(point,"beat") == from { prev = point.clone() }
+            else { points.push(point.clone()) }
+        }
+        if (remove || model_some(edit,"from")) && prev.is_empty() {
+            fail ModelError { reason: "No change at the specified beat" }
+        }
+        if !remove {
+            let point = if prev.is_empty() { "{}" } else { prev.clone() }
+            if tempo {
+                model_range(edit,"bpm",30.0,300.0)?
+                point = model_fields(point,edit,"beat bpm ramp")
+                if !model_some(point,"ramp") { point = j_set(point,"ramp","false") }
+            } else {
+                let _ = model_integer(edit,"numerator")?
+                let _ = model_integer(edit,"denominator")?
+                point = model_fields(point,edit,"beat numerator denominator")
+            }
+            points.push(point)
+            points.sort_by { a,b => model_time_order(j_f64(a,"beat"),j_f64(b,"beat")) }
+        }
+        raw = j_set(raw,field,j_array(points))
+    }
+    let map = model_map(raw,16384.0)?
+    if !map.tempos.is_empty() || !map.meters.is_empty() || j_keys(raw).len() > 2 {
+        if !model_some(raw,"tempos") { raw = j_set(raw,"tempos","[]") }
+        if !model_some(raw,"meters") { raw = j_set(raw,"meters","[]") }
+        doc.body = j_set(doc.body,"conductor",raw)
+    } else { doc.body = j_set(doc.body,"conductor","") }
+    if j_f64(old,"bpm") == j_f64(doc.body,"bpm") && model_or(prior,"tempos","[]") == model_or(raw,"tempos","[]") { return }
+    let end = j_f64(doc.body,"length")
+    for i in 0..doc.tracks.len() {
+        for j in 0..doc.tracks[i].clips.len() {
+            let c = doc.tracks[i].clips[j]
+            if !model_some(c,"audio") { continue }
+            let start = j_f64(c,"start")
+            let length = model_span(doc.body,start,model_duration(old,start,j_f64(c,"length")))
+            let changed = j_set(c,"length",model_num(length))
+            doc.tracks[i].clips[j] = changed
+            end = end.max(start+length)
+        }
+    }
+    model_extend(mut doc,end)?
+}
+
+priv fn model_time_order(a: f64, b: f64) -> std.Ordering {
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    .Equal
+}

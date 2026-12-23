@@ -1,0 +1,36 @@
+namespace host
+
+test "reverse slice retains source offset and in-progress fade levels" {
+    let audio = "{\"reverse\":true,\"offset\":1.0,\"speed\":1.5,\"fade_in\":2.0,\"fade_out\":0.5}"
+    let part = model_audio_slice(audio,0.5,1.5,4.0)
+    assert j_f64(part,"offset") == 4.75
+    assert j_f64(part,"fade_in") == 1.0
+    assert j_get(part,"fade_in_range") == "[0.25,0.75]"
+    assert j_f64(part,"fade_out") == 0.0
+}
+
+test "tempo integration and inverse follow beat-linear ramps and step changes" {
+    let p = "{\"bpm\":60,\"conductor\":{\"tempos\":[{\"beat\":4,\"bpm\":120,\"ramp\":true},{\"beat\":8,\"bpm\":90}]}}"
+    assert (model_seconds_at(p,4.0)-4.0*2.0f64.ln()).abs() < 1e-12
+    assert model_bpm_at(p,2.0) == 90.0 && model_bpm_at(p,7.0) == 120.0
+    for i in 0u64..100u64 {
+        let b = i.to_f64()/8.0
+        assert (model_beat_at(p,model_seconds_at(p,b))-b).abs() < 1e-12
+    }
+}
+
+test "meter changes truncate bars and bound a whole-song loop extension" {
+    let d = model_load(model_new("Demo")) ?? ModelDoc {}
+    let e = "{\"beat\":6,\"numerator\":7,\"denominator\":8}"
+    try {
+        model_conductor(mut d,e,"meter")?
+        assert model_bar_start(d.body,2) == 6.0
+        assert model_bar_start(d.body,3) == 9.5
+        assert model_bars_until(d.body,9.5) == 3
+        d.body = j_set(d.body,"loop_end","64")
+        model_extend(mut d,66.0)?
+        assert j_f64(d.body,"length") == 69.0 && j_f64(d.body,"loop_end") == 69.0
+    } catch {
+        ModelError { .. } => { assert false },
+    }
+}

@@ -1,0 +1,189 @@
+namespace host
+
+priv fn model_reserved(mut ids: ModelIds, raw: str) fails { ModelError } {
+    if !model_some(raw,"id") { return }
+    let id = model_integer(raw,"id")?
+    model_assert(id <= MODEL_MAX_ID,"ID too large")?
+    if id >= ids.next { ids.next = id+1 }
+}
+
+priv fn model_id(mut ids: ModelIds, raw: str, kind: str) -> u64 fails { ModelError } {
+    let id: u64 = 0
+    if model_some(raw,"id") {
+        id = model_integer(raw,"id")?
+        model_assert(id > 0 || kind == "note","ID must be positive")?
+    } else if kind == "note" && j_get(raw,"id") == "null" { fail ModelError { reason: "Invalid note ID" } }
+    if id == 0 {
+        model_assert(ids.next <= MODEL_MAX_ID,"No IDs available")?
+        id = ids.next
+        ids.next += 1
+    }
+    if kind == "note" { ids.created.notes.push(id) }
+    else if kind == "clip" { ids.created.clips.push(id) }
+    else { ids.created.tracks.push(id) }
+    id
+}
+
+priv fn model_schema(op: str) -> str fails { ModelError } {
+    match op {
+        "tempo" => "bpm",
+        "time_map" => "bpm map",
+        "tempo_point" => "beat bpm ramp from",
+        "meter" => "beat numerator denominator from",
+        "remove_meter" | "remove_tempo" => "beat",
+        "rename" => "name",
+        "length" => "beats",
+        "loop" => "start end enabled",
+        "swing" => "amount",
+        "metronome" => "enabled",
+        "master" => "gain",
+        "add_track" => "id name instrument color",
+        "track" => "track name color muted solo gain pan reverb delay",
+        "add_clip" => "track id name start length notes",
+        "add_notes" | "replace_notes" | "remove_notes" | "reverse" => "clip notes",
+        "note" => "clip note start length pitch velocity",
+        "transpose" => "clip notes semitones",
+        "quantize" => "clip notes grid strength",
+        "humanize" => "clip notes timing velocity seed",
+        "velocity" => "clip notes velocity",
+        _ => { fail ModelError { reason: "Unsupported edit '$op'" } },
+    }
+}
+
+priv fn model_wire(edit: str) -> str fails { ModelError } {
+    let op = j_str(edit,"op")
+    let fields = model_schema(op)?
+    model_keys(edit,"op $fields")?
+    for key in ["clip","track","target","note","id","color","channel","cc","pitch","index"] {
+        if model_some(edit,key) { let _ = model_integer(edit,key)? }
+    }
+    for key in ["name","instrument","param","controller","return_fx"] {
+        if model_some(edit,key) {
+            model_assert(j_get(edit,key).starts_with("\""),"Expected text '$key'")?
+        }
+    }
+    for key in ["start","end","beat","length","gain","pan","reverb","delay","velocity","db"] {
+        if model_some(edit,key) { let _ = model_number(edit,key)? }
+    }
+    for key in ["muted","solo","enabled","ramp","pre"] {
+        if model_some(edit,key) { model_bool(edit,key)? }
+    }
+    op
+}
+
+priv fn model_add_clip(mut doc: ModelDoc, row: u64, clip: str) fails { ModelError } {
+    model_extend(mut doc,j_f64(clip,"start")+j_f64(clip,"length"))?
+    doc.tracks[row].clips.push(clip.clone())
+    doc.tracks[row].dirty = true
+}
+
+priv fn model_add(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) fails { ModelError } {
+    if op == "add_track" {
+        let id = model_id(mut ids,edit,"track")?
+        let instrument = if model_some(edit,"instrument") { j_str(edit,"instrument") } else { "keys" }
+        model_assert(model_in(instrument,MODEL_INSTRUMENTS),"Unknown instrument")?
+        let name = if model_some(edit,"name") { j_str(edit,"name") } else { "${std.text.upper(instrument[0..1])}${instrument[1..instrument.len()]}" }
+        let color = if model_some(edit,"color") { j_u64(edit,"color") } else { doc.tracks.len()%10 }
+        doc.tracks.push(ModelTrack { id, body: model_track_body(id,name,color,instrument) })
+        return
+    }
+    let row = model_track_at(doc,j_u64(edit,"track"))?
+    let id = model_id(mut ids,edit,"clip")?
+    let count: u64 = 1
+    for t in doc.tracks { count += t.clips.len() }
+    let name = model_or(edit,"name","\"Phrase $count\"")
+    let start = model_num(model_number(edit,"start")?)
+    let length = model_num(model_number(edit,"length")?)
+    let notes: Vec<str> = []
+    if j_get(edit,"notes") != "" { notes = model_note_inputs(mut ids,model_list(edit,"notes")?)? }
+    let clip = "{\"id\":$id,\"name\":$name,\"start\":$start,\"length\":$length,\"muted\":false,\"notes\":${j_array(notes)}}"
+    model_add_clip(mut doc,row,clip)?
+}
+
+pub fn model_preset(name: str) -> str needs { StorageOS, std.sys.Env } {
+    let result = storage_resource("presets.json")
+    if !result.error.is_empty() || !j_valid(result.data) { return "" }
+    let wanted = std.text.ascii_lower_str(name)
+    for row in j_items(result.data) {
+        if std.text.ascii_lower_str(j_str(row,"name")) == wanted { return j_get(row,"patch") }
+    }
+    ""
+}
+
+priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) needs { StorageOS, std.sys.Env } fails { ModelError } {
+    match op {
+        "tempo" | "time_map" | "tempo_point" | "meter" | "remove_tempo" | "remove_meter" => model_conductor(mut doc,edit,op)?,
+        "rename" => {
+            model_name(j_str(edit,"name"))?
+            doc.body = j_set(doc.body,"name",j_get(edit,"name"))
+        },
+        "length" => {
+            let length = model_number(edit,"beats")?
+            doc.body = j_set(doc.body,"length",j_get(edit,"beats"))
+            let end = j_f64(doc.body,"loop_end").min(length)
+            doc.body = j_set(doc.body,"loop_end",model_num(end))
+            if j_f64(doc.body,"loop_start") >= end { doc.body = j_set(doc.body,"loop_start","0") }
+        },
+        "loop" => {
+            if model_some(edit,"start") { doc.body = j_set(doc.body,"loop_start",j_get(edit,"start")) }
+            if model_some(edit,"end") { doc.body = j_set(doc.body,"loop_end",j_get(edit,"end")) }
+            if model_some(edit,"enabled") { doc.body = j_set(doc.body,"looping",j_get(edit,"enabled")) }
+        },
+        "metronome" => {
+            model_bool(edit,"enabled")?
+            doc.body = j_set(doc.body,"metronome",j_get(edit,"enabled"))
+        },
+        "swing" | "master" => {
+            let key = if op == "swing" { "amount" } else { "gain" }
+            let _ = model_number(edit,key)?
+            doc.body = j_set(doc.body,op,j_get(edit,key))
+        },
+        "add_track" | "add_clip" => model_add(mut doc,mut ids,edit,op)?,
+        "track" => {
+            let i = model_track_at(doc,j_u64(edit,"track"))?
+            doc.tracks[i].body = model_fields(doc.tracks[i].body,edit,"name color muted solo gain pan reverb delay")
+        },
+        _ => {
+            let (i,j) = model_clip_at(doc,j_u64(edit,"clip"))?
+            let changed = model_transform(doc.tracks[i].clips[j],edit,op,mut ids)?
+            doc.tracks[i].clips[j] = changed
+            doc.tracks[i].dirty = true
+        },
+    }
+}
+
+pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs { StorageOS, std.sys.Env } {
+    let index: u64 = 0
+    try {
+        model_assert(j_valid(edits),"Invalid edits JSON or duplicate key")?
+        let batch = j_items(edits)
+        model_assert(!batch.is_empty() && batch.len() <= 1024,"Use 1–1024 edits per change")?
+        let doc = model_load(project)?
+        let next = model_check(doc)?
+        let ids = ModelIds { next: if next_id > next { next_id } else { next } }
+        let ops: Vec<str> = []
+        for edit in batch {
+            index += 1
+            let op = model_wire(edit)?
+            model_reserved(mut ids,edit)?
+            if model_in(op,"add_clip add_notes replace_notes") {
+                for n in j_items(j_get(edit,"notes")) { model_reserved(mut ids,n)? }
+            }
+            ops.push(op)
+        }
+        for i in 0..batch.len() {
+            index = i+1
+            model_one(mut doc,mut ids,batch[i],ops[i])?
+        }
+        model_sort(mut doc)
+        let _ = model_check(doc)?
+        ModelChange { data: model_pack(doc), created: std.json.encode(ids.created) }
+    } catch {
+        ModelError { reason } => ModelChange { error: if index == 0 { reason } else { "Edit $index: $reason" } },
+    }
+}
+
+pub fn model_edit(project: str, next_id: u64, edits: str) -> Reply needs { StorageOS, std.sys.Env } {
+    let change = model_apply(project,next_id,edits)
+    Reply { error: change.error, data: change.data }
+}

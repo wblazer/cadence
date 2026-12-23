@@ -1,0 +1,47 @@
+namespace host
+
+test "host transaction reserves explicit IDs, records new ones, sorts and rejects stale selections" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_new("Test")
+        assert model_validate(p).data == "3"
+        let batch = "[{\"op\":\"add_track\",\"instrument\":\"kit\"},{\"op\":\"add_clip\",\"id\":80,\"track\":1,\"start\":0,\"length\":4,\"notes\":[{\"start\":1,\"length\":0.25,\"pitch\":72},{\"start\":0,\"length\":0.25,\"pitch\":60,\"id\":79}]},{\"op\":\"transpose\",\"clip\":80,\"notes\":[79],\"semitones\":2}]"
+        let result = model_apply(p,40,batch)
+        assert result.error.is_empty()
+        assert result.created == "{\"tracks\":[81],\"clips\":[80],\"notes\":[82,79]}"
+        let t = j_find(j_get(result.data,"tracks"),1)
+        let notes = j_items(j_get(j_find(j_get(t,"clips"),80),"notes"))
+        assert notes.len() == 2 && j_u64(notes[0],"id") == 79 && j_u64(notes[0],"pitch") == 62
+        assert model_validate(result.data).data == "83"
+        let bad = model_edit(result.data,83,"[{\"op\":\"master\",\"gain\":0.2},{\"op\":\"remove_notes\",\"clip\":80,\"notes\":[82,123]}]")
+        assert !bad.error.is_empty() && bad.data == "null"
+        assert j_f64(result.data,"master") == 0.85
+    }
+}
+
+test "malformed or destructive edits do not produce projects" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_new("Before")
+        for one in ["{\"op\":\"add_track\",\"id\":1}","{\"op\":\"track\",\"track\":1,\"gain\":\"1\"}","{\"op\":\"tempo\",\"bpm\":1e999}","{\"op\":\"loop\",\"start\":17}","{\"op\":\"length\",\"beats\":3}","{\"op\":\"track\",\"track\":1,\"gain\":0,\"gian\":1}","{\"op\":\"add_notes\",\"clip\":2,\"notes\":[{\"start\":0,\"length\":1,\"pitch\":128}]}"] {
+            let result = model_edit(p,9,"[$one]")
+            assert !result.error.is_empty() && result.data == "null"
+        }
+        assert !model_validate(j_set(p,"version","2")).error.is_empty()
+        assert !model_validate("{\"version\":1}").error.is_empty()
+        assert !model_validate(j_set(p,"name","\"  \"")).error.is_empty()
+    }
+}
+
+test "piano-roll shift uses the clip mask in displayed order without allocating IDs" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_edit(model_new("Move"),200,"[{\"op\":\"add_notes\",\"clip\":2,\"notes\":[{\"start\":0,\"length\":0.25,\"pitch\":65},{\"start\":1,\"length\":0.25,\"pitch\":60}]}]").data
+        let raw = "{\"generation\":9,\"id\":9001,\"action\":\"shift_notes\",\"clip\":2,\"label\":\"Move notes\",\"mask\":\"01\",\"start\":-1,\"length\":0.125,\"pitch\":-1}"
+        let result = model_shift(p,202,raw)
+        assert result.error.is_empty() && model_validate(result.data).data == "202"
+        let t = j_find(j_get(result.data,"tracks"),1)
+        let notes = j_items(j_get(j_find(j_get(t,"clips"),2),"notes"))
+        assert j_u64(notes[0],"id") == 201 && j_u64(notes[0],"pitch") == 59
+        assert j_f64(notes[0],"length") == 0.375
+        assert !model_shift(p,202,j_set(raw,"mask","\"11\"")).error.is_empty()
+        assert !model_shift(p,202,j_set(raw,"mask","\"1\"")).error.is_empty()
+    }
+}
