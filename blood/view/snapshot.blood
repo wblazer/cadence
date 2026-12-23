@@ -3,7 +3,7 @@ namespace host
 priv const VIEW_LIMIT: u64 = 4194304
 
 @derive(std.Json)
-struct ViewDisk { frames: u64 }
+struct ViewDisk { id: str, frames: u64, crc32: u64 }
 
 @derive(std.Json)
 struct ViewSample {
@@ -24,6 +24,7 @@ struct ViewClip {
     length: f64 = 16.0
     muted: bool = false
     @std.Json(raw: true) audio: str = "null"
+    takes: Option<ViewTakes> = .None
     @std.Json(raw: true) notes: str = "[]"
     @std.Json(raw: true) performance: str = "[]"
 }
@@ -88,38 +89,40 @@ priv fn view_voice(t: ViewTrack, instrument: str, presets: Vec<ViewPreset>) -> s
     }
 }
 
-priv fn view_source(s: ViewSample) -> str {
+priv fn view_source(s: ViewSample, peaks: str) -> str {
     if s.sample_rate == 0 { return "null" }
     let frames = if s.disk is .Some(d) { d.frames } else { s.pcm_f32le.len() * 3 / 32 }
     let seconds = frames.to_f64() / s.sample_rate.to_f64()
-    "{\"name\":${j_quote(s.name)},\"seconds\":${std.json.encode(seconds)},\"peaks\":[]}"
+    "{\"name\":${j_quote(s.name)},\"seconds\":${std.json.encode(seconds)},\"peaks\":${peaks}}"
 }
 
-priv fn view_sampler(t: ViewTrack, media: Vec<ViewMedia>, instrument: str) -> str {
+priv fn view_sampler(h: Host, t: ViewTrack, media: Vec<ViewMedia>, instrument: str, waves: Vec<ViewWave>, full: bool) -> str {
     if instrument != "sampler" && j_str(t.patch,"layer") != "sampler" { return "null" }
     let embedded = std.json.decode<Option<ViewSample>>(j_get(t.patch,"sample")) ?? .None
-    if embedded is .Some(s) { return view_source(s) }
+    if embedded is .Some(s) { return view_source(s,if full { view_sample_strip(view_decode(h,s,0)) } else { "[]" }) }
     let id = t.sample_source ?? 0u64
     for c in t.clips {
         if id != 0 { break }
         id = j_u64(c.audio,"source")
     }
-    for m in media { if m.id == id { return view_source(m.sample) } }
+    for i in 0u64..media.len() {
+        if media[i].id == id { return view_source(media[i].sample,if full { view_sample_strip(waves[i]) } else { "[]" }) }
+    }
     "null"
 }
 
-priv fn view_clip(c: ViewClip, count: u64, show: bool) -> str {
+priv fn view_clip(c: ViewClip, count: u64, show: bool, peaks: str) -> str {
     let notes = if show { c.notes.clone() } else { "[]" }
     let perf = if show { c.performance.clone() } else { "[]" }
     if notes.len() + perf.len() > VIEW_LIMIT { return "" }
-    "{\"id\":${c.id},\"name\":${j_quote(c.name)},\"start\":${std.json.encode(c.start)},\"length\":${std.json.encode(c.length)},\"muted\":${c.muted},\"audio\":${c.audio != "null"},\"region\":${c.audio},\"peaks\":[],\"note_count\":${count},\"performance\":${perf},\"notes\":${notes}}"
+    "{\"id\":${c.id},\"name\":${j_quote(c.name)},\"start\":${std.json.encode(c.start)},\"length\":${std.json.encode(c.length)},\"muted\":${c.muted},\"audio\":${c.audio != "null"},\"region\":${c.audio},\"peaks\":${peaks},\"note_count\":${count},\"performance\":${perf},\"notes\":${notes}}"
 }
 
-priv fn view_row(t: ViewTrack, media: Vec<ViewMedia>, presets: Vec<ViewPreset>, clips: str) -> str {
+priv fn view_row(h: Host, t: ViewTrack, media: Vec<ViewMedia>, presets: Vec<ViewPreset>, clips: str, waves: Vec<ViewWave>, full: bool) -> str {
     let instrument = j_str(t.patch,"instrument")
     if instrument == "" { instrument = "keys" }
     let voice = view_voice(t,instrument,presets)
-    let sample = view_sampler(t,media,instrument)
+    let sample = view_sampler(h,t,media,instrument,waves,full)
     let patch = j_set(t.patch,"sample","")
     let row = "{\"id\":${t.id},\"name\":${j_quote(t.name)},\"voice\":${j_quote(voice)},\"color\":${t.color},\"instrument\":${j_quote(instrument)},\"muted\":${t.muted},\"solo\":${t.solo},\"gain\":${std.json.encode(t.gain)},\"pan\":${std.json.encode(t.pan)},\"reverb\":${std.json.encode(t.reverb)},\"delay\":${std.json.encode(t.delay)}"
     "${row},\"patch\":${patch},\"sample\":${sample},\"routing\":${t.routing},\"automation\":${t.automation},\"inserts\":${t.inserts},\"plugins\":${t.plugins},\"print_source\":${t.print_source},\"clips\":${clips}}"
@@ -130,8 +133,18 @@ priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: st
     let meters = j_get(p.conductor,"meters")
     if tempos == "" { tempos = "[]" }
     if meters == "" { meters = "[]" }
+    let clock = "{\"bpm\":${std.json.encode(p.bpm)},\"conductor\":${p.conductor}}"
+    let waves: Vec<ViewWave> = []
+    let detail = partial.clone()
+    if partial == "" {
+        for m in p.media {
+            let w = view_decode(h,m.sample,m.id)
+            if !view_available(w) { detail = "peaks" }
+            waves.push(move w)
+        }
+    }
     let out = std.text.Builder.with_capacity(4096)
-    out.push_str("{\"kind\":\"snapshot\",\"generation\":${h.generation},\"next_id\":${h.next_id},\"name\":${j_quote(p.name)},\"path\":${j_quote(h.path)},\"socket\":${j_quote(h.socket)},\"engine\":${j_quote(h.engine)},\"projects\":${j_quote(h.projects)},\"partial\":${j_quote(partial)}")
+    out.push_str("{\"kind\":\"snapshot\",\"generation\":${h.generation},\"next_id\":${h.next_id},\"name\":${j_quote(p.name)},\"path\":${j_quote(h.path)},\"socket\":${j_quote(h.socket)},\"engine\":${j_quote(h.engine)},\"projects\":${j_quote(h.projects)},\"partial\":${j_quote(detail)}")
     out.push_str(",\"score_path\":${j_quote(h.score_path)},\"score_status\":${j_quote(h.score_status)},\"score_trouble\":${h.score_trouble},\"score_conflict\":${h.score_conflict},\"side\":${j_quote(h.side)},\"proposal\":${j_quote(h.proposal)},\"undo\":${j_quote(h.undo)},\"redo\":${j_quote(h.redo)},\"dirty\":${h.dirty}")
     out.push_str(",\"bpm\":${std.json.encode(p.bpm)},\"length\":${std.json.encode(p.length)},\"loop_start\":${std.json.encode(p.loop_start)},\"loop_end\":${std.json.encode(p.loop_end)},\"looping\":${p.looping},\"metronome\":${p.metronome},\"swing\":${std.json.encode(p.swing)},\"master\":${std.json.encode(p.master)},\"inserts\":${p.inserts},\"tempos\":${tempos},\"meters\":${meters},\"track_count\":${p.tracks.len()},\"tracks\":[")
     for i in 0u64..p.tracks.len() {
@@ -143,14 +156,15 @@ priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: st
             let count = if i < h.index.tracks.len() && j < h.index.tracks[i].clips.len() && h.index.tracks[i].clips[j].id == c.id {
                 h.index.tracks[i].clips[j].notes.len()
             } else { j_items(c.notes).len() }
-            let part = view_clip(c,count,partial != "notes" || h.clip == c.id)
+            let peaks = if partial == "" && c.audio != "null" { view_strip(waves,clock,c) } else { "[]" }
+            let part = view_clip(c,count,partial != "notes" || h.clip == c.id,peaks)
             if part == "" || out.len() + clips.len() + part.len() > VIEW_LIMIT { return "" }
             if j > 0 { clips.push_byte(',') }
             clips.push_str(part)
         }
         clips.push_byte(']')
         if i > 0 { out.push_byte(',') }
-        out.push_str(view_row(t,p.media,presets,clips.finish()))
+        out.push_str(view_row(h,t,p.media,presets,clips.finish(),waves,partial == ""))
         if out.len() + 2 > VIEW_LIMIT { return "" }
     }
     out.push_str("]}")
@@ -167,8 +181,7 @@ pub fn view_snapshot(h: Host) -> str {
         std.json.Bad { expected, .. } => { return view_problem(h,"Cannot show project: expected ${expected}") }
     }
     let presets = std.json.decode<Vec<ViewPreset>>(h.presets) ?? []
-    let first = if p.media.len() > 0 || h.project.contains("\"pcm_f32le\"") { "peaks" } else { "" }
-    for partial in [first,"notes"] {
+    for partial in ["","peaks","notes"] {
         let frame = view_song(h,p,presets,partial)
         if frame != "" { return frame }
     }

@@ -1,0 +1,38 @@
+namespace host
+
+test "view uses host revision, label, score and note data without sending PCM" {
+    let pcm = "AAAAPwAAQL8="
+    let sample = "{\"name\":\"Hit\",\"sample_rate\":48000,\"pcm_f32le\":\"${pcm}\"}"
+    let clip = "{\"id\":7,\"notes\":[{\"id\":8,\"start\":0,\"length\":1,\"pitch\":60,\"velocity\":0.5}]}"
+    let track = "{\"id\":6,\"patch\":{\"instrument\":\"sampler\",\"sample\":${sample}},\"clips\":[${clip}]}"
+    let h = Host { project: "{\"tracks\":[${track}]}", generation: 42, next_id: 101, dirty: true,
+        score_path: "demo.score", score_conflict: true, side: "b", proposal: "Keep \"this\"", undo: "one", redo: "two" }
+    let view = view_snapshot(h)
+    assert j_valid(view) && !view.contains("pcm_f32le")
+    assert j_u64(view,"generation") == h.generation && j_u64(view,"next_id") == h.next_id
+    assert j_bool(view,"score_conflict") && j_bool(view,"dirty") && j_str(view,"score_path") == "demo.score"
+    assert j_str(view,"side") == "b" && j_str(view,"proposal") == h.proposal
+    assert j_str(view,"undo") == "one" && j_str(view,"redo") == "two"
+    let row = j_find(j_get(view,"tracks"),6)
+    assert j_str(row,"voice") == "Hit"
+    let peaks = std.json.decode<Vec<f32>>(j_get(j_get(row,"sample"),"peaks")) ?? []
+    assert peaks.len() == 128 && peaks[127] == 0.75
+    let part = j_find(j_get(row,"clips"),7)
+    assert j_u64(part,"note_count") == 1 && j_get(part,"notes") == j_get(clip,"notes")
+}
+
+test "verified disk peak blocks cover ranges and reject missing or stale media" {
+    let id = "0123456789abcdeffedcba9876543210"
+    let disk = "{\"id\":\"${id}\",\"frames\":5,\"crc32\":42}"
+    let h = Host { project: "{\"tracks\":[],\"media\":[{\"id\":9,\"sample\":{\"name\":\"Disk\",\"sample_rate\":48000,\"disk\":${disk}}}]}" }
+    let ask = "{\"source\":9,\"bins\":5}"
+    assert view_wave(h,ask).error != "" && j_str(view_snapshot(h),"partial") == "peaks"
+    let media = ViewDiskPeaks { id, rate: 48000, frames: 5, crc32: 42, width: 2,
+        blocks: [ViewPeak { left: 0.5 }, ViewPeak { low_right: -0.75 }, ViewPeak { right: 0.25 }] }
+    h.wave_media.push(move media)
+    let result = view_wave(h,ask)
+    assert result.error == "" && j_get(result.data,"peaks") == "[0.5,0.5,0.75,0.75,0.25]"
+    assert view_wave(h,"{\"source\":9,\"bins\":4097}").error != ""
+    h.wave_media[0].crc32 = 43
+    assert view_wave(h,ask).error != ""
+}

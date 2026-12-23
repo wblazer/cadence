@@ -1,0 +1,253 @@
+namespace host
+
+@derive(Copy)
+struct ViewPeak {
+    left: f32 = 0.0
+    right: f32 = 0.0
+    low_left: f32 = 0.0
+    low_right: f32 = 0.0
+}
+
+struct ViewDiskPeaks {
+    id: str
+    frames: u64
+    rate: u64
+    crc32: u64
+    width: u64
+    blocks: Vec<ViewPeak> = []
+}
+
+struct ViewWave {
+    source: u64
+    rate: u64
+    frames: u64
+    width: u64 = 256
+    pcm: Vec<u8> = []
+    blocks: Vec<ViewPeak> = []
+}
+
+@derive(std.Json)
+struct ViewAudio {
+    source: u64
+    offset: f64 = 0.0
+    speed: f64 = 1.0
+    gain: f32 = 1.0
+    reverse: bool = false
+    fade_in: f64 = 0.0
+    fade_out: f64 = 0.0
+    fade_in_range: Vec<f64> = []
+    fade_out_range: Vec<f64> = []
+}
+
+@derive(std.Json)
+struct ViewLane { origin: f64, scale: f64, seconds: f64, audio: ViewAudio }
+
+@derive(std.Json, Copy)
+struct ViewPick { lane: u64, from: f64, to: f64 }
+
+@derive(std.Json)
+struct ViewTakes {
+    lanes: Vec<ViewLane> = []
+    picks: Vec<ViewPick> = []
+    blend: f64 = 0.0
+}
+
+fn view_frames(data: [u8], start: u64, end: u64) -> ViewPeak {
+    let peak = ViewPeak {}
+    let at = start * 8
+    while at < end * 8 {
+        let l = std.f32.from_bits(std.bytes.load_u32_le(data,at))
+        let r = std.f32.from_bits(std.bytes.load_u32_le(data,at+4))
+        peak.left = peak.left.max(l)
+        peak.right = peak.right.max(r)
+        peak.low_left = peak.low_left.min(l)
+        peak.low_right = peak.low_right.min(r)
+        at += 8
+    }
+    peak
+}
+
+fn view_available(w: ViewWave) -> bool { w.frames > 0 && (w.pcm.len() > 0 || w.blocks.len() > 0) }
+
+fn view_decode(h: Host, s: ViewSample, source: u64) -> ViewWave {
+    if s.disk is .Some(d) {
+        for known in h.wave_media {
+            if known.id != d.id || known.frames != d.frames || known.rate != s.sample_rate || known.crc32 != d.crc32 { continue }
+            if known.width == 0 || d.frames == 0 || known.blocks.len() != 1 + (d.frames-1)/known.width { continue }
+            return ViewWave { source, rate: s.sample_rate, frames: d.frames, width: known.width, blocks: known.blocks.clone() }
+        }
+        return ViewWave { source, rate: s.sample_rate, frames: d.frames }
+    }
+    let pcm = std.enc.base64_decode_vec(s.pcm_f32le,.Standard) ?? []
+    let frames = pcm.len()/8
+    let blocks: Vec<ViewPeak> = []
+    let at: u64 = 0
+    while at + 256 <= frames {
+        blocks.push(view_frames(pcm.view_of(),at,at+256))
+        at += 256
+    }
+    ViewWave { source, rate: s.sample_rate, frames, pcm: move pcm, blocks: move blocks }
+}
+
+priv fn view_union(a: ViewPeak, b: ViewPeak) -> ViewPeak {
+    ViewPeak { left: a.left.max(b.left), right: a.right.max(b.right), low_left: a.low_left.min(b.low_left), low_right: a.low_right.min(b.low_right) }
+}
+
+fn view_height(p: ViewPeak) -> f32 { p.left.max(p.right).max(-p.low_left).max(-p.low_right) }
+
+fn view_read(w: ViewWave, first: u64, last: u64) -> ViewPeak {
+    if !view_available(w) || first >= last || last > w.frames { return ViewPeak {} }
+    let at = first
+    let p = ViewPeak {}
+    if w.pcm.len() == 0 {
+        for i in first/w.width..1+(last-1)/w.width { p = view_union(p,w.blocks[i]) }
+        return p
+    }
+    if at%256 != 0 {
+        let end = at+256-at%256
+        if end > last { end = last }
+        p = view_frames(w.pcm.view_of(),at,end)
+        at = end
+    }
+    while at + 256 <= last {
+        p = view_union(p,w.blocks[at/256])
+        at += 256
+    }
+    if at < last { p = view_union(p,view_frames(w.pcm.view_of(),at,last)) }
+    p
+}
+
+priv fn view_range(w: ViewWave, a: f64, b: f64) -> ViewPeak {
+    if w.frames == 0 { return ViewPeak {} }
+    let n = w.frames.to_f64()
+    let first = (a.min(b)*n).floor().max(0.0).min(n-1.0).to_u64()
+    let last = (a.max(b)*n).ceil().min(n).max((first+1).to_f64()).to_u64()
+    view_read(w,first,last)
+}
+
+fn view_sample_strip(w: ViewWave) -> str {
+    if !view_available(w) { return "[]" }
+    let levels: Vec<f32> = []
+    for i in 0u64..128u64 {
+        let peak = view_range(w,i.to_f64()/128.0,(i+1).to_f64()/128.0)
+        levels.push(view_height(peak).min(1.0))
+    }
+    std.json.encode(levels)
+}
+
+priv fn view_fade(seconds: f64, range: Vec<f64>, t: f64) -> f32 {
+    if seconds <= 0.0 { return 1.0 }
+    let level = (t/seconds).max(0.0).min(1.0)
+    if range.len() != 2 { return level.to_f32() }
+    (range[0] + (range[1]-range[0])*level).to_f32()
+}
+
+priv fn view_gain(a: ViewAudio, elapsed: f64, duration: f64) -> f32 {
+    a.gain * view_fade(a.fade_in,a.fade_in_range,elapsed) * view_fade(a.fade_out,a.fade_out_range,duration-elapsed)
+}
+
+priv fn view_smooth(level: f64) -> f32 {
+    let t = level.max(0.0).min(1.0)
+    (t*t*(3.0-2.0*t)).to_f32()
+}
+
+priv fn view_weights(t: ViewTakes, x: f64) -> (u64,f32,u64,f32) {
+    let i: u64 = 0
+    let end = t.picks.len()
+    while i < end {
+        let mid = (i+end)/2
+        if t.picks[mid].to <= x { i = mid+1 } else { end = mid }
+    }
+    if i == t.picks.len() || x < t.picks[i].from { return (0,1.0,0,0.0) }
+    let p = t.picks[i]
+    let half = (p.to-p.from)*0.5
+    let left = x-p.from < half
+    let edge = if left { p.from } else { p.to }
+    let d = (x-edge).abs()
+    if d >= t.blend { return (p.lane,1.0,0,0.0) }
+    let weight = view_smooth(d/t.blend.min(half))
+    if left && (i == 0 || t.picks[i-1].to != edge) || !left && (i+1 == t.picks.len() || t.picks[i+1].from != edge) {
+        return (p.lane,weight,0,1.0-weight)
+    }
+    let a = if left { t.picks[i-1] } else { p }
+    let b = if left { p } else { t.picks[i+1] }
+    if a.lane == 0 || b.lane == 0 || a.lane > t.lanes.len() || b.lane > t.lanes.len() { return (p.lane,1.0,0,0.0) }
+    let before = t.lanes[a.lane-1]
+    let after = t.lanes[b.lane-1]
+    let lo = (edge-t.blend*0.5).max((a.from+edge)*0.5).max(after.origin.min(after.origin+after.seconds*after.scale))
+    let hi = (edge+t.blend*0.5).min((b.to+edge)*0.5).min(before.origin.max(before.origin+before.seconds*before.scale))
+    if hi-lo < t.blend.min(a.to-a.from).min(b.to-b.from)*0.1 { return (p.lane,weight,0,0.0) }
+    let mix = view_smooth((x-lo)/(hi-lo))
+    (a.lane,1.0-mix,b.lane,mix)
+}
+
+priv fn view_elapsed(lane: ViewLane, x: f64) -> f64 {
+    ((x-lane.origin)/lane.scale).max(0.0).min(lane.seconds)
+}
+
+priv fn view_position(lane: ViewLane, x: f64, seconds: f64) -> f64 {
+    let t = view_elapsed(lane,x)
+    let offset = if lane.audio.reverse { lane.seconds-t } else { t }
+    (lane.audio.offset+offset*lane.audio.speed)/seconds
+}
+
+priv fn view_comp(waves: Vec<ViewWave>, lead: ViewWave, takes: ViewTakes, a: f64, b: f64) -> ViewPeak {
+    if takes.picks.len() == 0 { return view_range(lead,a,b) }
+    let seconds = lead.frames.to_f64()/lead.rate.to_f64()
+    let lo = a*seconds
+    let hi = b*seconds
+    let x = (lo+hi)*0.5
+    let (one,u,two,v) = view_weights(takes,x)
+    let combined = ViewPeak {}
+    for i in 0u64..2u64 {
+        let lane = if i == 0 { one } else { two }
+        let gain = if i == 0 { u } else { v }
+        if gain == 0.0 { continue }
+        let p = ViewPeak {}
+        if lane == 0 { p = view_range(lead,a,b) }
+        else if lane <= takes.lanes.len() {
+            let take = takes.lanes[lane-1]
+            for w in waves {
+                if w.source != take.audio.source { continue }
+                let length = w.frames.to_f64()/w.rate.to_f64()
+                p = view_range(w,view_position(take,lo,length),view_position(take,hi,length))
+                gain *= view_gain(take.audio,view_elapsed(take,x),take.seconds)
+                break
+            }
+        }
+        combined.left += p.left*gain
+        combined.right += p.right*gain
+        combined.low_left += p.low_left*gain
+        combined.low_right += p.low_right*gain
+    }
+    combined
+}
+
+fn view_strip(waves: Vec<ViewWave>, clock: str, clip: ViewClip) -> str {
+    let a = std.json.decode<ViewAudio>(clip.audio) catch {
+        std.json.Bad { .. } => { return "[]" }
+    }
+    for w in waves {
+        if w.source != a.source || !view_available(w) { continue }
+        let seconds = w.frames.to_f64()/w.rate.to_f64()
+        let start = model_seconds_at(clock,clip.start)
+        let duration = model_seconds_at(clock,clip.start+clip.length)-start
+        if duration <= 0.0 || seconds <= 0.0 { return "[]" }
+        let lo = a.offset/seconds
+        let hi = ((a.offset+duration*a.speed)/seconds).min(1.0)
+        let previous = if a.reverse { hi } else { lo }
+        let levels: Vec<f32> = []
+        let takes = clip.takes ?? ViewTakes {}
+        for i in 0u64..128u64 {
+            let elapsed = model_seconds_at(clock,clip.start+clip.length*(i+1).to_f64()/128.0)-start
+            let mid = model_seconds_at(clock,clip.start+clip.length*(i.to_f64()+0.5)/128.0)-start
+            let delta = (hi-lo)*(elapsed/duration)
+            let next = if a.reverse { hi-delta } else { lo+delta }
+            let peak = view_comp(waves,w,takes,previous,next)
+            levels.push((view_height(peak)*view_gain(a,mid,duration)).min(1.0))
+            previous = next
+        }
+        return std.json.encode(levels)
+    }
+    "[]"
+}
