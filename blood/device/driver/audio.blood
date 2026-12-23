@@ -1,0 +1,131 @@
+namespace cadence_device
+
+@repr(C)
+@derive(Copy)
+pub struct Command {
+    value: f64 = 0.0
+    track: u64 = 0
+    op: i32 = 0
+    key: u8 = 0
+}
+
+priv extern service Audio {
+    fn begin(mut commands: [Command]) -> u64 = "cadence_device_begin"
+    fn count() -> u64 = "cadence_device_count"
+    fn render(handle: u64, mut samples: [f32]) = "cadence_device_render"
+    fn preview(mut samples: [f32]) -> u64 = "cadence_device_preview"
+    fn submit(samples: [f32]) -> i32 = "cadence_device_submit"
+    fn read(mut samples: [f32]) -> i32 = "cadence_device_read"
+    fn store(samples: [f32], peak: f32) -> i32 = "cadence_device_store"
+    fn copy(mut samples: [f32]) -> i32 = "cadence_device_copy"
+    fn write(bytes: [u8]) -> i32 = "cadence_device_write"
+    fn play(handle: u64, playing: i32) = "cadence_renderer_play"
+    fn seek(handle: u64, beat: f64) = "cadence_renderer_seek"
+    fn panic(handle: u64) = "cadence_renderer_panic"
+    fn note(handle: u64, track: u64, key: u8, velocity: f32) = "cadence_renderer_note"
+}
+
+priv fn limit(x: f32) -> f32 {
+    if x != x { 0.0 } else if x > 1.0 { 1.0 } else if x < -1.0 { -1.0 } else { x }
+}
+
+@export("cadence_device_output_loop")
+pub fn output_loop(frames: u64) -> i32 needs { Audio } {
+    if frames < 1 || frames > 512 { return -1 }
+    let block: [f32; 1024] = [0.0; 1024]
+    let audition: [f32; 1024] = [0.0; 1024]
+    let commands: [Command; 258] = [Command {}; 258]
+    let n = frames * 2
+    while true {
+        let r = Audio.begin(mut commands)
+        if r == 0 { return 0 }
+        for i in 0u64..Audio.count() {
+            let c = commands[i]
+            match c.op {
+                0 => Audio.play(r,c.value.to_i32()),
+                1 => Audio.seek(r,c.value),
+                2 => Audio.panic(r),
+                3 => Audio.note(r,c.track,c.key,c.value.to_f32()),
+                _ => {},
+            }
+        }
+        Audio.render(r, mut block[0..n])
+        let used = Audio.preview(mut audition[0..n])
+        for i in 0..n {
+            let extra = if i < used { audition[i] } else { 0.0 }
+            block[i] = limit(block[i] + extra)
+        }
+        if Audio.submit(block[0..n]) == 0 { return 0 }
+    }
+    0
+}
+
+@export("cadence_device_input_loop")
+pub fn input_loop(channel: u32) -> i32 needs { Audio } {
+    let block: [f32; 512] = [0.0; 512]
+    while true {
+        let count = Audio.read(mut block)
+        if count <= 0 { return count }
+        let peak: f32 = 0.0
+        for i in 0u64..count.to_u64() {
+            let l = limit(block[2*i])
+            let r = limit(block[2*i+1])
+            block[2*i] = if channel == 2 { r } else { l }
+            block[2*i+1] = if channel == 1 { l } else { r }
+            for j in 0u64..2u64 {
+                let x = block[2*i+j].abs()
+                if x > peak { peak = x }
+            }
+        }
+        if Audio.store(block[0..2*count.to_u64()], peak) == 0 { return -1 }
+    }
+    0
+}
+
+priv fn word(mut dst: [u8], i: u64, value: u32) {
+    for j in 0u64..4u64 { dst[i+j] = ((value >> (8*j).to_u32()) & 255u32).to_u8() }
+}
+
+@export("cadence_device_wave")
+pub fn wave(handle: u64, rate: u32, frames: u64, skip: u64) -> i32 needs { Audio } {
+    if frames == 0 || frames > 715827876 || rate < 8000 || rate > 192000 { return -1 }
+    let header: [u8; 44] = [0; 44]
+    let bytes = frames.to_u32()*6
+    word(mut header,0,0x46464952)
+    word(mut header,4,bytes+36)
+    word(mut header,8,0x45564157)
+    word(mut header,12,0x20746d66)
+    word(mut header,16,16)
+    word(mut header,20,0x00020001)
+    word(mut header,24,rate)
+    word(mut header,28,rate*6)
+    word(mut header,32,0x00180006)
+    word(mut header,36,0x61746164)
+    word(mut header,40,bytes)
+    if Audio.write(header) == 0 { return 0 }
+    if handle != 0 { Audio.play(handle,1) }
+    let samples: [f32; 512] = [0.0; 512]
+    let packed: [u8; 1536] = [0; 1536]
+    let warm = skip
+    while warm > 0 {
+        let n = if warm > 256 { 256u64 } else { warm }
+        Audio.render(handle,mut samples[0..2*n])
+        warm = warm-n
+    }
+    let left = frames
+    while left > 0 {
+        let step = if left > 256 { 256u64 } else { left }
+        let n = step*2
+        if handle != 0 { Audio.render(handle,mut samples[0..n]) }
+        else if Audio.copy(mut samples[0..n]) == 0 { return 0 }
+        for i in 0..n {
+            let q = (limit(samples[i])*8388607.0).round().to_i32().to_u32()
+            packed[3*i] = (q & 255u32).to_u8()
+            packed[3*i+1] = ((q >> 8u32) & 255u32).to_u8()
+            packed[3*i+2] = ((q >> 16u32) & 255u32).to_u8()
+        }
+        if Audio.write(packed[0..3*n]) == 0 { return 0 }
+        left = left-step
+    }
+    1
+}

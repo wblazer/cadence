@@ -1,0 +1,136 @@
+namespace host
+
+@derive(std.Json)
+priv struct DeviceRequest {
+    format: str = "wav"
+    range: str = "song"
+    start: Option<f64> = .None
+    end: Option<f64> = .None
+    tail: str = ""
+    sample_rate: u32 = 48000
+    preview: bool = false
+    overwrite: bool = false
+    if_side: str = ""
+}
+
+@derive(std.Json)
+priv struct DevicePatch { release: f32 = 0.0 }
+@derive(std.Json)
+priv struct DeviceTrack { solo: bool = false, patch: DevicePatch = DevicePatch {} }
+@derive(std.Json)
+priv struct DeviceSong {
+    name: str = ""
+    length: f64
+    loop_start: f64 = 0.0
+    loop_end: f64 = 0.0
+    tracks: Vec<DeviceTrack> = []
+}
+
+@derive(std.Json)
+priv struct DevicePlan {
+    song: str
+    side: str
+    range: str
+    selection_clips: u64
+    start: f64
+    end: f64
+    start_position: str
+    end_position: str
+    source_beats: f64
+    format: str = "wav"
+    tail: str
+    solo_count: u64
+    start_frame: u64
+    end_frame: u64
+    tail_frames: u64
+    frames: u64
+    sample_rate: u32
+    duration_seconds: f64
+    scope: str = "Entire audible mix, respecting mute, solo and routing."
+}
+
+priv fn dev_stamp(clock: str, beat: f64) -> str {
+    let index = model_bars_until(clock,beat)
+    if index > 0 && model_bar_start(clock,index) > beat { index = index-1 }
+    let start = model_bar_start(clock,index)
+    let den: u64 = 4
+    for meter in j_items(j_get(j_get(clock,"conductor"),"meters")) {
+        if j_f64(meter,"beat") > beat { break }
+        den = j_u64(meter,"denominator")
+    }
+    let step = ((beat-start).max(0.0)*den.to_f64()+0.0000001).floor().to_u64()
+    let pad = if index < 9 { "0" } else { "" }
+    "${pad}${index+1}.${step/4+1}.${step%4+1}"
+}
+
+pub fn device_bounce(h: Host, request: str, target: str, overwrite: bool) -> Reply needs { DeviceIO } {
+    let q = std.json.decode<DeviceRequest>(request) catch {
+        std.json.Bad { .. } => { return Reply { error: "Malformed export request" } },
+    }
+    if q.format != "wav" { return Reply { error: "Choose WAV for this export" } }
+    if q.preview && (q.overwrite || overwrite) { return Reply { error: "Do not overwrite during a preview" } }
+    if !q.preview && (!target.starts_with("/") || !target.ends_with(".wav")) { return Reply { error: "Choose a .wav destination" } }
+    let side = if h.side == "" { "a" } else { h.side.clone() }
+    if q.if_side != "" && q.if_side != side { return Reply { error: "The selected side changed" } }
+    if q.sample_rate < 8000 || q.sample_rate > 192000 { return Reply { error: "Choose a sample rate from 8 to 192 kHz" } }
+    if q.range != "custom" && (q.start is .Some || q.end is .Some) { return Reply { error: "Use a custom range to set start and end" } }
+    let song = std.json.decode<DeviceSong>(h.project) catch {
+        std.json.Bad { .. } => { return Reply { error: "Could not measure the current song" } },
+    }
+    let start: f64 = 0.0
+    let end = song.length
+    let clips: u64 = 0
+    match q.range {
+        "song" => {},
+        "custom" => { start = q.start ?? -1.0; end = q.end ?? -1.0 },
+        "loop" => { start = song.loop_start; end = song.loop_end },
+        "selection" => {
+            let ids = h.clips.clone()
+            if ids.len() == 0 && h.clip != 0 { ids.push(h.clip) }
+            if ids.len() == 0 { return Reply { error: "Select a clip or choose another range" } }
+            clips = ids.len()
+            start = song.length
+            end = 0.0
+            for id in ids {
+                let (i,k) = host_index_clip(h.index,id)
+                if i >= h.index.tracks.len() { return Reply { error: "Selection is not available on this side" } }
+                let c = h.index.tracks[i].clips[k]
+                start = start.min(c.start)
+                end = end.max(c.start+c.length).min(song.length)
+            }
+        },
+        _ => { return Reply { error: "Unknown export range" } },
+    }
+    if !(start >= 0.0 && start < end && end <= song.length) { return Reply { error: "Choose an increasing range within the song" } }
+    let tail = if q.tail != "" { q.tail.clone() } else if q.range == "song" { "release" } else { "exact" }
+    if tail != "release" && tail != "exact" { return Reply { error: "Choose release or exact" } }
+    let solo: u64 = 0
+    let release: f64 = 4.0
+    for t in song.tracks {
+        if t.solo { solo += 1 }
+        release = release.max(t.patch.release.to_f64()+2.0)
+    }
+    let conductor = j_get(h.project,"conductor")
+    let clock = "{\"bpm\":${j_get(h.project,"bpm")},\"conductor\":${if conductor == "" { "{}" } else { conductor }}}"
+    let rate = q.sample_rate.to_f64()
+    let first = (model_seconds_at(clock,start)*rate).round().to_u64()
+    let seconds = model_seconds_at(clock,end)
+    let stop = (seconds*rate).round().to_u64()
+    if stop <= first { return Reply { error: "Select at least one audio frame" } }
+    let total = if tail == "exact" { stop } else { ((seconds+release)*rate).round().to_u64() }
+    let frames = total-first
+    if frames > 715827876 { return Reply { error: "WAV exceeds the 4 GiB RIFF limit" } }
+    let plan = DevicePlan {
+        song: song.name, side, range: q.range, selection_clips: clips, start, end,
+        start_position: dev_stamp(clock,start), end_position: dev_stamp(clock,end),
+        source_beats: song.length, tail, solo_count: solo, start_frame: first, end_frame: stop,
+        tail_frames: total-stop, frames, sample_rate: q.sample_rate, duration_seconds: frames.to_f64()/rate,
+    }
+    let bounce = std.json.encode<DevicePlan>(plan)
+    if q.preview { return Reply { data: "{\"preview\":true,\"bounce\":${bounce}}" } }
+    let at = if total > stop { end } else { 0.0 }
+    if DeviceIO.save(h.project,h.storage.media,target,q.sample_rate,0,first,frames,at,if overwrite { 1 } else { 0 }) < 0 {
+        return Reply { error: dev_text(0) }
+    }
+    Reply { data: "{\"path\":${j_quote(target)},\"bounce\":${bounce}}", message: "Exported ${target}" }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "cadence_device"
+    version: "0.1.0"
+    batches: [Batch { name: "device", include: ["blood/device/driver/*.blood"] }]
+    ffi: Ffi { symbols: ["cadence_device_*", "cadence_renderer_*"] }
+}

@@ -1,0 +1,232 @@
+namespace host
+
+pub extern service DeviceIO {
+    fn cache(path: [u8]) -> i32 = "cadence_device_cache"
+    fn load(project: [u8], media: [u8], hz: u32, frames: u32, name: [u8], mode: i32) -> i32 = "cadence_device_load"
+    fn control(op: i32, value: f64, track: u64, key: u8) = "cadence_device_control"
+    fn tracks() -> u64 = "cadence_device_tracks"
+    fn snapshot(mut info: [f64], mut meters: [f32]) = "cadence_device_snapshot"
+    fn scan() -> i32 = "cadence_device_scan"
+    fn port(index: i32, capture: i32, mut dst: [u8]) -> i32 = "cadence_device_port"
+    fn text(which: i32, mut dst: [u8]) -> i32 = "cadence_device_text"
+    fn take(op: i32, name: [u8], side: u32) -> i32 = "cadence_device_take"
+    fn save(project: [u8], media: [u8], target: [u8], rate: u32, capture: i32, skip: u64, frames: u64, release: f64, overwrite: i32) -> i32 = "cadence_device_export"
+    fn stop() = "cadence_device_stop"
+}
+
+pub struct DeviceState {
+    outputs: Vec<str> = []
+    inputs: Vec<str> = []
+    output: str = ""
+    input: str = ""
+    channels: str = "\"auto\""
+    profile: str = "normal"
+    requested: u32 = 0
+    state: str = "released"
+    problem: str = ""
+    xruns: u64 = 0
+    left: f32 = 0.0
+    right: f32 = 0.0
+    peaks: Vec<f32> = []
+    stereo: Vec<f32> = []
+    phase: str = ""
+    take_beat: f64 = 0.0
+    seconds: f64 = 0.0
+    peak: f32 = 0.0
+    hearing: bool = false
+    interrupted: bool = false
+}
+
+priv fn dev_text(which: i32) -> str needs { DeviceIO } {
+    let dst: [u8; 4096] = [0; 4096]
+    let n = DeviceIO.text(which,mut dst)
+    std.text.from_utf8_slice(dst[0..n.to_u64()]) ?? "Device error"
+}
+
+priv fn dev_error() -> Reply needs { DeviceIO } { Reply { error: dev_text(0) } }
+priv fn dev_rate(d: DeviceState) -> u32 { if d.requested == 0 { 48000 } else { d.requested } }
+priv fn dev_frames(d: DeviceState) -> u32 {
+    if d.profile == "live" { 128 } else if d.profile == "mix" { 512 } else { 256 }
+}
+
+priv fn dev_load(h: Host, d: DeviceState, mode: i32) -> i32 needs { DeviceIO } {
+    DeviceIO.load(h.project,h.storage.media,dev_rate(d),dev_frames(d),d.output,mode)
+}
+
+priv fn dev_connect(mut h: Host, d: DeviceState, mute: bool) -> Reply needs { DeviceIO } {
+    let rc = dev_load(h,d,if mute { 2 } else { 1 })
+    if rc < 0 { return dev_error() }
+    h.device = d.clone()
+    h.device.state = if mute { "released" } else if rc == 0 { "unavailable" } else { "streaming" }
+    h.device.problem = if rc == 0 { dev_text(0) } else { "" }
+    Reply { message: h.device.problem.clone() }
+}
+
+pub fn device_start(mut h: Host) -> Reply needs { DeviceIO } {
+    let cache = if h.storage.root == "" { "" } else { "${h.storage.root}/media" }
+    if DeviceIO.cache(cache) < 0 { return dev_error() }
+    let silent = h.silent
+    dev_connect(mut h,DeviceState {},silent)
+}
+
+pub fn device_load(mut h: Host) -> Reply needs { DeviceIO } {
+    if dev_load(h,h.device,0) < 0 { return dev_error() }
+    Reply {}
+}
+
+pub fn device_play(playing: bool) needs { DeviceIO } { DeviceIO.control(0,if playing { 1.0 } else { 0.0 },0,0) }
+pub fn device_seek(beat: f64) needs { DeviceIO } { DeviceIO.control(1,beat,0,0) }
+pub fn device_panic() needs { DeviceIO } { DeviceIO.control(2,0.0,0,0) }
+pub fn device_note(track: u64, key: u8, velocity: f32) needs { DeviceIO } {
+    if key < 128 && velocity >= 0.0 && velocity <= 1.0 {
+        DeviceIO.control(3,velocity.to_f64(),track,key)
+    }
+}
+pub fn device_stop() needs { DeviceIO } { DeviceIO.stop() }
+
+pub fn device_tick(mut h: Host) needs { DeviceIO } {
+    let n = DeviceIO.tracks()
+    let info: [f64; 8] = [0.0; 8]
+    let meters = std.buf.filled<f32>(2+2*n,0.0)
+    let dst = std.buf.slice_mut<f32>(mut meters,0,2+2*n)
+    DeviceIO.snapshot(mut info,mut dst)
+    h.beat = info[0]
+    h.playing = info[1] != 0.0
+    h.device.xruns = info[2].to_u64()
+    if info[3] != 0.0 && h.device.state == "streaming" {
+        h.device.state = "unavailable"
+        h.device.problem = "Audio output disconnected"
+    }
+    h.device.seconds = info[4]
+    h.device.peak = info[5].to_f32()
+    h.device.hearing = info[6] != 0.0
+    h.device.interrupted = info[7] != 0.0
+    h.device.left = meters[0]
+    h.device.right = meters[1]
+    h.device.stereo = []
+    h.device.peaks = []
+    for i in 0u64..n {
+        let l = meters[2+2*i]
+        let r = meters[3+2*i]
+        h.device.stereo.push(l)
+        h.device.stereo.push(r)
+        h.device.peaks.push(if l > r { l } else { r })
+    }
+}
+
+priv fn dev_optional(value: str) -> str { if value == "" { "null" } else { j_quote(value) } }
+
+pub fn device_status(h: Host) -> str {
+    let d = h.device
+    let hz = if d.requested == 0 { "null" } else { "${d.requested}" }
+    let output = "{\"state\":${j_quote(d.state)},\"selected\":${dev_optional(d.output)},\"requested_hz\":${hz},\"profile\":${j_quote(d.profile)}}"
+    let input = "{\"selected\":${dev_optional(d.input)},\"channels\":${d.channels}}"
+    "{\"kind\":\"devices\",\"silent\":${h.silent},\"outputs\":${std.json.encode<Vec<str>>(d.outputs)},\"inputs\":${std.json.encode<Vec<str>>(d.inputs)},\"audio\":{\"output\":${output},\"input\":${input}},\"problem\":${dev_optional(d.problem)}}"
+}
+
+pub fn device_pulse(h: Host) -> str {
+    let d = h.device
+    let take = if d.phase == "" { "null" } else {
+        "{\"phase\":${j_quote(d.phase)},\"beat\":${std.json.encode<f64>(d.take_beat)},\"seconds\":${std.json.encode<f64>(d.seconds)},\"peak\":${std.json.encode<f32>(d.peak)},\"hearing\":${d.hearing}}"
+    }
+    let name = if d.state != "streaming" { "" } else if d.output == "" { "default" } else { d.output }
+    let problem = if d.interrupted { "Input interrupted; stop to review partial audio" } else { d.problem.clone() }
+    let audio = "\"device\":${j_quote(name)},\"output\":${j_quote(d.state)},\"problem\":${j_quote(problem)},\"sample_rate\":${dev_rate(d)},\"xruns\":${d.xruns},\"silent\":${h.silent},\"busy\":0"
+    "${audio},\"take\":${take},\"left\":${std.json.encode<f32>(d.left)},\"right\":${std.json.encode<f32>(d.right)},\"peaks\":${std.json.encode<Vec<f32>>(d.peaks)},\"stereo\":${std.json.encode<Vec<f32>>(d.stereo)}"
+}
+
+priv fn dev_scan(count: i32, capture: i32) -> Vec<str> needs { DeviceIO } {
+    let result: Vec<str> = []
+    let dst: [u8; 1024] = [0; 1024]
+    for i in 0i32..count {
+        let n = DeviceIO.port(i,capture,mut dst)
+        if n > 0 {
+            let name = std.text.from_utf8_slice(dst[0..n.to_u64()]) ?? ""
+            if name != "" { result.push(name) }
+        }
+    }
+    result
+}
+
+priv fn dev_take(mut h: Host, step: str) -> Reply needs { DeviceIO } {
+    let d = h.device
+    if step == "start" {
+        if d.phase != "" || h.recording || h.side != "" { return Reply { error: "Finish the take or comparison first" } }
+        let side = j_u64(d.channels,"mono").to_u32()
+        if DeviceIO.take(0,d.input,side) < 0 { return dev_error() }
+        h.device.take_beat = h.beat
+        h.device.phase = "recording"
+        device_play(true)
+        return Reply {}
+    }
+    if d.phase == "" { return Reply { error: "No audio take" } }
+    if step == "stop" && d.phase == "recording" {
+        device_play(false)
+        if DeviceIO.take(1,"",0) < 0 { h.device.phase = ""; return dev_error() }
+        h.device.phase = "review"
+        return Reply {}
+    }
+    if step == "hear" && d.phase == "review" {
+        if DeviceIO.take(2,"",0) < 0 { return dev_error() }
+        return Reply {}
+    }
+    if step == "discard" || (step == "keep" && d.phase == "review") {
+        if step == "keep" && DeviceIO.save("","",h.storage.root,0,1,0,0,0.0,0) < 0 { return dev_error() }
+        if d.phase == "recording" { device_play(false) }
+        let _ = DeviceIO.take(3,"",0)
+        h.device.phase = ""
+        return Reply { message: if step == "keep" { dev_text(1) } else { "" } }
+    }
+    Reply { error: "Invalid audio take action" }
+}
+
+pub fn device_action(mut h: Host, action: str, request: str) -> Reply needs { DeviceIO } {
+    if !j_valid(request) { return Reply { error: "Invalid device request" } }
+    let op = j_str(request,"do")
+    if action == "device" && op == "list" { return Reply { data: device_status(h) } }
+    if h.silent { return Reply { error: "Audio devices are off in silent mode" } }
+    if action == "take" { return dev_take(mut h,j_str(request,"step")) }
+    if op == "scan" || op == "audio_scan" {
+        let count = DeviceIO.scan()
+        if count < 0 { return dev_error() }
+        h.device.outputs = dev_scan(count,0)
+        h.device.inputs = dev_scan(count,1)
+        return Reply { data: device_status(h) }
+    }
+    if h.device.phase != "" || h.recording { return Reply { error: "Finish the take first" } }
+    let d = h.device.clone()
+    if op == "release" || op == "retry" { return dev_connect(mut h,d,op == "release") }
+    if op != "input" && op != "output" { return Reply { error: "Unknown audio device action" } }
+    let port = j_get(request,"port")
+    let name = ""
+    if port != "" && port != "null" {
+        let idx = std.json.decode<u64>(port) ?? 18446744073709551615u64
+        let ports = if op == "input" { d.inputs.clone() } else { d.outputs.clone() }
+        if idx >= ports.len() { return Reply { error: "Scan again and choose a device" } }
+        name = ports[idx].clone()
+    }
+    if op == "input" {
+        let ch = j_get(request,"channels")
+        if ch != "" && ch != "\"auto\"" && ch != "{\"mono\":1}" && ch != "{\"mono\":2}" && ch != "{\"stereo\":1}" {
+            return Reply { error: "Choose Auto, Left, Right or Stereo" }
+        }
+        h.device.channels = if ch == "" { "\"auto\"" } else { ch }
+        h.device.input = name
+        return Reply {}
+    }
+    let rate = j_u64(request,"rate")
+    let profile = j_str(request,"profile")
+    if rate != 0 && rate != 44100 && rate != 48000 && rate != 96000 { return Reply { error: "Choose 44.1, 48 or 96 kHz" } }
+    if profile != "" && profile != "live" && profile != "normal" && profile != "mix" { return Reply { error: "Unknown buffer profile" } }
+    if profile != "" { d.profile = profile }
+    d.output = name
+    d.requested = rate.to_u32()
+    dev_connect(mut h,d,false)
+}
+
+pub fn device_export(project: str, media: str, target: str, rate: u32) -> Reply needs { DeviceIO } {
+    let hz = if rate == 0 { 48000u32 } else { rate }
+    if hz < 8000 || hz > 192000 { return Reply { error: "Invalid sample rate" } }
+    if DeviceIO.save(project,media,target,hz,0,0,0,0.0,0) < 0 { return dev_error() }
+    Reply { message: "Exported ${target}", data: j_quote(target) }
+}
