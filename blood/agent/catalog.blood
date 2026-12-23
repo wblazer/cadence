@@ -32,8 +32,11 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("check_extension", "!source:s params:obj seed:u", "Check inline Cadenza 1 against the current selection without installing or staging it. Use describe cadenza for the language and safety boundaries.", true),
         agent_spec("run_extension", "!id:s !generation:u !clip:u !notes:ids params:obj seed:u", "Stage a listed tool as B, never install it. Check source and possible writes first. Pin the current generation, clip ID and exact selected note IDs ([] for none). Use numeric control values and optional uint32 seed.", false),
         agent_spec("idea", "!kind:idea_kind style:idea_style seed:u clip:u", "Stage an editable B. Start requires an empty song. Answer responds to the selected MIDI clip. Next develops a new section. Listen using the returned start, beats and revision. Let the musician choose Keep or Discard.", false),
+        agent_spec("form_chart", "bars:u", "Map the current score into sections and layers. Read original and suggested orders, in beats. Omit bars for automatic section length. No playback or edits.", true),
+        agent_spec("form", "!order:order", "Stage a new arrangement in B. Use form_chart first. Pass its suggested order or adapt original to repeat, reorder or omit sections. Optionally mute track IDs per section; leave a layer playing. No autoplay or save.", false),
         agent_spec("chord_palette", "clip:u key:s", "Read a suggested key, seven chords, their spellings, MIDI pitches and progression for the selected clip. Pass clip or override key, e.g. Bb or F#m.", true),
         agent_spec("chords", "clip:u key:s !degrees:degrees feel:feel", "Stage one to eight degrees as editable chords on a new track in B. Read chord_palette first. Hold sustains, pulse repeats and ripple rolls the notes. Check by ear before asking about Keep.", false),
+        agent_spec("melody", "clip:u snap:b", "Stage a solo vocal, whistle or monophonic lead from an existing 0.1–30 s audio clip as editable notes in B. Only that clip is muted in B. No input capture or autoplay. Listen to both sides; analysis.uncertain contains zero-based note indices to check by ear.", false),
         agent_spec("new", "name:s", "Start a blank project, only with permission.", false),
         agent_spec("song", "!name:s", "Open a built-in song by catalog name. Replaces the current song; ask first.", false),
         agent_spec("open", "!name:s", "Open a managed project by name, only with permission.", false),
@@ -99,6 +102,10 @@ priv fn agent_schema_field(kind: str) -> str {
     if kind == "idea_kind" { return "{\"type\":\"string\",\"enum\":[\"start\",\"answer\",\"next\"]}" }
     if kind == "idea_style" { return "{\"type\":\"string\",\"enum\":[\"pocket\",\"drive\",\"drift\"],\"default\":\"pocket\"}" }
     if kind == "degrees" { return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":7}}" }
+    if kind == "order" {
+        let block = "{\"type\":\"object\",\"required\":[\"start\",\"beats\"],\"additionalProperties\":false,\"properties\":{\"start\":{\"type\":\"number\",\"minimum\":0},\"beats\":{\"type\":\"number\",\"minimum\":0.0625},\"mute\":{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0}}}}"
+        return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":$block}"
+    }
     if kind == "range" { return "{\"type\":\"string\",\"enum\":[\"song\",\"selection\",\"custom\",\"loop\"]}" }
     if kind == "tail" { return "{\"type\":\"string\",\"enum\":[\"release\",\"exact\"]}" }
     if kind == "edits" {
@@ -211,7 +218,7 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
     }
     if kind == "b" { return raw == "true" || raw == "false" }
     if kind == "obj" { return raw.starts_with("{") }
-    if kind == "edits" || kind == "list" || kind == "rack" { return raw.starts_with("[") }
+    if kind == "edits" || kind == "list" || kind == "rack" || kind == "order" { return raw.starts_with("[") }
     if kind == "names" { return raw.starts_with("[") }
     if kind == "degrees" {
         if !raw.starts_with("[") { return false }

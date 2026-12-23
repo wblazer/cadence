@@ -14,6 +14,9 @@ fn agent_command_examples(op: str) -> str {
     if op == "extension" { return "[{\"op\":\"extension\",\"id\":\"cadence.orbit\"}]" }
     if op == "run_extension" { return "[{\"op\":\"run_extension\",\"id\":\"cadence.orbit\",\"generation\":1,\"clip\":2,\"notes\":[]}]" }
     if op == "chord_palette" { return "[{\"op\":\"chord_palette\",\"key\":\"F#m\"}]" }
+    if op == "form_chart" { return "[{\"op\":\"form_chart\"},{\"op\":\"form_chart\",\"bars\":4}]" }
+    if op == "melody" { return "[{\"op\":\"melody\"},{\"op\":\"melody\",\"clip\":2,\"snap\":true}]" }
+    if op == "form" { return "[{\"op\":\"form\",\"order\":[{\"start\":0,\"beats\":8,\"mute\":[1]},{\"start\":0,\"beats\":16}]}]" }
     if op == "idea" { return "[{\"op\":\"idea\",\"kind\":\"answer\",\"style\":\"drift\",\"clip\":2,\"seed\":73}]" }
     if op == "chords" { return "[{\"op\":\"chords\",\"key\":\"F#m\",\"degrees\":[1,6,3,7],\"feel\":\"ripple\"}]" }
     if op == "phrases" { return "[{\"op\":\"phrases\"},{\"op\":\"phrases\",\"phrase\":1},{\"op\":\"phrases\",\"clip\":2,\"start\":0,\"beats\":4}]" }
