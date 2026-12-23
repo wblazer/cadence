@@ -1,0 +1,73 @@
+namespace cadence
+
+test "drop decodes UTF-8 file URIs once without form decoding" {
+    let got = drop_entries("# files\r\nfile:///tmp/Caf%C3%A9%20+%20%23%25.WAV\r\nfile://localhost/tmp/hi.mid\nfile:/tmp/hi.mid")
+    assert got.len() == 2u64
+    assert got[0].path == "/tmp/Café + #%.WAV" && got[1].name == "hi.mid"
+    assert drop_path("file:///tmp/%2520.mid") == "/tmp/%20.mid"
+    assert drop_mode(got[0].path) == "import"
+}
+
+test "a bad or remote URI invalidates the whole drop" {
+    for uri in ["https://example.org/a.wav","file://host/a.mid","file:relative.mid","file:////share/a.mid",
+                "file:///a%00.wav","file:///a%0A.wav","file:///a%FF.wav","file:///a%2f.wav","file:///a%.mid",
+                "file:///a#1.wav","file:///a?b.wav","file:///../a.mid","file:///a bad.mid","/tmp/a.mid"] {
+        assert drop_entries("file:///tmp/good.mid\n$uri").len() == 0u64
+    }
+    let s = Studio { connected: true }
+    for uris in ["file:///a.clap","file:///a.score.cadence","file:///a.cadence\nfile:///b.mid","file:///a.wav\nfile:///b.cadenza"] {
+        assert drop_issue(s,drop_entries(uris)) != ""
+    }
+}
+
+test "song and score drops use the same leave guard and refuse a second destination" {
+    for ext in ["cadence","score"] {
+        let s = Studio { connected: true }
+        s.song.dirty = true
+        let entries = drop_entries("file:///tmp/Song.$ext")
+        assert drop_issue(s,entries) == ""
+        drop_take(mut s,entries)
+        assert s.sh.wish.contains("\"action\":\"open\",\"path\":\"/tmp/Song.$ext\"")
+        assert drop_issue(s,entries) != ""
+        s.outbox.clear()
+        tick(mut s,0.0)
+        assert s.sh.guard != "" && s.outbox.len() == 0u64
+        guard_act(mut s,A_GUARD_STAY)
+        assert s.sh.guard == "" && s.files.op == 0u32 && s.outbox.len() == 0u64
+    }
+}
+
+test "tool drop requests review only and protects open reviews and save dialogs" {
+    let s = Studio { connected: true }
+    let entries = drop_entries("file:///tmp/A%20%22tool%22.cadenza")
+    files_open(mut s,"save_as")
+    assert drop_issue(s,entries) != ""
+    files_close(mut s)
+    drop_take(mut s,entries)
+    assert s.shop.open && !s.shop.confirm && s.outbox.len() == 1u64
+    assert s.outbox[0].contains("\"do\":\"review\"") && s.outbox[0].contains("A \\\"tool\\\".cadenza")
+    assert drop_issue(s,entries) != ""
+}
+
+test "audio and MIDI use the playhead, browse groups and respect recording" {
+    let s = Studio { connected: true }
+    let entries = drop_entries("file:///tmp/A.wav\nfile:///tmp/B.mid")
+    s.live.recording = true
+    assert drop_issue(s,entries) != ""
+    s.live.recording = false
+    s.live.beat = 3.5
+    s.song.side = "B"
+    assert drop_issue(s,entries) != ""
+    s.song.side = ""
+    drop_take(mut s,entries)
+    assert s.files.shown.len() == 2u64 && s.files.op == 0u32
+    drop_take(mut s,drop_entries("file:///tmp/C.mid"))
+    assert s.files.shown.len() == 3u64 && s.files.op == 0u32
+    files_go(mut s,"/tmp")
+    s.files.entries.clear()
+    files_go(mut s,FILES_DROPPED)
+    assert s.files.shown.len() == 3u64 && !s.files.list_dir
+    s.files.cursor = 1
+    files_pick(mut s)
+    assert s.outbox[s.outbox.len()-1].contains("\"action\":\"import\",\"path\":\"/tmp/B.mid\",\"beat\":3.5")
+}

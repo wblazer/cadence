@@ -4,6 +4,7 @@ pub extern service Link {
     fn open() -> i32 = "cadence_link_open"
     fn send(src: [u8]) -> i32 = "cadence_link_send"
     fn poll(mut dst: [u8]) -> i32 = "cadence_link_poll"
+    fn drop_read(host: u64, mut dst: [u8]) -> i32 = "cadence_link_drop"
     fn close() = "cadence_link_close"
 }
 
@@ -100,6 +101,13 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
             }
             let kind = incoming(mut s,std.buf.slice_u8(inbox,0,got.to_u64()))
             if kind != 0u32 { input(mut s,p,Input { kind, x: s.mx, y: s.my }) }
+            s.sh.dirty = true
+        }
+        let drop_space = std.buf.slice_u8_mut(mut inbox,0,65536)
+        let dropped = Link.drop_read(s.host,mut drop_space)
+        if dropped != 0 {
+            let uris = if dropped < 0 { "" } else { std.text.from_utf8_slice(std.buf.slice_u8(inbox,0,dropped.to_u64())) ?? "" }
+            files_drop(mut s,uris)
             s.sh.dirty = true
         }
         if s.sh.clipboard == 1u32 {

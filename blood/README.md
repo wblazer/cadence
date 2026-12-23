@@ -63,4 +63,19 @@ opens projects, imports audio and MIDI, and connects an agent. A live
 for editing or MCP. Try it on a copy. Keep the `.score` and its
 `.score.cadence` companion together; save the native project separately.
 
+## Drop files from your desktop
+
+Drag a local file onto the window on Wayland or X11. Drop a `.cadence`
+or `.score` to open it with the usual save prompt, or a `.cadenza` to
+read the tool before deciding whether to add it. Dropping never runs a tool.
+Drop one WAV, FLAC, MP3, Ogg, AIFF or MIDI file to import at the playhead.
+Drop several together, or drop into Import, to choose one from **Dropped
+files** and set its start position. To reconnect missing audio, drop one
+matching recording at a time.
+
+Use a file manager that offers local file URIs (`text/uri-list`), not
+a browser link, folder or text selection. Drop songs, scores and tools one
+at a time. Lists are limited to 128 files and 64 KiB; for other sources
+or larger selections use Open or Import.
+
 For building and testing, see [Blood on Linux](platform/README.md).

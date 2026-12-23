@@ -32,6 +32,7 @@ priv const FILES_ASK_LARGE: u32 = 8
 
 pub const FILES_STUDIO: str = "@studio"
 pub const FILES_RECOVERY: str = "@recovery"
+pub const FILES_DROPPED: str = "@drop"
 
 pub struct FilesEntry { name: str, path: str, dir: bool = false, size: u64 = 0, modified: i64 = 0 }
 pub struct FilesPlace { label: str, path: str }
@@ -43,6 +44,7 @@ pub struct Files {
     dir: str = ""
     places: Vec<FilesPlace> = []
     entries: Vec<FilesEntry> = []
+    dropped: Vec<FilesEntry> = []
     shown: Vec<u64> = []
     songs: Vec<FilesSong> = []
     slots: Vec<FilesSlot> = []
@@ -246,6 +248,7 @@ pub fn files_elsewhere(f: Files) -> u64 {
 
 fn files_go(mut s: Studio, dir: str) {
     s.files.dir = dir.clone()
+    if dir == FILES_DROPPED { s.files.entries = s.files.dropped.clone() }
     // The rows index the list being left; the new folder arrives a moment later.
     s.files.shown.clear()
     s.files.cursor = 0
@@ -253,7 +256,8 @@ fn files_go(mut s: Studio, dir: str) {
     s.files.error = ""
     s.files.list_error = ""
     if s.files.mode != "save_as" { s.files.fields[FILES_F_SEARCH] = files_field("") }
-    if dir.starts_with("@") { files_filter(mut s.files) } else { s.files.list_dir = true }
+    s.files.list_dir = !dir.starts_with("@")
+    if !s.files.list_dir { files_filter(mut s.files) }
 }
 
 /// The absolute path the dialog would write, or "" with `error` explaining why not.

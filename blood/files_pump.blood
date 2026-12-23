@@ -49,6 +49,7 @@ fn files_begin(mut s: Studio) needs { std.sys.Fs, std.sys.Env } {
     let root = if s.song.projects.starts_with("/") { files_parent(s.song.projects) } else { "" }
     let mode = s.files.mode.clone()
     let out: Vec<FilesPlace> = []
+    if mode == "import" && s.files.dropped.len() > 0 { out.push(FilesPlace { label: "Dropped files", path: FILES_DROPPED }) }
     if mode == "open" { out.push(FilesPlace { label: "Studio songs", path: FILES_STUDIO }) }
     if mode == "import" && root != "" { files_offer(mut out, "Cadence imports", files_join(root, "imports")) }
     if mode == "export" && root != "" { files_offer(mut out, "Exports", files_join(root, "exports")) }

@@ -1,0 +1,90 @@
+namespace cadence
+
+fn drop_path(uri: str) -> str {
+    let lower = files_lower(uri)
+    let start: u64 = if lower.starts_with("file:///") { 7 }
+        else if lower.starts_with("file://localhost/") { 16 }
+        else if lower.starts_with("file:/") && !lower.starts_with("file://") { 5 }
+        else { return "" }
+    if uri.contains("?") || uri.contains("#") || uri.contains(" ") || uri.contains("\\") || lower.contains("%2f") { return "" }
+    let path = ""
+    try { std.url.decode_segment(uri[start..uri.len()],mut path)? } catch { std.Malformed { .. } => return "" }
+    if path.starts_with("//") || path.len() >= 4096 || path.contains("/../") || path.ends_with("/") { return "" }
+    for c in path.chars() { if c < 32u32 || c == 127u32 { return "" } }
+    path
+}
+
+fn drop_mode(path: str) -> str {
+    if files_lower(path).ends_with(".score.cadence") { return "" }
+    for mode in ["open","import","tool"] { if files_accepts(mode,path) { return mode.clone() } }
+    ""
+}
+
+fn drop_entries(uris: str) -> Vec<FilesEntry> {
+    let out: Vec<FilesEntry> = []
+    for line in uris.lines() {
+        if line.is_empty() || line.starts_with("#") { continue }
+        let path = drop_path(line)
+        if path == "" || out.len() >= 128 { return [] }
+        let seen = false
+        for item in out { if item.path == path { seen = true; break } }
+        if !seen { out.push(FilesEntry { name: files_base(path), path: path.clone() }) }
+    }
+    out
+}
+
+fn drop_issue(s: Studio, entries: Vec<FilesEntry>) -> str {
+    if !s.connected { return "The Cadence engine is not connected." }
+    if s.sh.guard != "" || s.sh.wish != "" || s.sh.quit || s.shop.open || s.shop.busy || mix_modal(s) ||
+        s.sh.field.kind != F_NONE || s.sh.drag.kind != D_NONE || s.files.op != 0 || s.files.ask != 0 ||
+        s.modal != "" && s.modal != "open" && s.modal != "import" && s.modal != "tool" {
+        return "Finish the current action before dropping files."
+    }
+    if s.live.recording || s.live.take is .Some(_) { return "Finish recording or reviewing the take before dropping files." }
+    if entries.len() == 0 { return "Drop local files from your file manager." }
+    if s.modal == "import" && s.files.dropped.len() + entries.len() > 128 { return "Choose up to 128 files at a time." }
+    for entry in entries {
+        let mode = drop_mode(entry.path)
+        if mode == "" { return "Drop a song, score, audio, MIDI or Cadenza file." }
+        if entries.len() > 1 && mode != "import" { return "Drop one song, score or tool at a time." }
+        if mode == "import" && s.song.side != "" { return "Keep or discard take B before importing." }
+    }
+    if entries.len() > 1 && s.modal == "import" && s.files.missing.len() > 0 { return "Drop one recording at a time to reconnect it." }
+    ""
+}
+
+fn drop_take(mut s: Studio, entries: Vec<FilesEntry>) {
+    let mode = drop_mode(entries[0].path)
+    let browsing = mode == "import" && s.modal == "import" && s.files.missing.len() == 0
+    if s.modal != mode { files_open(mut s,mode) }
+    if entries.len() == 1 && !browsing { files_take(mut s,entries[0].path); return }
+    for entry in entries {
+        let seen = false
+        for old in s.files.dropped { if old.path == entry.path { seen = true; break } }
+        if !seen { s.files.dropped.push(entry.clone()) }
+    }
+    s.files.begin = true
+    files_go(mut s,FILES_DROPPED)
+}
+
+fn files_drop(mut s: Studio, uris: str) needs { std.sys.Fs } {
+    let entries = drop_entries(uris)
+    let issue = drop_issue(s,entries)
+    if issue == "" {
+        for i in 0..entries.len() {
+            let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(entries[i].path)) catch {
+                std.sys.IoError { .. } => { issue = "Can’t read the dropped file."; break }
+            }
+            if !(st.kind is .File) { issue = "Drop files, not folders or devices."; break }
+            entries[i].size = st.len
+            entries[i].modified = st.modified.ns
+        }
+    }
+    if issue != "" {
+        toast(mut s,issue)
+        s.error = true
+        return
+    }
+    dismiss(mut s)
+    drop_take(mut s,entries)
+}
