@@ -1,0 +1,201 @@
+namespace host
+
+struct TakesArchive {
+    file: str = ""
+    src: i32 = -1
+    dir: i32 = -1
+    fd: i32 = -1
+    stamp: str = ""
+    frames: u64 = 0
+    rate: u64 = 0
+    checkpoint: u64 = 0
+    next: u64 = 0
+    heard: f64 = 0.0
+    last: u64 = 0
+    complete: bool = false
+    retry: bool = false
+}
+
+priv fn takes_header(rate: u64, frames: u64) -> std.bytes.Bytes {
+    let n = (frames*8).to_u32()
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("RIFF")
+    bytes.push_u32_le(36+n)
+    bytes.push_str("WAVEfmt ")
+    bytes.push_u32_le(16)
+    bytes.push_u16_le(3)
+    bytes.push_u16_le(2)
+    bytes.push_u32_le(rate.to_u32())
+    bytes.push_u32_le((rate*8).to_u32())
+    bytes.push_u16_le(8)
+    bytes.push_u16_le(32)
+    bytes.push_str("data")
+    bytes.push_u32_le(n)
+    bytes
+}
+
+priv fn takes_sync(mut archive: TakesArchive) -> bool needs { HostIO } {
+    let header = takes_header(archive.rate,archive.frames)
+    if StorageOS.sync(archive.fd) != 0 || TakesIO.write_at(archive.fd,0,header.view_of()) != 44 || StorageOS.sync(archive.fd) != 0 { return false }
+    archive.checkpoint = archive.frames
+    archive.stamp = imports_stamp(archive.fd)
+    archive.stamp != ""
+}
+
+fn takes_archive_close(mut archive: TakesArchive) needs { HostIO } {
+    if archive.src >= 0 { StorageOS.close(archive.src) }
+    if archive.fd >= 0 { StorageOS.close(archive.fd) }
+    if archive.dir >= 0 { StorageOS.close(archive.dir) }
+    archive = TakesArchive {}
+}
+
+priv fn takes_directory(root: str) -> i32 needs { HostIO } {
+    if !root.starts_with("/") { return -1 }
+    let dir = StorageOS.dir("$root/imports",0)
+    if dir < 0 { return -1 }
+    if (TakesIO.mode(dir) & 18) == 0 { return dir }
+    StorageOS.close(dir)
+    -1
+}
+
+priv fn takes_archive_open(mut h: Host) -> Reply needs { HostIO } {
+    let archive = TakesArchive { last: h.now }
+    archive.dir = takes_directory(h.storage.root)
+    if archive.dir < 0 { return Reply { error: "Choose a private, writable Imports folder to archive this recording" } }
+    let a = StorageOS.random()
+    let b = StorageOS.random()
+    if a != 0 && b != 0 {
+        archive.file = "take-${a}-${b}.wav"
+        archive.rate = if h.device.requested == 0 { 48000u64 } else { h.device.requested.to_u64() }
+        archive.fd = StorageOS.open(archive.dir,archive.file,1)
+    }
+    if archive.fd < 0 || !takes_sync(mut archive) || StorageOS.sync(archive.dir) != 0 {
+        if archive.fd >= 0 {
+            archive.stamp = imports_stamp(archive.fd)
+            if takes_owned(archive,h.storage.root) { let _ = StorageOS.unlink(archive.dir,archive.file) }
+        }
+        takes_archive_close(mut archive)
+        return Reply { error: "Cannot start a recoverable recording in Imports" }
+    }
+    archive.src = h.takes.archive.src
+    h.takes.archive.src = -1
+    takes_archive_close(mut h.takes.archive)
+    h.takes.archive = move archive
+    Reply {}
+}
+
+priv fn takes_owned(archive: TakesArchive, root: str) -> bool needs { HostIO } {
+    if archive.fd < 0 || archive.stamp == "" || archive.stamp != imports_stamp(archive.fd) { return false }
+    let dir = takes_directory(root)
+    if dir < 0 { return false }
+    defer { StorageOS.close(dir) }
+    let current = StorageOS.open(dir,archive.file,0)
+    if current < 0 { return false }
+    defer { StorageOS.close(current) }
+    imports_stamp(current) == archive.stamp
+}
+
+priv fn takes_archive_flush(mut archive: TakesArchive, root: str, final: bool) -> bool needs { HostIO } {
+    if archive.src < 0 || archive.fd < 0 { return false }
+    let size = StorageOS.size(archive.src)
+    if size < 0 { return false }
+    let frames = size.to_u64()/8
+    if frames < archive.frames || frames > 536870906 { return false }
+    if frames == 0 { return !final }
+    if !final && archive.checkpoint > 0 && frames-archive.checkpoint < archive.rate { return true }
+    if !takes_owned(archive,root) { return false }
+    if archive.complete { return true }
+    defer { if !archive.complete { archive.stamp = imports_stamp(archive.fd) } }
+    if archive.frames < frames {
+        let buf = std.bytes.Bytes.zeroed(65536)
+        while archive.frames < frames {
+            let n = std.num.min(frames-archive.frames,8192u64)
+            let data = buf.slice_mut(0,n*8)
+            if ImportsIO.pread(archive.src,archive.frames*8,mut data) != (n*8).to_i64() { return false }
+            if TakesIO.write_at(archive.fd,44+archive.frames*8,data) != (n*8).to_i64() { return false }
+            archive.frames += n
+        }
+    }
+    if !takes_sync(mut archive) { return false }
+    archive.complete = final
+    true
+}
+
+priv fn takes_archive_end(mut h: Host) needs { HostIO } {
+    if h.takes.archive.frames == 0 && takes_owned(h.takes.archive,h.storage.root) {
+        let _ = StorageOS.unlink(h.takes.archive.dir,h.takes.archive.file)
+    }
+    takes_archive_close(mut h.takes.archive)
+}
+
+priv fn takes_begin_input(mut h: Host) -> Reply needs { HostIO } {
+    if h.device.phase != "" || h.takes.archive.fd >= 0 { return Reply { error: "Finish the current recording first" } }
+    let prepared = takes_archive_open(mut h)
+    if prepared.error != "" { return prepared }
+    let started = device_action(mut h,"take","{\"step\":\"start\"}")
+    if started.error != "" { takes_archive_end(mut h); return started }
+    h.takes.archive.src = TakesIO.capture()
+    if h.takes.archive.src < 0 {
+        let _ = device_action(mut h,"take","{\"step\":\"discard\"}")
+        takes_archive_end(mut h)
+        return Reply { error: "Cannot open a recoverable recording buffer" }
+    }
+    started
+}
+
+pub fn takes_capture(mut h: Host, request: str) -> Reply needs { HostIO } {
+    let step = j_str(request,"step")
+    if step == "start" { return takes_begin_input(mut h) }
+    if step == "hear" { return device_action(mut h,"take",request) }
+    if !host_one_of(step,["stop","keep","discard"]) || h.device.phase == "" { return Reply { error: "No audio take" } }
+    let root = h.storage.root.clone()
+    if h.device.phase == "recording" {
+        if step == "keep" { return Reply { error: "Stop recording before keeping" } }
+        let stopped = device_action(mut h,"take","{\"step\":\"stop\"}")
+        if stopped.error != "" {
+            let recovered = takes_archive_flush(mut h.takes.archive,root,true)
+            takes_archive_end(mut h)
+            if recovered { stopped.error.push(" · Recover the WAV in Imports") }
+            return stopped
+        }
+    }
+    if h.takes.archive.retry && !takes_owned(h.takes.archive,root) {
+        let prepared = takes_archive_open(mut h)
+        if prepared.error != "" { return prepared }
+    }
+    if !takes_archive_flush(mut h.takes.archive,root,true) || !takes_owned(h.takes.archive,root) {
+        h.takes.archive.retry = true
+        return Reply { error: "Recording stopped · Cannot finish the WAV in Imports. Check free space and the archive path, then retry" }
+    }
+    if step == "stop" { return Reply {} }
+    let path = "$root/imports/${h.takes.archive.file}"
+    let released = device_action(mut h,"take","{\"step\":\"discard\"}")
+    if released.error != "" { return released }
+    takes_archive_end(mut h)
+    Reply { message: if step == "keep" { path } else { "Set aside · WAV in Imports" } }
+}
+
+fn takes_archive_tick(mut h: Host) needs { HostIO } {
+    if h.device.phase != "recording" || h.takes.archive.fd < 0 { return }
+    if h.device.seconds > h.takes.archive.heard {
+        h.takes.archive.heard = h.device.seconds
+        h.takes.archive.last = h.now
+    }
+    if h.now < h.takes.archive.next { return }
+    h.takes.archive.next = h.now+40
+    let root = h.storage.root.clone()
+    let ok = takes_archive_flush(mut h.takes.archive,root,false)
+    let stalled = h.now > h.takes.archive.last+4000
+    let full = (h.device.seconds+1.0)*h.takes.archive.rate.to_f64() >= 536870906.0
+    if !stalled && ok && !h.device.interrupted && !full { return }
+    let result = Reply {}
+    if h.takes.run.span != 0.0 {
+        h.takes.run.interrupted = true
+        result = takes_finish(mut h,false)
+        takes_emit(mut h)
+    } else {
+        result = takes_capture(mut h,"{\"step\":\"stop\"}")
+        if result.error == "" { result.message = "Interrupted · Review the recording or find its WAV in Imports" }
+    }
+    host_report(mut h,result)
+}

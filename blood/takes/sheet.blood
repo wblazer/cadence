@@ -76,14 +76,16 @@ fn takes_describe(h: Host, request: str) -> Reply {
     let phrases: Vec<str> = []
     let n = c.lanes.len()
     let m = c.picks.len()
-    let media = j_get(h.project,"media")
+    let sources: Set<u64> = Set.new()
+    for media in j_items(j_get(h.project,"media")) {
+        if !storage_offline(h,j_get(media,"sample")) { sources.insert(j_u64(media,"id")) }
+    }
     for i in 0u64..n {
         if i < offset || i-offset >= limit { continue }
         let l = c.lanes[i]
         let (a,b) = takes_visible(c,h.clock,i+1)
         let audio = j_get(l,"audio")
-        let sample = j_get(j_find(media,j_u64(audio,"source")),"sample")
-        let online = sample != "" && !storage_offline(h,sample)
+        let online = sources.contains(j_u64(audio,"source"))
         lanes.push("{\"lane\":${i+1},\"name\":${j_get(l,"name")},\"audio\":$audio,\"seconds\":${j_get(l,"seconds")},\"visible\":${takes_visible_json(a,b)},\"online\":$online}")
     }
     for i in 0u64..m {

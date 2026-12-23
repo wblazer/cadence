@@ -17,6 +17,7 @@ pub struct TakesState {
     next: u64 = 0
     unpublished: Vec<str> = []
     run: TakesPunch = TakesPunch {}
+    archive: TakesArchive = TakesArchive {}
     changed: bool = false
     a: f64 = 0.0
     b: f64 = 0.0
@@ -190,7 +191,8 @@ priv fn takes_revise(mut h: Host, action: str, undo: bool) -> Reply needs { Host
     } else {
         let edit = action.clone()
         if kind == "pick" {
-            if j_get(action,"lane") != "$lane" || j_get(action,"start") == "" || j_get(action,"end") == "" { return Reply { error: "Choose a lane and range" } }
+            let err = agent_check_fields(action,"!kind:s !lane:u !start:n !end:n","pick")
+            if err != "" { return Reply { error: err } }
             let pick = takes_pick(h,lane,j_f64(action,"start"),j_f64(action,"end"))
             if pick.error != "" { return pick }
             edit = move pick.data
@@ -280,6 +282,7 @@ pub fn takes_action(mut h: Host, action: str, request: str) -> Reply needs { Hos
 
 pub fn takes_transport(mut h: Host, op: str) -> Reply needs { HostIO } {
     if h.takes.axis.id == 0 { return Reply { error: "Return to the timeline first" } }
+    if h.by_agent { return Reply { error: "Wait for the musician to finish editing takes" } }
     let request = if op == "play" { "{\"do\":\"hear\"}" } else if h.takes.run.span > 0.0 { "{\"do\":\"stop\"}" } else { "{\"do\":\"quiet\"}" }
     takes_action(mut h,"comp",request)
 }
@@ -299,8 +302,8 @@ pub fn takes_pulse(h: Host) -> str {
     let progress = takes_progress(h)
     let pass = if progress < 0.0 { 0u64 } else if h.takes.cycle { progress.floor().to_u64()+1 } else { 1u64 }
     let fraction = if h.takes.cycle { progress.max(0.0)-progress.max(0.0).floor() } else { progress.max(0.0).min(1.0) }
-    let peak = std.json.encode(h.device.peak)
-    "{\"clip\":${h.takes.axis.id},\"phase\":${j_quote(h.device.phase)},\"seconds\":${takes_num(h.device.seconds)},\"level\":[$peak],\"pass\":$pass,\"progress\":${takes_num(fraction)},\"count_left\":${takes_remaining(h)}}"
+    let levels = "[${std.json.encode(h.device.input_left)},${std.json.encode(h.device.input_right)}]"
+    "{\"clip\":${h.takes.axis.id},\"phase\":${j_quote(h.device.phase)},\"seconds\":${takes_num(h.device.seconds)},\"level\":$levels,\"pass\":$pass,\"progress\":${takes_num(fraction)},\"count_left\":${takes_remaining(h)}}"
 }
 
 fn takes_abandon(mut h: Host) needs { HostIO } {
@@ -310,16 +313,21 @@ fn takes_abandon(mut h: Host) needs { HostIO } {
 }
 
 pub fn takes_tick(mut h: Host) needs { HostIO } {
+    takes_archive_tick(mut h)
     takes_punch_tick(mut h)
     takes_jam_tick(mut h)
 }
 
 pub fn takes_stop(mut h: Host) needs { HostIO } {
-    if !takes_busy(h) { return }
     if h.takes.run.span > 0.0 {
         let result = takes_finish(mut h,true)
         host_report(mut h,result)
+    } else if h.takes.archive.fd >= 0 {
+        let result = takes_capture(mut h,"{\"step\":\"discard\"}")
+        host_report(mut h,result)
     }
+    takes_archive_close(mut h.takes.archive)
+    if !takes_busy(h) { return }
     takes_pause(mut h)
     takes_abandon(mut h)
 }

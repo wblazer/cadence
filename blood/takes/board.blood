@@ -41,6 +41,7 @@ struct TakesJam {
     events: u64 = 0
     end: f64 = 0.0
     horizon: f64 = 0.0
+    preparation: f64 = 0.0
     limited: bool = false
     declined: u64 = 0
     reason: str = ""
