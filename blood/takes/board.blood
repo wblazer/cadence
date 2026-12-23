@@ -1,0 +1,209 @@
+namespace host
+
+@derive(Copy)
+struct TakesStep {
+    beat: f64 = 0.0
+    clip: u64 = 0
+    once: bool = false
+    until: f64 = 0.0
+}
+
+struct TakesRow {
+    track: u64
+    name: str
+    silent: bool
+    log: Vec<TakesStep> = []
+}
+
+struct TakesPad {
+    clip: u64
+    row: u64
+    name: str
+    playable: bool
+    start: f64
+    length: f64
+    seconds: f64
+}
+
+struct TakesScene {
+    start: f64 = -1.0
+    clips: Vec<u64> = []
+}
+
+struct TakesJam {
+    phase: str = ""
+    grid: str = "bar"
+    owner: bool = false
+    rows: Vec<TakesRow> = []
+    pads: Vec<TakesPad> = []
+    scenes: Vec<TakesScene> = []
+    pins: u64 = 0
+    events: u64 = 0
+    end: f64 = 0.0
+    horizon: f64 = 0.0
+    limited: bool = false
+    declined: u64 = 0
+    reason: str = ""
+}
+
+priv fn takes_audible(rows: Vec<str>) -> Set<u64> {
+    let enabled: Set<u64> = Set.new()
+    let solo = false
+    for row in rows {
+        if j_bool(row,"solo") { solo = true }
+    }
+    let main: Set<u64> = Set.new()
+    let routed: Vec<(u64,u64)> = []
+    let muted: Set<u64> = Set.new()
+    for row in rows {
+        let id = j_u64(row,"id")
+        if j_bool(row,"muted") { muted.insert(id); continue }
+        if !solo || j_bool(row,"solo") { enabled.insert(id) }
+        let routing = j_get(row,"routing")
+        let output = j_u64(routing,"output")
+        if output != 0 { routed.push((id,output)) }
+        if output == 0 || j_f64(row,"delay") > 0.0 || j_f64(row,"reverb") > 0.0 { main.insert(id) }
+        for send in j_items(j_get(routing,"sends")) { routed.push((id,j_u64(send,"target"))) }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for (source,target) in routed {
+            if muted.contains(target) { continue }
+            if main.contains(target) && main.insert(source) { changed = true }
+            if enabled.contains(target) && enabled.insert(source) { changed = true }
+        }
+    }
+    let result: Set<u64> = Set.new()
+    for row in rows {
+        let id = j_u64(row,"id")
+        if enabled.contains(id) && main.contains(id) { result.insert(id) }
+    }
+    result
+}
+
+priv fn takes_order(a: TakesPad, b: TakesPad) -> std.Ordering {
+    if a.start < b.start { return .Less }
+    if a.start > b.start { return .Greater }
+    if a.row != b.row { return a.row.cmp(b.row) }
+    a.clip.cmp(b.clip)
+}
+
+fn takes_board(h: Host) -> TakesJam {
+    let board = TakesJam {}
+    let tracks = j_items(j_get(h.project,"tracks"))
+    let audible = takes_audible(tracks)
+    let offline: Set<u64> = Set.new()
+    for m in j_items(j_get(h.project,"media")) {
+        if storage_offline(h,j_get(m,"sample")) { offline.insert(j_u64(m,"id")) }
+    }
+    for t in tracks {
+        let clips = j_items(j_get(t,"clips"))
+        if clips.is_empty() { continue }
+        let track = j_u64(t,"id")
+        let row = board.rows.len()
+        let silent = !audible.contains(track)
+        board.rows.push(TakesRow { track, name: j_str(t,"name"), silent })
+        for c in clips {
+            let start = j_f64(c,"start")
+            let length = j_f64(c,"length")
+            let source = j_u64(j_get(c,"audio"),"source")
+            let seconds = if source == 0 { 0.0 } else { model_seconds_at(h.clock,start+length)-model_seconds_at(h.clock,start) }
+            let available = source != 0 && !offline.contains(source)
+            if source == 0 {
+                for note in j_items(j_get(c,"notes")) {
+                    if j_f64(note,"velocity") > 0.0 { available = true; break }
+                }
+            }
+            let playable = available && !silent && !j_bool(c,"muted") && !j_get(c,"takes").starts_with("{")
+            board.pads.push(TakesPad { clip: j_u64(c,"id"), row, name: j_str(c,"name"), playable, start, length, seconds })
+        }
+    }
+    let order: Vec<u64> = []
+    for i in 0u64..board.pads.len() { order.push(i) }
+    order.sort_by { a,b => takes_order(board.pads[a],board.pads[b]) }
+    let last = -1.0
+    let column = 0u64
+    let prior = 0u64
+    let index = 0u64
+    for i in order {
+        let pad = board.pads[i]
+        if pad.start != last { column = board.scenes.len() }
+        index = if pad.start == last && pad.row == prior { index+1 } else { column }
+        let start = pad.start
+        let clip = pad.clip
+        last = start
+        prior = pad.row
+        if index == board.scenes.len() { board.scenes.push(TakesScene { start }) }
+        board.scenes[index].clips.push(clip)
+    }
+    board
+}
+
+fn takes_current(row: TakesRow, beat: f64) -> (TakesStep,TakesStep) {
+    let n = row.log.len()
+    let queued = TakesStep {}
+    if n > 0 && row.log[n-1].beat > beat {
+        queued = row.log[n-1]
+        n -= 1
+    }
+    if n == 0 { return (TakesStep {},queued) }
+    let live = row.log[n-1]
+    if live.once && beat >= live.until { return (TakesStep {},queued) }
+    (live,queued)
+}
+
+priv fn takes_step(step: TakesStep) -> str {
+    if step.clip == 0 && step.beat == 0.0 { return "null" }
+    "{\"beat\":${takes_num(step.beat)},\"clip\":${host_optional_id(step.clip)},\"once\":${step.once}}"
+}
+
+pub fn takes_launcher(h: Host) -> str {
+    let j = h.takes.jam
+    let generation = h.takes.serial
+    if j.phase == "" { return "{\"active\":false,\"generation\":$generation}" }
+    let owner = if j.owner { "agent" } else { "you" }
+    let end = if j.end > 0.0 { takes_num(j.end) } else { "null" }
+    let reason = if j.reason != "" { j_quote(j.reason) } else { "null" }
+    let state = "\"owner\":\"$owner\",\"grid\":\"${j.grid}\",\"phase\":\"${j.phase}\",\"finish_beat\":$end,\"return_beat\":${takes_num(h.takes.back)}"
+    let log = "\"events\":${j.events},\"declined_moves\":${j.declined},\"last_decline\":$reason,\"awaiting_audio\":false"
+    "{\"active\":true,\"generation\":$generation,$state,$log,\"audio_track_limit\":null,\"audio_cache_bytes\":null,\"scenes\":${j.scenes.len()},\"tracks\":${j.rows.len()}}"
+}
+
+priv fn takes_page(h: Host, j: TakesJam, offset: u64, limit: u64) -> Reply {
+    let scenes: Vec<str> = []
+    let tracks: Vec<str> = []
+    let pads: Vec<str> = []
+    for i in 0u64..j.scenes.len() {
+        if i < offset || i-offset >= limit { continue }
+        let scene = j.scenes[i]
+        let start = if scene.start < 0.0 { "null" } else { takes_num(scene.start) }
+        scenes.push("{\"scene\":${i+1},\"start\":$start,\"clips\":${std.json.encode(scene.clips)}}")
+    }
+    for i in 0u64..j.rows.len() {
+        if i < offset || i-offset >= limit { continue }
+        let row = j.rows[i]
+        let (live,queued) = takes_current(row,h.beat)
+        let playing = if live.clip == 0 || j.phase == "review" { "null" } else { takes_step(live) }
+        let next = if j.phase == "review" { "null" } else { takes_step(queued) }
+        tracks.push("{\"track\":${row.track},\"name\":${j_quote(row.name)},\"silent\":${row.silent},\"playing\":$playing,\"queued\":$next}")
+    }
+    for i in 0u64..j.pads.len() {
+        if i < offset || i-offset >= limit { continue }
+        let p = j.pads[i]
+        let seconds = if p.seconds > 0.0 { takes_num(p.seconds) } else { "null" }
+        pads.push("{\"clip\":${p.clip},\"track\":${j.rows[p.row].track},\"name\":${j_quote(p.name)},\"playable\":${p.playable},\"start\":${takes_num(p.start)},\"length\":${takes_num(p.length)},\"audio_seconds\":$seconds}")
+    }
+    let count = std.num.max(j.pads.len(),std.num.max(j.scenes.len(),j.rows.len()))
+    let data = takes_launcher(h)
+    let clock = "\"beat\":${takes_num(h.beat)},\"position\":${j_quote(agent_stamp(h.clock,h.beat))},\"playing\":${h.playing}"
+    Reply { data: "${data[0..data.len()-1]},$clock,\"scene_list\":${j_array(scenes)},\"track_list\":${j_array(tracks)},\"pads\":${j_array(pads)},\"next_offset\":${takes_next(offset,limit,count)}}" }
+}
+
+fn takes_info(h: Host, request: str) -> Reply {
+    let offset = j_u64(request,"offset")
+    let limit = agent_limit(request,48)
+    if limit == 0 || limit > 256 { return Reply { error: "Request 1–256 pads per page" } }
+    if h.takes.jam.phase == "" { return takes_page(h,takes_board(h),offset,limit) }
+    takes_page(h,h.takes.jam,offset,limit)
+}

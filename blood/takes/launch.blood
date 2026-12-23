@@ -1,0 +1,278 @@
+namespace host
+
+fn takes_boundary(clock: str, grid: str, beat: f64) -> f64 {
+    if beat == 0.0 || grid == "now" { return beat }
+    let m = agent_measure(clock,beat)
+    let end = j_f64(m,"end")
+    if grid == "bar" { return end }
+    if grid == "two_bars" { return model_bar_start(clock,(j_u64(m,"index")/2+1)*2) }
+    let start = j_f64(m,"start")
+    let pulse = (if grid == "pulse" { 4.0 } else { 2.0 })/j_f64(m,"denominator")
+    (start+(((beat-start)/pulse).floor()+1.0)*pulse).min(end)
+}
+
+priv fn takes_runs(j: TakesJam, end: f64) -> str {
+    let runs: Vec<str> = []
+    for row in j.rows {
+        for i in 0u64..row.log.len() {
+            let step = row.log[i]
+            if step.clip == 0 || step.beat >= end { continue }
+            let cut = if i+1 < row.log.len() { row.log[i+1].beat.min(end) } else { end }
+            if cut > step.beat {
+                runs.push("{\"clip\":${step.clip},\"start\":${takes_num(step.beat)},\"end\":${takes_num(cut)},\"once\":${step.once}}")
+            }
+        }
+    }
+    "{\"op\":\"launch_take\",\"runs\":${j_array(runs)},\"end\":${takes_num(end)}}"
+}
+
+priv fn takes_plan(mut h: Host, mut j: TakesJam, horizon: f64, minimum: f64) -> Reply needs { HostIO } {
+    let end = horizon.min(16384.0)
+    let rendered = takes_edit(h.project,h.next_id,takes_runs(j,end))
+    while rendered.error.contains("Take too long") && end-minimum > 0.5 {
+        end = minimum+(end-minimum)*0.5
+        rendered = takes_edit(h.project,h.next_id,takes_runs(j,end))
+    }
+    if rendered.error != "" { return Reply { error: rendered.error } }
+    if h.online {
+        let loaded = host_monitor(mut h,rendered.data)
+        if loaded.error != "" { return loaded }
+    }
+    j.horizon = end
+    j.limited = false
+    Reply {}
+}
+
+priv fn takes_validate(action: str, kind: str) -> str {
+    let spec = match kind {
+        "grid" => " !grid:s",
+        "fire" => " !clips:ids replace:b once:b grid:s",
+        "scene" => " !scene:u once:b grid:s",
+        "stop" => " track:u grid:s",
+        "cancel" => " track:u",
+        "finish" => " grid:s",
+        "take" => " end:n",
+        "back" => " discard:b",
+        "open" => "",
+        "restart" => "",
+        "snapshot" => "",
+        _ => { return "Unknown launcher action" },
+    }
+    let fields = action.clone()
+    for key in ["track","end","grid"] {
+        if j_get(action,key) == "null" && spec.contains(" $key:") { fields = j_set(fields,key,"") }
+    }
+    let checked = agent_check_fields(fields,"!kind:s$spec","launch")
+    if checked != "" { return checked }
+    if j_get(action,"op") != "" { return "Unexpected launch action field" }
+    if j_get(fields,"grid") != "" && !host_one_of(j_str(fields,"grid"),["now","half_pulse","pulse","bar","two_bars"]) {
+        return "Choose a launch grid"
+    }
+    ""
+}
+
+priv fn takes_queue(mut j: TakesJam, clock: str, action: str, kind: str, beat: f64, at: f64) -> str {
+    let firing = kind == "fire" || kind == "scene"
+    let replace = kind == "scene" || j_bool(action,"replace")
+    let once = j_bool(action,"once")
+    let track = j_u64(action,"track")
+    if !firing && j.phase == "ready" { return "Launch a clip or scene first" }
+    let selected: Map<u64,TakesStep> = Map.new()
+    if firing {
+        let clips = std.json.decode<Vec<u64>>(j_get(action,"clips")) ?? []
+        if kind == "scene" {
+            let id = j_u64(action,"scene")
+            if id == 0 || id > j.scenes.len() { return "Unknown scene" }
+            clips = j.scenes[id-1].clips.clone()
+        }
+        if clips.is_empty() || clips.len() > j.rows.len() { return "Choose one playable clip per track" }
+        let played = false
+        for clip in clips {
+            let found = false
+            for pad in j.pads {
+                if pad.clip != clip { continue }
+                found = true
+                if !pad.playable {
+                    if kind == "scene" { break }
+                    return "“${pad.name}” is silent · Check mute, solo, comp and media"
+                }
+                if selected.contains(pad.row) { return "Choose one clip per track" }
+                let until = if pad.seconds > 0.0 { model_beat_at(clock,model_seconds_at(clock,at)+pad.seconds) } else { at+pad.length }
+                selected.insert(pad.row,TakesStep { beat: at, clip, once, until })
+                played = true
+                break
+            }
+            if !found { return "Clip no longer exists" }
+        }
+        if !played { return "Choose at least one playable clip" }
+    }
+    let matched = false
+    for i in 0u64..j.rows.len() {
+        let n = j.rows[i].log.len()
+        if firing {
+            if !selected.contains(i) && (!replace || n == 0) { continue }
+        } else if (!host_one_of(j_get(action,"track"),["","null"]) && j.rows[i].track != track) || n == 0 { continue }
+        matched = true
+        if n != 0 && j.rows[i].log[n-1].beat > beat {
+            let _ = j.rows[i].log.pop() ?? TakesStep {}
+            j.events -= 1
+        }
+        if kind == "cancel" { continue }
+        if j.events >= 65536 { return "Cue history full · Finish this jam" }
+        let step = selected.lookup(i) ?? TakesStep { beat: at }
+        j.rows[i].log.push(step)
+        j.events += 1
+    }
+    if !matched { return "This track has no cues" }
+    j.phase = "performing"
+    ""
+}
+
+priv fn takes_pin(mut j: TakesJam, beat: f64) -> Reply {
+    let clips: Vec<u64> = []
+    for row in j.rows {
+        let (live,_) = takes_current(row,beat)
+        if live.clip != 0 { clips.push(live.clip) }
+    }
+    if clips.is_empty() || j.phase == "review" { return Reply { error: "Play a combination before saving a mix" } }
+    if j.pins+clips.len() > 4096 { return Reply { error: "No room for more snapshots" } }
+    j.pins += clips.len()
+    j.scenes.push(TakesScene { clips: move clips })
+    Reply {}
+}
+
+priv fn takes_begin(mut h: Host, agent: bool) -> Reply needs { HostIO } {
+    if !takes_ready(h) { return Reply { error: "Finish the current edit, recording, jam or comparison first" } }
+    if agent && (h.playing || !h.held.is_empty()) { return Reply { error: "Wait for the musician to stop" } }
+    let board = takes_board(h)
+    if board.rows.is_empty() { return Reply { error: "Add clips to the timeline first" } }
+    board.phase = "ready"
+    takes_pause(mut h)
+    h.takes = TakesState { serial: h.takes.serial, generation: h.generation, back: h.beat, jam: move board }
+    takes_seek(mut h,0.0)
+    Reply {}
+}
+
+priv fn takes_return(mut h: Host, discard: bool) -> Reply needs { HostIO } {
+    if !discard && h.takes.jam.phase != "ready" { return Reply { error: "Finish the jam or confirm discarding it first" } }
+    if h.online {
+        let loaded = device_load(mut h)
+        if loaded.error != "" { return loaded }
+    }
+    takes_pause(mut h)
+    let beat = h.takes.back
+    h.takes = TakesState { serial: h.takes.serial }
+    takes_seek(mut h,beat)
+    Reply {}
+}
+
+priv fn takes_stage(mut h: Host, action: str, agent: bool) -> Reply needs { HostIO } {
+    if h.takes.jam.phase != "review" { return Reply { error: "Finish the performance before making take B" } }
+    let end = if host_one_of(j_get(action,"end"),["","null"]) { h.takes.jam.end } else { j_f64(action,"end") }
+    if end < 1.0/3840.0 || end > h.takes.jam.end { return Reply { error: "Choose an end beat within the performance" } }
+    let edit = takes_runs(h.takes.jam,end)
+    let result = agent_propose(mut h,"Clip launcher","[$edit]",agent)
+    if result.error != "" { return result }
+    takes_pause(mut h)
+    takes_seek(mut h,0.0)
+    h.takes = TakesState { serial: h.takes.serial }
+    let _ = host_set_view(mut h,"{\"start\":0,\"beats\":${takes_num(end.max(0.25))}}")
+    Reply { message: "Performance in B · Keep for editable clips or discard to restore A" }
+}
+
+priv fn takes_review(mut h: Host, end: f64) needs { DeviceIO } {
+    takes_pause(mut h)
+    h.takes.jam.end = end
+    h.takes.jam.phase = "review"
+    takes_seek(mut h,end)
+}
+
+priv fn takes_perform(mut h: Host, action: str, kind: str, agent: bool) -> Reply needs { HostIO } {
+    if kind == "open" { return takes_begin(mut h,agent) }
+    let phase = h.takes.jam.phase.clone()
+    if phase == "" { return Reply { error: "Open the clip launcher first" } }
+    if agent && !h.takes.jam.owner { return Reply { error: "A musician owns the clip launcher" } }
+    if kind == "back" { return takes_return(mut h,j_bool(action,"discard")) }
+    if h.generation != h.takes.generation { return Reply { error: "Source clips changed · Return to the timeline" } }
+    if kind == "take" { return takes_stage(mut h,action,agent) }
+    if kind == "grid" { h.takes.jam.grid = j_str(action,"grid"); return Reply {} }
+    if kind == "restart" {
+        if phase != "review" { return Reply { error: "Finish this performance before restarting" } }
+        for i in 0u64..h.takes.jam.rows.len() { h.takes.jam.rows[i].log.clear() }
+        h.takes.jam.phase = "ready"
+        h.takes.jam.end = 0.0
+        h.takes.jam.events = 0
+        h.takes.jam.horizon = 0.0
+        h.takes.jam.declined = 0
+        h.takes.jam.reason = ""
+        takes_seek(mut h,0.0)
+        return Reply {}
+    }
+    if h.online && phase == "performing" { device_tick(mut h) }
+    let beat = if phase == "ready" { 0.0 } else { h.beat }
+    if kind == "snapshot" { return takes_pin(mut h.takes.jam,beat) }
+    let grid = if j_str(action,"grid") == "" { h.takes.jam.grid.clone() } else { j_str(action,"grid") }
+    let at = takes_boundary(h.clock,grid,beat).min(16384.0)
+    if kind == "finish" {
+        if phase == "ready" { return Reply { error: "Launch a clip or scene first" } }
+        if phase == "review" || (phase == "finishing" && j_str(action,"grid") != "now") { return Reply { error: "Already finishing the jam" } }
+        if at <= beat { takes_review(mut h,beat); return Reply {} }
+        let jam = h.takes.jam.clone()
+        let planned = takes_plan(mut h,mut jam,at,at)
+        if planned.error != "" { return planned }
+        jam.end = at
+        jam.phase = "finishing"
+        h.takes.jam = move jam
+        return Reply {}
+    }
+    if phase == "review" || phase == "finishing" { return Reply { error: "Review the finished jam or start again" } }
+    let jam = h.takes.jam.clone()
+    let err = takes_queue(mut jam,h.clock,action,kind,beat,at)
+    if err != "" { return Reply { error: err } }
+    let next = takes_plan(mut h,mut jam,at+16.0,at)
+    if next.error != "" {
+        h.takes.jam.declined += 1
+        h.takes.jam.reason = next.error.clone()
+        return next
+    }
+    h.takes.jam = move jam
+    if phase == "ready" { takes_start(mut h,0.0) }
+    Reply {}
+}
+
+fn takes_launch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    if j_get(command,"generation") != "${h.takes.serial}" { return Reply { error: "Stale launcher generation · Read launcher again" } }
+    let action = j_get(command,"action")
+    let kind = j_str(action,"kind")
+    let err = takes_validate(action,kind)
+    if err != "" { return Reply { error: err } }
+    let result = takes_perform(mut h,action,kind,agent)
+    if result.error != "" { return result }
+    h.takes.serial += 1
+    h.takes.jam.owner = agent
+    result.data = takes_launcher(h)
+    result
+}
+
+fn takes_jam_tick(mut h: Host) needs { HostIO } {
+    if h.takes.jam.phase == "finishing" {
+        let end = h.takes.jam.end
+        if h.beat >= end-1e-7 || !h.playing { takes_review(mut h,end) }
+        return
+    }
+    if h.takes.jam.phase != "performing" { return }
+    let limit = h.takes.jam.horizon
+    if h.beat >= limit-1e-7 || (!h.playing && h.beat > 0.0) {
+        let end = h.beat.min(limit)
+        takes_review(mut h,end)
+        return
+    }
+    if limit >= 16384.0 || h.beat+4.0 < limit || h.takes.jam.limited { return }
+    let jam = h.takes.jam.clone()
+    let planned = takes_plan(mut h,mut jam,limit+16.0,limit)
+    if planned.error != "" {
+        h.takes.jam.reason = planned.error.clone()
+        h.takes.jam.limited = true
+        host_report(mut h,planned)
+    } else { h.takes.jam = move jam }
+}
