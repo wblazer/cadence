@@ -1,7 +1,7 @@
 namespace host
 
 pub extern service ExportsIO {
-    fn create(path: [u8], replace: i32) -> u64 = "cadence_exports_create"
+    fn create(path: [u8], replace: i32) -> i64 = "cadence_exports_create"
     fn write(file: u64, offset: u64, bytes: [u8]) -> i32 = "cadence_exports_write"
     fn available(file: u64) -> i64 = "cadence_exports_available"
     fn limit() -> i64 = "cadence_exports_limit"
@@ -123,14 +123,18 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     let maximum = if midi { output.len() } else if format == "stems" { stems.upper } else { 65536+8*j_u64(plan,"frames") }
     if limit >= 0 && maximum > limit.to_u64() { return Reply { error: "Export exceeds the file size limit" } }
     let replace = if overwrite { 1i32 } else { 0i32 }
-    let file = ExportsIO.create(target,replace)
-    if file == 0 { return Reply { error: "Cannot create export. Check the folder, symlinks and overwrite confirmation." } }
+    let opened = ExportsIO.create(target,replace)
+    let conflict = "Destination already exists; confirm overwrite first"
+    if opened == -2 { return Reply { error: conflict } }
+    if opened <= 0 { return Reply { error: "Cannot create export. Check the folder, permissions and symlinks." } }
+    let file = opened.to_u64()
     let result = Reply {}
     if midi {
         if ExportsIO.write(file,0,output.view_of()) == 0 { result.error = "Cannot write MIDI file" }
     } else { result = exports_write(h,file,plan,stems) }
     let bytes = ExportsIO.finish(file,if result.error == "" { 1 } else { 0 },replace)
     if result.error != "" { return result }
+    if bytes == -2 { return Reply { error: conflict } }
     if bytes < 0 { return Reply { error: "Cannot publish export. Check free space and destination." } }
     let receipt = "{\"path\":${j_quote(target)},\"bytes\":$bytes,\"bounce\":$plan"
     if format == "stems" { receipt.push(",${result.data[1..result.data.len()]}") } else { receipt.push("}") }

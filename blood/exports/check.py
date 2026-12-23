@@ -50,7 +50,7 @@ def check(desk, root, song):
         assert receipt["bounce"] == preview and Path(receipt["path"]) == managed
         assert receipt["bytes"] == managed.stat().st_size
         before = managed.read_bytes()
-        reject(desk, command)
+        assert "already exists" in reject(desk, command)["text"]
         chosen.symlink_to(managed)
         desk.send("export", ok=False, path=str(chosen), overwrite=True)
         assert chosen.is_symlink() and managed.read_bytes() == before
