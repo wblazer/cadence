@@ -36,6 +36,7 @@ priv struct IdeasLane { param: str, points: Vec<IdeasPoint> }
 @derive(std.Json)
 priv struct IdeasPatch {
     instrument: str
+    attack: f32 = 0.004
     @std.Json(raw: true) graph: str = "null"
 }
 
@@ -216,6 +217,11 @@ priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostI
         let palette = ideas_palette(p,id,command)?
         if op == "chord_palette" { return Reply { data: std.json.encode(palette) } }
         let plan = ideas_chords(p,h.next_id,palette,command)?
+        return ideas_stage(mut h,plan,agent)
+    }
+    if op == "idea" {
+        if j_str(command,"kind") == "next" && (raw == "" || raw == "null") { id = 0 }
+        let plan = ideas_develop(h,p,command,id)?
         return ideas_stage(mut h,plan,agent)
     }
     fail IdeasError { reason: "Unknown Ideas command" }
