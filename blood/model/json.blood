@@ -1,0 +1,124 @@
+namespace host
+
+priv fn j_check(mut p: std.json.Pull) -> bool fails { std.json.Bad } {
+    match p.peek_kind()? {
+        .Object => {
+            p.enter_object()?
+            let seen: Set<str> = Set.new()
+            loop {
+                match p.next_field_key()? {
+                    .None => break,
+                    .Some(k) => {
+                        if !seen.insert(std.json.key_str(k)?) || !j_check(mut p)? { return false }
+                    },
+                }
+            }
+        },
+        .Array => {
+            p.enter_array()?
+            while p.next_elem_kind()? is .Some {
+                if !j_check(mut p)? { return false }
+            }
+        },
+        _ => p.skip_value()?,
+    }
+    true
+}
+
+pub fn j_valid(raw: str) -> bool {
+    let p = std.json.Pull.with_surrogates(raw, .Reject)
+    (j_check(mut p) ?? false) && p.at_end()
+}
+
+priv fn j_read(obj: str, key: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(obj)
+    let value = c.field(key)?
+    std.text.from_utf8_slice(value.raw()?) ?? ""
+}
+
+pub fn j_get(obj: str, key: str) -> str { j_read(obj, key) ?? "" }
+pub fn j_quote(text: str) -> str { std.json.encode<str>(text) }
+pub fn j_str(obj: str, key: str) -> str { std.json.Cursor.new(obj).str_or(key, "") ?? "" }
+pub fn j_u64(obj: str, key: str) -> u64 { std.json.Cursor.new(obj).u64_or(key, 0) ?? 0 }
+pub fn j_f64(obj: str, key: str) -> f64 { std.json.Cursor.new(obj).f64_or(key, 0.0) ?? 0.0 }
+pub fn j_bool(obj: str, key: str) -> bool { std.json.Cursor.new(obj).bool_or(key, false) ?? false }
+
+priv fn j_list(raw: str, fields: bool) -> Vec<str> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(raw)
+    let out: Vec<str> = []
+    if fields {
+        loop {
+            match c.next_field()? {
+                .None => break,
+                .Some(f) => out.push(f.key_str()?),
+            }
+        }
+    } else {
+        loop {
+            match c.next_elem()? {
+                .None => break,
+                .Some(v) => out.push(std.text.from_utf8_slice(v.raw()?) ?? ""),
+            }
+        }
+    }
+    out
+}
+
+pub fn j_keys(obj: str) -> Vec<str> { j_list(obj, true) ?? [] }
+pub fn j_items(array: str) -> Vec<str> { j_list(array, false) ?? [] }
+pub fn j_array(items: Vec<str>) -> str { "[${std.text.join(items, ",")}]" }
+
+priv fn j_write(obj: str, key: str, value: str) -> str fails { std.json.Bad } {
+    let p = std.json.Pull.new(obj)
+    p.enter_object()?
+    let out = std.text.Builder.with_capacity(obj.len() + 16)
+    out.push_byte('{')
+    let found = false
+    loop {
+        match p.next_field_key()? {
+            .None => break,
+            .Some(k) => {
+                let replace = std.json.key_eq(k, key)
+                let name = std.json.key_str(k)?
+                let before = p.offset()
+                p.skip_value()?
+                if replace {
+                    found = true
+                    if value.is_empty() { continue }
+                }
+                if out.len() > 1 { out.push_byte(',') }
+                out.push_str(j_quote(name))
+                out.push_byte(':')
+                if replace { out.push_str(value) }
+                else { out.push_str_range(obj, before, p.offset() - before) }
+            },
+        }
+    }
+    if !found && !value.is_empty() {
+        if out.len() > 1 { out.push_byte(',') }
+        out.push_str(j_quote(key))
+        out.push_byte(':')
+        out.push_str(value)
+    }
+    out.push_byte('}')
+    out.finish()
+}
+
+pub fn j_set(obj: str, key: str, value: str) -> str { j_write(obj, key, value) ?? "" }
+
+priv fn j_lookup(array: str, id: u64) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(array)
+    loop {
+        match c.next_elem()? {
+            .None => break,
+            .Some(v) => {
+                if (v.u64_or("id", 0) ?? 0) == id {
+                    return std.text.from_utf8_slice(v.raw()?) ?? ""
+                }
+            },
+        }
+    }
+    ""
+}
+
+pub fn j_find(array: str, id: u64) -> str { j_lookup(array, id) ?? "" }
