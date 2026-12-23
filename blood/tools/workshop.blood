@@ -89,7 +89,7 @@ priv fn tools_review(mut h: Host, request: str) -> Reply needs { HostIO } fails 
 }
 
 pub fn tools_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
-    if action != "tool" || h.by_agent { return Reply { error: "Only local reviews can change extensions" } }
+    if action != "tool" || h.by_agent { return Reply { error: "Use install_extension for managed tools" } }
     try {
         match j_str(request,"do") {
             "review" => tools_review(mut h,request)?,

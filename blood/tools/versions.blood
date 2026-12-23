@@ -14,13 +14,14 @@ priv fn tools_archive(dir: i32, id: str, create: i32) -> i32 needs { ToolsIO, St
     archive
 }
 
-priv fn tools_last(archive: i32) -> u64 needs { ToolsIO } fails { ToolsError } {
+priv fn tools_last(archive: i32, growing: bool) -> u64 needs { ToolsIO } fails { ToolsError } {
     let count: u64 = 0
     let last: u64 = 0
     for name in tools_names(archive,true,mut count)? {
         let n = std.num.parse_u64(name) ?? 0u64
         if n > last && "$n" == name { last = n }
     }
+    tools_require(!growing || count < 8192,"Version history full")?
     last
 }
 
@@ -29,7 +30,7 @@ priv fn tools_previous(root: str, id: str, read: bool) -> str needs { ToolsIO, S
     defer { StorageOS.close(dir) }
     let archive = tools_archive(dir,id,0)?
     defer { StorageOS.close(archive) }
-    let n = tools_last(archive)?
+    let n = tools_last(archive,false)?
     tools_require(n > 0,"No previous version here")?
     if !read { return "$n" }
     let source = tools_read(archive,"$n")?
@@ -57,7 +58,7 @@ priv fn tools_publish(dir: i32, id: str, source: str, old: ToolsEntry, cat: Tool
     tools_require(cat.bytes-old.source.len()+source.len() <= 4194304,"Extension sources exceed 4 MiB")?
     let archive = tools_archive(dir,id,1)?
     defer { StorageOS.close(archive) }
-    let n = tools_last(archive)?
+    let n = tools_last(archive,update)?
     tools_require(n < std.u64.MAX,"Version history full")?
     let number = "${n+1}"
     let temp = ".install-${StorageOS.random()}"
@@ -71,7 +72,7 @@ priv fn tools_publish(dir: i32, id: str, source: str, old: ToolsEntry, cat: Tool
         tools_require(ToolsIO.rename(archive,temp,dir,file,0) == 0,"Cannot publish $file; check for an existing file")?
         clean = false
     } else {
-        let stale = "The installed tool changed. Refresh and review it again."
+        let stale = "Tool changed on disk. Refresh extensions."
         tools_require(tools_read(dir,file)? == old.source,stale)?
         tools_require(ToolsIO.rename(archive,temp,dir,file,1) == 0,"Cannot exchange $file")?
         clean = false
@@ -86,14 +87,7 @@ priv fn tools_publish(dir: i32, id: str, source: str, old: ToolsEntry, cat: Tool
     tools_require(StorageOS.sync(archive) == 0 && StorageOS.sync(dir) == 0,"Published, but cannot sync the library. Check local files.")?
 }
 
-priv fn tools_install(mut h: Host, request: str) -> Reply needs { HostIO } fails { ToolsError } {
-    tools_keys(request,"action do id generation source replace")?
-    let source = j_str(request,"source")
-    tools_require(source != "" && source == h.tools.reviewed,"Review this exact source before adding it")?
-    let prior = h.tools.prior.clone()
-    h.tools.prior = ToolsEntry {}
-    h.tools.reviewed = ""
-    let entry = tools_entry(source,"")?
+priv fn tools_save(mut h: Host, entry: ToolsEntry, prior: ToolsEntry, replace: bool) -> Reply needs { HostIO } fails { ToolsError } {
     let id = entry.manifest.id.clone()
     tools_require(!id.starts_with("cadence."),"Clone a built-in with your own ID")?
     let dir = tools_folder(h.storage.root)?
@@ -102,13 +96,38 @@ priv fn tools_install(mut h: Host, request: str) -> Reply needs { HostIO } fails
     let cat = tools_scan(dir)?
     tools_require(!cat.duplicates.contains(id),"Duplicate ID $id. Make a copy with a new ID")?
     let old = tools_find(cat,id)
-    tools_require(old.file == prior.file && old.source == prior.source,"The installed tool changed. Refresh and review it again.")?
-    if source != old.source {
-        tools_require(old.file == "" || j_get(request,"replace") == "true","Confirm to replace $id with different source")?
-        tools_publish(dir,id,source,old,cat)?
+    tools_require(old.file == prior.file && old.source == prior.source,"Tool changed on disk. Refresh extensions.")?
+    if entry.source != old.source {
+        tools_require(old.file == "" || replace,"$id already exists. Use replace to update it.")?
+        tools_publish(dir,id,entry.source,old,cat)?
     }
     tools_refresh(mut h)?
     let saved = tools_find(h.tools.catalog,id)
-    tools_require(saved.source == source,"Saved, but the tool couldn't reload. Check local files.")?
-    Reply { data: "{\"id\":\"$id\",\"file\":${j_quote(saved.file)},\"generation\":${h.tools.generation}}" }
+    tools_require(saved.source == entry.source,"Saved, but the tool couldn't reload. Check local files.")?
+    let changed = old.source != saved.source
+    let replaced = changed && old.file != ""
+    Reply { data: "{\"id\":\"$id\",\"file\":${j_quote(saved.file)},\"generation\":${h.tools.generation},\"changed\":$changed,\"replaced\":$replaced,\"writes\":${std.json.encode(saved.writes)}}" }
+}
+
+priv fn tools_install(mut h: Host, request: str) -> Reply needs { HostIO } fails { ToolsError } {
+    tools_keys(request,"action do id generation source replace")?
+    let source = j_str(request,"source")
+    tools_require(source != "" && source == h.tools.reviewed,"Review this exact source before adding it")?
+    let prior = h.tools.prior.clone()
+    h.tools.prior = ToolsEntry {}
+    h.tools.reviewed = ""
+    tools_save(mut h,tools_entry(source,"")?,prior,j_get(request,"replace") == "true")?
+}
+
+priv fn tools_install_command(mut h: Host, command: str) -> Reply needs { HostIO } fails { ToolsError } {
+    tools_keys(command,"op source generation replace")?
+    tools_catalog_guard(h,command)?
+    let raw = j_get(command,"replace")
+    tools_require(raw == "" || raw == "true" || raw == "false","Expected replace true or false")?
+    let entry = tools_entry(j_str(command,"source"),"")?
+    let id = entry.manifest.id.clone()
+    tools_require(!h.tools.catalog.duplicates.contains(id),"Duplicate ID $id. Refresh extensions.")?
+    let prior = tools_find(h.tools.catalog,id)
+    tools_require(raw != "true" || prior.file != "","No local tool named $id to replace")?
+    tools_save(mut h,entry,prior,raw == "true")?
 }

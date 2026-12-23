@@ -7,11 +7,14 @@ priv fn tools_keys(raw: str, allowed: str) fails { ToolsError } {
     }
 }
 
-priv fn tools_guard(h: Host, command: str) fails { ToolsError } {
-    tools_require(h.side == "","Keep or discard the current take first")?
-    tools_require(h.now >= h.hand_until && !h.previewing,"Finish the current hand edit first")?
+priv fn tools_catalog_guard(h: Host, command: str) fails { ToolsError } {
     tools_require(h.tools.generation > 0 && j_u64(command,"generation") == h.tools.generation,
-        "Extension catalog changed. Read the extension again before trying it.")?
+        "Extension catalog changed. Refresh extensions.")?
+}
+
+priv fn tools_guard(h: Host, command: str) fails { ToolsError } {
+    tools_require(h.now >= h.hand_until && !h.previewing,"Finish the current hand edit first")?
+    tools_catalog_guard(h,command)?
     let stale = "Stale clip or note selection. Inspect the current selection and rebuild the request."
     let notes = std.json.decode<Vec<u64>>(j_get(command,"notes")) catch {
         std.json.Bad { .. } => fail ToolsError { message: "Pass the complete note selection, or [] for the whole clip" },
@@ -36,17 +39,15 @@ priv fn tools_try(mut h: Host, command: str, source: str, check: bool, agent: bo
     if check {
         let change = model_apply(h.project,h.next_id,edits)
         if change.error != "" { return Reply { error: move change.error } }
-        let diff = agent_diff(h.project,change.data,"{}")
-        if diff.error != "" { return diff }
-        tools_require(j_get(diff.data,"changed") != "[]","Take B would be identical to A")?
+        tools_require(change.data != h.project,"No changes for this selection")?
         let info = "\"manifest\":${std.json.encode(program.manifest)},\"writes\":${std.json.encode(program.writes)},\"uses_seed\":${program.uses_seed}"
-        return Reply { data: "{$info,\"summary\":${std.json.encode(summary)},\"clip\":${h.clip},\"notes\":${std.json.encode(h.notes)},\"staged\":false,\"revision\":${h.generation}}" }
+        return Reply { data: "{$info,\"summary\":${std.json.encode(summary)},\"clip\":${h.clip},\"notes\":${std.json.encode(h.notes)},\"applied\":false,\"revision\":${h.generation}}" }
     }
     let name = program.manifest.name.clone()
     let reply = agent_propose(mut h,"Extension · $name",edits,agent)
     if reply.error != "" { return reply }
     reply.data = j_set(j_set(reply.data,"id",j_quote(program.manifest.id)),"summary",std.json.encode(summary))
-    reply.message = if agent { "Agent · $name" } else { "$name · Compare A and B" }
+    reply.message = if agent { "Agent · $name" } else { name.clone() }
     if !agent {
         if summary.lanes.len() > 0 {
             h.panel = "automation"
@@ -70,8 +71,9 @@ priv fn tools_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs { 
         tools_keys(command,"op source seed params")?
         return tools_try(mut h,command,j_str(command,"source"),true,agent)?
     }
+    if op == "install_extension" { return tools_install_command(mut h,command)? }
     if op == "extension" {
-        tools_keys(command,"op id")?
+        tools_keys(command,"op id previous")?
         if h.tools.generation == 0 { tools_refresh(mut h)? }
     } else {
         tools_require(op == "run_extension","Unknown extension command")?
@@ -81,8 +83,16 @@ priv fn tools_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs { 
     let entry = tools_find(h.tools.catalog,j_str(command,"id"))
     tools_require(entry.source != "","Extension not found. Refresh extensions and check the ID and diagnostics.")?
     if op == "extension" {
+        let raw = j_get(command,"previous")
+        tools_require(raw == "" || raw == "true" || raw == "false","Expected previous true or false")?
+        let previous = raw == "true"
+        if previous {
+            tools_require(entry.file != "","No local version history for built-ins")?
+            let source = tools_previous(h.storage.root,entry.manifest.id,true)?
+            entry = tools_entry(source,entry.file)?
+        }
         let detail = "${tools_info(entry)},\"manifest\":${std.json.encode(entry.manifest)},\"source\":${j_quote(entry.source)}"
-        return Reply { data: "{$detail,\"generation\":${h.tools.generation},\"selection\":${host_selection(h)}}" }
+        return Reply { data: "{$detail,\"previous\":$previous,\"generation\":${h.tools.generation},\"selection\":${host_selection(h)}}" }
     }
     tools_try(mut h,command,entry.source,false,agent)?
 }
