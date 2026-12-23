@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub(crate) mod maker;
+pub(crate) mod shelf;
 
 #[cfg(test)]
 mod tests;
@@ -58,13 +59,14 @@ impl State {
                 "writes":e.script.writes,"uses_seed":e.script.uses_seed,
                 "builtin":e.file.is_none(),"file":e.file,"params":m.controls.iter().map(|c|&c.key).collect::<Vec<_>>()})
         }).collect();
-        json!({"api":API,"generation":self.generation,"extensions":entries,"issues":self.catalog.issues})
+        json!({"api":API,"generation":self.generation,"folder":crate::storage::home().join("extensions"),"extensions":entries,"issues":self.catalog.issues})
     }
 }
 
 pub(crate) enum Task {
     Refresh,
     Maker(maker::Operation),
+    Shelf(shelf::Shelf),
     Check {
         source: String,
         clip: u64,
@@ -91,6 +93,7 @@ pub(crate) struct Focus {
 pub(crate) enum Answer {
     Refreshed(Result<Catalog>),
     Maker(maker::Reply),
+    Shelf(Option<Catalog>, Result<Value>),
     Checked(Result<Value>),
     Ran {
         selection: Focus,
@@ -105,6 +108,10 @@ impl Task {
         match self {
             Self::Refresh => Answer::Refreshed(Catalog::managed(path)),
             Self::Maker(op) => Answer::Maker(op.run(path)),
+            Self::Shelf(shelf) => {
+                let (catalog, data) = shelf.run(path);
+                Answer::Shelf(catalog, data)
+            }
             Self::Check {
                 source,
                 clip,
@@ -249,9 +256,21 @@ impl Studio {
                 self.finish_review(reply)?;
                 Ok(Value::Null)
             }
+            Answer::Shelf(catalog, data) => {
+                ensure!(
+                    author == Author::You,
+                    "Only local reviews can change extensions"
+                );
+                if let Some(catalog) = catalog {
+                    self.extensions.replace(Ok(catalog));
+                }
+                let mut data = data?;
+                data["generation"] = self.extensions.generation.into();
+                Ok(data)
+            }
             Answer::Refreshed(catalog) => {
                 self.extensions.replace(catalog);
-                if author == Author::You {
+                if author == Author::You && !self.headless {
                     return Ok(Value::Null);
                 }
                 Ok(self.extensions.list())
@@ -268,7 +287,7 @@ impl Studio {
                 plan,
             } => {
                 if author == Author::You
-                    && (self.ui.modal != Some(Modal::Extensions)
+                    && (!self.showing(Modal::Extensions)
                         || self.extensions.serial != selection.serial)
                 {
                     return Ok(Value::Null);

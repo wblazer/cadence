@@ -369,8 +369,8 @@ impl Deck {
         self.started && !was_started
     }
 
-    pub(super) fn prime(&self, project: &Project, beat: f64, reader: &mut Reader) -> bool {
-        let mut ready = true;
+    pub(super) fn prime(&self, project: &Project, beat: f64, reader: &mut Reader) -> Primed {
+        let mut ready = Primed::READY;
         for &track in &self.scheduled {
             let lane = &self.lanes[track];
             if let Some(cue) = lane.queued

@@ -1,0 +1,943 @@
+namespace cadence
+
+const MIX_SAVED_ID: u64 = 660004
+const MIX_PRINT: u64 = 660012
+
+@derive(std.Json)
+struct MixLibrary { presets: Vec<MixPreset> = [] }
+@derive(std.Json)
+struct MixLibraryPacket { id: u64 = 0, ok: bool = true, data: MixLibrary = MixLibrary {} }
+@derive(std.Json)
+struct MixFiles { patches: Vec<str> = [] }
+@derive(std.Json)
+struct MixFilesPacket { id: u64 = 0, ok: bool = true, data: MixFiles = MixFiles {} }
+
+fn mix_ask(mut s: Studio) {
+    send(mut s,"{\"action\":\"command\",\"id\":${MIX_LIBRARY},\"command\":{\"op\":\"library\"}}")
+    s.mix.asked = true
+}
+
+fn mix_ask_files(mut s: Studio) {
+    send(mut s,"{\"action\":\"command\",\"id\":${MIX_FILES},\"command\":{\"op\":\"files\"}}")
+}
+
+/// Take answers addressed to this panel and leave everything else alone.
+fn mix_answer(mut s: Studio) -> bool {
+    let head = std.json.decode<Packet>(s.result) ?? Packet {}
+    if mix_rack_answer(mut s,head.id,head.ok) { mix_rack_sync(mut s); return true }
+    if head.id == MIX_LIBRARY {
+        if head.ok {
+            let body = std.json.decode<MixLibraryPacket>(s.result) ?? MixLibraryPacket {}
+            s.mix.presets = move body.data.presets
+            if s.mix.wanted != 0u32 { let forward = s.mix.wanted == 2u32; s.mix.wanted = 0; mix_step(mut s,forward) }
+        } else { s.mix.asked = false }
+        return true
+    }
+    if head.id == MIX_FILES {
+        let body = std.json.decode<MixFilesPacket>(s.result) ?? MixFilesPacket {}
+        s.mix.patches = move body.data.patches
+        return true
+    }
+    if head.id == MIX_PREVIEW {
+        if !head.ok { s.mix.mute_preview = true; s.mix.previewed = false }
+        return true
+    }
+    if head.id == MIX_EDIT {
+        // The shell already says why. Show what the song really holds.
+        if !head.ok { s.mix.naming = ""; s.mix.adding = false; s.mix.rack.adding = false; if !s.mix.drag { s.mix.hold = false } }
+        return true
+    }
+    if head.id == MIX_PRINT { if !head.ok { s.mix.printing = false }; return true }
+    if head.id == MIX_SAVED_ID {
+        if head.ok { if s.mix.pop == MO_SAVE { mix_close(mut s) }; mix_ask_files(mut s) } else { s.mix.taken = true }
+        return true
+    }
+    false
+}
+
+/// The channel a popover edits. Routing keeps its channel while new buses take the selection.
+fn mix_here(s: Studio) -> u64 { if s.mix.pop >= MO_ROUTE && s.mix.pop <= MO_GROUP { s.mix.strip } else { s.track } }
+
+pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
+    if s.mix.drag { mix_drop(mut s) }
+    s.mix.back = if s.mix.pop == MO_ROUTE && pop > MO_ROUTE && pop <= MO_GROUP { MO_ROUTE } else if s.mix.pop == MO_PRESETS && pop == MO_SAVE { MO_PRESETS } else { 0u32 }
+    s.mix.pop = pop
+    s.mix.arg = arg
+    s.mix.offset = 0.0
+    s.mix.row = 0
+    s.mix.query = ""
+    s.mix.taken = false
+    if s.mix.back == 0u32 { s.mix.pop_x = s.mix.x; s.mix.pop_y = s.mix.y }
+    let i = mix_find(s,s.track)
+    if pop == MO_ROUTE {
+        let id = if mix_find(s,arg) < s.song.tracks.len() { arg } else { s.track }
+        s.mix.strip = id
+        if id != s.track { select(mut s,id,0u64) }
+    }
+    if pop == MO_PRESETS { if !s.mix.asked { mix_ask(mut s) }; mix_ask_files(mut s) }
+    if pop == MO_CHANNEL || pop == MO_SAVE {
+        let k = mix_find(s,arg)
+        s.mix.name = if k < s.song.tracks.len() { s.song.tracks[k].name.clone() } else { "" }
+    }
+    if pop == MO_GROUP {
+        s.mix.name = ""
+        s.mix.members.clear()
+        if i < s.song.tracks.len() { s.mix.members.push(s.mix.strip) }
+    }
+}
+
+pub fn mix_close(mut s: Studio) {
+    if s.mix.back != 0u32 && s.mix.pop != s.mix.back {
+        s.mix.pop = s.mix.back
+        s.mix.back = 0
+        s.mix.offset = 0.0
+        s.mix.row = 0
+        s.mix.query = ""
+        return
+    }
+    s.mix.pop = 0
+    s.mix.back = 0
+}
+
+/// The sampler is only a choice where a sample exists.
+fn mix_choices(s: Studio, pop: u32) -> Vec<str> {
+    let i = mix_find(s,s.track)
+    let list = mix_list(pop)
+    if (pop == MO_SOURCE || pop == MO_LAYER) && i < s.song.tracks.len() { if mix_sample(s.song.tracks[i]) is .Some(_) { list.push("sampler") } }
+    list
+}
+
+fn mix_list(pop: u32) -> Vec<str> {
+    match pop {
+        2 => ["keys","kit","bass","sub","pluck","pad","lead","bell","synth"]
+        3 => ["off","keys","kit","bass","sub","pluck","pad","lead","bell","synth"]
+        4 => ["sine","triangle","saw","pulse","noise"]
+        5 => ["sine","triangle","saw","pulse","noise"]
+        6 => ["lfo","velocity","envelope","key","random"]
+        7 => ["tone","tune","pan","amplitude","morph"]
+        _ => []
+    }
+}
+
+fn mix_pop_title(pop: u32) -> str {
+    match pop {
+        1 => "Sounds"
+        2 => "Sound source"
+        3 => "Layer a second voice"
+        4 => "Oscillator A"
+        5 => "Oscillator B"
+        6 => "Modulate with"
+        7 => "Send modulation to"
+        8 => "Add an effect"
+        9 => "Routing"
+        10 => "Main output"
+        11 => "Send a copy"
+        12 => "New FX return"
+        13 => "Duck from"
+        14 => "Group through a new bus"
+        15 => "Save sound"
+        17 => "Print to audio"
+        _ => "Channel"
+    }
+}
+
+fn mix_lower(v: str) -> str { std.text.lower(v) }
+
+fn mix_matches(name: str, query: str) -> bool {
+    if query == "" { return true }
+    let low = mix_lower(name)
+    for word in std.text.split_whitespace(mix_lower(query)) { if !low.contains(word) { return false } }
+    true
+}
+
+pub fn mix_found(s: Studio) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0u64..s.mix.presets.len() {
+        let p = s.mix.presets[i]
+        if s.mix.family == "grid" { if p.grid_nodes is .None && p.fx_grid is .None { continue } }
+        else if s.mix.family != "" && p.instrument != s.mix.family { continue }
+        if mix_matches("${p.name} ${p.instrument}",s.mix.query) { out.push(i) }
+    }
+    out
+}
+
+/// Tracks a routing page may offer. The engine still rejects a loop.
+fn mix_eligible(s: Studio) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i = mix_find(s,mix_here(s))
+    if i == s.song.tracks.len() { return out }
+    let route = mix_route(s.song.tracks[i])
+    for k in 0u64..s.song.tracks.len() {
+        let id = s.song.tracks[k].id
+        let sent = false
+        for x in route.sends { if x.target == id { sent = true } }
+        let direct = false
+        if route.output is .Some(o) { direct = o == id }
+        if s.mix.pop != MO_GROUP && id == mix_here(s) { continue }
+        if s.mix.pop == MO_SEND && (sent || direct) || s.mix.pop == MO_OUTPUT && sent { continue }
+        if mix_matches("${k+1} ${s.song.tracks[k].name}",s.mix.query) { out.push(k) }
+    }
+    out
+}
+
+fn mix_pop_rect(s: Studio, w: ui.Rect) -> ui.Rect {
+    let pop = s.mix.pop
+    let (pw,ph) = if pop == MO_PRESETS { (minf(820.0,w.w-32.0),minf(580.0,w.h-48.0)) }
+        else if pop == MO_INSERT { (minf(620.0,w.w-32.0),minf(if w.w < 500.0 { 760.0 } else { 422.0 },w.h-24.0)) }
+        else if pop == MO_ROUTE { (minf(580.0,w.w-32.0),minf(mix_route_height(s),w.h-24.0)) }
+        else if pop == MO_RETURN { (minf(460.0,w.w-32.0),minf(272.0,w.h-24.0)) }
+        else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { (minf(460.0,w.w-32.0),minf(460.0,w.h-24.0)) }
+        else if pop == MO_CHANNEL { (300.0f32,253.0f32) }
+        else if pop == MO_SAVE { (340.0f32,132.0f32) }
+        else if pop == MO_PRINT { (minf(400.0,w.w-20.0),226.0f32) }
+        else { (230.0f32,mix_choices(s,pop).len().to_f32()*33.0+46.0+(if pop == MO_SOURCE { 37.0 } else { 0.0 })) }
+    if pop == MO_PRESETS || pop == MO_INSERT { return r(std.f32.round(w.x+(w.w-pw)*0.5),std.f32.round(w.y+(w.h-ph)*0.5),pw,ph) }
+    // Anchored beside the control that opened it, and always whole.
+    let below = s.mix.pop_y+16.0
+    // Routing grows as sends arrive, so it picks its side once and keeps that edge.
+    let need = if pop == MO_ROUTE { maxf(ph,380.0) } else { ph }
+    let y = if below+need <= w.y+w.h-10.0 { below } else { s.mix.pop_y-ph-16.0 }
+    r(std.f32.round(clamp(s.mix.pop_x-pw*0.5,w.x+10.0,maxf(w.x+10.0,w.x+w.w-pw-10.0))),std.f32.round(clamp(y,w.y+10.0,maxf(w.y+10.0,w.y+w.h-ph-10.0))),pw,ph)
+}
+
+fn mix_field_box(mut p: Paint, a: ui.Rect, value: str, empty: str) {
+    fill(mut p,a,BG,6.0)
+    outline(mut p,a,0x4a4a54,6.0)
+    let size: f32 = 13.0
+    let keep = p.clip
+    p.clip = intersect(keep,r(a.x+8.0,a.y,a.w-16.0,a.h))
+    let w = mix_width(value,size)
+    let shift = maxf(0.0,w-a.w+30.0)
+    if value == "" { text(mut p,r(a.x+14.0,a.y,a.w-22.0,a.h),empty,MUTED,size) }
+    else { text(mut p,r(a.x+10.0-shift,a.y,w+40.0,a.h),value,WHITE,size) }
+    fill(mut p,r(a.x+10.0,a.y+a.h-5.0,if value == "" { 12.0 } else { minf(a.w-20.0,w) },2.0),PEACH,1.0)
+    p.clip = keep
+}
+
+fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
+    let a = mix_pop_rect(s,w)
+    h.push(MixHit { a: w, act: MA_CLOSE })
+    h.push(MixHit { a, act: MA_BLOCK })
+    card(mut p,a,11.0)
+    let pop = s.mix.pop
+    let x = a.x+16.0
+    let nested = s.mix.back != 0u32
+    if nested {
+        let b = r(a.x+10.0,a.y+10.0,28.0,28.0)
+        let ink = mix_icon(mut p,mut h,b,MA_CLOSE,0u64,0u64)
+        mix_line(mut p,b.x+16.0,b.y+9.5,b.x+11.5,b.y+14.0,ink,1.7)
+        mix_line(mut p,b.x+11.5,b.y+14.0,b.x+16.0,b.y+18.5,ink,1.7)
+        x += 30.0
+    }
+    text(mut p,r(x,a.y+9.0,a.w-60.0,30.0),mix_pop_title(pop),WHITE,14.0,2)
+    let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
+    h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
+    let over = hot(p,b)
+    if over { fill(mut p,b,RULE,6.0) }
+    mix_cross(mut p,b.x+14.0,b.y+14.0,if over { WHITE } else { DIM })
+    let body = r(a.x+14.0,a.y+46.0,a.w-28.0,a.h-58.0)
+    if pop == MO_PRESETS { mix_presets(mut p,mut h,s,body) }
+    else if pop == MO_INSERT { mix_inserts(mut p,mut h,s,body) }
+    else if pop == MO_ROUTE { mix_routing(mut p,mut h,s,body) }
+    else if pop == MO_RETURN { mix_returns(mut p,mut h,body) }
+    else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { mix_tracks(mut p,mut h,s,body) }
+    else if pop == MO_CHANNEL { mix_channel(mut p,mut h,s,body) }
+    else if pop == MO_PRINT { mix_print(mut p,mut h,s,body) }
+    else if pop == MO_SAVE {
+        mix_field_box(mut p,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this sound")
+        mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+42.0,130.0,30.0),if s.mix.taken { "Replace saved" } else { "Save sound" },MA_CREATE,0u64,0u64,true,if s.mix.taken { RED } else { PEACH })
+        if s.mix.taken { text(mut p,r(body.x+2.0,body.y+42.0,body.w-140.0,30.0),"That name is in use",RED,12.0) }
+    } else { mix_menu(mut p,mut h,s,body) }
+}
+
+fn mix_menu(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { return }
+    let t = s.song.tracks[i]
+    let patch = mix_patch(t)
+    let c = color(t.color)
+    let pop = s.mix.pop
+    let list = mix_choices(s,pop)
+    let arg = s.mix.arg
+    let current = match pop {
+        2 => if patch.graph is .Some(_) { "" } else { patch.instrument.clone() }
+        3 => patch.layer ?? "off"
+        4 => patch.wave_a.clone()
+        5 => patch.wave_b.clone()
+        6 => if arg < patch.mods.len() { patch.mods[arg].source.clone() } else { "" }
+        _ => if arg < patch.mods.len() { patch.mods[arg].target.clone() } else { "" }
+    }
+    let y = a.y
+    if pop == MO_SOURCE {
+        mix_chip(mut p,mut h,r(a.x,y,a.w,31.0),"Browse sounds…",MA_POP,0u64,MO_PRESETS.to_u64() << 32,true,c)
+        y += 37.0
+    }
+    for n in 0u64..list.len() {
+        let b = r(a.x,y,a.w,31.0)
+        let over = mix_target(p,mut h,b,MA_PICK,0u64,n)
+        let on = list[n] == current
+        if on || over { fill(mut p,b,if on { blend(0x26262d,c,0.18) } else { RULE },6.0) }
+        text(mut p,r(b.x+11.0,b.y,b.w-20.0,b.h),if list[n] == "off" { "Off" } else { mix_title(list[n]) },if on { c } else { WHITE },12.5,2)
+        if pop == MO_WAVE_A || pop == MO_WAVE_B { mix_wave(mut p,list[n],r(b.x+b.w-96.0,b.y+7.0,60.0,17.0),if on { c } else { DIM }) }
+        if on { mix_check(mut p,b.x+b.w-17.0,b.y+15.5,c) }
+        y += 33.0
+    }
+}
+
+fn mix_family(n: u64) -> str {
+    match n {
+        1 => "grid"
+        2 => "keys"
+        3 => "kit"
+        4 => "bass"
+        5 => "sub"
+        6 => "pluck"
+        7 => "pad"
+        8 => "lead"
+        9 => "bell"
+        10 => "synth"
+        _ => ""
+    }
+}
+
+fn mix_family_color(kind: str) -> u32 {
+    match kind {
+        "keys" => color(4)
+        "kit" => color(2)
+        "bass" => color(3)
+        "sub" => color(3)
+        "pluck" => color(8)
+        "pad" => color(6)
+        "lead" => color(0)
+        "bell" => color(5)
+        "sampler" => color(1)
+        _ => color(9)
+    }
+}
+
+fn mix_presets(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    mix_field_box(mut p,r(a.x,a.y,a.w-214.0,31.0),s.mix.query,"Find a sound")
+    mix_chip(mut p,mut h,r(a.x+a.w-206.0,a.y,100.0,31.0),"Built in",MA_SAVED,0u64,0u64,!s.mix.saved)
+    mix_chip(mut p,mut h,r(a.x+a.w-102.0,a.y,102.0,31.0),"Saved ${s.mix.patches.len()}",MA_SAVED,0u64,1u64,s.mix.saved)
+    let y = a.y+41.0
+    let cols = maxf(1.0,std.f32.floor(a.w/190.0)).to_u64()
+    let cw = (a.w+6.0)/cols.to_f32()
+    let keep = p.clip
+    if s.mix.saved {
+        let some = mix_find(s,s.track)
+        if some < s.song.tracks.len() {
+            let own = r(a.x,y,a.w,34.0)
+            let over = mix_target(p,mut h,own,MA_POP,s.track,MO_SAVE.to_u64() << 32)
+            fill(mut p,own,if over { RULE } else { RAISED },6.0)
+            mix_plus(mut p,own.x+17.0,own.y+17.0,if over { WHITE } else { DIM })
+            text(mut p,r(own.x+32.0,own.y,own.w-40.0,own.h),"Save the sound on ${s.song.tracks[some].name}",if over { WHITE } else { DIM },12.5,2)
+            y += 42.0
+        }
+        let list = r(a.x,y,a.w,a.y+a.h-y)
+        let shown: u64 = 0
+        p.clip = intersect(keep,list)
+        let limit = maxf(0.0,s.mix.patches.len().to_f32()*40.0-list.h)
+        let off = minf(s.mix.offset,limit)
+        for i in 0u64..s.mix.patches.len() {
+            let name = mix_stem(s.mix.patches[i])
+            if !mix_matches(name,s.mix.query) { continue }
+            let b = r(a.x,y+shown.to_f32()*40.0-off,a.w,36.0)
+            shown += 1
+            if b.y > list.y+list.h || b.y+b.h < list.y { continue }
+            fill(mut p,b,PANEL,6.0)
+            text(mut p,r(b.x+12.0,b.y,b.w-206.0,b.h),name,WHITE,13.0,2)
+            mix_chip(mut p,mut h,r(b.x+b.w-186.0,b.y+4.0,96.0,28.0),"Compare A/B",MA_COMPARE,0u64,i,true,LILAC)
+            mix_chip(mut p,mut h,r(b.x+b.w-84.0,b.y+4.0,78.0,28.0),"Load",MA_RECALL,0u64,i,true,PEACH)
+        }
+        p.clip = keep
+        if shown == 0u64 { text(mut p,r(a.x,y+30.0,a.w,20.0),if s.mix.patches.len() == 0u64 { "Sounds you save appear here" } else { "No saved sounds match" },DIM,13.0,0,1) }
+        return
+    }
+    let x = a.x
+    for n in 0u64..11u64 {
+        let label = if n == 0u64 { "All" } else if n == 1u64 { "Grid" } else { mix_title(mix_family(n)) }
+        let w = mix_width(label,12.0)+20.0
+        if x+w > a.x+a.w { x = a.x; y += 31.0 }
+        mix_chip(mut p,mut h,r(x,y,w,27.0),label,MA_FAMILY,0u64,n,s.mix.family == mix_family(n),if n == 1u64 { LILAC } else if n == 0u64 { PEACH } else { mix_family_color(mix_family(n)) })
+        x += w+5.0
+    }
+    y += 36.0
+    let list = r(a.x,y,a.w,a.y+a.h-y)
+    let found = mix_found(s)
+    if found.len() == 0u64 {
+        text(mut p,r(a.x,y+30.0,a.w,20.0),if s.mix.presets.len() == 0u64 { "Loading sounds…" } else { "No sounds match. Try a shorter name." },DIM,13.0,0,1)
+        return
+    }
+    p.clip = intersect(keep,list)
+    let rows = (found.len()+cols-1)/cols
+    let mine = mix_find(s,s.track)
+    let current = if mine < s.song.tracks.len() { mix_voice_name(s,s.song.tracks[mine],mix_patch(s.song.tracks[mine])) } else { "" }
+    let limit = maxf(0.0,rows.to_f32()*48.0-6.0-list.h)
+    let off = minf(s.mix.offset,limit)
+    for k in 0u64..found.len() {
+        let b = r(a.x+(k%cols).to_f32()*cw,y+(k/cols).to_f32()*48.0-off,cw-6.0,42.0)
+        if b.y > list.y+list.h || b.y+b.h < list.y { continue }
+        let e = s.mix.presets[found[k]]
+        let c = mix_family_color(e.instrument)
+        let on = e.name == current
+        let over = mix_target(p,mut h,b,MA_PICK,0u64,found[k])
+        fill(mut p,b,if on { blend(PANEL,c,0.24) } else if over { RULE } else { PANEL },6.0)
+        if k == s.mix.row && (s.mix.query != "" || k > 0u64) { outline(mut p,b,c,6.0,1.5) }
+        let ear = r(b.x+4.0,b.y+5.0,32.0,b.h-10.0)
+        let near = mix_target(p,mut h,ear,MA_LISTEN,0u64,found[k])
+        let held = s.mix.drag && s.mix.hit.act == MA_LISTEN && s.mix.hit.n == found[k]
+        fill(mut p,ear,blend(PANEL,c,if held { 0.6 } else if near { 0.36 } else { 0.15 }),5.0)
+        mix_play(mut p,ear.x+15.5,ear.y+ear.h*0.5,if held { WHITE } else { c })
+        text(mut p,r(b.x+44.0,b.y+4.0,b.w-50.0,18.0),e.name,if on { c } else { WHITE },13.0,2)
+        let kind = mix_title(e.instrument)
+        let more = if e.grid_nodes is .Some(_) { if e.fx_grid is .Some(_) { "${kind} · Grid + FX" } else { "${kind} · Grid" } } else if e.fx_grid is .Some(_) { "${kind} · FX Grid" } else { kind }
+        text(mut p,r(b.x+44.0,b.y+21.0,b.w-50.0,16.0),more,DIM,11.5)
+    }
+    if limit > 0.0 {
+        let tall = maxf(28.0,list.h*list.h/(list.h+limit))
+        fill(mut p,r(a.x+a.w-3.0,list.y+(list.h-tall)*off/limit,4.0,tall),0x74747f,2.0)
+    }
+    p.clip = keep
+}
+
+fn mix_stem(path: str) -> str { std.text.strip_suffix(path,".cadence-patch") ?? path.clone() }
+
+fn mix_inserts(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let cols: u64 = if a.w < 440.0 { 1 } else { 2 }
+    let cw = (a.w+8.0)/cols.to_f32()
+    let row = minf(60.0,(a.h+6.0)/(12u64/cols).to_f32())
+    for i in 0u64..12u64 {
+        let kind = mix_kind(i)
+        let c = mix_fx_color(kind)
+        let b = r(a.x+(i%cols).to_f32()*cw,a.y+(i/cols).to_f32()*row,cw-8.0,row-6.0)
+        let over = mix_target(p,mut h,b,MA_PICK,0u64,i)
+        fill(mut p,b,if over { RULE } else { PANEL },7.0)
+        mix_art(mut p,mix_new_fx(kind),r(b.x+10.0,b.y+8.0,42.0,b.h-16.0),c)
+        text(mut p,r(b.x+64.0,b.y+b.h*0.5-18.0,b.w-70.0,18.0),mix_fx_title(kind),if over { c } else { WHITE },13.0,2)
+        text(mut p,r(b.x+64.0,b.y+b.h*0.5,b.w-70.0,17.0),mix_fx_about(kind),DIM,11.5)
+    }
+}
+
+// ---- routing ----
+
+fn mix_route_height(s: Studio) -> f32 {
+    let i = mix_find(s,mix_here(s))
+    if i == s.song.tracks.len() { return 200.0 }
+    let route = mix_route(s.song.tracks[i])
+    let n = maxf(1.0,route.sends.len().to_f32())
+    178.0+n*36.0+(if route.duck is .Some(_) { 128.0 } else { 34.0 })
+}
+
+/// A sentence naming what feeds this channel.
+fn mix_inputs(s: Studio) -> str {
+    let out = ""
+    let n: u64 = 0
+    for t in s.song.tracks {
+        if t.routing == "{}" { continue }
+        let route = mix_route(t)
+        let how = ""
+        if route.output is .Some(o) { if o == mix_here(s) { how = "output" } }
+        for x in route.sends { if x.target == mix_here(s) { how = if how == "" { "send" } else { "output + send" } } }
+        if route.duck is .Some(d) { if d.source == mix_here(s) { how = if how == "" { "ducks" } else { "${how} + ducks" } } }
+        if how == "" { continue }
+        n += 1
+        if n <= 4u64 { out = if out == "" { "${t.name} (${how})" } else { "${out}, ${t.name} (${how})" } }
+    }
+    if n == 0u64 { "No other channel feeds this one" } else if n > 4u64 { "From ${out} and ${n-4} more" } else { "From ${out}" }
+}
+
+fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
+    let i = mix_find(s,mix_here(s))
+    if i == s.song.tracks.len() { return }
+    let t = s.song.tracks[i]
+    let route = mix_route(t)
+    let c = color(t.color)
+    text(mut p,r(whole.x+66.0,whole.y-37.0,whole.w-110.0,30.0),t.name,c,14.0,2)
+    let room = maxf(0.0,mix_route_height(s)-58.0-whole.h)
+    let keep = p.clip
+    p.clip = intersect(keep,whole)
+    let a = r(whole.x,whole.y-minf(s.mix.offset,room),whole.w,whole.h)
+    let y = a.y
+    let (name,oc) = mix_dest(s,route.output)
+    text(mut p,r(a.x+2.0,y,60.0,31.0),"Output",DIM,12.5)
+    mix_selector(mut p,mut h,r(a.x+62.0,y,a.w-62.0-124.0,31.0),name,oc,MO_OUTPUT)
+    mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,31.0),"+ Group bus",MA_POP,0u64,MO_GROUP.to_u64() << 32)
+    y += 36.0
+    text(mut p,r(a.x+2.0,y,a.w,18.0),mix_inputs(s),MUTED,12.0)
+    y += 27.0
+    fill(mut p,r(a.x,y,a.w,1.0),RULE)
+    y += 9.0
+    text(mut p,r(a.x+2.0,y,120.0,28.0),"Parallel sends",WHITE,12.5,2)
+    mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,28.0),"+ FX return",MA_POP,0u64,MO_RETURN.to_u64() << 32,true,MINT)
+    mix_chip(mut p,mut h,r(a.x+a.w-200.0,y,78.0,28.0),"+ Send",MA_POP,0u64,MO_SEND.to_u64() << 32,true,MINT)
+    y += 36.0
+    if route.sends.len() == 0u64 {
+        text(mut p,r(a.x+2.0,y,a.w,28.0),"Send a copy to another channel, or add a wet FX return.",MUTED,12.0)
+        y += 36.0
+    }
+    for x in route.sends {
+        let (target,tc) = mix_dest(s,.Some(x.target))
+        let b = r(a.x,y,a.w*0.32,30.0)
+        let over = mix_target(p,mut h,b,MA_POP,x.target,MO_ROUTE.to_u64() << 32)
+        fill(mut p,b,if over { RULE } else { PANEL },5.0)
+        circle(mut p,b.x+13.0,b.y+15.0,4.0,tc)
+        text(mut p,r(b.x+24.0,b.y,b.w-28.0,b.h),target,if over { WHITE } else { 0xd4d3db },12.5,2)
+        mix_bar(mut p,mut h,s,MixCtl { kind: MC_SEND, track: t.id, index: x.target },r(b.x+b.w+7.0,y,a.w-b.w-7.0-98.0,30.0),MINT)
+        mix_chip(mut p,mut h,r(a.x+a.w-90.0,y,54.0,30.0),if x.pre { "Pre" } else { "Post" },MA_SEND_TAP,x.target,0u64,x.pre,LILAC)
+        let q = r(a.x+a.w-30.0,y,30.0,30.0)
+        let ink = mix_icon(mut p,mut h,q,MA_SEND_REMOVE,x.target,0u64)
+        mix_cross(mut p,q.x+15.0,q.y+15.0,ink)
+        y += 36.0
+    }
+    fill(mut p,r(a.x,y,a.w,1.0),RULE)
+    y += 9.0
+    text(mut p,r(a.x+2.0,y,100.0,30.0),"Sidechain",WHITE,12.5,2)
+    if route.duck is .Some(d) {
+        let (key,kc) = mix_dest(s,.Some(d.source))
+        if s.live.duck > 0.05 {
+            // Reduction grows from the right, the way a compressor pulls a level down.
+            let cut = minf(s.live.duck/maxf(1.0,d.depth_db),1.0)
+            let bar = r(a.x+2.0,y+26.0,66.0,3.0)
+            fill(mut p,bar,BG,1.5)
+            fill(mut p,r(bar.x+bar.w*(1.0-cut),bar.y,bar.w*cut,bar.h),LILAC,1.5)
+        }
+        text(mut p,r(a.x+86.0,y,70.0,30.0),if s.live.duck > 0.05 { "−${mix_fixed(s.live.duck,1)} dB" } else { "Duck from" },if s.live.duck > 0.05 { LILAC } else { DIM },12.0)
+        mix_selector(mut p,mut h,r(a.x+150.0,y,a.w-150.0-98.0,30.0),key,kc,MO_KEY)
+        mix_chip(mut p,mut h,r(a.x+a.w-90.0,y,54.0,30.0),if d.pre { "Pre" } else { "Post" },MA_KEY_TAP,0u64,0u64,d.pre,LILAC)
+        let q = r(a.x+a.w-30.0,y,30.0,30.0)
+        let ink = mix_icon(mut p,mut h,q,MA_KEY_REMOVE,0u64,0u64)
+        mix_cross(mut p,q.x+15.0,q.y+15.0,ink)
+        let dials: Vec<MixCtl> = []
+        for f in 0u32..5u32 { dials.push(MixCtl { kind: MC_DUCK, track: t.id, field: f }) }
+        mix_dials(mut p,mut h,s,dials,a.x,y+40.0,a.w,40.0,LILAC)
+    } else {
+        text(mut p,r(a.x+86.0,y,a.w-220.0,30.0),"Make room when another track plays",MUTED,12.0)
+        mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,30.0),"Duck from…",MA_POP,0u64,MO_KEY.to_u64() << 32,true,LILAC)
+    }
+    p.clip = keep
+}
+
+fn mix_return_kind(i: u64) -> (str, str) {
+    match i {
+        0 => ("reverb","Add space around the dry track")
+        1 => ("delay","Echoes in time with the song")
+        2 => ("compressor","Blend in parallel compression")
+        3 => ("chorus","Widen a voice or keys")
+        _ => ("drive","Mix in some grit")
+    }
+}
+
+fn mix_returns(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect) {
+    for i in 0u64..5u64 {
+        let (kind,about) = mix_return_kind(i)
+        let b = r(a.x,a.y+i.to_f32()*38.0,a.w,34.0)
+        let over = mix_target(p,mut h,b,MA_PICK,0u64,i)
+        fill(mut p,b,if over { RULE } else { PANEL },6.0)
+        text(mut p,r(b.x+13.0,b.y,110.0,b.h),mix_fx_title(kind),MINT,13.0,2)
+        text(mut p,r(b.x+124.0,b.y,b.w-160.0,b.h),about,DIM,12.0)
+        mix_plus(mut p,b.x+b.w-18.0,b.y+17.0,if over { WHITE } else { DIM })
+    }
+    text(mut p,r(a.x+2.0,a.y+193.0,a.w,18.0),"Fully wet, fed by a −12 dB post-fader send.",MUTED,12.0)
+}
+
+fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let pop = s.mix.pop
+    let y = a.y
+    if pop == MO_GROUP {
+        mix_field_box(mut p,r(a.x,y,a.w-146.0,31.0),s.mix.name,"Bus name")
+        mix_chip(mut p,mut h,r(a.x+a.w-138.0,y,138.0,31.0),"Create bus · ${s.mix.members.len()}",MA_CREATE,0u64,0u64,true,MINT)
+        y += 39.0
+    } else {
+        mix_field_box(mut p,r(a.x,y,a.w,31.0),s.mix.query,"Find by name or channel number")
+        y += 39.0
+    }
+    if pop == MO_OUTPUT {
+        mix_chip(mut p,mut h,r(a.x,y,a.w,31.0),"Master · Direct",MA_PICK,0u64,0u64,true,MINT)
+        y += 37.0
+    }
+    let list = r(a.x,y,a.w,a.y+a.h-y)
+    let found = mix_eligible(s)
+    if found.len() == 0u64 {
+        text(mut p,r(a.x,y+16.0,a.w,20.0),if s.mix.query != "" { "No matching channels" } else if pop == MO_SEND { "Nothing to send to yet. Add an FX return first." } else { "No other channels yet" },DIM,12.5,0,1)
+        return
+    }
+    let keep = p.clip
+    p.clip = intersect(keep,list)
+    let limit = maxf(0.0,found.len().to_f32()*34.0-list.h)
+    let off = minf(s.mix.offset,limit)
+    let i = mix_find(s,mix_here(s))
+    let route = if i < s.song.tracks.len() { mix_route(s.song.tracks[i]) } else { MixRoute {} }
+    for k in 0u64..found.len() {
+        let b = r(a.x,y+k.to_f32()*34.0-off,a.w,31.0)
+        if b.y > list.y+list.h || b.y+b.h < list.y { continue }
+        let t = s.song.tracks[found[k]]
+        let on = false
+        if pop == MO_GROUP { on = s.mix.members.contains(t.id) }
+        if pop == MO_OUTPUT { if route.output is .Some(o) { on = o == t.id } }
+        if pop == MO_KEY { if route.duck is .Some(d) { on = d.source == t.id } }
+        let over = mix_target(p,mut h,b,MA_PICK,t.id,1u64)
+        fill(mut p,b,if on { blend(PANEL,MINT,0.16) } else if over { RULE } else { PANEL },6.0)
+        if k == s.mix.row && (s.mix.query != "" || k > 0u64) { outline(mut p,b,MINT,6.0,1.5) }
+        fill(mut p,r(b.x+9.0,b.y+8.0,4.0,15.0),color(t.color),2.0)
+        text(mut p,r(b.x+20.0,b.y,28.0,b.h),"${found[k]+1}",MUTED,12.0)
+        text(mut p,r(b.x+48.0,b.y,b.w-86.0,b.h),t.name,WHITE,12.5,2)
+        if on { mix_check(mut p,b.x+b.w-18.0,b.y+15.5,MINT) } else if pop == MO_GROUP { outline(mut p,r(b.x+b.w-25.0,b.y+8.5,14.0,14.0),MUTED,4.0) }
+    }
+    if limit > 0.0 {
+        let tall = maxf(28.0,list.h*list.h/(list.h+limit))
+        fill(mut p,r(a.x+a.w-3.0,list.y+(list.h-tall)*off/limit,4.0,tall),0x74747f,2.0)
+    }
+    p.clip = keep
+}
+
+fn mix_channel(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let i = mix_find(s,s.mix.arg)
+    if i == s.song.tracks.len() { text(mut p,a,"This channel was removed",DIM,12.5,0,1); return }
+    let t = s.song.tracks[i]
+    mix_field_box(mut p,r(a.x,a.y,a.w-76.0,31.0),s.mix.name,"Channel name")
+    mix_chip(mut p,mut h,r(a.x+a.w-70.0,a.y,70.0,31.0),"Rename",MA_CREATE,0u64,0u64,true,color(t.color))
+    let step = (a.w+4.0)/10.0
+    for n in 0u64..10u64 {
+        let b = r(a.x+step*n.to_f32(),a.y+43.0,step-4.0,24.0)
+        let over = mix_target(p,mut h,b,MA_COLOR,t.id,n)
+        fill(mut p,b,if over { blend(color(n),WHITE,0.25) } else { color(n) },5.0)
+        if t.color == n { mix_check(mut p,b.x+b.w*0.5,b.y+12.0,0x19181e) }
+    }
+    let half = (a.w-6.0)*0.5
+    mix_chip(mut p,mut h,r(a.x,a.y+81.0,half,31.0),"Edit sound",MA_PICK,t.id,0u64)
+    mix_chip(mut p,mut h,r(a.x+half+6.0,a.y+81.0,half,31.0),"Routing",MA_PICK,t.id,1u64)
+    mix_chip(mut p,mut h,r(a.x,a.y+118.0,half,31.0),"Duplicate",MA_PICK,t.id,2u64)
+    mix_chip(mut p,mut h,r(a.x+half+6.0,a.y+118.0,half,31.0),"Delete channel",MA_PICK,t.id,3u64)
+    mix_chip(mut p,mut h,r(a.x,a.y+155.0,a.w,31.0),if mix_pair(s) is .Some(_) { "Return to source…" } else { "Print to audio…" },MA_PICK,t.id,4u64)
+}
+
+// ---- print ----
+
+/// The active print and its muted source, when the selected track is one of them.
+fn mix_pair(s: Studio) -> Option<(u64, u64)> {
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { return .None }
+    if s.song.tracks[i].muted {
+        let found: Option<(u64, u64)> = .None
+        for t in s.song.tracks {
+            if t.muted { continue }
+            if t.print_source is .Some(x) { if x == s.track { if found is .Some(_) { return .None }; found = .Some((t.id,x)) } }
+        }
+        return found
+    }
+    if s.song.tracks[i].print_source is .Some(x) {
+        let k = mix_find(s,x)
+        if k < s.song.tracks.len() && s.song.tracks[k].muted { return .Some((s.track,x)) }
+    }
+    .None
+}
+
+fn mix_print_strip(mut p: Paint, s: Studio, a: ui.Rect, id: u64, label: str, c: u32) {
+    let i = mix_find(s,id)
+    if i == s.song.tracks.len() { return }
+    fill(mut p,a,BG,6.0)
+    fill(mut p,r(a.x+9.0,a.y+9.0,4.0,a.h-18.0),color(s.song.tracks[i].color),2.0)
+    text(mut p,r(a.x+22.0,a.y,a.w-130.0,a.h),s.song.tracks[i].name,WHITE,13.0,2)
+    text(mut p,r(a.x+a.w-110.0,a.y,100.0,a.h),label,c,12.0,2,2)
+}
+
+fn mix_print(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let foot = r(a.x,a.y+a.h-32.0,a.w,32.0)
+    if s.live.task == "print" || s.mix.printing {
+        text(mut p,r(a.x,a.y+6.0,a.w,22.0),if s.mix.taken { "Checking the source…" } else { "Recording this track to audio…" },WHITE,13.5,2)
+        text(mut p,r(a.x,a.y+30.0,a.w,18.0),"${mix_fixed(s.live.percent,0)}%",MINT,12.0,2)
+        fill(mut p,r(a.x,a.y+56.0,a.w,6.0),BG,3.0)
+        fill(mut p,r(a.x,a.y+56.0,a.w*clamp(s.live.percent*0.01,0.0,1.0),6.0),MINT,3.0)
+        if s.live.task_id != 0u64 { mix_chip(mut p,mut h,r(foot.x+foot.w-110.0,foot.y,110.0,32.0),"Stop printing",MA_PRINT_STOP,s.live.task_id) }
+        return
+    }
+    if s.song.side != "" { text(mut p,r(a.x,a.y,a.w,34.0),"Keep or discard the take first.",DIM,12.5); return }
+    if mix_pair(s) is .Some(pair) {
+        let (print,source) = pair
+        mix_print_strip(mut p,s,r(a.x,a.y,a.w,34.0),print,"Mute print",DIM)
+        mix_print_strip(mut p,s,r(a.x,a.y+39.0,a.w,34.0),source,"Use source",MINT)
+        text(mut p,r(a.x+2.0,a.y+82.0,a.w,17.0),"Both tracks keep their own edits.",DIM,12.0)
+        text(mut p,r(a.x+2.0,a.y+99.0,a.w,17.0),"Solo and sidechain keys follow the source.",DIM,12.0)
+        mix_chip(mut p,mut h,r(foot.x+foot.w-130.0,foot.y,130.0,32.0),"Return to source",MA_PRINT_RETURN,print,source,true,MINT)
+        return
+    }
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { return }
+    mix_print_strip(mut p,s,r(a.x,a.y,a.w,34.0),s.track,if s.song.tracks[i].muted { "Muted" } else { "Source" },DIM)
+    let why = if mix_receives(s,s.track) { "This channel receives other tracks. Print those instead." } else if s.song.tracks[i].muted { "Unmute this track to print it." } else { "" }
+    if why != "" { text(mut p,r(a.x+2.0,a.y+44.0,a.w,18.0),why,DIM,12.5); return }
+    text(mut p,r(a.x+2.0,a.y+44.0,a.w,17.0),"Records notes, audio clips, the instrument and plug-ins.",DIM,12.0)
+    text(mut p,r(a.x+2.0,a.y+61.0,a.w,17.0),"Effects, sends and mix automation stay live on the print.",DIM,12.0)
+    text(mut p,r(a.x+2.0,a.y+84.0,a.w,17.0),"The original is kept, muted, so you can switch back.",DIM,12.0)
+    if s.live.sample_rate > 0u64 { text(mut p,r(foot.x+2.0,foot.y,160.0,32.0),"Stereo · ${s.live.sample_rate} Hz",MUTED,12.0) }
+    mix_chip(mut p,mut h,r(foot.x+foot.w-110.0,foot.y,110.0,32.0),"Print audio",MA_PRINT,s.track,0u64,true,MINT)
+}
+
+// ---- popover actions ----
+
+/// Why the selected track would stay silent, or nothing.
+fn mix_quiet(s: Studio, i: u64) -> str {
+    let t = s.song.tracks[i]
+    if s.song.master <= 0.0 { return "Master volume is at zero. Raise it in the mixer to hear sounds." }
+    if t.muted { return "This track is muted. Switch off M to hear it." }
+    if i < s.mix.heard.len() && !s.mix.heard[i] { return "Check solo and mute on this track and its output bus." }
+    if mix_at(t,MixPatch {},MP_GAIN,s.live.beat) <= 0.0 { return "Track volume is at zero here. Check the mixer or automation." }
+    ""
+}
+
+/// Attach the name of a loaded sound to the exact patch the engine answered with.
+fn mix_remember(mut s: Studio) {
+    if s.mix.naming == "" { return }
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { s.mix.naming = ""; return }
+    if s.song.tracks[i].patch == s.mix.before { return }
+    let patch = s.song.tracks[i].patch.clone()
+    let kept: Vec<MixNamed> = []
+    for n in s.mix.names { if n.patch != patch && kept.len() < 63u64 { kept.push(MixNamed { name: n.name.clone(), patch: n.patch.clone() }) } }
+    kept.push(MixNamed { name: s.mix.naming.clone(), patch })
+    s.mix.names = move kept
+    s.mix.naming = ""
+}
+
+fn mix_load(mut s: Studio, at: u64) {
+    if at >= s.mix.presets.len() || mix_find(s,s.track) == s.song.tracks.len() { return }
+    let name = s.mix.presets[at].name.clone()
+    let i = mix_find(s,s.track)
+    s.mix.naming = name.clone()
+    s.mix.before = s.song.tracks[i].patch.clone()
+    mix_edit(mut s,"Load ${name}","{\"op\":\"preset\",\"track\":${s.track},\"name\":${quote(name)}}")
+    let quiet = mix_quiet(s,i)
+    if quiet != "" { toast(mut s,quiet); return }
+    let kind = s.mix.presets[at].instrument.clone()
+    mix_note(mut s,kind)
+}
+
+/// Walk the current filtered list from the header arrows.
+fn mix_step(mut s: Studio, forward: bool) {
+    if s.mix.presets.len() == 0u64 {
+        if !s.mix.asked { mix_ask(mut s) }
+        s.mix.wanted = if forward { 2u32 } else { 1u32 }
+        return
+    }
+    let list = mix_found(s)
+    if list.len() == 0u64 { return }
+    let mine = mix_find(s,s.track)
+    if mine == s.song.tracks.len() { return }
+    let current = mix_voice_name(s,s.song.tracks[mine],mix_patch(s.song.tracks[mine]))
+    let at = list.len()
+    for k in 0u64..list.len() { if s.mix.presets[list[k]].name == current { at = k } }
+    let next = if at == list.len() { 0u64 } else if forward { (at+1)%list.len() } else { (at+list.len()-1)%list.len() }
+    mix_load(mut s,list[next])
+}
+
+fn mix_make(mut s: Studio) {
+    let name = std.text.trim(s.mix.name)
+    if s.mix.pop == MO_GROUP {
+        if s.mix.members.len() == 0u64 { toast(mut s,"Choose at least one track for the bus"); return }
+        let label = if name == "" { "Bus ${s.song.tracks.len()+1}" } else { name }
+        mix_edit(mut s,"Group tracks","{\"op\":\"add_bus\",\"name\":${quote(label)},\"tracks\":${std.json.encode<Vec<u64>>(s.mix.members)}}")
+        let keep = s.mix.strip
+        select(mut s,keep,0u64)
+        mix_close(mut s)
+    } else if s.mix.pop == MO_CHANNEL {
+        if name == "" { return }
+        mix_edit(mut s,"Rename track","{\"op\":\"track\",\"track\":${s.mix.arg},\"name\":${quote(name)}}")
+        mix_close(mut s)
+    } else if s.mix.pop == MO_SAVE {
+        if name == "" { return }
+        send(mut s,"{\"action\":\"command\",\"id\":${MIX_SAVED_ID},\"command\":{\"op\":\"save_patch\",\"track\":${s.mix.arg},\"name\":${quote(name)},\"overwrite\":${s.mix.taken}}}")
+    }
+}
+
+fn mix_flip(mut list: Vec<u64>, id: u64) {
+    let next: Vec<u64> = []
+    for x in list { if x != id { next.push(x) } }
+    if next.len() == list.len() { next.push(id) }
+    list = move next
+}
+
+fn mix_pick(mut s: Studio, h: MixHit) {
+    let pop = s.mix.pop
+    let i = mix_find(s,mix_here(s))
+    if pop == MO_PRESETS { mix_load(mut s,h.n); return }
+    if pop == MO_INSERT {
+        let id = if s.mix.master { 0u64 } else { s.track }
+        let chain = mix_effects(s,id)
+        if chain.len() >= 6u64 { toast(mut s,"This chain already has six effects"); return }
+        let kind = mix_kind(h.n)
+        chain.push(mix_new_fx(kind))
+        s.mix.fx = chain.len()-1
+        s.mix.adding = true
+        mix_edit(mut s,"Add ${mix_fx_title(kind)}",mix_inserts_op(id,chain))
+        mix_close(mut s)
+        return
+    }
+    if pop == MO_CHANNEL {
+        if h.n == 0u64 { mix_close(mut s); s.mix.master = false; s.mix.page = 0; s.tab = 2 }
+        else if h.n == 1u64 { mix_open(mut s,MO_ROUTE,h.id) }
+        else if h.n == 2u64 { mix_edit(mut s,"Duplicate track","{\"op\":\"duplicate_track\",\"track\":${h.id}}"); mix_close(mut s) }
+        else if h.n == 4u64 { mix_open(mut s,MO_PRINT,h.id) }
+        else { mix_edit(mut s,"Delete track","{\"op\":\"remove_track\",\"track\":${h.id}}"); mix_close(mut s) }
+        return
+    }
+    if i == s.song.tracks.len() { mix_close(mut s); return }
+    let route = mix_route(s.song.tracks[i])
+    if pop == MO_OUTPUT {
+        let to = if h.id == 0u64 { "null" } else { "${h.id}" }
+        mix_edit(mut s,"Route output","{\"op\":\"output\",\"track\":${mix_here(s)},\"target\":${to}}")
+        mix_close(mut s)
+        return
+    }
+    if pop == MO_SEND { mix_edit(mut s,"Add send",mix_send_op(mix_here(s),h.id,"-12.0",false)); mix_close(mut s); return }
+    if pop == MO_KEY {
+        let d = route.duck ?? MixDuck {}
+        d.source = h.id
+        mix_edit(mut s,"Set sidechain",mix_duck_op(mix_here(s),d))
+        mix_close(mut s)
+        return
+    }
+    if pop == MO_RETURN {
+        let (kind,_) = mix_return_kind(h.n)
+        mix_edit(mut s,"Add FX return","{\"op\":\"add_bus\",\"name\":${quote("${mix_fx_title(kind)} ${s.song.tracks.len()+1}")},\"tracks\":[${mix_here(s)}],\"return_fx\":${quote(kind)}}")
+        let keep = s.mix.strip
+        select(mut s,keep,0u64)
+        mix_close(mut s)
+        return
+    }
+    if pop == MO_GROUP {
+        mix_flip(mut s.mix.members,h.id)
+        return
+    }
+    let list = mix_choices(s,pop)
+    if h.n >= list.len() { return }
+    let choice = list[h.n].clone()
+    if pop == MO_SOURCE {
+        let clear = if mix_patch(s.song.tracks[i]).graph is .Some(_) { ",\"clear_graph\":true" } else { "" }
+        mix_edit(mut s,"Change source",mix_patch_op(mix_here(s),"\"instrument\":${quote(choice)}${clear}"))
+        mix_note(mut s,choice)
+    } else if pop == MO_LAYER {
+        mix_edit(mut s,if choice == "off" { "Remove layer" } else { "Layer voice" },mix_patch_op(mix_here(s),if choice == "off" { "\"clear_layer\":true" } else { "\"layer\":${quote(choice)}" }))
+    } else if pop == MO_WAVE_A || pop == MO_WAVE_B {
+        mix_edit(mut s,"Oscillator shape",mix_patch_op(mix_here(s),"\"${if pop == MO_WAVE_A { "wave_a" } else { "wave_b" }}\":${quote(choice)}"))
+    } else {
+        let mods = mix_patch(s.song.tracks[i]).mods
+        if s.mix.arg < mods.len() {
+            if pop == MO_MOD_SOURCE { mods[s.mix.arg].source = choice.clone() } else { mods[s.mix.arg].target = choice.clone() }
+            mix_edit(mut s,"Change modulation",mix_mods_op(mix_here(s),mods))
+        }
+    }
+    mix_close(mut s)
+}
+
+fn mix_pop_act(mut s: Studio, h: MixHit) {
+    let i = mix_find(s,mix_here(s))
+    match h.act {
+        31 => mix_close(mut s)
+        32 => mix_pick(mut s,h)
+        33 => {
+            s.mix.family = mix_family(h.n)
+            s.mix.offset = 0.0
+            s.mix.row = 0
+        }
+        34 => { s.mix.saved = h.n == 1u64; s.mix.offset = 0.0 }
+        35 => mix_recall(mut s,h.n,false)
+        36 => mix_recall(mut s,h.n,true)
+        37 => {
+            if i == s.song.tracks.len() { return }
+            for x in mix_route(s.song.tracks[i]).sends {
+                if x.target == h.id { mix_edit(mut s,"Change send tap",mix_send_op(mix_here(s),h.id,num(x.db),!x.pre)) }
+            }
+        }
+        38 => mix_edit(mut s,"Remove send",mix_send_op(mix_here(s),h.id,"null",false))
+        39 => {
+            if i == s.song.tracks.len() { return }
+            if mix_route(s.song.tracks[i]).duck is .Some(d) {
+                let next = d
+                next.pre = !d.pre
+                mix_edit(mut s,"Change sidechain tap",mix_duck_op(mix_here(s),next))
+            }
+        }
+        40 => mix_edit(mut s,"Remove sidechain","{\"op\":\"duck\",\"track\":${mix_here(s)},\"sidechain\":null}")
+        41 => mix_make(mut s)
+        42 => mix_edit(mut s,"Recolor track","{\"op\":\"track\",\"track\":${h.id},\"color\":${h.n}}")
+        57 => {
+            // The print arrives as a new track, which is how this popover knows it is done.
+            s.mix.printing = true
+            s.mix.taken = false
+            send(mut s,"{\"action\":\"command\",\"id\":${MIX_PRINT},\"command\":{\"op\":\"print_track\",\"track\":${h.id}}}")
+        }
+        58 => { s.mix.printing = false; send(mut s,"{\"action\":\"command\",\"command\":{\"op\":\"cancel_print\",\"job\":${h.id}}}") }
+        59 => {
+            s.mix.printing = true
+            s.mix.taken = true
+            send(mut s,"{\"action\":\"command\",\"id\":${MIX_PRINT},\"command\":{\"op\":\"return_to_source\",\"track\":${h.id},\"source\":${h.n}}}")
+        }
+        _ => ()
+    }
+}
+
+fn mix_recall(mut s: Studio, i: u64, propose: bool) {
+    if i >= s.mix.patches.len() { return }
+    let name = mix_stem(s.mix.patches[i])
+    let at = mix_find(s,s.track)
+    if !propose && at < s.song.tracks.len() { s.mix.naming = name.clone(); s.mix.before = s.song.tracks[at].patch.clone() }
+    send(mut s,"{\"action\":\"command\",\"command\":{\"op\":\"recall_patch\",\"track\":${s.track},\"name\":${quote(name)},\"propose\":${propose}}}")
+    if propose { mix_close(mut s) }
+}
+
+fn mix_shorten(v: str) -> str {
+    let n = std.text.char_count(v)
+    let out = ""
+    let k: u64 = 0
+    for c: u32 in v.chars() { k += 1; if k < n { std.text.push_scalar(mut out,c) } }
+    out
+}
+
+/// Move the highlighted row and keep it in view.
+fn mix_row(mut s: Studio, forward: bool, line: bool) {
+    let a = mix_pop_rect(s,r(0.0,0.0,s.width,s.height))
+    let list = s.mix.pop == MO_PRESETS
+    let n = if list { mix_found(s).len() } else if s.mix.pop >= MO_OUTPUT && s.mix.pop <= MO_GROUP && s.mix.pop != MO_RETURN { mix_eligible(s).len() } else { 0u64 }
+    if n == 0u64 || list && s.mix.saved { s.mix.offset = maxf(0.0,s.mix.offset+(if forward { 48.0 } else { -48.0 })); return }
+    let cols = if list { maxf(1.0,std.f32.floor((a.w-28.0)/190.0)).to_u64() } else { 1u64 }
+    let by = if line { cols } else { 1u64 }
+    if forward { if s.mix.row+by < n { s.mix.row += by } } else if s.mix.row >= by { s.mix.row -= by }
+    let tall: f32 = if list { 48.0 } else { 34.0 }
+    let room = a.h-(if list { 172.0 } else { 134.0 })
+    let y = (s.mix.row/cols).to_f32()*tall
+    s.mix.offset = clamp(s.mix.offset,maxf(0.0,y+tall-room),y)
+}
+
+fn mix_pop_key(mut s: Studio, e: Input) -> bool {
+    let named = s.mix.pop == MO_GROUP || s.mix.pop == MO_CHANNEL || s.mix.pop == MO_SAVE
+    let search = s.mix.pop == MO_PRESETS || s.mix.pop == MO_OUTPUT || s.mix.pop == MO_SEND || s.mix.pop == MO_KEY
+    if e.key == ESC {
+        if s.mix.drag { mix_drop(mut s) } else if search && s.mix.query != "" { s.mix.query = "" } else { mix_close(mut s) }
+        return true
+    }
+    if e.key == UP_KEY || e.key == DOWN_KEY {
+        if s.mix.pop == MO_ROUTE && s.mix.focus.kind >= MC_SEND { mix_nudge(mut s,s.mix.focus,if e.key == UP_KEY { 1.0 } else { -1.0 }) }
+        else { mix_row(mut s,e.key == DOWN_KEY,true) }
+        return true
+    }
+    if s.mix.pop == MO_PRESETS && !s.mix.saved && (e.key == LEFT || e.key == RIGHT) { mix_row(mut s,e.key == RIGHT,false); return true }
+    if e.key == ENTER {
+        if named { mix_make(mut s) }
+        else if s.mix.pop == MO_PRESETS && !s.mix.saved { let found = mix_found(s); if s.mix.row < found.len() { mix_load(mut s,found[s.mix.row]) } }
+        else if search { let found = mix_eligible(s); if s.mix.row < found.len() { mix_pick(mut s,MixHit { act: MA_PICK, id: s.song.tracks[found[s.mix.row]].id, n: 1 }) } }
+        return true
+    }
+    if e.key == BACK {
+        if named { s.mix.name = mix_shorten(s.mix.name); s.mix.taken = false } else if search { s.mix.query = mix_shorten(s.mix.query); s.mix.offset = 0.0; s.mix.row = 0 }
+        return true
+    }
+    // The host reports the space bar as a named key without a character.
+    let ch = if e.ch == 0u32 && e.key == 32u32 { 32u32 } else { e.ch }
+    if ch >= 32u32 && !e.ctrl && !e.alt {
+        if named { if s.mix.name.len < 120u64 { std.text.push_scalar(mut s.mix.name,ch) }; s.mix.taken = false }
+        else if search { if s.mix.query.len < 80u64 { std.text.push_scalar(mut s.mix.query,ch) }; s.mix.offset = 0.0; s.mix.row = 0 }
+        return true
+    }
+    if e.ctrl && e.key == 122u32 { action(mut s,if e.shift { "redo" } else { "undo" }) }
+    true
+}

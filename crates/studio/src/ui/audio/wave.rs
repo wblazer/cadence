@@ -191,27 +191,24 @@ fn scale(r: Region, progress: f64) -> f32 {
         .gain_at(progress * r.seconds, (1. - progress) * r.seconds)
 }
 
-pub(in crate::ui) fn take_shape(
+pub(crate) fn take_strip(
     p: &Project,
     c: &Clip,
     lane: usize,
     range: [f64; 2],
-    size: [f32; 2],
-    color: Color,
-) -> Shape {
-    let [w, h] = size;
+    n: usize,
+) -> Vec<f32> {
     let Ok(axis) = cadence_core::TakeAxis::new(p, c) else {
-        return Shape::new();
+        return vec![];
     };
     let take = c.takes.as_ref().and_then(|s| s.lane(lane).ok());
     let (a, duration) = take.map_or((c.audio.unwrap(), p.duration(c.start, c.length)), |t| {
         (t.audio, t.seconds)
     });
     let Some(sample) = p.sample(a.source) else {
-        return Shape::new();
+        return vec![];
     };
     cached(sample, |cache| {
-        let n = (w / 1.65).clamp(1., 2048.) as usize;
         let at = |i| {
             let beat = range[0] + (range[1] - range[0]) * (i as f64 / n as f64);
             let elapsed = take.map_or_else(
@@ -225,15 +222,37 @@ pub(in crate::ui) fn take_shape(
             };
             ((a.offset + a.speed * offset) / sample.seconds(), elapsed)
         };
-        let mut shape = Shape::new();
         let mut start = at(0);
-        for i in 0..n {
-            let end = at(i + 1);
-            let level = cache.read(sample, start.0, end.0).height()
-                * cache.scale
-                * a.gain_at(start.1, duration - start.1);
-            let height = (h * level.min(1.)).max(0.8);
-            shape = shape.rect(
+        (0..n)
+            .map(|i| {
+                let end = at(i + 1);
+                let level = cache.read(sample, start.0, end.0).height()
+                    * cache.scale
+                    * a.gain_at(start.1, duration - start.1);
+                start = end;
+                level.min(1.)
+            })
+            .collect()
+    })
+}
+
+pub(in crate::ui) fn take_shape(
+    p: &Project,
+    c: &Clip,
+    lane: usize,
+    range: [f64; 2],
+    size: [f32; 2],
+    color: Color,
+) -> Shape {
+    let [w, h] = size;
+    let n = (w / 1.65).clamp(1., 2048.) as usize;
+    let levels = take_strip(p, c, lane, range, n);
+    levels
+        .into_iter()
+        .enumerate()
+        .fold(Shape::new(), |shape, (i, level)| {
+            let height = (h * level).max(0.8);
+            shape.rect(
                 [
                     w * (i as f32 / n as f32),
                     (h - height) * 0.5,
@@ -241,10 +260,42 @@ pub(in crate::ui) fn take_shape(
                     height,
                 ],
                 color,
-            );
-            start = end;
-        }
-        shape
+            )
+        })
+}
+
+pub(crate) fn sample_strip(sample: &Arc<Sample>, n: usize) -> Vec<f32> {
+    if sample.missing() || sample.frame_count() == 0 {
+        return vec![];
+    }
+    let at = |i: usize| i as f64 / n as f64;
+    cached(sample, |cache| {
+        (0..n)
+            .map(|i| cache.read(sample, at(i), at(i + 1)).height().min(1.))
+            .collect()
+    })
+}
+
+pub(crate) fn peak_strip(p: &Project, c: &Clip, n: usize) -> Vec<f32> {
+    let Some(r) = Region::new(p, c) else {
+        return vec![];
+    };
+    let Some(sample) = p.sample(r.source.source).filter(|s| !s.missing()) else {
+        return vec![];
+    };
+    cached(sample, |cache| {
+        let progress = |i: f64| p.duration(r.start, r.beats * i / n as f64) / r.seconds;
+        let mut read = peak_reader(p, c, sample, cache);
+        let at = |i: usize| {
+            let t = r.lo + (r.hi - r.lo) * progress(i as f64);
+            if r.source.reverse { 1. - t } else { t }
+        };
+        (0..n)
+            .map(|i| {
+                let (peak, _) = read(at(i), at(i + 1));
+                (peak.height() * scale(r, progress(i as f64 + 0.5))).min(1.)
+            })
+            .collect()
     })
 }
 

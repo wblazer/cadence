@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    takes::Brush,
+    takes::{Brush, regions},
     ui::{audio::take_shape, music_grid},
 };
 use rune::{Cursor, Drag, Phase, canvas};
@@ -31,34 +31,6 @@ fn tint(i: usize) -> Color {
     }
 }
 
-fn segments(e: &Editor) -> Vec<(usize, [f64; 2])> {
-    let axis = e.axis();
-    let mut parts = vec![];
-    if let Some(stack) = e.stack() {
-        for p in &stack.picks {
-            if let Some(span) = axis.visible(&e.doc, [p.from, p.to]) {
-                parts.push((p.lane, span));
-            }
-        }
-    }
-    if axis.scale < 0. {
-        parts.reverse();
-    }
-    let mut cursor = axis.start;
-    let mut regions = Vec::with_capacity(2 * parts.len() + 1);
-    for (i, [a, b]) in parts {
-        if a - cursor > 1e-8 {
-            regions.push((0, [cursor, a]));
-        }
-        regions.push((i, [a, b]));
-        cursor = b;
-    }
-    if axis.end - cursor > 1e-8 {
-        regions.push((0, [cursor, axis.end]));
-    }
-    regions
-}
-
 fn drag(s: &mut Studio, d: &mut Drag, lane: Option<usize>, comp: bool) {
     let grid = s.ui.grid;
     let e = state(s);
@@ -73,7 +45,7 @@ fn drag(s: &mut Studio, d: &mut Drag, lane: Option<usize>, comp: bool) {
         let mut brush = lane.map_or(Brush::Range, Brush::Lane);
         let mut from = snapped;
         if comp {
-            let parts = segments(e);
+            let parts = regions(&e.doc, e.lead());
             let mut nearest = (end - start) * 9. / d.w as f64;
             for pair in parts.windows(2) {
                 let (left, [lo, edge]) = pair[0];
@@ -334,7 +306,7 @@ pub(super) fn view(s: &Studio, e: &Editor, w: f32, h: f32, rows: usize) -> El {
         start: e.view[0],
         end: e.view[1],
     };
-    let parts = segments(e);
+    let parts = regions(&e.doc, e.lead());
     let mut view = col().gap(3.).w(w).child(
         bar(w)
             .child(txt("MARK", 10.5, 670., accent()).w(lw))

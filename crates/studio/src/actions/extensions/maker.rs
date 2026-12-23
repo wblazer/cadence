@@ -22,6 +22,27 @@ pub(crate) struct Checked {
     pub result: Result<Arc<Script>, String>,
 }
 
+impl Checked {
+    pub fn new(text: Result<String>) -> Self {
+        let source = text.as_ref().cloned().unwrap_or_default();
+        let result = text
+            .and_then(|source| {
+                for (i, line) in source.lines().enumerate() {
+                    ensure!(
+                        !line.chars().any(|c| c.is_control() && c != '\t'
+                            || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')),
+                        "Line {}: remove invisible control characters",
+                        i + 1
+                    );
+                }
+                Script::parse(source)
+            })
+            .map(Arc::new)
+            .map_err(|e| format!("{e:#}"));
+        Self { source, result }
+    }
+}
+
 impl Draft {
     pub fn new(origin: String, source: String) -> Self {
         let mut input = TextEdit::new(source).with_line_home_end(true);
@@ -85,17 +106,10 @@ impl Operation {
                     Source::Previous(entry) => previous(path, &entry),
                     Source::Text(s) => Ok(s),
                 };
-                let source = text.as_ref().cloned().unwrap_or_default();
-                let result = text.and_then(|source| {
-                    for (i, line) in source.lines().enumerate() {
-                        ensure!(!line.chars().any(|c| c.is_control() && c != '\t' || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')), "Line {}: remove invisible control characters", i+1);
-                    }
-                    Script::parse(source)
-                }).map(Arc::new).map_err(|e| format!("{e:#}"));
                 Reply::Review {
                     serial,
                     catalog: Catalog::refresh(path),
-                    check: Checked { source, result },
+                    check: Checked::new(text),
                     replace,
                 }
             }

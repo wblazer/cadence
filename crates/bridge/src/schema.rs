@@ -133,6 +133,7 @@ fn read_only(op: &str) -> bool {
             | "plugins"
             | "history"
             | "variation"
+            | "phrases"
             | "files"
     )
 }
@@ -141,6 +142,7 @@ fn revision_required(op: &str) -> bool {
     matches!(
         op,
         "new"
+            | "phrase"
             | "song"
             | "open"
             | "recover"
@@ -235,7 +237,15 @@ fn description(op: &str) -> &'static str {
             "List managed projects, recovery_slots (newest first), patches, imports and exports. Use names, not paths."
         }
         "history" => "Inspect the shared undo/redo history.",
-        "variation" => "Inspect the current proposal before A/B, Keep or Discard.",
+        "variation" => {
+            "Read what the pending proposal changes before Keep or Discard. review compares A with B whichever side is heard: title and lines in musical words, changed and unchanged parts of the song, note rows by stable ID and setting changes. If review.complete is false, review.omitted names what is not itemized. Pass clip with offset and limit (1–256) for more of its rows, or offset alone for more clips."
+        }
+        "phrases" => {
+            "Read linked repeats: where each one is and what it does differently from the notes they share. Pass phrase for note IDs. Or pass clip with start and beats (clip beats, default the whole clip) to count repeats before linking. Links last for this session only and are never saved."
+        }
+        "phrase" => {
+            "Link repeats of a phrase, make linked copies, or carry one repeat's change to the others. copy and carry stage B. A repeat that already changed the same thing keeps its own; read kept and lines and tell the musician. Edit notes with the usual tools first, then carry."
+        }
         "new" => "Replace the active song with a blank project. Ask first.",
         "song" => "Open a built-in song by library name, replacing the active song. Ask first.",
         "open" => "Open a saved project by local name, replacing the active song. Ask first.",
@@ -371,6 +381,29 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
         "extension" => result["examples"] = json!([{"op":"extension","id":"cadence.glass-trail"}]),
         "run_extension" => {
             result["examples"] = json!([{"op":"run_extension","id":"cadence.glass-trail","generation":1,"clip":42,"notes":[],"params":{"taps":2},"seed":3}])
+        }
+        "variation" => {
+            result["examples"] =
+                json!([{"op":"variation"},{"op":"variation","clip":44,"offset":48,"limit":48}]);
+            result["scope"] = json!(
+                "Row beat is relative to the clip; song_beat and at (bar.beat.sixteenth) are in the song. A changed row pairs only the fields that differ as [A, B]: pitch, start, length, velocity. Added notes carry now, removed ones was, notes moved from another clip both. renumbered notes kept their music but got new IDs. copy_of means an exact copy of that A clip, so it has no rows. A clip page itemizes that clip only."
+            );
+        }
+        "phrases" => {
+            result["examples"] = json!([{"op":"phrases"},{"op":"phrases","phrase":1},{"op":"phrases","clip":2,"start":0,"beats":4}]);
+        }
+        "phrase" => {
+            result["examples"] = json!([
+                {"op":"phrase","action":{"kind":"link","clip":2,"start":0,"beats":4}},
+                {"op":"phrase","action":{"kind":"link","clip":2,"clips":[5,8]}},
+                {"op":"phrase","action":{"kind":"copy","clip":2,"start":0,"beats":4,"copies":3}},
+                {"op":"phrase","action":{"kind":"carry","phrase":1,"repeat":1}},
+                {"op":"phrase","action":{"kind":"carry","phrase":1,"repeat":1,"only":[{"note":12,"field":"pitch"}]}},
+                {"op":"phrase","action":{"kind":"unlink","phrase":1}}
+            ]);
+            result["scope"] = json!(
+                "Repeats start on multiples of beats, in the clip or in each of clips. With a whole clip and no clips, other clips on its track are searched. For copy omit beats to duplicate the clip including expression, or pass beats to repeat notes inside it. Linking pairs notes once by place and pitch; after that only note IDs count. Inspect the pairing before carrying. carry without only takes everything different in that repeat. A direct edit reaches one repeat only. Links end when another song opens; link again to resume."
+            );
         }
         "conductor" => {
             result["examples"] = json!([{"op":"conductor","bar":5},{"op":"conductor","sample":96000,"sample_rate":48000}]);
@@ -554,7 +587,10 @@ fn tool_input(op: &str) -> Value {
         keys.push(json!("if_revision"));
     }
     v["properties"]["if_revision"] = json!({"type":"integer","minimum":0});
-    if matches!(op, "inspect" | "tracks" | "clip" | "launcher" | "takes") {
+    if matches!(
+        op,
+        "inspect" | "tracks" | "clip" | "launcher" | "takes" | "variation"
+    ) {
         v["properties"]["limit"] = json!({"type":"integer","minimum":1,"maximum":256});
     }
     if op == "export" {

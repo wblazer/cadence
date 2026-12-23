@@ -1,0 +1,343 @@
+namespace cadence
+
+fn roll_tint(s: Studio, v: RollView) -> u32 { color(s.song.tracks[v.t].color) }
+
+fn roll_paint_buttons(mut p: Paint, list: Vec<RollButton>, tint: u32) {
+    for b in list {
+        if b.id == 0u32 {
+            fill(mut p,r(b.a.x - 1.0,b.a.y - 1.0,b.a.w + 2.0,b.a.h + 2.0),RULE,8.0)
+            fill(mut p,b.a,0x24242b,7.0)
+        } else { button(mut p,b.a,b.label,b.on,tint) }
+    }
+}
+
+pub fn draw_roll(mut p: Paint, s: Studio, a: ui.Rect) {
+    if s.tab == 3u32 { draw_roll_auto(mut p,s,a); return }
+    let old = p.clip
+    p.clip = intersect(old,a)
+    fill(mut p,a,BG)
+    let v = roll_view(s,a)
+    if v.kind == 0u32 {
+        let note = if s.song.tracks.len() == 0u64 { "Add a track to start writing" } else { "Choose a clip in the arrangement to edit its notes" }
+        text(mut p,a,note,DIM,14.0,0,1)
+        p.clip = old
+        return
+    }
+    if v.kind == 2u32 { draw_roll_audio(mut p,s,a); p.clip = old; return }
+    let whole = p.clip
+    let tint = roll_tint(s,v)
+    draw_roll_grid(mut p,s,v,tint)
+    p.clip = intersect(whole,v.grid)
+    if v.steps { draw_roll_steps(mut p,s,v,tint) }
+    draw_roll_notes(mut p,s,v,tint)
+    if s.roll.g.kind == ROLL_BOX && s.roll.g.live {
+        let g = s.roll.g
+        let x0 = roll_x(v,g.beat0)
+        let y0 = g.y0 + (g.top0 - v.top) * v.row
+        let box = r(minf(x0,g.x),minf(y0,g.y),roll_abs(g.x - x0),roll_abs(g.y - y0))
+        outline(mut p,box,WHITE,3.0,1.0)
+        fill(mut p,r(box.x,box.y,box.w,1.0),WHITE)
+    }
+    p.clip = whole
+    draw_roll_keys(mut p,s,v,tint)
+    draw_roll_ruler(mut p,s,v.ruler,v.start,v.span,v.offset,r(a.x,v.ruler.y,a.w,v.ruler.h))
+    draw_roll_lane(mut p,s,v,tint)
+    draw_roll_bar(mut p,v.scroll,v.start,v.span,v.length,s.roll.g.kind == ROLL_BAR)
+    let head = roll_x(v,play_beat(s) - v.offset)
+    if head >= v.grid.x && head < v.grid.x + v.grid.w && play_beat(s) <= v.offset + v.length {
+        fill(mut p,r(head - 0.75,v.ruler.y + 12.0,1.5,v.tabs.y - v.ruler.y - 12.0),WHITE)
+        fill(mut p,r(head - 0.75,v.lane.y,1.5,v.lane.h),WHITE)
+        fill(mut p,r(head - 4.0,v.ruler.y + 8.0,8.0,6.0),WHITE,2.0)
+    }
+    fill(mut p,v.bar,PANEL)
+    let tools = roll_tools(s,v)
+    let left = v.bar.x + 8.0
+    let right = v.bar.x + v.bar.w - 8.0
+    for b in tools {
+        if b.id <= 7u32 { left = maxf(left,b.a.x + b.a.w) } else { right = minf(right,b.a.x) }
+    }
+    roll_paint_buttons(mut p,tools,tint)
+    text(mut p,r(left + 12.0,v.bar.y,right - left - 24.0,v.bar.h),roll_status(s,v),DIM,12.0,0,2)
+    if s.roll.menu != 0u32 {
+        p.overlay = true
+        roll_paint_buttons(mut p,roll_menu(s,v),tint)
+        p.overlay = false
+    }
+    p.clip = old
+}
+
+fn draw_roll_grid(mut p: Paint, s: Studio, v: RollView, tint: u32) {
+    let old = p.clip
+    p.clip = intersect(old,v.grid)
+    let first = v.top.floor().to_u64()
+    let last = std.num.min(v.rows.len(),(v.top + v.count).ceil().to_u64())
+    for i in first..last {
+        let pitch = v.rows[i]
+        let y = roll_y(v,pitch)
+        let shade = 0x1e1e24u32
+        if v.kit { shade = if i % 2u64 == 0u64 { 0x1e1e24 } else { 0x1b1b20 } }
+        else if s.roll.scale > 0u32 {
+            let d = roll_degree(pitch,s.roll.root,s.roll.minor)
+            shade = if d == 1u64 { blend(BG,tint,0.16) } else if d > 0u64 { 0x222229 } else { 0x18181c }
+        } else if roll_black(pitch) { shade = 0x19191e }
+        fill(mut p,r(v.grid.x,y,v.grid.w,v.row),shade)
+        if !v.kit && pitch % 12u64 == 0u64 && v.row >= 5.0 { fill(mut p,r(v.grid.x,y + v.row - 1.0,v.grid.w,1.0),0x33333b) }
+        else if v.row >= 9.0 { fill(mut p,r(v.grid.x,y + v.row - 1.0,v.grid.w,1.0),0x24242a) }
+    }
+    if v.grid.w * s.grid / v.span >= 7.0 {
+        let i = (v.start / s.grid).ceil()
+        let end = v.start + v.span
+        while i * s.grid <= end {
+            fill(mut p,r(roll_x(v,i * s.grid),v.grid.y,1.0,v.grid.h),0x27272e)
+            i += 1.0
+        }
+    }
+    let from = v.offset + v.start
+    for q in roll_ticks(s,from,from + v.span,10.0 * v.span / v.grid.w) {
+        fill(mut p,r(roll_x(v,q.beat - v.offset),v.grid.y,1.0,v.grid.h),if q.first { 0x4a4a55 } else { 0x31313a })
+    }
+    p.clip = old
+}
+
+fn draw_roll_steps(mut p: Paint, s: Studio, v: RollView, tint: u32) {
+    let w = v.grid.w * s.grid / v.span
+    if w < 6.0 { return }
+    let first = v.top.floor().to_u64()
+    let last = std.num.min(v.rows.len(),(v.top + v.count).ceil().to_u64())
+    let k0 = (v.start / s.grid).floor()
+    for i in first..last {
+        let y = roll_y(v,v.rows[i])
+        let k = k0
+        while k * s.grid < minf(v.start + v.span,v.length) {
+            let cell = r(roll_x(v,k * s.grid) + 1.5,y + 1.5,w - 3.0,v.row - 3.0)
+            let beat = (k * s.grid + 0.001).floor().to_u64()
+            let base = if beat % 2u64 == 0u64 { 0x2a2a32u32 } else { 0x232329u32 }
+            fill(mut p,cell,if hot(p,cell) && s.roll.g.kind == 0u32 { blend(base,tint,0.3) } else { base },3.0)
+            k += 1.0
+        }
+    }
+}
+
+fn draw_roll_note(mut p: Paint, s: Studio, v: RollView, n: Note, tint: u32, picked: bool, dim: bool) {
+    let x = roll_x(v,n.start)
+    let w = maxf(3.0,n.length / v.span * v.grid.w - 1.0)
+    if x > v.grid.x + v.grid.w || x + w < v.grid.x { return }
+    let y = roll_y(v,n.pitch)
+    if y > v.grid.y + v.grid.h || y + v.row < v.grid.y { return }
+    let inset: f32 = if v.steps { 2.0 } else if v.row > 8.0 { 1.0 } else { 0.0 }
+    let box = r(x + if v.steps { 1.5 } else { 0.0 },y + inset,w - if v.steps { 2.0 } else { 0.0 },maxf(2.0,v.row - inset * 2.0))
+    let head = play_beat(s) - v.offset
+    let ringing = s.live.playing && head >= n.start && head < n.start + n.length
+    let body = blend(0x2a2a32,tint,0.38 + 0.6 * n.velocity)
+    if ringing { body = blend(body,0xffffff,0.4) }
+    if picked { body = blend(body,0xffffff,0.22) }
+    if dim { body = blend(body,BG,0.6) }
+    let round = minf(3.5,box.h * 0.3)
+    fill(mut p,box,body,round)
+    if picked { outline(mut p,box,WHITE,round,1.5) }
+    if box.h >= 13.0 && box.w > 26.0 && !v.kit {
+        text(mut p,r(box.x + 5.0,box.y,box.w - 7.0,box.h),roll_name(n.pitch),0x17171c,minf(11.5,box.h - 2.0),2)
+    }
+}
+
+fn draw_roll_notes(mut p: Paint, s: Studio, v: RollView, tint: u32) {
+    if s.roll.ghosts && !v.kit {
+        for i in 0u64..s.song.tracks.len() {
+            if i == v.t || s.song.tracks[i].instrument == "kit" { continue }
+            let shade = blend(BG,color(s.song.tracks[i].color),0.3)
+            for j in 0u64..s.song.tracks[i].clips.len() {
+                let from = s.song.tracks[i].clips[j].start - v.offset
+                if from > v.start + v.span || from + s.song.tracks[i].clips[j].length < v.start { continue }
+                for n in s.song.tracks[i].clips[j].notes {
+                    let x = roll_x(v,from + n.start)
+                    let y = roll_y(v,n.pitch)
+                    if y > -9000.0 { fill(mut p,r(x,y + 2.0,maxf(2.0,n.length / v.span * v.grid.w - 1.0),maxf(2.0,v.row - 4.0)),shade,2.0) }
+                }
+            }
+        }
+    }
+    let live = roll_drafting(s)
+    let copying = live && s.roll.g.kind == ROLL_MOVE && s.roll.g.alt
+    let muted = s.song.tracks[v.t].clips[v.c].muted
+    let dense = s.song.tracks[v.t].clips[v.c].notes.len() > 4000u64
+    let ends: Vec<f32> = []
+    if dense { for _ in 0u64..128u64 { ends.push(-1.0) } }
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if n.start > v.start + v.span || n.start + n.length < v.start { continue }
+        if live && (roll_has(s.roll.gone,n.id) || roll_draft(s.roll.draft,n.id)) { continue }
+        if dense {
+            // Notes narrower than the pixel already painted on their row add nothing.
+            let edge = roll_x(v,n.start + n.length)
+            if edge < ends[n.pitch] + 0.75 { continue }
+            ends[n.pitch] = maxf(edge,ends[n.pitch])
+        }
+        draw_roll_note(mut p,s,v,n,tint,!copying && roll_has(s.roll.sel,n.id),muted)
+    }
+    if live {
+        for n in s.roll.draft { draw_roll_note(mut p,s,v,n,tint,s.roll.g.kind != ROLL_LEVELS && s.roll.g.kind != ROLL_RAMP && s.roll.g.kind != ROLL_STEP,muted) }
+    }
+    if v.length < v.start + v.span + 0.001 {
+        fill(mut p,r(roll_x(v,v.length) - 1.0,v.grid.y,1.0,v.grid.h),blend(BG,tint,0.6))
+    }
+    if s.song.tracks[v.t].clips[v.c].notes.len() == 0u64 && s.roll.draft.len() == 0u64 {
+        text(mut p,v.grid,if roll_missing(s) > 0u64 { "Loading ${roll_missing(s)} notes" } else if v.steps { "Click squares to build a beat" } else { "Click to add a note, or drag to set its length" },DIM,13.0,0,1)
+    }
+}
+
+fn draw_roll_keys(mut p: Paint, s: Studio, v: RollView, tint: u32) {
+    let old = p.clip
+    p.clip = intersect(old,v.keys)
+    fill(mut p,v.keys,PANEL)
+    let first = v.top.floor().to_u64()
+    let last = std.num.min(v.rows.len(),(v.top + v.count).ceil().to_u64())
+    let head = play_beat(s) - v.offset
+    for i in first..last {
+        let pitch = v.rows[i]
+        let y = roll_y(v,pitch)
+        let row = r(v.keys.x,y,v.keys.w - 1.0,v.row)
+        let down = s.roll.sound == pitch + 1u64
+        for h in s.roll.held { if h.pitch == pitch { down = true } }
+        if s.live.playing {
+            for n in s.song.tracks[v.t].clips[v.c].notes {
+                if n.pitch == pitch && head >= n.start && head < n.start + n.length { down = true; break }
+            }
+        }
+        let over = hot(p,row)
+        if v.kit {
+            fill(mut p,r(row.x,row.y,row.w,row.h - 1.0),if down { blend(PANEL,tint,0.5) } else if over { RULE } else { RAISED })
+            if v.row >= 10.0 { text(mut p,r(row.x + 8.0,y,row.w - 12.0,v.row),roll_drum(pitch),if down { WHITE } else { 0xd4d3db },minf(12.0,v.row - 1.0)) }
+            continue
+        }
+        let black = roll_black(pitch)
+        let ivory: u32 = 0xd8d5ce
+        let base = if black && s.roll.scale != 2u32 { 0x2a2a30u32 } else { ivory }
+        if black { fill(mut p,row,if s.roll.scale == 2u32 { 0xb9b6b1 } else { ivory }) }
+        let key = if black && s.roll.scale != 2u32 { r(row.x,row.y,row.w * 0.62,row.h) } else { r(row.x,row.y,row.w,maxf(1.0,row.h - 0.75)) }
+        if down { base = tint } else if over { base = blend(base,tint,0.4) }
+        fill(mut p,key,base,if black && s.roll.scale != 2u32 { 2.0 } else { 0.0 })
+        let named = pitch % 12u64 == 0u64 || over || (s.roll.scale == 2u32 && v.row >= 11.0)
+        if named && v.row >= 7.0 {
+            let size = clamp(v.row,11.0,12.0)
+            text(mut p,r(row.x + 4.0,y + v.row * 0.5 - 8.0,row.w - 8.0,16.0),roll_name(pitch),if black && s.roll.scale != 2u32 && !down { DIM } else { 0x2a2a30 },size,2,2)
+        }
+    }
+    fill(mut p,r(v.keys.x + v.keys.w - 1.0,v.keys.y,1.0,v.keys.h),0x101014)
+    p.clip = old
+}
+
+fn draw_roll_ruler(mut p: Paint, s: Studio, a: ui.Rect, start: f32, span: f32, offset: f32, back: ui.Rect) {
+    fill(mut p,back,0x1c1c21)
+    let old = p.clip
+    p.clip = intersect(old,a)
+    let from = offset + start
+    let gap = 11.0 * span / a.w
+    let label = 0.0f32
+    label = a.x - 1000.0
+    for q in roll_ticks(s,maxf(0.0,from - 8.0),from + span,gap) {
+        let x = a.x + (q.beat - from) / span * a.w
+        fill(mut p,r(x,if q.first { a.y + 5.0 } else { a.y + 15.0 },1.0,a.h),if q.first { 0x5a5a66 } else { 0x3a3a43 })
+        if q.first && x - label > 38.0 {
+            text(mut p,r(x + 5.0,a.y,60.0,a.h),"${q.bar + 1u64}",DIM,12.0,2)
+            label = x
+        }
+    }
+    p.clip = old
+}
+
+fn draw_roll_bar(mut p: Paint, a: ui.Rect, start: f32, span: f32, length: f32, held: bool) {
+    fill(mut p,a,0x1a1a1f)
+    if span >= length - 0.0001 { return }
+    let thumb = r(a.x + start / length * a.w,a.y + 3.0,maxf(24.0,span / length * a.w),a.h - 6.0)
+    if thumb.x + thumb.w > a.x + a.w { thumb.x = a.x + a.w - thumb.w }
+    fill(mut p,thumb,if held || hot(p,a) { 0x777783 } else { 0x4c4c57 },3.0)
+}
+
+fn draw_roll_lane(mut p: Paint, s: Studio, v: RollView, tint: u32) {
+    fill(mut p,v.tabs,PANEL)
+    let split = roll_abs(p.my - v.tabs.y) < 4.0 && p.mx > v.tabs.x && p.mx < v.tabs.x + v.tabs.w
+    fill(mut p,r(v.tabs.x,v.tabs.y,v.tabs.w,if split || s.roll.g.kind == ROLL_SPLIT { 2.0 } else { 1.0 }),if split { tint } else { RULE })
+    let tabs = roll_tabs(s,v)
+    for b in tabs {
+        if b.id < 30u32 || b.id >= 34u32 { button(mut p,b.a,b.label,b.on,tint) } else { button(mut p,b.a,b.label,b.on,LILAC) }
+        if b.id > 20u32 && b.id < 26u32 && roll_lane_used(s,v,b.id - 20u32) { circle(mut p,b.a.x + b.a.w - 5.0,b.a.y + 5.0,2.0,tint) }
+    }
+    if v.lane.h < 8.0 { return }
+    fill(mut p,r(v.axis.x,v.axis.y,v.axis.w,v.axis.h),PANEL)
+    fill(mut p,v.lane,0x1a1a1f)
+    if s.roll.lane > 0u32 {
+        draw_roll_curve(mut p,s,roll_lane_curve(s,v),tint,v.axis)
+        return
+    }
+    if v.tabs.w >= 760.0 { text(mut p,r(v.tabs.x,v.tabs.y,v.tabs.w - 12.0,v.tabs.h),roll_tip(p,s,v),MUTED,11.5,0,2) }
+    if v.axis.h >= 30.0 {
+        text(mut p,r(v.axis.x,v.axis.y + 1.0,v.axis.w - 8.0,14.0),"100",MUTED,11.0,0,2)
+        text(mut p,r(v.axis.x,v.axis.y + v.axis.h - 16.0,v.axis.w - 8.0,14.0),"0",MUTED,11.0,0,2)
+    }
+    let old = p.clip
+    p.clip = intersect(old,v.lane)
+    fill(mut p,r(v.lane.x,roll_velocity_y(v,0.5),v.lane.w,1.0),0x26262d)
+    let live = roll_drafting(s)
+    let some = s.roll.sel.len() > 0u64
+    if s.song.tracks[v.t].clips[v.c].notes.len() > 4000u64 {
+        draw_roll_levels(mut p,s,v,tint,live)
+        p.clip = old
+        return
+    }
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if live && (roll_has(s.roll.gone,n.id) || roll_draft(s.roll.draft,n.id)) { continue }
+        let on = roll_has(s.roll.sel,n.id)
+        draw_roll_stem(mut p,v,n,if on { blend(tint,0xffffff,0.35) } else if some { blend(BG,tint,0.45) } else { tint })
+    }
+    if live { for n in s.roll.draft { draw_roll_stem(mut p,v,n,blend(tint,0xffffff,0.35)) } }
+    let g = s.roll.g
+    if g.kind == ROLL_RAMP { line(mut p,g.x0,g.y0,g.x,clamp(g.y,v.lane.y,v.lane.y + v.lane.h),WHITE,1.5) }
+    p.clip = old
+}
+
+/// What the pointer can do where it is now.
+fn roll_tip(p: Paint, s: Studio, v: RollView) -> str {
+    let g = s.roll.g.kind
+    if g == ROLL_MOVE || g == ROLL_SIZE || g == ROLL_TRIM || g == ROLL_DRAW { return "Ctrl ignores the grid · Esc cancels" }
+    if hot(p,v.keys) { return "Click to hear · Shift-click selects every note on that key" }
+    if hot(p,v.ruler) { return "Click to move the playhead" }
+    if !hot(p,v.grid) { return "Drag a stem, or draw across them · Shift draws a ramp" }
+    if s.roll.tool == 2u32 { return "Click or drag across notes to erase them" }
+    if v.steps && s.roll.tool == 0u32 { return "Drag to paint steps · Drag from a filled step to clear · Shift selects" }
+    if roll_hit(s,v,p.mx,p.my) < s.song.tracks[v.t].clips[v.c].notes.len() { return "Drag to move · Edges resize · Alt copies · Right-click erases" }
+    if s.roll.tool == 1u32 { "Drag a box to select · Shift adds to the selection" }
+    else { "Drag to draw a note · Shift-drag selects · Ctrl-wheel zooms" }
+}
+
+/// One bar per screen column for clips with thousands of notes.
+fn draw_roll_levels(mut p: Paint, s: Studio, v: RollView, tint: u32, live: bool) {
+    let count = v.lane.w.ceil().to_u64() + 1u64
+    let peak: Vec<f32> = []
+    let picked: Vec<bool> = []
+    for _ in 0u64..count { peak.push(0.0); picked.push(false) }
+    let some = s.roll.sel.len() > 0u64
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if n.start < v.start || n.start > v.start + v.span { continue }
+        let velocity = n.velocity
+        if live {
+            if roll_has(s.roll.gone,n.id) { continue }
+            let i = roll_draft_at(s.roll.draft,n.id)
+            if i < s.roll.draft.len() { velocity = s.roll.draft[i].velocity }
+        }
+        let x = clamp(roll_x(v,n.start) - v.lane.x,0.0,v.lane.w).to_u64()
+        peak[x] = maxf(peak[x],velocity)
+        if some && roll_has(s.roll.sel,n.id) { picked[x] = true }
+    }
+    for i in 0u64..count {
+        if peak[i] <= 0.0 { continue }
+        let y = roll_velocity_y(v,peak[i])
+        fill(mut p,r(v.lane.x + i.to_f32(),y,1.0,v.lane.y + v.lane.h - y),if picked[i] { blend(tint,0xffffff,0.35) } else if some { blend(BG,tint,0.45) } else { tint })
+    }
+}
+
+fn draw_roll_stem(mut p: Paint, v: RollView, n: Note, c: u32) {
+    let x = roll_x(v,n.start)
+    if x < v.lane.x - 6.0 || x > v.lane.x + v.lane.w { return }
+    let y = roll_velocity_y(v,n.velocity)
+    fill(mut p,r(x + 1.0,y,2.0,v.lane.y + v.lane.h - y),c)
+    circle(mut p,x + 2.0,y,3.5,c)
+}

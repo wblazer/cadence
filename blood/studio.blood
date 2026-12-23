@@ -1,0 +1,85 @@
+namespace cadence
+
+pub const DOWN: u32 = 1
+pub const UP: u32 = 2
+pub const MOVE: u32 = 3
+pub const WHEEL: u32 = 4
+pub const KEY: u32 = 5
+pub const CANCEL: u32 = 6
+pub const SYNC: u32 = 7
+pub const RESULT: u32 = 8
+pub const KEY_UP: u32 = 9
+pub const VIEW: u32 = 10
+
+pub const UP_KEY: u32 = 0xf700
+pub const DOWN_KEY: u32 = 0xf701
+pub const LEFT: u32 = 0xf702
+pub const RIGHT: u32 = 0xf703
+pub const BACK: u32 = 8
+pub const DELETE: u32 = 127
+pub const ENTER: u32 = 13
+pub const ESC: u32 = 27
+pub const TAB: u32 = 9
+pub const HOME: u32 = 0xf729
+pub const END: u32 = 0xf72b
+pub const PAGE_UP: u32 = 0xf72c
+pub const PAGE_DOWN: u32 = 0xf72d
+pub const F1: u32 = 0xf704
+pub const F2: u32 = 0xf705
+
+@derive(Copy)
+pub struct Input {
+    kind: u32
+    x: f32 = 0.0
+    y: f32 = 0.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    button: u32 = 0
+    ctrl: bool = false
+    shift: bool = false
+    alt: bool = false
+    double: bool = false
+    repeat: bool = false
+    key: u32 = 0
+    ch: u32 = 0
+}
+
+pub struct Studio {
+    song: Song = Song {}
+    live: Pulse = Pulse {}
+    roll: Roll = Roll {}
+    mix: Mix = Mix {}
+    circuit: Circuit = Circuit {}
+    files: Files = Files {}
+    modal: str = ""
+    tab: u32 = 0
+    focus: bool = false
+    grid: f32 = 0.25
+    track: u64 = 0
+    clip: u64 = 0
+    host: u64 = 0
+    width: f32 = 1280.0
+    height: f32 = 800.0
+    header: f32 = 218.0
+    now: u64 = 0
+    mx: f32 = -1.0
+    my: f32 = -1.0
+    hint: str = ""
+    notice: str = ""
+    notice_end: u64 = 0
+    error: bool = false
+    connected: bool = false
+    outbox: Vec<str> = []
+    result: str = ""
+    param: str = "gain"
+    sh: Shell = Shell {}
+    idea: Ideas = Ideas {}
+    jam: Jam = Jam {}
+    form: Form = Form {}
+    phrase: Phrase = Phrase {}
+    dev: Devices = Devices {}
+    rescue: Rescue = Rescue {}
+    shop: Workshop = Workshop {}
+    keys: Keys = Keys {}
+    takes: Takes = Takes {}
+}

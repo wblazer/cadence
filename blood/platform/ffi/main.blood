@@ -1,0 +1,26 @@
+namespace probe
+
+priv extern service Link {
+    fn open() -> i32 = "probe_open"
+    fn send(src: [u8]) -> i32 = "probe_send"
+    fn poll(mut dst: [u8]) -> i32 = "probe_poll"
+    fn close() = "probe_close"
+}
+
+pub fn main() -> u8 {
+    provide { Link } {
+        if Link.open() != 1 { return 1u8 }
+        defer { Link.close() }
+        let msg: [u8] = "{\"action\":\"ping\"}"
+        if Link.send(msg) != 1 { return 2u8 }
+        let small: [u8; 2] = [0u8; 2]
+        if Link.poll(mut small) != -4 { return 3u8 }
+        let buf: [u8; 64] = [0u8; 64]
+        let n = Link.poll(mut buf)
+        if n != 4 { return 4u8 }
+        let text = std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? ""
+        if (std.json.decode<u64>(text) ?? 0) != 2048 { return 5u8 }
+        if Link.poll(mut buf) != 0 { return 6u8 }
+        0u8
+    }
+}

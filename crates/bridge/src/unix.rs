@@ -21,13 +21,13 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(180);
 const RECONCILE: &str = "Studio reply lost; check the live revision before retrying any edit";
 
 pub struct Server {
-    inbox: mpsc::Receiver<Call>,
+    inbox: mpsc::Receiver<(Call, Ticket)>,
     stop: UnixStream,
     worker: Option<JoinHandle<()>>,
     _endpoint: Endpoint,
 }
 
-pub(super) struct Ticket {
+struct Ticket {
     deadline: Instant,
     client: Arc<UnixStream>,
     accepted: mpsc::SyncSender<()>,
@@ -50,8 +50,8 @@ impl Server {
     }
 
     pub fn try_recv(&self) -> Option<Call> {
-        while let Ok(call) = self.inbox.try_recv() {
-            if call.ticket.valid() && call.ticket.accepted.try_send(()).is_ok() {
+        while let Ok((call, ticket)) = self.inbox.try_recv() {
+            if ticket.valid() && ticket.accepted.try_send(()).is_ok() {
                 return Some(call);
             }
         }
@@ -240,24 +240,20 @@ fn listen_at(path: &Path, wake: impl Fn() + Send + Sync + 'static) -> Result<Ser
 
 fn forward(
     stream: &Arc<UnixStream>,
-    tx: &mpsc::SyncSender<Call>,
+    tx: &mpsc::SyncSender<(Call, Ticket)>,
     wake: &dyn Fn(),
 ) -> Result<Response> {
     let input = read_frame(stream, MAX_INPUT, IO_TIMEOUT)?;
     let request = crate::schema::parse(serde_json::from_slice(&input)?)?;
-    let (reply, rx) = mpsc::sync_channel(1);
+    let (call, rx) = Call::local(request);
     let (accepted, queued) = mpsc::sync_channel(1);
     let ticket = Ticket {
         deadline: Instant::now() + IO_TIMEOUT,
         client: stream.clone(),
         accepted,
     };
-    tx.try_send(Call {
-        request,
-        reply,
-        ticket,
-    })
-    .map_err(|_| anyhow::anyhow!("Studio queue full or closed"))?;
+    tx.try_send((call, ticket))
+        .map_err(|_| anyhow::anyhow!("Studio queue full or closed"))?;
     wake();
     queued
         .recv_timeout(IO_TIMEOUT)

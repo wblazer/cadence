@@ -1,0 +1,126 @@
+namespace cadence
+
+fn phrase_setup(mut p: Paint, s: Studio, a: ui.Rect) {
+    let x = a.x+12.0
+    let y = a.y+7.0
+    text(mut p,r(x,y,76.0,28.0),"First beats",DIM,12.0,1)
+    segment(mut p,r(x+76.0,y,198.0,28.0),["2","4","8","16","Clip"],s.phrase.size,A_PH_SIZE,"Start at the beginning · Clip looks for whole repeats on this track")
+    let link = r(x+286.0,y,108.0,28.0)
+    button(mut p,link,"Link repeats",true,MINT)
+    hit(mut p,link,A_PH_LINK,"Find and link matching notes once · No notes change")
+    let copy = r(x+404.0,y,94.0,28.0)
+    button(mut p,copy,"Try copies",false)
+    hit(mut p,copy,A_PH_COPY,"Try ${s.phrase.copies} linked copies as B · Keep or discard")
+    let count = r(x+502.0,y,44.0,28.0)
+    button(mut p,count,"×${s.phrase.copies}",true,LILAC)
+    hit(mut p,count,A_PH_COUNT,"Pick 1, 3 or 7 new repeats")
+    if a.w >= 708.0 {
+        text(mut p,r(x+564.0,y,a.w-590.0,28.0),if a.w >= 888.0 { "Links last this session · Notes stay saved" } else { "This session only" },DIM,12.0,1)
+    }
+}
+
+fn phrase_row(mut p: Paint, s: Studio, a: ui.Rect, link: PhraseLink, pick: u64) {
+    let y = a.y+7.0
+    let x = a.x+12.0
+    let end = a.x+a.w-10.0
+    let n = link.repeats.len()
+    let q = link.repeats[pick]
+    let room = minf(16.0,((a.w-452.0)/32.0).floor()).to_u64()
+    let low = if pick < room { 0u64 } else { pick+1u64-room }
+    text(mut p,r(x,y,74.0,28.0),"${n} linked",MINT,12.0,2)
+    x += 74.0
+    for k in low..minu(low+room,n) {
+        let item = link.repeats[k]
+        let b = r(x,y,28.0,28.0)
+        let live = item.state == "here"
+        let own = item.different.len() > 0u64
+        let c = if own { PEACH } else { MINT }
+        button(mut p,b,if live { "${item.repeat}" } else { "–" },k == pick,c)
+        if own { fill(mut p,r(x+8.0,y+24.0,12.0,2.0),c,1.0) }
+        if live { hit(mut p,b,A_PH_PICK,"${link.name} · ${item.at} · ${item.different.len()} local changes",k) }
+        x += 32.0
+    }
+    let unlink = r(end-64.0,y,64.0,28.0)
+    button(mut p,unlink,"Unlink")
+    hit(mut p,unlink,A_PH_UNLINK,"Forget this link · Keep every note")
+    x += 10.0
+    if q.different.len() == 0u64 {
+        let msg = if q.state != "here" { "Pick an intact repeat" } else if end-x > 424.0 { "Edit a note here, then try it in the other repeats" } else { "Edit a note in this repeat" }
+        text(mut p,r(x,y,end-x-74.0,28.0),msg,DIM,12.0,1)
+        return
+    }
+    let k = phrase_choice(s,q)
+    let d = q.different[k]
+    let change = r(x,y,end-x-188.0,28.0)
+    if q.different.len() > 1u64 {
+        button(mut p,change,"${d.text}   ${k+1}/${q.different.len()} ›",true,PEACH)
+        hit(mut p,change,A_PH_CHANGE,"Next change · Only the one shown will travel")
+    } else {
+        text(mut p,change,d.text,PEACH,13.0,2)
+    }
+    let go = r(end-180.0,y,110.0,28.0)
+    button(mut p,go,"Try in others",true,MINT)
+    hit(mut p,go,A_PH_TRY,"Preview just this change as B · Local edits stay")
+}
+
+fn draw_phrase(mut p: Paint, s: Studio, a: ui.Rect) {
+    if phrase_cut(s,a).y == a.y { return }
+    p.clip = r(a.x,a.y,a.w,42.0)
+    fill(mut p,p.clip,0x23292c)
+    fill(mut p,r(a.x,a.y+41.0,a.w,1.0),RULE)
+    let row = r(a.x+14.0,a.y+5.0,a.w-28.0,32.0)
+    if s.phrase.view.generation != s.song.generation {
+        text(mut p,row,"Reading repeats…",DIM,12.5,1)
+    } else if s.phrase.view.pending is .Some(take) {
+        let w = minf(row.w*0.46,356.0)
+        text(mut p,r(row.x,row.y,w,row.h),take.label,MINT,13.0,2)
+        let n = take.lines.len()
+        let box = r(row.x+w+8.0,row.y,row.w-w-8.0,row.h)
+        if n == 0u64 { text(mut p,box,"Compare A and B · Keep or discard",DIM,12.5,1) }
+        else {
+            let k = s.phrase.page%n
+            let suffix = if n == 1u64 { "" } else { "    ${k+1}/${n} ›" }
+            text(mut p,box,"${take.lines[k]}${suffix}",PEACH,12.5,2)
+            if n > 1u64 { hit(mut p,box,A_PH_LINE,"Next local exception") }
+        }
+    } else if s.song.side != "" { text(mut p,row,"Keep or discard the take before linking",DIM,12.5,1) }
+    else if phrase_here(s) is .Some(at) { phrase_row(mut p,s,a,s.phrase.view.phrases[at.0],at.1) }
+    else if clip_of(s,s.clip) is .Some(pos) && !s.song.tracks[pos.0].clips[pos.1].audio { phrase_setup(mut p,s,a) }
+    else { text(mut p,row,"Select a clip with notes to link its repeats",DIM,12.5,1) }
+}
+
+fn draw_phrase_marks(mut p: Paint, s: Studio, a: ui.Rect) {
+    if !s.phrase.open || s.tab != 0u32 || s.phrase.view.generation != s.song.generation || roll_drafting(s) { return }
+    if phrase_here(s) is .Some(at) {
+        let v = roll_view(s,a)
+        if v.kind != 1u32 { return }
+        let old = p.clip
+        p.clip = intersect(old,v.grid)
+        let link = s.phrase.view.phrases[at.0]
+        for q in link.repeats {
+            if q.clip != s.clip || q.state != "here" { continue }
+            let x = roll_x(v,q.start)
+            let w = roll_x(v,q.start+link.beats)-x
+            let c = if q.different.len() > 0u64 { PEACH } else { MINT }
+            fill(mut p,r(x+1.0,v.grid.y,maxf(1.0,w-2.0),if q.repeat == at.1+1u64 { 3.0 } else { 1.0 }),c)
+        }
+        let source = link.repeats[at.1]
+        if source.different.len() > 0u64 {
+            let note = source.different[phrase_choice(s,source)].note
+            for k in 0u64..source.notes.len() {
+                if source.notes[k] != note { continue }
+                for q in link.repeats {
+                    if q.clip != s.clip || q.state != "here" || k >= q.notes.len() { continue }
+                    for n in s.song.tracks[v.t].clips[v.c].notes {
+                        if n.id == q.notes[k] {
+                            let y = roll_y(v,n.pitch)+v.row*0.5
+                            circle(mut p,roll_x(v,n.start)+3.5,y,2.5,if n.id == note { WHITE } else { MINT })
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        p.clip = old
+    }
+}

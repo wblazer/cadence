@@ -1,0 +1,136 @@
+namespace notation
+
+priv fn key_name(key: u64) -> str {
+    let name: str = match key % 12 {
+        0 => "C", 1 => "C#", 2 => "D", 3 => "D#", 4 => "E", 5 => "F",
+        6 => "F#", 7 => "G", 8 => "G#", 9 => "A", 10 => "A#", _ => "B",
+    }
+    let out = name.clone()
+    if key < 12 { out.push("-1") } else { out.push_u64(key / 12 - 1) }
+    out
+}
+
+priv fn spelled(key: u64, kit: bool) -> str {
+    if kit {
+        let name: str = match key {
+            36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 41 => "tom", 42 => "hat",
+            46 => "open", 49 => "crash", 51 => "ride", 70 => "shaker", 75 => "perc", _ => "",
+        }
+        if !name.is_empty() { return name.clone() }
+    }
+    key_name(key)
+}
+
+/// Names a new pitch the way the old one was written: drum, number, flat or sharp.
+priv fn respell(old: str, before: u64, key: u64, kit: bool) -> str {
+    if before == key { return old.clone() }
+    if drum(old) < 128 { return spelled(key, true) }
+    if !old.is_empty() && old.byte(0) >= '0' && old.byte(0) <= '9' { return "$key" }
+    let name = spelled(key, kit)
+    if old.len() > 1 && old.byte(1) == 'b' && name.len() > 1 && name.byte(1) == '#' {
+        let flat: str = match key % 12 { 1 => "Db", 3 => "Eb", 6 => "Gb", 8 => "Ab", _ => "Bb" }
+        return "$flat${name[2..name.len()]}"
+    }
+    name
+}
+
+priv fn near(a: f64, b: f64) -> bool { (a - b).abs() < 0.00006 }
+priv fn level(a: f64, b: f64) -> bool { (a - b).abs() < 0.0006 }
+
+/// Text carries four decimals of a beat and three of a velocity. Rounding first keeps the digits
+/// that are compared the same as the digits that are written.
+priv fn tidy(x: f64) -> f64 {
+    for d in [16.0f64, 24.0] {
+        let at = (x * d).round() / d
+        if (at - x).abs() < 0.0000005 { return at }
+    }
+    if x < 0.0001 && x > 0.0 { return x }
+    (x * 10000.0).round() / 10000.0
+}
+
+priv fn soft(x: f64) -> f64 { (x * 1000.0).round() / 1000.0 }
+
+priv fn alike_number(a: f64, b: f64) -> bool { (a - b).abs() < 0.0000005 }
+
+priv fn decimal(x: f64, places: u64) -> str {
+    let scale: f64 = if places == 3 { 1000.0 } else { 10000.0 }
+    let out: str = ""
+    out.push_f64_shortest_compact((x * scale).round() / scale)
+    if out == "-0" { "0" } else { out }
+}
+
+priv fn exact(x: f64) -> str {
+    let out: str = ""
+    out.push_f64_shortest_compact(x)
+    out
+}
+
+priv fn fraction(x: f64, bottom: f64) -> str {
+    let top = (x * bottom).round()
+    if (x * bottom - top).abs() > 0.0000001 { return "" }
+    "${exact(top)}/${exact(bottom)}"
+}
+
+/// A place in the music. Quarters and eighths read best as decimals, triplets only work as fractions.
+priv fn beat(x: f64) -> str {
+    if (x * 16.0 - (x * 16.0).round()).abs() < 0.0000001 { return exact(x) }
+    for bottom in [3.0f64, 6.0, 12.0, 24.0] {
+        let text = fraction(x, bottom)
+        if !text.is_empty() { return text }
+    }
+    decimal(x, 4)
+}
+
+/// A duration, in the way a player would say it: 1/2, 3/4, 1.5.
+priv fn span(x: f64) -> str {
+    if x < 1.0 {
+        for bottom in [2.0f64, 4.0, 8.0, 16.0, 3.0, 6.0, 12.0, 24.0] {
+            let text = fraction(x, bottom)
+            if !text.is_empty() { return text }
+        }
+    }
+    if x < 0.0001 { return exact(x) }
+    beat(x)
+}
+
+priv fn quote(name: str) -> str { std.json.encode(name.clone()) }
+
+/// Writes one cell, leaving out everything the surrounding phrase already says.
+priv fn write_cell(parts: Vec<Part>, step: f64, spell_step: bool, flow: Flow, kit: bool, names: Vec<str> = []) -> str {
+    let out: str = ""
+    if parts.is_empty() {
+        out.push(".")
+        if spell_step { out.push(":"); out.push(span(step)) }
+        return out
+    }
+    let last = parts[parts.len() - 1]
+    let usual = hold(if spell_step { step } else { UNSET }, UNSET, flow)
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let end = i + 1 == parts.len()
+        if i > 0 { out.push("+") }
+        out.push(if i < names.len() { names[i].clone() } else { spelled(p.pitch, kit) })
+        if (end && !alike_number(p.nudge, 0.0)) || (!end && !alike_number(p.nudge, last.nudge)) {
+            out.push(if p.nudge < 0.0 { "<" } else { ">" })
+            out.push(decimal(p.nudge.abs(), 4))
+        }
+        if end && spell_step { out.push(":"); out.push(span(step)) }
+        if (end && !alike_number(p.held, usual)) || (!end && !alike_number(p.held, last.held)) {
+            out.push("~")
+            out.push(span(p.held))
+        }
+        if (end && !alike_number(p.velocity, flow.velocity)) || (!end && !alike_number(p.velocity, last.velocity)) {
+            out.push("!")
+            out.push(decimal(p.velocity, 3))
+        }
+    }
+    out
+}
+
+priv fn write_steer(flow: Flow) -> str {
+    let out: str = ""
+    if !alike_number(flow.step, 1.0) { out.push(":"); out.push(span(flow.step)) }
+    if flow.held != UNSET { out.push("~"); out.push(span(flow.held)) }
+    if !alike_number(flow.velocity, 0.8) { out.push("!"); out.push(decimal(flow.velocity, 3)) }
+    out
+}

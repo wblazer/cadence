@@ -1,4 +1,24 @@
 use super::*;
+use crate::cue::Cue;
+use cadence_core::review::ReviewPage;
+
+pub(super) fn variation(session: &Session, cue: Option<&Cue>, page: ReviewPage) -> Result<Value> {
+    let Some(v) = session.variation() else {
+        return Ok(Value::Null);
+    };
+    let review = session.review(page)?;
+    if page.clip.is_some() || page.offset.is_some() {
+        return Ok(json!({"entry":v.entry,"side":v.side,"review":review}));
+    }
+    let mut result = json!({
+        "entry":v.entry, "side":v.side,"edits":v.edits,"created":v.change.created,
+        "cue":cue.map(|c|c.state()),"review":review,
+    });
+    if let Some(analysis) = cue.and_then(|c| c.melody.as_ref()) {
+        result["analysis"] = analysis.clone();
+    }
+    Ok(result)
+}
 
 pub(super) fn clip_page(c: &Clip, offset: Option<usize>, limit: Option<usize>) -> Result<Value> {
     if offset.is_none() && limit.is_none() {

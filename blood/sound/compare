@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Export sessions through two Cadence builds and require identical 24-bit WAVs.
+
+blood/sound/compare RUST_CADENCE BLOOD_CADENCE SESSION.cadence...
+
+Runs each build silently in its own scratch profile. Adds "Grid tour", the largest session with
+every factory Grid instrument and effect patched onto its tracks.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+
+class Studio:
+    def __init__(self, binary, home):
+        self.binary, self.home = binary, home
+        self.env = os.environ | {"CADENCE_HOME": str(home), "CADENCE_SOCKET": str(home / "s")}
+        self.server = subprocess.Popen([binary, "--serve"], env=self.env)
+        for _ in range(100):
+            if (home / "s").exists():
+                break
+            time.sleep(0.1)
+
+    def ctl(self, *args):
+        done = subprocess.run([self.binary, "ctl", *args], env=self.env, capture_output=True, text=True)
+        if done.returncode:
+            sys.exit(f"{args}: {done.stderr.strip()}")
+        return json.loads(done.stdout)
+
+    def export(self, source):
+        shutil.copytree(source.parent, self.home / "projects", dirs_exist_ok=True)
+        revision = self.ctl("status")["revision"]
+        self.ctl("open", f"name={json.dumps(source.stem)}", "--if-revision", str(revision))
+        for _ in range(100):
+            if self.ctl("status")["data"]["save_name"] == source.stem:
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit(f"{source.stem} did not open")
+        start = time.monotonic()
+        wav = Path(self.ctl("export", "format=wav", "name=out", "overwrite=true", "--if-revision",
+                            str(self.ctl("status")["revision"]))["data"]["path"])
+        took = time.monotonic() - start
+        with wav.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        size = wav.stat().st_size
+        wav.unlink()
+        return digest, size, took
+
+
+def tour(studio, sessions, folder):
+    library = studio.ctl("library")["data"]
+    source = max((json.loads(p.read_bytes()) for p in sessions), key=lambda s: len(s["tracks"]))
+    graphs = [g["graph"] for g in library["graphs"]]
+    effects = [g["graph"] for g in library["fx_graphs"]]
+    source["name"] = "Grid tour"
+    for i, track in enumerate(source["tracks"]):
+        track["patch"]["graph"] = graphs[i % len(graphs)]
+        track["patch"]["fx_graph"] = effects[i % len(effects)]
+    path = folder / "Grid tour.cadence"
+    path.write_text(json.dumps(source))
+    return path
+
+
+def main(rust, blood, *sessions):
+    sessions = [Path(p).resolve() for p in sessions]
+    failed = 0
+    with tempfile.TemporaryDirectory() as scratch:
+        scratch = Path(scratch)
+        studios = []
+        for name, binary in (("rust", rust), ("blood", blood)):
+            (scratch / name).mkdir(0o700)
+            studios.append(Studio(Path(binary).resolve(), scratch / name))
+        try:
+            (scratch / "tour").mkdir()
+            sessions.append(tour(studios[0], sessions, scratch / "tour"))
+            for path in sessions:
+                (a, size, slow), (b, _, fast) = [s.export(path) for s in studios]
+                failed += a != b
+                print(f"{'same' if a == b else 'DIFFERENT'}  {path.stem}  {size} bytes  "
+                      f"Rust {slow:.2f} s  Blood {fast:.2f} s  {a[:16]}", flush=True)
+        finally:
+            for studio in studios:
+                studio.server.terminate()
+                studio.server.wait()
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 4:
+        sys.exit(__doc__)
+    main(*sys.argv[1:])

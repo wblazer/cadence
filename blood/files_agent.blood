@@ -1,0 +1,77 @@
+/// Copyable setup and task text. Nothing here runs or sends anything.
+namespace cadence
+
+fn files_shell(path: str) -> str { "'${path.replace("'", "'\\''")}'" }
+
+pub fn files_ready(s: Studio) -> bool { s.connected && s.song.socket.starts_with("/") && s.song.engine.starts_with("/") }
+
+/// 0 MCP JSON, 1 OpenCode JSON, 2 the MCP launch command, 3 a read-only check.
+pub fn files_config(s: Studio, which: u64) -> str {
+    let engine = quote(s.song.engine)
+    let socket = quote(s.song.socket)
+    if which == 0 {
+        let raw = "{\"mcpServers\":{\"cadence\":{\"command\":$engine,\"args\":[\"mcp\"],\"env\":{\"CADENCE_SOCKET\":$socket}}}}"
+        return std.json.format_pretty(raw) ?? raw
+    }
+    if which == 1 {
+        return "{\"mcp\":{\"servers\":{\"studio\":{\"type\":\"local\",\"command\":[$engine,\"mcp\"],\"environment\":{\"CADENCE_SOCKET\":$socket}}}}}"
+    }
+    let command = "CADENCE_SOCKET=${files_shell(s.song.socket)} ${files_shell(s.song.engine)}"
+    if which == 2 { "$command mcp" } else { "$command ctl inspect" }
+}
+
+fn files_kit(s: Studio) -> bool {
+    let t = track_index(s)
+    t < s.song.tracks.len() && s.song.tracks[t].instrument == "kit"
+}
+
+fn files_blank(s: Studio) -> bool {
+    for t in s.song.tracks { for c in t.clips { if c.audio || c.notes.len() > 0 { return false } } }
+    true
+}
+
+pub fn files_intent(s: Studio) -> str {
+    if !s.song.side.is_empty() { return "Compare A and B offline over the changed bars. Tell me what changed, how the levels compare and what to listen for." }
+    if s.files.task == 2 { return "Help this part sit in the mix. Adjust its balance or effects in context, keeping every note and recording intact." }
+    if s.files.task == 1 { return "Try a chord progression that supports this phrase. Add it as editable notes on a new track and leave my part alone." }
+    let t = track_index(s)
+    let c = clip_index(s)
+    if t < s.song.tracks.len() && c < s.song.tracks[t].clips.len() && s.song.tracks[t].clips[c].audio {
+        return "Listen to the recording and add a quiet musical reply on a new track. Keep the source and its edits untouched."
+    }
+    if files_blank(s) { return "Write a playful four-bar groove with a memorable hook. Give me separate, editable parts." }
+    if files_kit(s) { return "Answer this beat with a sparse percussion part on a new track. Keep my drums unchanged." }
+    "Write a quiet answer in the rests of this phrase on a new track. Don’t change my original part."
+}
+
+pub fn files_bars(s: Studio, start: f32, length: f32) -> str {
+    let first = bar_at(s.song, start).index + 1
+    let last = bar_at(s.song, start + maxf(0.0, length - 0.01)).index + 1
+    if first == last { "Bar $first" } else { "Bars $first–$last" }
+}
+
+/// Uses IDs and the revision only. Names from the song never enter the instructions.
+pub fn files_brief(s: Studio) -> str {
+    let t = track_index(s)
+    let c = clip_index(s)
+    let target = "the current song"
+    if t < s.song.tracks.len() {
+        target = "track ID ${s.track}, current loop"
+        if c < s.song.tracks[t].clips.len() {
+            let start = s.song.tracks[t].clips[c].start
+            let length = s.song.tracks[t].clips[c].length
+            target = "track ID ${s.track}, clip ID ${s.clip}, ${files_bars(s, start, length)} (project beats ${num(start)} to ${num(start + length)})"
+        }
+        if s.live.notes.len() > 0 { target.push(", ${s.live.notes.len()} selected notes (read the live selection)") }
+    }
+    let act = if !s.song.side.is_empty() {
+        "Read cadence_variation. Use cadence_listen with side=a and side=b over the same range. Do not edit, propose or switch sides."
+    } else {
+        "Listen offline first. Stage one named B proposal with if_revision, then use cadence_listen with side=a and side=b on the same bars. Summarize the musical change and measured peaks briefly."
+    }
+    "In Cadence: ${files_intent(s)}\nTarget: $target. Re-read cadence_inspect; verify this selection and revision ${s.song.generation}. If either changed, stop and ask me. $act Don’t start playback, move my transport, save, Keep or Discard. Leave the A/B choice to me."
+}
+
+pub fn files_score_brief(s: Studio) -> str {
+    "Edit this Cadence score file directly: ${s.song.score_path}\nCadence is watching it and applies each valid save to the open song. Read the whole file first. Change only the lines the task needs, keep track and clip IDs, comments and the final \"end\" line, and save once per musical idea. After each save, read `score` in cadence_inspect: if `trouble` is true, fix the line named in `status`; the last good version keeps playing meanwhile. If `conflict` is true, stop and ask me which side to keep. Don’t save the .cadence project or start playback."
+}

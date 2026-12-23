@@ -1,0 +1,79 @@
+namespace notation
+
+priv const USAGE: str = "cadence-notation checks a score from stdin.\n  cadence-notation < song.score          check it, or say which line is wrong\n  cadence-notation --notes < song.score  list every note with its beat, to aim a change\n  cadence-notation --read < song.score   the whole score as JSON\n  cadence-notation --write < request     {\"text\":…,\"score\":…} to a minimally edited score\n  cadence-notation --strays < request    {\"old\":…,\"text\":…} to each change that may now alter a different note"
+
+@derive(std.Json)
+priv struct Request {
+    priv text: str = ""
+    priv score: Score
+}
+
+@derive(std.Json)
+priv struct Twice {
+    priv old: str
+    priv text: str
+}
+
+priv fn listing(score: Score) -> str {
+    let out: str = ""
+    for track in score.tracks {
+        out.push("${quote(track.name)}\n")
+        for clip in track.clips {
+            out.push("  clip ${clip.id} ${quote(clip.name)} at ${beat(clip.start)}\n")
+            for n in clip.notes {
+                if n.pitch > 127 { continue }
+                out.push("    ${beat(n.start)}\t${spelled(n.pitch, false)}:${span(n.length)}!${decimal(n.velocity, 3)}\n")
+            }
+        }
+    }
+    out
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let args = std.os.args()
+            let mode: str = if args.is_empty() { "" } else { args[0].clone() }
+            if args.len() > 1 || !(mode.is_empty() || mode == "--read" || mode == "--write" || mode == "--strays" || mode == "--notes") {
+                std.sys.Stdio.eprintln(USAGE)
+                return 2
+            }
+            let limit: u64 = if mode == "--write" || mode == "--strays" { 67108864 } else { 8388608 }
+            let bytes = std.bytes.Bytes.new()
+            while std.sys.Stdio.read_in(mut bytes)? > 0 {
+                if bytes.len() > limit { fail Problem { message: "score exceeds 8 MiB" } }
+            }
+            let text = bytes.to_str()?
+            if mode == "--write" {
+                let ask: Request = std.json.decode(text)?
+                std.sys.Stdio.write_out(if ask.text.is_empty() { publish(ask.score) } else { weave(ask.text, ask.score)? })?
+                return 0
+            }
+            if mode == "--strays" {
+                let ask: Twice = std.json.decode(text)?
+                std.sys.Stdio.write_out(std.text.join(strays(ask.old, ask.text)?, "\n"))?
+                return 0
+            }
+            let reader = read(text)?
+            if mode == "--read" { std.sys.Stdio.write_out(std.json.encode(reader.score))? }
+            else if mode == "--notes" { std.sys.Stdio.write_out(listing(reader.score))? }
+            else {
+                let live: u64 = 0
+                for track in reader.score.tracks {
+                    for clip in track.clips {
+                        for n in clip.notes { if n.pitch <= 127 { live += 1 } }
+                    }
+                }
+                std.sys.Stdio.write_out("ok: ${quote(reader.score.name)}, ${reader.score.tracks.len()} tracks, ${reader.heads.len()} clips, $live notes, ${exact(reader.score.length)} beats\n")?
+                if !reader.score.studio.is_empty() { std.sys.Stdio.write_out("needs its studio file; `cadence score check` reads both\n")? }
+                for text in reader.score.idle { std.sys.Stdio.write_out("$text\n")? }
+            }
+            0
+        } catch {
+            Problem { message } => { std.sys.Stdio.eprintln(message); 1 },
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("bad request"); 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("use UTF-8 text"); 1 },
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("couldn't read or print the score"); 1 },
+        }
+    }
+}

@@ -1,0 +1,9 @@
+#!/bin/sh
+# Build Cadence's Blood sound library: blood/sound/build OUTPUT_DIR
+set -eu
+[ $# = 1 ] || { echo "Usage: blood/sound/build OUTPUT_DIR" >&2; exit 2; }
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+mkdir -p "$1"
+out=$(CDPATH= cd -- "$1" && pwd)
+CADENCE_BLOOD_ONLY=sound "$root/blood/platform/dev" build --release cadence_sound \
+    --emit staticlib --emit-header "$out/cadence_sound.h" -o "$out/libcadence_sound.a"

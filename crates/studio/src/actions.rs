@@ -8,8 +8,10 @@ use cadence_core::*;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) mod blood;
 pub(crate) mod extensions;
 mod inspection;
+pub(crate) mod phrase;
 
 #[cfg(test)]
 mod tests;
@@ -63,7 +65,8 @@ impl Studio {
                 | Command::ChordPalette { .. }
                 | Command::FormChart { .. }
                 | Command::History
-                | Command::Variation
+                | Command::Variation { .. }
+                | Command::Phrases { .. }
         );
         self.execute(command, Author::Agent, Some(call));
         changed
@@ -109,7 +112,8 @@ impl Studio {
                 | Command::CheckExtension { .. }
                 | Command::Plugins { .. }
                 | Command::History
-                | Command::Variation
+                | Command::Variation { .. }
+                | Command::Phrases { .. }
                 | Command::Files
                 | Command::Listen { .. }
         );
@@ -304,16 +308,27 @@ impl Studio {
             Command::History => {
                 json!({"edits":self.session.history().collect::<Vec<_>>(),"redo":self.session.redoable()})
             }
-            Command::Variation => self.session.variation().map_or(Value::Null, |v| {
-                let mut result = json!({
-                    "entry":v.entry, "side":v.side,"edits":v.edits,"created":v.change.created,
-                    "cue":self.cue.as_ref().map(|c|c.state()),
-                });
-                if let Some(analysis) = self.cue.as_ref().and_then(|c| c.melody.as_ref()) {
-                    result["analysis"] = analysis.clone();
-                }
-                result
-            }),
+            Command::Variation {
+                clip,
+                offset,
+                limit,
+            } => inspection::variation(
+                &self.session,
+                self.cue.as_ref(),
+                review::ReviewPage {
+                    clip,
+                    offset,
+                    limit,
+                },
+            )?,
+            Command::Phrases {
+                phrase,
+                clip,
+                start,
+                beats,
+                clips,
+            } => phrase::read(&self.session, phrase, clip, start, beats, &clips)?,
+            Command::Phrase { action } => self.phrase(action, author)?,
             Command::New { name } => {
                 self.replace(
                     Project::blank(name.unwrap_or_else(|| "Untitled".into())),
@@ -510,7 +525,11 @@ impl Studio {
                 self.focus_batch(group, &created);
                 self.normalize_selection();
                 self.update_engine();
-                json!({"label":label,"side":"b","created":created,"cue":self.cue.as_ref().map(|c|c.state())})
+                let review = self
+                    .session
+                    .review(Default::default())?
+                    .map(review::Review::brief);
+                json!({"label":label,"side":"b","created":created,"cue":self.cue.as_ref().map(|c|c.state()),"review":review})
             }
             Command::Idea {
                 kind,
@@ -674,6 +693,7 @@ impl Studio {
                 param,
                 octave,
             } => {
+                self.directed += u64::from(author == Author::Agent);
                 if let Some(v) = start {
                     ensure!(
                         (0. ..self.timeline().length).contains(&v),
@@ -741,6 +761,7 @@ impl Studio {
                     self.session.redo()?
                 };
                 if switches_song {
+                    self.score = None;
                     self.midi_input = Default::default();
                     self.opened_at = self.session.revision();
                     self.stop(true);
@@ -850,7 +871,7 @@ impl Studio {
         }
     }
 
-    fn replace(
+    pub(crate) fn replace(
         &mut self,
         project: Project,
         label: &str,
@@ -859,6 +880,8 @@ impl Studio {
     ) -> Result<()> {
         self.no_pending()?;
         self.session.open_document(label, author, project)?;
+        self.score = None;
+        self.native_clean = Arc::downgrade(self.session.original());
         self.midi_input = Default::default();
         self.saved = saved;
         self.opened_at = self.session.revision();
@@ -945,7 +968,7 @@ impl Studio {
                 Done::Extension(answer) => self.finish_extension(answer, author, can_stage, revision)?,
                 Done::Melody { result, selection } => {
                     self.melody_busy = false;
-                    if author == Author::You && self.ui.modal != Some(crate::ui::Modal::Melody) {
+                    if author == Author::You && !self.showing(crate::ui::Modal::Melody) {
                         return Ok(Value::Null);
                     }
                     ensure!(can_stage, "Song changed while finding the melody. Inspect the latest revision and try again.");
@@ -1001,6 +1024,7 @@ impl Studio {
                     let sidecar = snapshot.sources().any(|s| s.disk.is_some())
                         .then(|| crate::storage::media_folder(&path));
                     if revision >= self.opened_at {
+                        self.native_clean = Arc::downgrade(&snapshot);
                         self.session.mark_saved(snapshot);
                         self.saved = Some(saved);
                         self.ui.dropped_name = None;
@@ -1181,9 +1205,12 @@ impl Studio {
             "print":self.printing.status(self.session.revision()),
             "transport":self.transport_state(),
             "view":self.view_state(),
-            "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.session.dirty(),
+            "undo":self.session.undoable(),"redo":self.session.redoable(),"dirty":self.dirty(),
             "variation":self.session.variation().map(|v|json!({"label":v.entry.label,"side":v.side,"author":v.entry.author})),
         });
+        if let Some(link) = &self.score {
+            status["score"] = json!({"path":link.path(),"status":link.status(),"trouble":link.trouble(),"conflict":link.conflict()});
+        }
         if self.ui.editing_dialog() {
             status["editing_dialog"] = true.into();
         }

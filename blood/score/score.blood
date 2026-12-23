@@ -1,0 +1,88 @@
+namespace notation
+
+/// `from` is one more than the note's place in the text that was read, or 0 for a new note.
+@derive(Copy, std.Json)
+priv struct Note {
+    priv start: f64
+    priv length: f64
+    priv pitch: u64
+    priv velocity: f64
+    priv from: u64 = 0
+}
+
+@derive(std.Json)
+priv struct Clip {
+    priv id: u64
+    priv line: u64 = 0
+    priv name: str
+    priv start: f64
+    priv length: f64
+    priv muted: bool = false
+    priv audio: bool = false
+    priv notes: Vec<Note> = []
+}
+
+@derive(std.Json)
+priv struct Setting {
+    priv key: str
+    priv value: f64
+}
+
+@derive(std.Json)
+priv struct Track {
+    priv id: u64
+    priv line: u64 = 0
+    priv name: str
+    priv sound: str = ""
+    priv kit: bool = false
+    priv gain: f64 = 0.7
+    priv pan: f64 = 0.0
+    priv reverb: f64 = 0.1
+    priv delay: f64 = 0.0
+    priv muted: bool = false
+    priv solo: bool = false
+    priv tweaks: Vec<Setting> = []
+    priv clips: Vec<Clip> = []
+}
+
+@derive(Copy, std.Json)
+priv struct Tempo {
+    priv beat: f64
+    priv bpm: f64
+    priv ramp: bool = false
+}
+
+@derive(Copy, std.Json)
+priv struct Meter {
+    priv beat: f64
+    priv numerator: u64
+    priv denominator: u64
+}
+
+@derive(std.Json)
+priv struct Score {
+    priv name: str = ""
+    /// The mark of the studio file this score needs, or empty when the text is the whole song.
+    priv studio: str = ""
+    priv length: f64 = 0.0
+    priv bpm: f64 = 0.0
+    priv tempos: Vec<Tempo> = []
+    priv meters: Vec<Meter> = []
+    priv loop_start: f64 = 0.0
+    priv loop_end: f64 = 0.0
+    priv looping: bool = true
+    priv master: f64 = 0.85
+    priv swing: f64 = 0.0
+    priv click: bool = false
+    priv tracks: Vec<Track> = []
+    /// Patterns nothing plays, where an edit would change no music.
+    priv idle: Vec<str> = []
+}
+
+priv fn tweakable(key: str) -> bool {
+    match key {
+        "tone" | "resonance" | "morph" | "fm" | "motion" | "width" | "detune" | "attack" | "decay"
+        | "sustain" | "release" | "lfo" | "layer" => true,
+        _ => false,
+    }
+}

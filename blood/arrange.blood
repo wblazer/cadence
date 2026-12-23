@@ -1,0 +1,555 @@
+namespace cadence
+
+/// Breathing room between the track rail and the first beat.
+const INSET: f32 = 8.0
+
+pub fn beat_x(s: Studio, l: Layout, beat: f32) -> f32 { l.rows.x+INSET+(beat-s.sh.start)*s.sh.zoom }
+pub fn x_beat(s: Studio, l: Layout, x: f32) -> f32 { s.sh.start+(x-l.rows.x-INSET)/s.sh.zoom }
+fn fit_zoom(s: Studio, l: Layout) -> f32 { maxf(20.0,l.rows.w-INSET-18.0)/maxf(1.0,s.song.length) }
+
+/// The musical grid, coarsened until a step is wide enough to aim at.
+pub fn snap_step(s: Studio) -> f32 {
+    if !s.sh.snap_clips { return 0.0625 }
+    let g = if s.grid > 0.0 { s.grid } else { 0.25 }
+    while g*s.sh.zoom < 7.0 && g < 16.0 { g *= 2.0 }
+    g
+}
+pub fn snapped(s: Studio, beat: f32, free: bool) -> f32 {
+    let g = if free { 0.0625 } else { snap_step(s) }
+    // Snap within the bar so odd meters land on their own barlines.
+    let b = bar_at(s.song,beat)
+    let v = b.start+std.f32.round((beat-b.start)/g)*g
+    if !free && v > b.start+b.width { return b.start+b.width }
+    maxf(0.0,v)
+}
+
+fn was_cut(s: Studio, id: u64) -> bool { for c in s.sh.copied { if c == id { return true } }; false }
+
+pub fn marked(s: Studio, id: u64) -> bool {
+    if s.sh.marked.len() == 0u64 { return id == s.clip && id != 0u64 }
+    for m in s.sh.marked { if m == id { return true } }
+    false
+}
+
+/// The clips a command applies to: the multi-selection, or the focused clip.
+pub fn chosen(s: Studio) -> str {
+    if s.sh.marked.len() == 0u64 { return if s.clip == 0u64 { "" } else { "${s.clip}" } }
+    let out = ""
+    for i in 0u64..s.sh.marked.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${s.sh.marked[i]}")
+    }
+    out
+}
+
+pub fn fit(mut s: Studio, l: Layout) {
+    s.sh.start = 0.0
+    s.sh.zoom = clamp(fit_zoom(s,l),0.02,400.0)
+}
+
+pub fn clamp_view(mut s: Studio, l: Layout) {
+    let least = minf(fit_zoom(s,l),14.0)*0.9
+    s.sh.zoom = clamp(s.sh.zoom,least,400.0)
+    let span = l.rows.w/s.sh.zoom
+    s.sh.start = clamp(s.sh.start,0.0,maxf(0.0,s.song.length+span*0.12-span))
+    s.sh.row = clamp(s.sh.row,30.0,150.0)
+    let all = s.song.tracks.len().to_f32()*s.sh.row
+    s.sh.scroll = clamp(s.sh.scroll,0.0,maxf(0.0,all-l.rows.h))
+}
+
+pub fn zoom_at(mut s: Studio, l: Layout, x: f32, k: f32) {
+    let beat = x_beat(s,l,x)
+    s.sh.fit = false
+    s.sh.zoom *= k
+    clamp_view(mut s,l)
+    s.sh.start = beat-(x-l.rows.x-INSET)/s.sh.zoom
+    clamp_view(mut s,l)
+}
+
+pub fn reveal_track(mut s: Studio, l: Layout) {
+    let i = track_index(s).to_f32()
+    if i >= s.song.tracks.len().to_f32() { return }
+    if i*s.sh.row < s.sh.scroll { s.sh.scroll = i*s.sh.row }
+    if (i+1.0)*s.sh.row > s.sh.scroll+l.rows.h { s.sh.scroll = (i+1.0)*s.sh.row-l.rows.h }
+    clamp_view(mut s,l)
+}
+
+pub fn reveal_beat(mut s: Studio, l: Layout, beat: f32) {
+    let span = l.rows.w/s.sh.zoom
+    if beat < s.sh.start || beat > s.sh.start+span*0.94 { s.sh.start = beat-span*0.12 }
+    clamp_view(mut s,l)
+}
+
+fn draw_notes(mut p: Paint, c: Clip, a: ui.Rect, x0: f32, zoom: f32, ink: u32) {
+    if c.notes.len() == 0u64 && c.note_count > 0u64 && a.h >= 6.0 { text(mut p,r(a.x+6.0,a.y,a.w-8.0,a.h),"${c.note_count} notes",ink,11.0,1) }
+    if c.notes.len() == 0u64 || a.h < 6.0 { return }
+    let lo: u64 = 127
+    let hi: u64 = 0
+    for n in c.notes {
+        if n.pitch < lo { lo = n.pitch }
+        if n.pitch > hi { hi = n.pitch }
+    }
+    let range = (hi-lo).to_f32()
+    let h = clamp(a.h/(range+1.0),2.0,5.0)
+    let travel = maxf(0.0,a.h-h)
+    // A crowded clip keeps its contour: one mark per pixel column instead of thousands of quads.
+    let dense = c.notes.len().to_f32() > a.w*1.5
+    let last: f32 = -10.0
+    let last_y: f32 = -10.0
+    for n in c.notes {
+        if n.start >= c.length { continue }
+        let x = x0+n.start*zoom
+        let w = maxf(1.6,minf(n.length,c.length-n.start)*zoom-0.8)
+        if x+w < a.x || x > a.x+a.w { continue }
+        let y = a.y+travel*(if range > 0.0 { (hi-n.pitch).to_f32()/range } else { 0.5 })
+        if dense && (x-last).abs() < 1.0 && (y-last_y).abs() < 2.0 { continue }
+        last = x
+        last_y = y
+        fill(mut p,r(x,y,w,h),ink,if h > 3.0 { 1.0 } else { 0.0 })
+    }
+}
+
+fn draw_wave(mut p: Paint, c: Clip, a: ui.Rect, x0: f32, w: f32, ink: u32) {
+    let n = c.peaks.len()
+    let mid = a.y+a.h*0.5
+    fill(mut p,r(maxf(a.x,x0),mid-0.5,minf(a.x+a.w,x0+w)-maxf(a.x,x0),1.0),ink)
+    if n == 0u64 { return }
+    let step = w/n.to_f32()
+    let stride: u64 = if step < 2.0 { (2.0/maxf(0.02,step)).to_u64()+1u64 } else { 1u64 }
+    let i: u64 = 0
+    while i < n {
+        let v = c.peaks[i]
+        for k in i..(if i+stride < n { i+stride } else { n }) { v = maxf(v,c.peaks[k]) }
+        let x = x0+i.to_f32()*step
+        let bw = maxf(1.2,step*stride.to_f32()-1.0)
+        if x+bw >= a.x && x <= a.x+a.w {
+            let h = maxf(1.0,minf(1.0,v)*a.h)
+            fill(mut p,r(x,mid-h*0.5,bw,h),ink,0.8)
+        }
+        i += stride
+    }
+}
+
+fn draw_clip(mut p: Paint, s: Studio, t: Track, c: Clip, x: f32, y: f32, w: f32, h: f32, zoom: f32, sel: bool, ghost: bool, mute: bool) {
+    let a = r(x+1.0,y+2.0,maxf(2.0,w-2.0),h-4.0)
+    let seen = intersect(a,p.clip)
+    if seen.w <= 0.0 || seen.h <= 0.0 { return }
+    let tint = if mute { 0x77767f } else { color(t.color) }
+    let over = hot(p,a)
+    fill(mut p,a,blend(BG,tint,if ghost { 0.5 } else if sel { 0.46 } else if over { 0.4 } else { 0.33 }),4.0)
+    outline(mut p,a,if sel || ghost { blend(tint,WHITE,0.45) } else { blend(BG,tint,0.62) },4.0,if sel { 1.6 } else { 1.0 })
+    let old = p.clip
+    p.clip = intersect(old,r(a.x+1.0,a.y+1.0,a.w-2.0,a.h-2.0))
+    let title = h >= 34.0 && a.w > 26.0
+    let ink = if mute { 0x9a99a2 } else { blend(tint,WHITE,0.12) }
+    let top: f32 = if title { 16.0 } else { 3.0 }
+    let body = r(seen.x,a.y+top,seen.w,a.h-top-5.0)
+    if c.audio { draw_wave(mut p,c,body,x,w,ink) } else { draw_notes(mut p,c,body,x,zoom,ink) }
+    if s.live.recording && s.live.note_clip == c.id && s.live.note_take.len() > 0u64 {
+        let fresh: Vec<Note> = []
+        for n in s.live.note_take { fresh.push(Note { id: 0, start: n.start, length: maxf(0.05,n.length), pitch: n.pitch, velocity: n.velocity }) }
+        let take = c.clone()
+        take.notes = move fresh
+        draw_notes(mut p,take,body,x,zoom,RED)
+    }
+    if title {
+        // Keep the name readable while its clip is scrolled partly off screen.
+        let tx = maxf(a.x,seen.x)+6.0
+        text(mut p,r(tx,a.y+1.0,a.x+a.w-tx-4.0,16.0),if c.muted { "${c.name} · muted" } else { c.name.clone() },if mute { 0xaaa9b2 } else { blend(tint,WHITE,0.35) },11.5,2)
+    }
+    p.clip = old
+}
+
+fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, over: bool) needs { ui.WindowHost } {
+    let t = s.song.tracks[i]
+    let h = s.sh.row
+    let w = l.header
+    let c = color(t.color)
+    let a = r(0.0,y,w,h)
+    fill(mut p,a,if focus { blend(0x202026,c,0.26) } else if over { 0x292930 } else { 0x202026 })
+    if focus { fill(mut p,r(0.0,y,3.0,h),c) }
+    fill(mut p,r(0.0,y+h-1.0,w,1.0),0x2f2f38)
+    hit(mut p,a,A_TRACK,"Click to focus · drag to reorder · double-click to rename · right-click for more",i)
+    let mid = y+h*0.5
+    let level = if i < s.live.peaks.len() { meter_level(s.live.peaks[i]) } else { 0.0 }
+    if w < 100.0 {
+        let box = r(14.0,mid-14.0,28.0,28.0)
+        fill(mut p,box,blend(BG,c,if t.muted { 0.12 } else { 0.3 }),6.0)
+        icon(mut p,instrument_icon(t.instrument),28.0,mid,if t.muted { MUTED } else { c },15.0)
+        meter(mut p,r(w-12.0,y+7.0,4.0,h-14.0),level,c)
+        return
+    }
+    let wide = w > 200.0
+    let tx: f32 = 14.0
+    if wide {
+        let box = r(12.0,mid-15.0,30.0,30.0)
+        fill(mut p,box,blend(BG,c,0.3),7.0)
+        icon(mut p,instrument_icon(t.instrument),27.0,mid,c,15.0)
+        tx = 50.0
+    }
+    let bx = w-(if wide { 68.0 } else { 66.0 })
+    if s.sh.field.kind == F_TRACK && s.sh.field.id == t.id {
+        draw_field(mut p,s,r(tx-4.0,mid-13.0,w-tx-10.0,26.0))
+    } else {
+        let two = h >= 40.0
+        text(mut p,r(tx,if two { mid-17.0 } else { mid-10.0 },bx-tx-4.0,19.0),t.name,if t.muted { 0x9d9ca5 } else { WHITE },13.0,2)
+        if two { text(mut p,r(tx,mid+1.0,bx-tx-4.0,16.0),if t.voice != "" { t.voice.clone() } else { title(t.instrument) },DIM,11.0,0) }
+        switch(mut p,r(bx,mid-11.0,23.0,22.0),"M",t.muted,0xf1cb6e,A_MUTE,if t.muted { "Unmute ${t.name}" } else { "Mute ${t.name}" },i)
+        switch(mut p,r(bx+26.0,mid-11.0,23.0,22.0),"S",t.solo,MINT,A_SOLO,if t.solo { "Clear solo" } else { "Solo ${t.name}" },i)
+    }
+    meter(mut p,r(w-13.0,y+7.0,5.0,h-14.0),level,c)
+}
+
+fn switch(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32, id: u32, tip: str, arg: u64) {
+    fill(mut p,a,if on { c } else if hot(p,a) { 0x4a4a55 } else { 0x34343d },5.0)
+    text(mut p,a,label,if on { 0x1d1b18 } else { 0xc9c8d1 },11.5,2,1)
+    hit(mut p,a,id,tip,arg)
+}
+
+fn meter(mut p: Paint, a: ui.Rect, level: f32, c: u32) {
+    fill(mut p,a,0x33333c,1.5)
+    let h = a.h*level
+    if h > 0.5 { fill(mut p,r(a.x,a.y+a.h-h,a.w,h),if level > 0.985 { RED } else { c },1.5) }
+}
+
+/// "four_words" as a readable label.
+pub fn title(name: str) -> str {
+    let bytes: [u8] = name
+    let out = ""
+    let up = true
+    for b in bytes {
+        if b == 95u8 { out.push(" "); continue }
+        if b >= 128u8 { return name.clone() }
+        out.push_byte(if up && b >= 97u8 && b <= 122u8 { b-32u8 } else { b })
+        up = false
+    }
+    out
+}
+
+struct Mark { x: f32, last: f32, beat: f32, label: str, full: str, c: u32, count: u64 }
+
+fn draw_corner(mut p: Paint, s: Studio, l: Layout) {
+    let a = l.ruler
+    fill(mut p,r(0.0,a.y,s.width,a.h),0x1c1c22)
+    // Track list corner
+    let add = r(6.0,a.y+5.0,if l.header > 100.0 { 104.0 } else { 52.0 },30.0)
+    if hot(p,add) { fill(mut p,add,RAISED,6.0) }
+    icon(mut p,I_PLUS,if l.header > 100.0 { 20.0 } else { 32.0 },a.y+20.0,WHITE,13.0)
+    if l.header > 100.0 { text(mut p,r(33.0,a.y,80.0,a.h),"Add track",WHITE,13.0,2) }
+    hit(mut p,add,A_ADD,"Add a track · instruments and buses")
+    if l.header > 200.0 && s.song.tracks.len() > 0u64 {
+        let from = (s.sh.scroll/s.sh.row).to_u64()+1u64
+        let to = std.num.min(s.song.tracks.len(),((s.sh.scroll+l.rows.h)/s.sh.row+0.4).to_u64())
+        text(mut p,r(112.0,a.y,94.0,a.h),"${from}–${to} / ${s.song.tracks.len()}",MUTED,11.0,1,2)
+    }
+    fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),0x33333c)
+}
+
+fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
+    let a = l.ruler
+    let old = p.clip
+    draw_corner(mut p,s,l)
+    p.clip = a
+    hit(mut p,a,A_RULER,"Click or drag to move the playhead · right-click for tempo, meter and loop")
+    let strip = r(a.x,a.y,a.w,11.0)
+    hit(mut p,strip,A_LOOPBAR,"Drag here to draw a loop")
+    let d = s.sh.drag
+    let la = s.song.loop_start
+    let lb = s.song.loop_end
+    if d.kind >= D_LOOP_NEW && d.kind <= D_LOOP_MOVE { la = d.a; lb = d.b }
+    let xa = beat_x(s,l,la)
+    let xb = beat_x(s,l,lb)
+    let lc = if s.song.looping || d.kind >= D_LOOP_NEW && d.kind <= D_LOOP_MOVE { PEACH } else { 0x5a5a66 }
+    if xb > xa {
+        fill(mut p,r(xa,a.y+3.0,xb-xa,4.0),lc,2.0)
+        fill(mut p,r(xa,a.y+3.0,3.0,10.0),lc,1.0)
+        fill(mut p,r(xb-3.0,a.y+3.0,3.0,10.0),lc,1.0)
+        hit(mut p,r(xa+6.0,a.y,maxf(0.0,xb-xa-12.0),11.0),A_LOOP_BODY,"Drag the loop · double-click to toggle it")
+        hit(mut p,r(xa-5.0,a.y,12.0,14.0),A_LOOP_A,"Drag the loop start")
+        hit(mut p,r(xb-7.0,a.y,12.0,14.0),A_LOOP_B,"Drag the loop end")
+    }
+    let b = bar_at(s.song,s.sh.start)
+    let end = s.sh.start+a.w/s.sh.zoom
+    let step: u64 = 1
+    while bar_at(s.song,s.sh.start+a.w*0.5/s.sh.zoom).width*step.to_f32()*s.sh.zoom < 38.0 && step < 512u64 { step *= 2 }
+    let last_x: f32 = -1000.0
+    let guard: u64 = 0
+    while b.start <= end && guard < 6000u64 {
+        guard += 1
+        let x = beat_x(s,l,b.start)
+        if b.index%step == 0u64 && x-last_x >= 26.0 {
+            let on = b.start < s.song.length
+            fill(mut p,r(x,a.y+24.0,1.0,16.0),if on { 0x5b5b66 } else { 0x33333c })
+            text(mut p,r(x+5.0,a.y+20.0,60.0,18.0),"${b.index+1}",if on { 0xc9c8d1 } else { 0x5b5a65 },12.0,2)
+            last_x = x
+        }
+        let q = next_bar(s.song,b)
+        if q.start <= b.start { break }
+        b = q
+    }
+    // Tempo and meter changes share one lane. A crowded label yields to its flag, and flags too
+    // close to aim at become one: hovering names everything there, clicking opens it.
+    let marks: Vec<Mark> = []
+    let ti: u64 = 0
+    let mi: u64 = 0
+    while ti < s.song.tempos.len() || mi < s.song.meters.len() {
+        let tb = if ti < s.song.tempos.len() { s.song.tempos[ti].beat } else { 1000000.0 }
+        let mb = if mi < s.song.meters.len() { s.song.meters[mi].beat } else { 1000000.0 }
+        let beat = minf(tb,mb)
+        let label = ""
+        let c = DIM
+        if tb <= beat+0.0005 {
+            let t = s.song.tempos[ti]
+            label = if t.ramp { "↗${brief(t.bpm)}" } else { brief(t.bpm) }
+            c = if t.ramp { LILAC } else { MINT }
+            ti += 1
+        }
+        if mb <= beat+0.0005 {
+            let m = s.song.meters[mi]
+            let sign = "${m.numerator}/${m.denominator}"
+            label = if label == "" { sign } else { "${label} · ${sign}" }
+            mi += 1
+            if beat <= 0.0 && s.song.meters.len() == 1u64 && s.song.tempos.len() == 0u64 { continue }
+        }
+        let x = beat_x(s,l,beat)
+        if x < a.x-90.0 || x > a.x+a.w { continue }
+        let full = "${stamp(s.song,beat)}  ${label}"
+        let k = marks.len()
+        if k > 0u64 && x-marks[k-1].x < 9.0 {
+            marks[k-1].full = "${marks[k-1].full}   ${full}"
+            marks[k-1].count += 1
+            marks[k-1].last = x
+        } else { marks.push(Mark { x, last: x, beat, label, full, c, count: 1 }) }
+    }
+    for i in 0u64..marks.len() {
+        let m = marks[i]
+        let edge = if i+1u64 < marks.len() { marks[i+1].x } else { a.x+a.w }
+        let label = if m.count > 1u64 { "${m.count}×" } else { m.label.clone() }
+        let w = tw(label,10.5)+4.0
+        let shown = m.last+5.0+w <= edge-2.0
+        let area = r(m.x-3.0,a.y+11.0,maxf(9.0,if shown { m.last-m.x+w+9.0 } else { minf(edge-m.x,m.last-m.x+9.0) }),13.0)
+        let over = hot(p,area)
+        fill(mut p,r(m.x,a.y+12.0,maxf(2.0,m.last-m.x+2.0),if m.count > 1u64 { 4.0 } else { 11.0 }),if over { WHITE } else { m.c },1.0)
+        if m.count > 1u64 { fill(mut p,r(m.x,a.y+12.0,2.0,11.0),if over { WHITE } else { m.c },1.0) }
+        if !shown { fill(mut p,r(m.last,a.y+12.0,5.0,5.0),if over { WHITE } else { m.c },2.5) }
+        if shown { text(mut p,r(m.last+5.0,a.y+10.0,w+8.0,14.0),label,if over { WHITE } else { m.c },10.5,2) }
+        hit(mut p,area,A_MARK,"${m.full}   ·  click to edit",(m.beat*1000.0).to_u64())
+        if over {
+            let tip = minf(tw(m.full,12.0)+22.0,a.w-8.0)
+            let box = r(clamp(m.x-12.0,a.x+4.0,maxf(a.x+4.0,a.x+a.w-tip-4.0)),a.y+26.0,tip,24.0)
+            p.clip = r(0.0,0.0,s.width,s.height)
+            p.overlay = true
+            card(mut p,box,6.0)
+            text(mut p,r(box.x+11.0,box.y,tip-16.0,24.0),m.full,WHITE,12.0,1)
+            p.overlay = false
+            p.clip = a
+        }
+    }
+    p.clip = old
+    fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),0x33333c)
+}
+
+fn draw_grid(mut p: Paint, s: Studio, l: Layout) {
+    let a = l.rows
+    let b = bar_at(s.song,s.sh.start)
+    let end = s.sh.start+a.w/s.sh.zoom
+    let last: f32 = -1000.0
+    let guard: u64 = 0
+    while b.start <= end && guard < 6000u64 {
+        guard += 1
+        let x = beat_x(s,l,b.start)
+        if x-last >= 9.0 {
+            fill(mut p,r(x,a.y,1.0,a.h),0x34343e)
+            last = x
+            let unit = 4.0/b.denominator.to_f32()
+            if unit*s.sh.zoom >= 13.0 {
+                for i in 1u64..b.numerator { fill(mut p,r(x+i.to_f32()*unit*s.sh.zoom,a.y,1.0,a.h),0x24242b) }
+            }
+        }
+        let q = next_bar(s.song,b)
+        if q.start <= b.start { break }
+        b = q
+    }
+}
+
+/// Where a clip is drawn while a gesture is in flight: (start, length, row shift).
+fn preview(s: Studio, c: Clip) -> (f32, f32) {
+    let d = s.sh.drag
+    if d.kind == D_LEFT && c.id == d.id { return (c.start+d.delta,c.length-d.delta) }
+    if d.kind == D_RIGHT && marked(s,c.id) { return (c.start,maxf(0.0625,c.length+d.delta)) }
+    (c.start,c.length)
+}
+
+fn draw_headers(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
+    let a = l.rows
+    let first = (s.sh.scroll/s.sh.row).to_u64()
+    let last = std.num.min(s.song.tracks.len(),((s.sh.scroll+a.h)/s.sh.row).to_u64()+1u64)
+    let lit = r(0.0,a.y,s.width,a.h)
+    p.clip = r(0.0,a.y,l.header,a.h)
+    fill(mut p,p.clip,0x1c1c22)
+    for i in first..last {
+        let y = a.y+i.to_f32()*s.sh.row-s.sh.scroll
+        let row = r(0.0,y,s.width,s.sh.row)
+        draw_header(mut p,s,l,i,y,s.song.tracks[i].id == s.track,inside(intersect(row,lit),p.mx,p.my))
+    }
+}
+
+pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
+    if s.jam.open {
+        let whole = p.clip
+        draw_headers(mut p,s,l)
+        p.clip = whole
+        draw_corner(mut p,s,l)
+        draw_jam(mut p,s,l)
+        draw_jam_bar(mut p,s,l)
+        return
+    }
+    let a = l.rows
+    let whole = p.clip
+    let d = s.sh.drag
+    let moving = d.kind == D_MOVE && d.moved
+    fill(mut p,a,0x18181d)
+    p.clip = a
+    draw_grid(mut p,s,l)
+    let n = s.song.tracks.len()
+    let first = (s.sh.scroll/s.sh.row).to_u64()
+    let last = std.num.min(n,((s.sh.scroll+a.h)/s.sh.row).to_u64()+1u64)
+    let solo = false
+    for t in s.song.tracks { if t.solo { solo = true } }
+    let lit = r(0.0,a.y,s.width,a.h)
+    for i in first..last {
+        let y = a.y+i.to_f32()*s.sh.row-s.sh.scroll
+        let row = r(0.0,y,s.width,s.sh.row)
+        let t = s.song.tracks[i]
+        let focus = t.id == s.track
+        let over = inside(intersect(row,lit),p.mx,p.my)
+        p.clip = a
+        if over || focus {
+            alpha_fill(mut p,r(a.x,y,a.w,s.sh.row-1.0),if focus { color(t.color) } else { WHITE },if focus { if over { 0.1 } else { 0.07 } } else { 0.045 })
+        }
+        fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x2a2a32)
+        hit(mut p,r(a.x,y,a.w,s.sh.row),A_LANE,"Double-click for a new clip · Shift-drag to select · scroll for time · middle-drag to pan",i)
+        let quiet = t.muted || solo && !t.solo
+        for c in t.clips {
+            let (start,length) = preview(s,c)
+            let sel = marked(s,c.id)
+            if moving && sel && !d.copying { continue }
+            let x = beat_x(s,l,start)
+            let w = length*s.sh.zoom
+            if x > a.x+a.w || x+w < a.x { continue }
+            draw_clip(mut p,s,t,c,x,y,w,s.sh.row,s.sh.zoom,sel,false,quiet || c.muted || s.sh.cutting && was_cut(s,c.id))
+            hit(mut p,r(x,y+1.0,w,s.sh.row-2.0),A_CLIP,"${c.name} · ${stamp(s.song,c.start)} · drag to move, Alt to copy, double-click to edit",c.id)
+            if w >= 26.0 {
+                hit(mut p,r(x,y+1.0,7.0,s.sh.row-2.0),A_CLIP_L,"Drag to trim the start",c.id)
+                hit(mut p,r(x+w-7.0,y+1.0,7.0,s.sh.row-2.0),A_CLIP_R,"Drag to change the length",c.id)
+            }
+        }
+    }
+    if moving {
+        for i in 0u64..n {
+            for c in s.song.tracks[i].clips {
+                if !marked(s,c.id) { continue }
+                let to = i.to_i64()+d.rows
+                if to < 0 || to >= n.to_i64() { continue }
+                let y = a.y+to.to_f32()*s.sh.row-s.sh.scroll
+                draw_clip(mut p,s,s.song.tracks[to.to_u64()],c,beat_x(s,l,c.start+d.delta),y,c.length*s.sh.zoom,s.sh.row,s.sh.zoom,true,true,false)
+            }
+        }
+    }
+    if n == 0u64 {
+        text(mut p,r(a.x,a.y+a.h*0.5-30.0,a.w,26.0),if s.connected { "Start with a sound" } else { "Starting the studio…" },WHITE,18.0,2,1)
+        text(mut p,r(a.x,a.y+a.h*0.5,a.w,22.0),"Add a track, open a song, or ask an agent",DIM,13.0,1,1)
+    }
+    p.clip = a
+    if d.kind == D_MARQUEE && d.moved {
+        let box = r(minf(d.x,s.mx),minf(d.y,s.my),(s.mx-d.x).abs(),(s.my-d.y).abs())
+        alpha_fill(mut p,box,PEACH,0.12,2.0)
+        outline(mut p,box,PEACH,2.0)
+    }
+    if d.kind == D_DRAW && d.moved {
+        let x = beat_x(s,l,d.a)
+        let y = a.y+d.id.to_f32()*s.sh.row-s.sh.scroll
+        alpha_fill(mut p,r(x,y+2.0,(d.b-d.a)*s.sh.zoom,s.sh.row-4.0),PEACH,0.3,4.0)
+    }
+    let ex = beat_x(s,l,s.song.length)
+    if ex < a.x+a.w { alpha_fill(mut p,r(ex,a.y,a.x+a.w-ex,a.h),0x0c0c0f,0.55) }
+    // A tall session gets a slim scrollbar that never covers clip edges.
+    let all = n.to_f32()*s.sh.row
+    if all > a.h+1.0 {
+        let h = maxf(24.0,a.h*a.h/all)
+        let y = a.y+(a.h-h)*s.sh.scroll/(all-a.h)
+        let bar = r(s.width-9.0,y,6.0,h)
+        fill(mut p,bar,if hot(p,r(s.width-11.0,y,11.0,h)) || d.kind == D_SCROLL { 0x85849a } else { 0x4d4d59 },3.0)
+        hit(mut p,r(s.width-11.0,a.y,11.0,a.h),A_SCROLL,"Drag to scroll tracks")
+    }
+    draw_headers(mut p,s,l)
+    if d.kind == D_TRACK && d.moved {
+        let y = a.y+d.b*s.sh.row-s.sh.scroll
+        p.clip = lit
+        fill(mut p,r(0.0,y-1.5,s.width,3.0),PEACH,1.5)
+    }
+    p.clip = whole
+    fill(mut p,r(l.header-1.0,a.y,1.0,a.h),0x34343e)
+    draw_ruler(mut p,s,l)
+    draw_overview(mut p,s,l)
+    // Playhead over the whole timeline
+    let px = beat_x(s,l,if d.kind == D_SEEK { d.a } else { play_beat(s) })
+    if px >= a.x-1.0 && px <= a.x+a.w {
+        p.clip = r(a.x,l.ruler.y,a.w,a.h+40.0)
+        fill(mut p,r(px-0.75,l.ruler.y+14.0,1.5,a.h+26.0),WHITE)
+        triangle(mut p,px-6.0,l.ruler.y+11.0,px+6.0,l.ruler.y+11.0,px,l.ruler.y+20.0,WHITE)
+        fill(mut p,r(px-6.0,l.ruler.y+5.0,12.0,7.0),WHITE,2.0)
+    }
+    p.clip = whole
+}
+
+fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
+    let a = l.over
+    if a.h <= 0.0 { return }
+    let whole = p.clip
+    fill(mut p,r(0.0,a.y,s.width,a.h),0x1f1f25)
+    fill(mut p,r(0.0,a.y,s.width,1.0),0x34343e)
+    if l.header > 200.0 {
+        let y = a.y+4.0
+        small(mut p,r(10.0,y,38.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were · 0")
+        small(mut p,r(52.0,y,58.0,21.0),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
+        small(mut p,r(116.0,y,26.0,21.0),"−",false,A_ZOOM_OUT,"Zoom out · −")
+        small(mut p,r(146.0,y,26.0,21.0),"+",false,A_ZOOM_IN,"Zoom in · +")
+        chip(mut p,r(180.0,y,28.0,21.0),A_ROW_UP,I_CHEVRON,"Taller or shorter tracks · Ctrl+Shift+scroll",DIM,false,11.0)
+    } else if l.header > 100.0 {
+        small(mut p,r(8.0,a.y+4.0,36.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
+        small(mut p,r(48.0,a.y+4.0,54.0,21.0),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
+        small(mut p,r(106.0,a.y+4.0,24.0,21.0),"−",false,A_ZOOM_OUT,"Zoom out")
+        small(mut p,r(134.0,a.y+4.0,24.0,21.0),"+",false,A_ZOOM_IN,"Zoom in")
+    } else {
+        small(mut p,r(8.0,a.y+4.0,44.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
+    }
+    p.clip = a
+    let k = a.w/maxf(1.0,s.song.length)
+    let n = s.song.tracks.len()
+    let inner = a.h-8.0
+    let rh = inner/maxf(1.0,n.to_f32())
+    let i: u64 = 0
+    for t in s.song.tracks {
+        let y = a.y+4.0+i.to_f32()*rh
+        for c in t.clips {
+            let w = maxf(1.5,c.length*k-0.8)
+            fill(mut p,r(a.x+c.start*k,y,w,maxf(1.0,rh-0.4)),blend(0x1f1f25,color(t.color),if t.muted || c.muted { 0.25 } else { 0.6 }))
+        }
+        i += 1
+    }
+    let x = a.x+s.sh.start*k
+    let w = maxf(8.0,a.w/s.sh.zoom*k)
+    let d = s.sh.drag.kind
+    let over = hot(p,a) || d == D_OVER_MOVE || d == D_OVER_A || d == D_OVER_B
+    alpha_fill(mut p,r(x,a.y+2.0,w,a.h-4.0),WHITE,if over { 0.16 } else { 0.09 },3.0)
+    outline(mut p,r(x,a.y+2.0,w,a.h-4.0),if over { WHITE } else { 0xb3b2bd },3.0,1.0)
+    fill(mut p,r(a.x+play_beat(s)*k-0.5,a.y+1.0,1.5,a.h-2.0),PEACH)
+    hit(mut p,a,A_OVER,"Drag the window to travel, its edges to zoom · double-click to fit")
+    p.clip = whole
+}
+
+fn small(mut p: Paint, a: ui.Rect, label: str, on: bool, id: u32, tip: str, arg: u64 = 0) {
+    button(mut p,a,label,on)
+    hit(mut p,a,id,tip,arg)
+}

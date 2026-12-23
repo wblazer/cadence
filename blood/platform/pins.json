@@ -1,0 +1,222 @@
+{
+  "blood-0.0.19-linux-x86_64.tar.gz": {
+    "url": "https://github.com/anomalyco/blood/releases/download/v0.0.19/blood-0.0.19-linux-x86_64.tar.gz",
+    "sha256": "1ed9c1a22f26a5de04901a0cd2ac4e5dc86fc74dc1151231d30cc01f88a1b9c8"
+  },
+  "wgpu-linux-x86_64-release.zip": {
+    "url": "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip",
+    "sha256": "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+  },
+  "src.tar.gz": {
+    "url": "https://codeload.github.com/anomalyco/blood/tar.gz/v0.0.19",
+    "sha256": "3e63ea13f5e72df13263e733975a7276aa9685b774a0806da41d4df758cc7859"
+  },
+  "libfontconfig-dev_2.15.0-1.1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/fontconfig/libfontconfig-dev_2.15.0-1.1ubuntu2_amd64.deb",
+    "sha256": "7948f3037b39d8bc751dc6104ff490c2d2f1b145d2969227ba591ceb917f9f05"
+  },
+  "libwayland-dev_1.22.0-2.1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/w/wayland/libwayland-dev_1.22.0-2.1build1_amd64.deb",
+    "sha256": "7e03d8f017d364c7e08d3e294f53ec993e9ffd71e4975cbad11ad07f55047ebe"
+  },
+  "libxcb-randr0-dev_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-randr0-dev_1.15-1ubuntu2_amd64.deb",
+    "sha256": "cb3aaccc2d7252a1b48e7010a479f52798408c56216287319b6218ee8294e969"
+  },
+  "libxcb-render0-dev_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-render0-dev_1.15-1ubuntu2_amd64.deb",
+    "sha256": "73eebcba4a6366cd3b1088f7c1f36d136cfbb3d5f396a2955f3929c6f3a995cc"
+  },
+  "libxcb-shape0-dev_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-shape0-dev_1.15-1ubuntu2_amd64.deb",
+    "sha256": "75c821a799ce3a430f91253e49b92c0c79a25277696f623a2fdc3202feb9f3b6"
+  },
+  "libxcb-xfixes0-dev_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-xfixes0-dev_1.15-1ubuntu2_amd64.deb",
+    "sha256": "f34bb89a7d86076dece75da640c86d5bb0c1d0bde8e8ecd35c6c177be63c3f83"
+  },
+  "libxcb1-dev_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb1-dev_1.15-1ubuntu2_amd64.deb",
+    "sha256": "1bafe3432feafc9e57f858721da524dfb3ee1f6fc4ef6b0c73023e79eadb9c28"
+  },
+  "libxkbcommon-dev_1.6.0-1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxkbcommon/libxkbcommon-dev_1.6.0-1build1_amd64.deb",
+    "sha256": "e0b2b61efbadc516303d3bf27ee7b397cfbff120a178f938dd6570d5b53bc359"
+  },
+  "x11-utils_7.7+6build2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/x/x11-utils/x11-utils_7.7%2b6build2_amd64.deb",
+    "sha256": "ffcc681f98ad4bd1857456f09c5464b5bdcb95a1162582899b2d93abaf361c74"
+  },
+  "patchelf_0.18.0-1.1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/p/patchelf/patchelf_0.18.0-1.1build1_amd64.deb",
+    "sha256": "962a43e33cd56061522554898557a038ccbb8aa4e1e0f421b2d6f6adf1f80c60"
+  },
+  "libfreetype-dev_2.13.2+dfsg-1ubuntu0.2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/freetype/libfreetype-dev_2.13.2%2bdfsg-1ubuntu0.2_amd64.deb",
+    "sha256": "dd512109d33b182387be40cfe2b68b912b14f0753ba2a0769ca1950de0713a28"
+  },
+  "libharfbuzz-dev_8.3.0-2ubuntu0.1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/h/harfbuzz/libharfbuzz-dev_8.3.0-2ubuntu0.1_amd64.deb",
+    "sha256": "01b6127c34e4282d3db0fdaef8cf26f98d722a6ca5c2725b980c4f93b6befa1a"
+  },
+  "libllvm19_1%3a19.1.1-1ubuntu1~24.04.2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/llvm-toolchain-19/libllvm19_19.1.1-1ubuntu1%7e24.04.2_amd64.deb",
+    "sha256": "a62f1074eb7aecf10e00fed9c7c967dc6c801fae444a40b8007e246320f5ee15"
+  },
+  "mesa-vulkan-drivers_25.2.8-0ubuntu0.24.04.5_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/mesa-vulkan-drivers_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+    "sha256": "899f3708357e1cec871de41f34ab62303ea003f1fff2a41999b792af5e09e065"
+  },
+  "clang-19_1%3a19.1.1-1ubuntu1~24.04.2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/l/llvm-toolchain-19/clang-19_19.1.1-1ubuntu1%7e24.04.2_amd64.deb",
+    "sha256": "1b5db5ca78b9a4fa965c8f43b13770224f5cc8f05f691bbde95622c5de667ffb"
+  },
+  "libclang-common-19-dev_1%3a19.1.1-1ubuntu1~24.04.2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/l/llvm-toolchain-19/libclang-common-19-dev_19.1.1-1ubuntu1%7e24.04.2_amd64.deb",
+    "sha256": "951e803e3540e2d1513f44fad07d179a85dc82b8cbb060f09ae3c602e47a8695"
+  },
+  "libclang-cpp19_1%3a19.1.1-1ubuntu1~24.04.2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/l/llvm-toolchain-19/libclang-cpp19_19.1.1-1ubuntu1%7e24.04.2_amd64.deb",
+    "sha256": "c0e5aba5eea37be41d0b46ddd96a2f582eae96b1f445bcf09eae44429f3effea"
+  },
+  "libegl1_1.7.0-1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libg/libglvnd/libegl1_1.7.0-1build1_amd64.deb",
+    "sha256": "e549f7776216f7bd3b1c216729fb40a97a562e2eb7c563cde632b4931f9a4e57"
+  },
+  "libevdev2_1.13.1+dfsg-1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libe/libevdev/libevdev2_1.13.1%2bdfsg-1build1_amd64.deb",
+    "sha256": "a14b1ea7b3220a063458590734920879cec8431b4fc5160eb0f044dfb8d76515"
+  },
+  "libmtdev1t64_1.1.6-1.1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mtdev/libmtdev1t64_1.1.6-1.1build1_amd64.deb",
+    "sha256": "fa86080d67defabc076ead97d86ccff14c906d21fe4cc1625ba73a8cf8022dfa"
+  },
+  "libwacom9_2.10.0-2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libw/libwacom/libwacom9_2.10.0-2_amd64.deb",
+    "sha256": "87c707e4e7cbef1080b7c6cfb14acb0e5b0a4b07b19ce5545923952fbcf82298"
+  },
+  "libwayland-bin_1.22.0-2.1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/w/wayland/libwayland-bin_1.22.0-2.1build1_amd64.deb",
+    "sha256": "9562788fd1d795f703bac4c50187b08071521d58c113b18d598df82e0ebe7ff6"
+  },
+  "libwayland-server0_1.22.0-2.1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/w/wayland/libwayland-server0_1.22.0-2.1build1_amd64.deb",
+    "sha256": "edbfa4b6857691ae922cc768a753fab230eee9e956aa2ce4f2eaa8d9ad777dca"
+  },
+  "libxcb-composite0_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-composite0_1.15-1ubuntu2_amd64.deb",
+    "sha256": "a6cfd3799a2fab79ecc1539e7ab2092da1f2ae6abe560017686314276e71884e"
+  },
+  "libxcb-ewmh2_0.4.1-1.1build3_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/x/xcb-util-wm/libxcb-ewmh2_0.4.1-1.1build3_amd64.deb",
+    "sha256": "6bbfbc636fc9db7f5787643b701724596c0129f904432ade53dfee85fb1651dc"
+  },
+  "libxcb-icccm4_0.4.1-1.1build3_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/x/xcb-util-wm/libxcb-icccm4_0.4.1-1.1build3_amd64.deb",
+    "sha256": "9e0e349f3904cd5bc07fea45498c4d03527a5d1178edd78555e84fdbd3793708"
+  },
+  "libxcb-render-util0_0.3.9-1build4_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/x/xcb-util-renderutil/libxcb-render-util0_0.3.9-1build4_amd64.deb",
+    "sha256": "95d895ceb921e38e4edd85555b407b1a0564d8ad097ec7566e261764ce27787b"
+  },
+  "libxcb-res0_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-res0_1.15-1ubuntu2_amd64.deb",
+    "sha256": "da25049a081ffd88b3389758b743eae177e4c46ce77a1d9714783e85b0e97acd"
+  },
+  "libxcb-xinput0_1.15-1ubuntu2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxcb/libxcb-xinput0_1.15-1ubuntu2_amd64.deb",
+    "sha256": "8ed274ebfa657a079895a0b60b399394db29305f4ad3fc29dc10558bed14bd7a"
+  },
+  "grim_1.4.0+ds-2build2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/g/grim/grim_1.4.0%2bds-2build2_amd64.deb",
+    "sha256": "d263a2fd11e23bb8c751799561683293f23c2e2315f96527b96e244ef2d45c44"
+  },
+  "libdisplay-info1_0.1.1-2build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/libd/libdisplay-info/libdisplay-info1_0.1.1-2build1_amd64.deb",
+    "sha256": "a3bfce18d53aa9d635d899f1f555e84bbbf2c859d80cef3b4eb1c36b2c772026"
+  },
+  "libliftoff0_0.4.1-1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/libl/libliftoff/libliftoff0_0.4.1-1_amd64.deb",
+    "sha256": "51059aa8829d5cc2065474b30b2c6256f3fd0b2ea284b43028e8b70b047d6676"
+  },
+  "libseat1_0.8.0-1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/seatd/libseat1_0.8.0-1_amd64.deb",
+    "sha256": "d6b1e6f19609044a6fc5f69a01305f3b869b588927ab3074e8a1dcea8d1c394f"
+  },
+  "libwlroots12t64_0.17.1-2.1build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/w/wlroots/libwlroots12t64_0.17.1-2.1build1_amd64.deb",
+    "sha256": "656cb5f15c7e182bf300301d8e459e04850e7258c2cfe9009a36e4549c53df75"
+  },
+  "libxdo3_1%3a3.20160805.1-5build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/x/xdotool/libxdo3_3.20160805.1-5build1_amd64.deb",
+    "sha256": "3506c2824a74255439813f824a1629387452d52c6efd6d7916b8b54e458175e8"
+  },
+  "sway_1.9-1build2_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/sway/sway_1.9-1build2_amd64.deb",
+    "sha256": "1cd1e9b492bb7a05d5b09a2f94091da4ff3324f8ca00a0d86a14eda39078f4de"
+  },
+  "xdotool_1%3a3.20160805.1-5build1_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/x/xdotool/xdotool_3.20160805.1-5build1_amd64.deb",
+    "sha256": "58a202c74bce31ca2d72d4d514942a5ab6191932696adc5d21d909c9216b13cb"
+  },
+  "libegl-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/libegl-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+    "sha256": "c04cdb8c4d29667ab9d2c3abac6bb38dc066f5cdb874d867f85f5e238d546f82"
+  },
+  "libinput10_1.25.0-1ubuntu3.7_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libi/libinput/libinput10_1.25.0-1ubuntu3.7_amd64.deb",
+    "sha256": "dd76b865f149d0b072d21a532539effefdce7983feb232b25e2adf354207237b"
+  },
+  "Inter-Regular.ttf": {
+    "url": "https://raw.githubusercontent.com/anomalyco/rune/fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5/crates/rune-text-fonts/assets/Inter-Regular.ttf",
+    "sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+  },
+  "Inter-Medium.ttf": {
+    "url": "https://raw.githubusercontent.com/anomalyco/rune/fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5/crates/rune-text-fonts/assets/Inter-Medium.ttf",
+    "sha256": "97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872"
+  },
+  "Inter-SemiBold.ttf": {
+    "url": "https://raw.githubusercontent.com/anomalyco/rune/fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5/crates/rune-text-fonts/assets/Inter-SemiBold.ttf",
+    "sha256": "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3"
+  },
+  "Inter-LICENSE.txt": {
+    "url": "https://raw.githubusercontent.com/anomalyco/rune/fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5/crates/rune-text-fonts/assets/Inter-LICENSE.txt",
+    "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+  },
+  "IBMPlexMono-Regular.ttf": {
+    "url": "https://raw.githubusercontent.com/anomalyco/rune/fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5/crates/rune-text-fonts/assets/IBMPlexMono-Regular.ttf",
+    "sha256": "fe11304a5fe956d5744e9b6a246cc83d90425245e75a62230044966ca96a7f50"
+  },
+  "IBMPlexMono-LICENSE.txt": {
+    "url": "https://raw.githubusercontent.com/anomalyco/rune/fb80ea9f505a50d3e0dfc6b080880c70d1fd19b5/crates/rune-text-fonts/assets/IBMPlexMono-LICENSE.txt",
+    "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+  },
+  "libasound2-dev_1.2.11-1ubuntu0.6_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2-dev_1.2.11-1ubuntu0.6_amd64.deb",
+    "sha256": "e0b4821116c799d652f6889161d23f6ef32d2050fe62fe9fed0d65911b0bbcad"
+  },
+  "libasound2t64_1.2.11-1ubuntu0.6_amd64.deb": {
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2t64_1.2.11-1ubuntu0.6_amd64.deb",
+    "sha256": "6a06c3182e0299803bc51b58ba0b00ebdc675913df537a1560b3b47c4054582f"
+  },
+  "wgpu-MIT.txt": {
+    "url": "https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.MIT",
+    "sha256": "c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4"
+  },
+  "wgpu-Apache.txt": {
+    "url": "https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.APACHE",
+    "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+  },
+  "DejaVuSans.ttf": {
+    "url": "https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf",
+    "sha256": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+  },
+  "DejaVuSansMono.ttf": {
+    "url": "https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSansMono.ttf",
+    "sha256": "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582"
+  },
+  "DejaVu-LICENSE.txt": {
+    "url": "https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/LICENSE",
+    "sha256": "7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93"
+  }
+}

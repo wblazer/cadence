@@ -1,0 +1,728 @@
+namespace cadence
+
+@derive(std.Json)
+struct RollOriginal { seconds: f64 = 0.0 }
+
+@derive(std.Json)
+struct RollRegion {
+    source: u64 = 0
+    offset: f64 = 0.0
+    gain: f32 = 1.0
+    speed: f64 = 1.0
+    fade_in: f32 = 0.0
+    fade_out: f32 = 0.0
+    reverse: bool = false
+    original: Option<RollOriginal> = .None
+}
+
+@derive(std.Json)
+struct RollDisk { online: bool = true }
+@derive(std.Json)
+struct RollMedia { name: str = "", disk: Option<RollDisk> = .None }
+@derive(std.Json)
+struct RollLane { name: str = "" }
+@derive(std.Json)
+struct RollStack { lanes: Vec<RollLane> = [] }
+@derive(std.Json)
+struct RollClipInfo { id: u64 = 0, media: Option<RollMedia> = .None, takes: Option<RollStack> = .None }
+@derive(std.Json)
+struct RollPeaks { source: u64 = 0, seconds: f64 = 0.0, sample_rate: u64 = 48000, start: f64 = 0.0, peaks: Vec<f32> = [] }
+@derive(std.Json)
+struct RollPeaksReply { id: u64 = 0, data: Option<RollPeaks> = .None }
+@derive(std.Json)
+struct RollClipReply { kind: str = "", id: u64 = 0, data: Option<RollClipInfo> = .None }
+
+/// What the engine reports about the selected clip's recording.
+pub struct RollFile {
+    asked: u64 = 0
+    asked_at: u64 = 0
+    source: u64 = 0
+    seconds: f64 = 0.0
+    rate: u64 = 48000
+    name: str = ""
+    online: bool = true
+    takes: u64 = 0
+    wanted: u64 = 0
+    bins: Vec<f32> = []
+    near: Vec<f32> = []
+    near_from: f64 = -1.0
+    near_to: f64 = 0.0
+}
+
+/// An unfinished trim or slip, in audible seconds from the clip's start.
+@derive(Copy)
+pub struct RollTrial { from: f64 = 0.0, to: f64 = 0.0, slip: f64 = 0.0, v0: f64 = 0.0, v1: f64 = 0.0 }
+
+struct RollWave {
+    t: u64, c: u64
+    bar: ui.Rect, deck: ui.Rect, ruler: ui.Rect, wave: ui.Rect
+    clip: RollRegion
+    start: f64, length: f64, begin: f64, seconds: f64
+    before: f64, after: f64
+    v0: f64, v1: f64
+    from: f64, to: f64, slip: f64
+    known: bool
+}
+
+/// Shows the Takes button. Turn it on together with a takes_open(mut s) call in roll_audio_press.
+const ROLL_TAKES: bool = true
+
+fn roll_low(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+fn roll_keep(x: f64, lo: f64, hi: f64) -> f64 { roll_max(lo,roll_low(x,hi)) }
+
+/// Seconds spent in one tempo section, following a ramp to bpm at beat width.
+fn roll_section(beats: f64, from: f64, to: f64, width: f64) -> f64 {
+    let flat = beats * 60.0 / from
+    let q = if width > 0.0 { beats / width * (to - from) / from } else { 0.0 }
+    if q == 0.0 || beats <= 0.0 { return flat }
+    if q < 0.0001 && q > -0.0001 { return flat * (1.0 - q * 0.5 + q * q / 3.0) }
+    flat * std.f64.ln(1.0 + q) / q
+}
+
+fn roll_section_beat(seconds: f64, from: f64, to: f64, width: f64) -> f64 {
+    let flat = seconds * from / 60.0
+    let q = if width > 0.0 { (to - from) * seconds / (60.0 * width) } else { 0.0 }
+    if q == 0.0 || seconds <= 0.0 { return flat }
+    if q < 0.0001 && q > -0.0001 { return flat * (1.0 + q * 0.5 + q * q / 6.0) }
+    flat * (std.f64.exp(q) - 1.0) / q
+}
+
+/// Song time in seconds at a beat, matching the engine's tempo map.
+fn roll_secs(s: Studio, beat: f64) -> f64 {
+    let bpm = roll_exact(s.song.bpm)
+    let from: f64 = 0.0
+    let total: f64 = 0.0
+    for q in s.song.tempos {
+        let at = roll_exact(q.beat)
+        let next = roll_exact(q.bpm)
+        let end = if q.ramp { next } else { bpm }
+        if beat < at { return total + roll_section(beat - from,bpm,end,at - from) }
+        total += roll_section(at - from,bpm,end,at - from)
+        from = at
+        bpm = next
+    }
+    total + (beat - from) * 60.0 / bpm
+}
+
+fn roll_secs_beat(s: Studio, seconds: f64) -> f64 {
+    let bpm = roll_exact(s.song.bpm)
+    let from: f64 = 0.0
+    let left = seconds
+    for q in s.song.tempos {
+        let at = roll_exact(q.beat)
+        let next = roll_exact(q.bpm)
+        let end = if q.ramp { next } else { bpm }
+        let size = roll_section(at - from,bpm,end,at - from)
+        if left < size { return from + roll_section_beat(left,bpm,end,at - from) }
+        left -= size
+        from = at
+        bpm = next
+    }
+    from + left * bpm / 60.0
+}
+
+/// Returns a computed beat to the musical position it stands for.
+fn roll_tidy(beat: f64) -> f64 {
+    let near = (beat * 6720.0 + 0.5).floor() / 6720.0
+    let d = if beat > near { beat - near } else { near - beat }
+    if d < 0.000003 { near } else { beat }
+}
+
+fn roll_wave(s: Studio, a: ui.Rect) -> RollWave {
+    let t = track_index(s)
+    let c = clip_index(s)
+    let info = std.json.decode<RollRegion>(s.song.tracks[t].clips[c].audio_json) ?? RollRegion {}
+    let start = roll_exact(s.song.tracks[t].clips[c].start)
+    let length = roll_max(0.0001,roll_exact(s.song.tracks[t].clips[c].length))
+    let begin = roll_secs(s,start)
+    let seconds = roll_max(0.0001,roll_secs(s,start + length) - begin)
+    if s.roll.g.kind == ROLL_GAIN || (s.roll.wait == 4u32 && s.now < s.roll.wait_end) { info.gain = s.roll.level }
+    if s.roll.g.kind == ROLL_FADE_IN || (s.roll.wait == 5u32 && s.now < s.roll.wait_end) { info.fade_in = s.roll.level }
+    if s.roll.g.kind == ROLL_FADE_OUT || (s.roll.wait == 6u32 && s.now < s.roll.wait_end) { info.fade_out = s.roll.level }
+    let speed = roll_max(0.01,info.speed)
+    let known = s.roll.file.source == info.source && s.roll.file.seconds > 0.0
+    let before: f64 = 0.0
+    let after: f64 = 0.0
+    if known {
+        // Leave a sample of room at the end so rounding never asks for audio past the recording.
+        let slack = roll_max(1.0 / roll_max(1.0,s.roll.file.rate.to_f64()),s.roll.file.seconds * 0.0000005)
+        let head = info.offset / speed
+        let tail = (s.roll.file.seconds - info.offset) / speed - seconds - slack
+        before = roll_max(0.0,if info.reverse { tail } else { head })
+        after = roll_max(0.0,if info.reverse { head } else { tail })
+        if before < 0.0005 { before = 0.0 }
+        if after < 0.0005 { after = 0.0 }
+    }
+    let whole = s.roll.whole && !s.roll.deck
+    let v0 = if whole { -before } else { 0.0 }
+    let v1 = if whole { seconds + after } else { seconds }
+    let from: f64 = 0.0
+    let to = seconds
+    let slip: f64 = 0.0
+    let trying = s.roll.g.kind == ROLL_IN || s.roll.g.kind == ROLL_OUT || s.roll.g.kind == ROLL_SLIP
+    if trying || (s.roll.wait == 7u32 && s.now < s.roll.wait_end) {
+        from = s.roll.trial.from
+        to = s.roll.trial.to
+        slip = s.roll.trial.slip
+        v0 = s.roll.trial.v0
+        v1 = s.roll.trial.v1
+    }
+    let deck: f32 = if !s.roll.deck { 0.0 } else if a.w >= 940.0 { 36.0 } else { 68.0 }
+    let top = a.y + 36.0 + deck
+    RollWave {
+        t, c, bar: r(a.x,a.y,a.w,36.0), deck: r(a.x,a.y + 36.0,a.w,deck), ruler: r(a.x + 12.0,top,a.w - 24.0,22.0)
+        wave: r(a.x + 12.0,top + 26.0,a.w - 24.0,maxf(1.0,a.h - 74.0 - deck))
+        clip: info, start, length, begin, seconds, before, after, v0, v1, from, to, slip, known
+    }
+}
+
+fn roll_wave_x(v: RollWave, t: f64) -> f32 { v.wave.x + ((t - v.v0) / roll_max(0.0001,v.v1 - v.v0)).to_f32() * v.wave.w }
+fn roll_wave_time(v: RollWave, x: f32) -> f64 { v.v0 + ((x - v.wave.x) / v.wave.w).to_f64() * (v.v1 - v.v0) }
+
+/// Where an audible moment sits in the recording, in seconds.
+fn roll_wave_source(v: RollWave, t: f64) -> f64 {
+    if v.clip.reverse { v.clip.offset + (v.seconds - t) * v.clip.speed } else { v.clip.offset + t * v.clip.speed }
+}
+
+fn roll_wave_gain(v: RollWave, t: f64) -> f32 {
+    let gain = v.clip.gain
+    let into = (t - v.from).to_f32()
+    let left = (v.to - t).to_f32()
+    if v.clip.fade_in > 0.0 { gain *= clamp(into / v.clip.fade_in,0.0,1.0) }
+    if v.clip.fade_out > 0.0 { gain *= clamp(left / v.clip.fade_out,0.0,1.0) }
+    gain
+}
+
+/// Loudest level between two moments of the recording.
+fn roll_wave_level(f: RollFile, a: f64, b: f64) -> f32 {
+    let lo = roll_low(a,b)
+    let hi = roll_max(a,b)
+    if hi <= 0.0 || lo >= f.seconds { return 0.0 }
+    if f.near.len() > 0u64 && lo >= f.near_from - 0.001 && hi <= f.near_to + 0.001 { return roll_loudest(f.near,(lo - f.near_from) / (f.near_to - f.near_from),(hi - f.near_from) / (f.near_to - f.near_from)) }
+    roll_loudest(f.bins,lo / f.seconds,hi / f.seconds)
+}
+
+fn roll_loudest(bins: Vec<f32>, a: f64, b: f64) -> f32 {
+    if bins.len() == 0u64 { return 0.0 }
+    let n = bins.len().to_f64()
+    let i = roll_keep((a * n).floor(),0.0,n - 1.0).to_u64()
+    let end = roll_keep((b * n).ceil(),i.to_f64() + 1.0,n).to_u64()
+    let out: f32 = 0.0
+    while i < end { out = maxf(out,bins[i]); i += 1u64 }
+    out
+}
+
+/// Asks once per edit about the selected clip's recording: its true length, name and takes.
+fn roll_file_ask(mut s: Studio) {
+    let t = track_index(s)
+    if t >= s.song.tracks.len() || !s.connected { return }
+    let c = clip_index(s)
+    if c >= s.song.tracks[t].clips.len() || !s.song.tracks[t].clips[c].audio { return }
+    let info = std.json.decode<RollRegion>(s.song.tracks[t].clips[c].audio_json) ?? RollRegion {}
+    if s.roll.g.kind == 0u32 {
+        let start = roll_exact(s.song.tracks[t].clips[c].start)
+        let used = (roll_secs(s,start + roll_exact(s.song.tracks[t].clips[c].length)) - roll_secs(s,start)) * info.speed
+        roll_peaks_ask(mut s,info.source,info.offset,info.offset + used)
+    }
+    if s.roll.file.asked == s.clip && s.roll.file.asked_at == s.song.generation { return }
+    s.roll.file.asked = s.clip
+    s.roll.file.asked_at = s.song.generation
+    let key = "${s.clip} ${roll_num(s.song.tracks[t].clips[c].length.to_f64())} ${s.song.tracks[t].clips[c].audio_json}"
+    if key != s.roll.deck_key {
+        s.roll.deck_key = move key
+        s.roll.pins.clear()
+        s.roll.pin = 0
+        s.roll.unit = 0
+        s.roll.semis = 0.0
+    }
+    send(mut s,"{\"action\":\"command\",\"id\":6501,\"command\":{\"op\":\"clip\",\"clip\":${s.clip}}}")
+}
+
+fn roll_file_take(mut s: Studio) {
+    let got = std.json.decode<RollClipReply>(s.result) ?? RollClipReply {}
+    if got.id != 6501u64 || got.kind != "result" { return }
+    if got.data is .Some(d) {
+        if d.id != s.clip { return }
+        s.roll.file.takes = 0
+        if d.takes is .Some(k) { s.roll.file.takes = k.lanes.len() }
+        if d.media is .Some(m) {
+            s.roll.file.name = m.name.clone()
+            s.roll.file.online = true
+            if m.disk is .Some(k) { s.roll.file.online = k.online }
+        }
+    }
+}
+
+/// Asks for the recording's waveform when its source changes, and for a closer look at a short trim.
+fn roll_peaks_ask(mut s: Studio, source: u64, from: f64, to: f64) {
+    if s.roll.file.wanted != source {
+        s.roll.file.wanted = source
+        s.roll.file.near.clear()
+        s.roll.file.near_from = -1.0
+        send(mut s,"{\"action\":\"wave\",\"id\":6504,\"clip\":${s.clip},\"bins\":4096}")
+    }
+    if s.roll.file.source != source || to - from > s.roll.file.seconds * 0.4 { return }
+    if s.roll.file.near_from == from && s.roll.file.near_to == to { return }
+    s.roll.file.near_from = from
+    s.roll.file.near_to = to
+    s.roll.file.near.clear()
+    send(mut s,"{\"action\":\"wave\",\"id\":6505,\"clip\":${s.clip},\"bins\":2048,\"start\":${roll_num(from)},\"end\":${roll_num(to)}}")
+}
+
+fn roll_peaks_take(mut s: Studio) {
+    if !s.result.contains("\"peaks\"") { return }
+    let got = std.json.decode<RollPeaksReply>(s.result) ?? RollPeaksReply {}
+    if got.id != 6504u64 && got.id != 6505u64 { return }
+    if got.data is .Some(d) {
+        if d.source != s.roll.file.wanted { return }
+        if got.id == 6505u64 {
+            if roll_abs((d.start - s.roll.file.near_from).to_f32()) < 0.001 { s.roll.file.near = d.peaks.clone() }
+            return
+        }
+        s.roll.file.source = d.source
+        s.roll.file.seconds = d.seconds
+        s.roll.file.rate = d.sample_rate
+        s.roll.file.bins = d.peaks.clone()
+    }
+}
+
+fn roll_gain_y(v: RollWave, gain: f32) -> f32 { v.wave.y + v.wave.h * (1.0 - std.f32.sqrt(clamp(gain,0.0,2.0) * 0.5)) }
+
+fn roll_speed_name(speed: f64) -> str { "${roll_round(speed.to_f32(),if speed == (speed * 100.0).round() / 100.0 { 2u64 } else { 3u64 })}×" }
+
+fn roll_wave_hidden(v: RollWave) -> bool { v.before + v.after > 0.0 }
+
+fn roll_wave_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let x = v.bar.x + 8.0
+    let y = v.bar.y + 5.0
+    out.push(RollButton { id: 90, a: r(x,y,66.0,26.0), label: "Reverse", on: v.clip.reverse })
+    let speed = if s.roll.g.kind == ROLL_SPEED { s.roll.level.to_f64() } else { v.clip.speed }
+    out.push(RollButton { id: 91, a: r(x + 70.0,y,104.0,26.0), label: "Speed ${roll_speed_name(speed)} ▾", on: s.roll.menu == 4u32 || speed != 1.0 })
+    let wide = v.bar.w >= 640.0
+    out.push(RollButton { id: 96, a: r(x + 178.0,y,if wide { 112.0 } else { 64.0 },26.0), label: if wide { "Stretch & pitch" } else { "Stretch" }, on: s.roll.deck })
+    x += if wide { 294.0 } else { 246.0 }
+    out.push(RollButton { id: 94, a: r(x,y,46.0,26.0), label: "Split" })
+    x += 50.0
+    if v.bar.w >= 480.0 { out.push(RollButton { id: 95, a: r(x,y,62.0,26.0), label: "Restore" }); x += 66.0 }
+    if ROLL_TAKES && v.bar.w >= 432.0 { out.push(RollButton { id: 98, a: r(x,y,54.0,26.0), label: "Takes" }) }
+    if roll_wave_hidden(v) && !s.roll.deck && v.bar.w >= 560.0 {
+        out.push(RollButton { id: 97, a: r(v.bar.x + v.bar.w - 98.0,y,90.0,26.0), label: "Whole file", on: s.roll.whole })
+    }
+    out
+}
+
+/// The speed that makes this clip end on the nearest barline, or nearest beat length when short.
+fn roll_fit_bars(s: Studio, v: RollWave) -> (str, f64) {
+    let at = v.start.to_f32()
+    let beats = v.length.to_f32()
+    let first = roll_bar(s,at)
+    let width = first.end - first.start
+    let target: f64 = 0.25
+    let name = ""
+    if beats < width * 0.75 {
+        while target * 1.4142136 < v.length { target *= 2.0 }
+        name = if target == 1.0 { "1 beat" } else { "${roll_round(target.to_f32(),if target < 1.0 { 2u64 } else { 0u64 })} beats" }
+    } else {
+        let last = roll_bar(s,first.start + beats)
+        let index = last.index
+        let edge = last.start
+        if first.start + beats >= (last.start + last.end) * 0.5 || index == first.index { index += 1u64; edge = last.end }
+        target = roll_exact(edge) - roll_exact(first.start)
+        name = if index - first.index == 1u64 { "1 bar" } else { "${index - first.index} bars" }
+    }
+    (name,v.clip.speed * v.seconds / roll_max(0.0001,roll_secs(s,v.start + target) - v.begin))
+}
+
+fn roll_wave_menu(s: Studio, v: RollWave) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    if s.roll.menu != 4u32 { return out }
+    let x = v.bar.x + 78.0
+    let y = v.bar.y + 34.0
+    out.push(RollButton { id: 0, a: r(x,y,252.0,69.0), label: "" })
+    for i in 0u64..5u64 {
+        let speed = match i { 0 => 0.25f64, 1 => 0.5f64, 2 => 1.0f64, 3 => 2.0f64, _ => 4.0f64 }
+        let name = match i { 0 => "¼×", 1 => "½×", 2 => "1×", 3 => "2×", _ => "4×" }
+        out.push(RollButton { id: 110u32 + i.to_u32(), a: r(x + 6.0 + i.to_f32() * 48.5,y + 6.0,46.0,27.0), label: name, on: v.clip.speed == speed })
+    }
+    let (name,speed) = roll_fit_bars(s,v)
+    let there = (speed / v.clip.speed - 1.0).to_f32()
+    let label = if roll_abs(there) < 0.0002 { "Already fits ${name}" }
+        else if speed < 0.25 || speed > 4.0 { "Too far from ${name} to fit" }
+        else { "Tape fit to ${name} · ${roll_speed_name((speed * 1000.0).round() / 1000.0)}" }
+    out.push(RollButton { id: 115, a: r(x + 6.0,y + 36.0,240.0,27.0), label: move label })
+    out
+}
+
+fn roll_audio_edit(mut s: Studio, label: str, body: str) {
+    edit(mut s,label,"{\"op\":\"clip\",\"clip\":${s.clip},\"audio\":{${body}}}")
+}
+
+/// The one engine edit for the window now on screen.
+fn roll_window_op(s: Studio, v: RollWave) -> str {
+    let speed = v.clip.speed
+    if s.roll.g.kind == ROLL_SLIP {
+        let by = if v.clip.reverse { v.slip } else { -v.slip }
+        let at = v.clip.offset + by * speed
+        return "{\"op\":\"clip\",\"clip\":${s.clip},\"audio\":{\"offset\":${roll_num(roll_max(0.0,at))}}}"
+    }
+    let a = v.start
+    let b = v.start + v.length
+    let head = ""
+    if v.from != 0.0 { a = roll_max(0.0,roll_tidy(roll_secs_beat(s,v.begin + v.from))); head = ",\"start\":${roll_num(a)}" }
+    if v.to != v.seconds { b = roll_tidy(roll_secs_beat(s,v.begin + v.to)) }
+    let cut = if v.clip.reverse { v.seconds - v.to } else { v.from }
+    "{\"op\":\"clip\",\"clip\":${s.clip}${head},\"length\":${roll_num(b - a)},\"audio\":{\"offset\":${roll_num(roll_max(0.0,v.clip.offset + cut * speed))}}}"
+}
+
+/// Pulls a trimmed edge onto a nearby grid line.
+fn roll_magnet(s: Studio, v: RollWave, t: f64) -> f64 {
+    let grid = roll_exact(s.grid)
+    let beat = (roll_secs_beat(s,roll_max(0.0,v.begin + t)) / grid + 0.5).floor() * grid
+    let near = roll_secs(s,beat) - v.begin
+    if roll_abs(roll_wave_x(v,near) - roll_wave_x(v,t)) < 7.0 { near } else { t }
+}
+
+fn roll_wave_try(mut s: Studio, v: RollWave, e: Input) {
+    let g = s.roll.g
+    let fine = if e.shift { 0.1f64 } else { 1.0f64 }
+    let d = ((e.x - g.x0) / v.wave.w).to_f64() * (v.v1 - v.v0) * fine
+    let least = roll_max(1.0 / roll_max(1.0,s.roll.file.rate.to_f64()),0.002)
+    if g.kind == ROLL_IN {
+        let to = if e.double { -v.before } else if e.ctrl || e.shift { d } else { roll_magnet(s,v,d) }
+        s.roll.trial.from = roll_keep(to,-roll_low(v.before,v.begin),roll_max(0.0,v.seconds - least))
+    }
+    if g.kind == ROLL_OUT {
+        let to = if e.double { v.seconds + v.after } else if e.ctrl || e.shift { v.seconds + d } else { roll_magnet(s,v,v.seconds + d) }
+        s.roll.trial.to = roll_keep(to,roll_low(least,v.seconds),v.seconds + v.after)
+    }
+    if g.kind == ROLL_SLIP { s.roll.trial.slip = roll_keep(d,-v.after,v.before) }
+}
+
+/// What a press on the waveform would take hold of.
+fn roll_wave_grab(v: RollWave, x: f32, y: f32, alt: bool) -> u32 {
+    let left = roll_wave_x(v,v.from)
+    let right = roll_wave_x(v,v.to)
+    if !inside(r(v.wave.x - 12.0,v.wave.y - 6.0,v.wave.w + 24.0,v.wave.h + 6.0),x,y) { return 0 }
+    if alt { return if roll_wave_hidden(v) { ROLL_SLIP } else { ROLL_PRESS } }
+    let unit = (roll_wave_x(v,1.0) - roll_wave_x(v,0.0))
+    let a = minf(left + 9.0 + v.clip.fade_in * unit,right)
+    let b = maxf(right - 9.0 - v.clip.fade_out * unit,left)
+    if y < v.wave.y + 20.0 && minf(roll_abs(x - a),roll_abs(x - b)) < 11.0 {
+        return if roll_abs(x - a) <= roll_abs(x - b) { ROLL_FADE_IN } else { ROLL_FADE_OUT }
+    }
+    if minf(roll_abs(x - left),roll_abs(x - right)) < 9.0 { return if roll_abs(x - left) <= roll_abs(x - right) { ROLL_IN } else { ROLL_OUT } }
+    if x < left || x > right { return ROLL_PRESS }
+    if inside(roll_slip_grip(v),x,y) { return ROLL_SLIP }
+    if roll_abs(y - roll_gain_y(v,v.clip.gain)) < 8.0 { return ROLL_GAIN }
+    ROLL_CUE
+}
+
+fn roll_slip_grip(v: RollWave) -> ui.Rect {
+    let left = maxf(v.wave.x,roll_wave_x(v,v.from))
+    let right = minf(v.wave.x + v.wave.w,roll_wave_x(v,v.to))
+    if !roll_wave_hidden(v) || right - left < 96.0 || v.wave.h < 60.0 { return r(0.0,-100.0,0.0,0.0) }
+    r((left + right) * 0.5 - 32.0,v.wave.y + v.wave.h - 22.0,64.0,18.0)
+}
+
+fn roll_audio_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
+    let v = roll_wave(s,a)
+    if e.kind == DOWN {
+        if s.roll.g.kind != 0u32 { return true }
+        s.roll.wait = 0
+        let kind = ROLL_PRESS
+        let y = v.wave.y
+        if s.roll.menu != 0u32 {
+            let over = false
+            for b in roll_wave_menu(s,v) {
+                if !inside(b.a,e.x,e.y) { continue }
+                over = true
+                if b.id != 0u32 { roll_audio_press(mut s,v,b.id) }
+            }
+            if !over { s.roll.menu = 0 }
+        } else if inside(v.bar,e.x,e.y) {
+            for b in roll_wave_buttons(s,v) {
+                if !inside(b.a,e.x,e.y) { continue }
+                if b.id == 91u32 { kind = ROLL_SPEED } else { roll_audio_press(mut s,v,b.id) }
+                break
+            }
+        } else if inside(v.deck,e.x,e.y) {
+            kind = roll_deck_down(mut s,v,e)
+        } else if inside(v.ruler,e.x,e.y) { kind = ROLL_CUE }
+        else if s.roll.deck && roll_deck_musical(s) && inside(v.wave,e.x,e.y) { kind = ROLL_PIN }
+        else if e.button == 0u32 { kind = roll_wave_grab(v,e.x,e.y,e.alt) }
+        if kind == 0u32 { kind = ROLL_PRESS }
+        let edits = kind == ROLL_GAIN || kind == ROLL_FADE_IN || kind == ROLL_FADE_OUT || kind == ROLL_IN || kind == ROLL_OUT || kind == ROLL_SLIP
+        if (edits || kind == ROLL_SPEED) && roll_locked(mut s) { kind = ROLL_PRESS; edits = false }
+        if e.double && kind == ROLL_GAIN { roll_audio_edit(mut s,"Reset clip gain","\"gain\":1.0"); kind = ROLL_PRESS }
+        if e.double && kind == ROLL_FADE_IN { roll_audio_edit(mut s,"Remove fade in","\"fade_in\":0.0"); kind = ROLL_PRESS }
+        if e.double && kind == ROLL_FADE_OUT { roll_audio_edit(mut s,"Remove fade out","\"fade_out\":0.0"); kind = ROLL_PRESS }
+        s.roll.level = if kind == ROLL_GAIN { v.clip.gain } else if kind == ROLL_FADE_IN { v.clip.fade_in } else if kind == ROLL_FADE_OUT { v.clip.fade_out }
+            else if kind == ROLL_SPEED { v.clip.speed.to_f32() } else { s.roll.semis }
+        s.roll.before = s.roll.sel.clone()
+        s.roll.trial = RollTrial { from: 0.0, to: v.seconds, slip: 0.0, v0: v.v0, v1: v.v1 }
+        s.roll.g = RollDrag { kind, button: e.button, x0: e.x, y0: e.y, x: e.x, y: e.y, value0: s.roll.level, generation: s.song.generation, clip: s.clip }
+        if kind == ROLL_CUE { roll_audio_cue(mut s,v,e) }
+        if kind == ROLL_PIN { roll_pin_down(mut s,v,e) }
+        if e.double && (kind == ROLL_IN || kind == ROLL_OUT) { s.roll.g.live = true; s.roll.g.hit = true; roll_wave_try(mut s,v,e) }
+        return true
+    }
+    if s.roll.g.kind == 0u32 || (e.kind != MOVE && e.kind != UP) { return false }
+    let g = s.roll.g
+    let fine = if e.shift { 0.1f32 } else { 1.0f32 }
+    if roll_abs(e.x - g.x0) > 2.5 || roll_abs(e.y - g.y0) > 2.5 { s.roll.g.live = true }
+    if g.kind == ROLL_CUE && e.x != g.x { roll_audio_cue(mut s,v,e) }
+    s.roll.g.x = e.x
+    s.roll.g.y = e.y
+    let window = g.kind == ROLL_IN || g.kind == ROLL_OUT || g.kind == ROLL_SLIP
+    if s.roll.g.live {
+        if g.kind == ROLL_GAIN {
+            let pos = clamp(std.f32.sqrt(g.value0 * 0.5) - (e.y - g.y0) / v.wave.h * fine,0.0,1.0)
+            let gain = (pos * pos * 2000.0).round() / 1000.0
+            s.roll.level = if roll_abs(gain - 1.0) < 0.025 && !e.shift { 1.0 } else { gain }
+        }
+        let most = maxf(0.0,v.seconds.to_f32() - 0.001)
+        let shift = (e.x - g.x0) / v.wave.w * (v.v1 - v.v0).to_f32() * fine
+        if g.kind == ROLL_FADE_IN { s.roll.level = clamp(((g.value0 + shift) * 1000.0).round() / 1000.0,0.0,most) }
+        if g.kind == ROLL_FADE_OUT { s.roll.level = clamp(((g.value0 - shift) * 1000.0).round() / 1000.0,0.0,most) }
+        if g.kind == ROLL_SPEED {
+            let to = clamp(g.value0 * std.f32.exp((e.x - g.x0) / 130.0 * fine),0.25,4.0)
+            to = (to * 1000.0).round() / 1000.0
+            if !e.shift { for stop in [0.5f32,1.0f32,2.0f32] { if roll_abs(to / stop - 1.0) < 0.03 { to = stop } } }
+            s.roll.level = to
+        }
+        if g.kind == ROLL_TUNE {
+            let to = g.value0 + (e.x - g.x0) / 24.0 * fine
+            s.roll.semis = clamp(if e.shift { (to * 100.0).round() / 100.0 } else { (to * 2.0).round() / 2.0 },-24.0,24.0)
+        }
+        if g.kind == ROLL_PIN { roll_pin_move(mut s,v,e) }
+        if window && !g.hit { roll_wave_try(mut s,v,e) }
+    }
+    if e.kind == MOVE && s.roll.g.live {
+        let level = s.roll.level
+        let field = if g.kind == ROLL_GAIN { "gain" } else if g.kind == ROLL_FADE_IN { "fade_in" } else if g.kind == ROLL_FADE_OUT { "fade_out" } else if g.kind == ROLL_SPEED { "speed" } else { "" }
+        if field != "" { roll_hear(mut s,"{\"op\":\"clip\",\"clip\":${s.clip},\"audio\":{${quote(field)}:${num(level)}}}") }
+        if window { let op = roll_window_op(s,roll_wave(s,a)); roll_hear(mut s,op) }
+    }
+    if e.kind == UP {
+        if window {
+            let now = roll_wave(s,a)
+            let op = roll_window_op(s,now)
+            let same = now.from == 0.0 && now.to == now.seconds && now.slip == 0.0
+            let trial = s.roll.trial
+            roll_reset(mut s)
+            if same { roll_unhear(mut s); return true }
+            s.roll.heard = 0
+            s.roll.trial = trial
+            edit(mut s,if g.kind == ROLL_IN { "Trim start" } else if g.kind == ROLL_OUT { "Trim end" } else { "Slip audio" },op)
+            roll_hold(mut s,7)
+            return true
+        }
+        let value = s.roll.level
+        let changed = value != g.value0
+        let live = s.roll.g.live
+        roll_reset(mut s)
+        if g.kind == ROLL_SPEED && !live { s.roll.menu = 4; return true }
+        if g.kind == ROLL_TUNE || g.kind == ROLL_PIN || !changed { roll_unhear(mut s); return true }
+        s.roll.heard = 0
+        if g.kind == ROLL_GAIN { roll_audio_edit(mut s,"Clip gain","\"gain\":${num(value)}"); roll_hold(mut s,4) }
+        if g.kind == ROLL_FADE_IN { roll_audio_edit(mut s,"Fade in","\"fade_in\":${num(value)}"); roll_hold(mut s,5) }
+        if g.kind == ROLL_FADE_OUT { roll_audio_edit(mut s,"Fade out","\"fade_out\":${num(value)}"); roll_hold(mut s,6) }
+        if g.kind == ROLL_SPEED { roll_audio_edit(mut s,"Change clip speed","\"speed\":${num(value)}") }
+    }
+    true
+}
+
+fn roll_audio_cue(mut s: Studio, v: RollWave, e: Input) {
+    let t = roll_keep(roll_wave_time(v,e.x),0.0,v.seconds)
+    let at = roll_secs_beat(s,v.begin + t).to_f32()
+    let from = v.start.to_f32()
+    if !e.alt && !e.ctrl { at = clamp((at / s.grid).round() * s.grid,from,from + v.length.to_f32()) }
+    seek(mut s,at)
+}
+
+fn roll_audio_press(mut s: Studio, v: RollWave, id: u32) {
+    if id == 97u32 { s.roll.whole = !s.roll.whole; return }
+    if id == 96u32 { s.roll.deck = !s.roll.deck; s.roll.menu = 0; return }
+    if roll_locked(mut s) { s.roll.menu = 0; return }
+    if id == 90u32 { roll_audio_edit(mut s,if v.clip.reverse { "Play audio forward" } else { "Reverse audio" },"\"reverse\":${if v.clip.reverse { "false" } else { "true" }}"); return }
+    if id >= 110u32 && id <= 114u32 {
+        let speed = match id { 110 => 0.25f64, 111 => 0.5f64, 112 => 1.0f64, 113 => 2.0f64, _ => 4.0f64 }
+        s.roll.menu = 0
+        if speed != v.clip.speed { roll_audio_edit(mut s,"Change clip speed","\"speed\":${roll_num(speed)}") }
+        return
+    }
+    if id == 115u32 {
+        let (name,speed) = roll_fit_bars(s,v)
+        if speed < 0.25 || speed > 4.0 { toast(mut s,"That needs more than 4× or less than ¼× speed. Trim the clip first"); return }
+        s.roll.menu = 0
+        if roll_abs((speed / v.clip.speed - 1.0).to_f32()) >= 0.0002 { roll_audio_edit(mut s,"Tape fit to ${name}","\"speed\":${roll_num(speed)}") }
+        return
+    }
+    if id == 94u32 {
+        let at = play_beat(s).to_f64()
+        if at <= v.start + 0.001 || at >= v.start + v.length - 0.001 { toast(mut s,"Move the playhead inside this clip, then split"); return }
+        edit(mut s,"Split audio","{\"op\":\"split\",\"clip\":${s.clip},\"beat\":${roll_num(roll_exact(play_beat(s)))}}")
+        return
+    }
+    if id == 98u32 { takes_open(mut s); return }
+    if id == 95u32 {
+        if !v.known { toast(mut s,"Still reading this recording"); return }
+        let slack = roll_max(1.0 / roll_max(1.0,s.roll.file.rate.to_f64()),s.roll.file.seconds * 0.0000005)
+        let length = roll_secs_beat(s,v.begin + s.roll.file.seconds - slack) - v.start
+        edit(mut s,"Restore full recording","{\"op\":\"clip\",\"clip\":${s.clip},\"length\":${roll_num(length)},\"audio\":{\"offset\":0.0,\"speed\":1.0,\"gain\":1.0,\"reverse\":false,\"fade_in\":0.0,\"fade_out\":0.0}}")
+    }
+}
+
+fn roll_time_text(seconds: f32) -> str {
+    if seconds < 1.0 { "${roll_round(seconds * 1000.0,0u64)} ms" } else { "${roll_round(seconds,2u64)} s" }
+}
+
+fn roll_audio_status(p: Paint, s: Studio, v: RollWave) -> str {
+    let g = s.roll.g.kind
+    let long = roll_time_text((v.to - v.from).to_f32())
+    if g == ROLL_GAIN { return "Gain ${db(v.clip.gain)}" }
+    if g == ROLL_FADE_IN { return "Fade in ${roll_time_text(v.clip.fade_in)}" }
+    if g == ROLL_FADE_OUT { return "Fade out ${roll_time_text(v.clip.fade_out)}" }
+    if g == ROLL_IN || g == ROLL_OUT {
+        let edge = roll_stamp(s,roll_secs_beat(s,v.begin + if g == ROLL_IN { v.from } else { v.to }).to_f32())
+        return "${if g == ROLL_IN { "Start" } else { "End" }} ${edge} · ${long} long"
+    }
+    if g == ROLL_SLIP { return "Slip ${if v.slip < 0.0 { "−" } else { "+" }}${roll_time_text(roll_abs(v.slip.to_f32()))}" }
+    if g == ROLL_SPEED { return "${roll_time_text((v.seconds * v.clip.speed / s.roll.level.to_f64()).to_f32())} long · pitch follows, like tape" }
+    if s.roll.menu == 0u32 && g == 0u32 {
+        for b in roll_wave_buttons(s,v) {
+            if !hot(p,b.a) { continue }
+            return match b.id {
+                90 => "Play the sound backwards"
+                91 => "Drag to change speed and pitch together · Click for choices"
+                94 => "Split at the playhead"
+                95 => "Bring back the whole recording without edits"
+                96 => "Fit bars without changing pitch, or change pitch alone"
+                97 => "Show the trimmed-away parts of the recording"
+                98 => "Loop takes, punch in and combine phrases"
+                _ => ""
+            }
+        }
+        if s.roll.deck && roll_deck_musical(s) && s.roll.pins.len() > 0u64 && hot(p,v.wave) { return "Double-click a pin to remove it · Ctrl ignores the grid" }
+        let over = if s.roll.deck && roll_deck_musical(s) { 0u32 } else { roll_wave_grab(v,p.mx,p.my,false) }
+        if over == ROLL_IN || over == ROLL_OUT { return "Drag to trim · Ctrl ignores the grid · Double-click for all of it" }
+        if over == ROLL_FADE_IN || over == ROLL_FADE_OUT { return "Drag to fade · Double-click removes it" }
+        if over == ROLL_GAIN { return "Drag for gain · Double-click for 0 dB" }
+        if over == ROLL_SLIP { return "Drag to move the sound inside the clip" }
+    }
+    "${s.song.tracks[v.t].clips[v.c].name} · ${long} · ${db(v.clip.gain)}"
+}
+
+fn draw_roll_audio(mut p: Paint, s: Studio, a: ui.Rect) {
+    let v = roll_wave(s,a)
+    let tint = color(s.song.tracks[v.t].color)
+    fill(mut p,v.bar,PANEL)
+    let buttons = roll_wave_buttons(s,v)
+    let left = v.bar.x + 8.0
+    let right = v.bar.x + v.bar.w - 12.0
+    for b in buttons { if b.id == 97u32 { right = b.a.x - 10.0 } else { left = maxf(left,b.a.x + b.a.w) } }
+    if right - left > 90.0 { text(mut p,r(left + 12.0,v.bar.y,right - left - 12.0,v.bar.h),roll_audio_status(p,s,v),DIM,12.0,0,2) }
+    roll_paint_buttons(mut p,buttons,tint)
+    if s.roll.deck { draw_roll_deck(mut p,s,v,tint) }
+    draw_roll_wave_ruler(mut p,s,v,a)
+    fill(mut p,v.wave,0x1a1a1f,5.0)
+    let n = s.song.tracks[v.t].clips[v.c].peaks.len()
+    if s.roll.file.source == v.clip.source && !s.roll.file.online {
+        text(mut p,v.wave,"Missing audio · ${s.roll.file.name} · Import the original file to relink it",RED,13.0,0,1)
+        return
+    }
+    if n == 0u64 && !v.known { text(mut p,v.wave,"No waveform available for this clip",DIM,13.0,0,1); return }
+    if s.roll.deck && roll_deck_musical(s) { draw_roll_pins(mut p,s,v,tint) } else { draw_roll_wave(mut p,s,v,tint,v.wave) }
+    let head = (roll_secs(s,play_beat(s).to_f64()) - v.begin)
+    if head >= v.from && head <= v.to {
+        let x = roll_wave_x(v,head)
+        let end = if s.roll.deck && roll_deck_musical(s) { roll_pin_split(v) - 4.0 } else { v.wave.y + v.wave.h }
+        fill(mut p,r(x - 0.75,v.ruler.y + 10.0,1.5,end - v.ruler.y - 10.0),WHITE)
+    }
+    if s.roll.menu == 4u32 {
+        p.overlay = true
+        roll_paint_buttons(mut p,roll_wave_menu(s,v),tint)
+        p.overlay = false
+    }
+}
+
+fn draw_roll_wave_ruler(mut p: Paint, s: Studio, v: RollWave, a: ui.Rect) {
+    fill(mut p,r(a.x,v.ruler.y,a.w,v.ruler.h),0x1c1c21)
+    let old = p.clip
+    p.clip = intersect(old,v.ruler)
+    let from = roll_secs_beat(s,roll_max(0.0,v.begin + v.v0)).to_f32()
+    let to = roll_secs_beat(s,roll_max(0.0,v.begin + v.v1)).to_f32()
+    let label = v.ruler.x - 1000.0
+    for q in roll_ticks(s,maxf(0.0,from - 8.0),to,11.0 * (to - from) / v.ruler.w) {
+        let x = roll_wave_x(v,roll_secs(s,q.beat.to_f64()) - v.begin)
+        fill(mut p,r(x,if q.first { v.ruler.y + 5.0 } else { v.ruler.y + 15.0 },1.0,v.ruler.h),if q.first { 0x5a5a66 } else { 0x3a3a43 })
+        if q.first && x - label > 38.0 {
+            text(mut p,r(x + 5.0,v.ruler.y,60.0,v.ruler.h),"${q.bar + 1u64}",DIM,12.0,2)
+            label = x
+        }
+    }
+    p.clip = old
+}
+
+/// The snapshot's own peaks, shown until the whole recording arrives. Gain and fades are already in them.
+fn draw_roll_wave_trim(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Rect) {
+    let n = s.song.tracks[v.t].clips[v.c].peaks.len()
+    let w = a.w / maxf(1.0,n.to_f32())
+    for i in 0u64..n {
+        let h = maxf(1.5,s.song.tracks[v.t].clips[v.c].peaks[i] * (a.h - 10.0))
+        fill(mut p,r(a.x + i.to_f32() * w,a.y + (a.h - h) * 0.5,maxf(1.0,w - 1.0),h),blend(BG,tint,0.8),1.0)
+    }
+}
+
+fn draw_roll_wave_bars(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Rect) {
+    let mid = a.y + a.h * 0.5
+    let step: f32 = if a.w > 900.0 { 3.0 } else { 2.5 }
+    let count = (a.w / step).floor().to_u64()
+    for i in 0u64..count {
+        let x = i.to_f32() * step
+        let t0 = roll_wave_time(v,a.x + x) - v.slip
+        let t1 = roll_wave_time(v,a.x + x + step) - v.slip
+        let level = roll_wave_level(s.roll.file,roll_wave_source(v,t0),roll_wave_source(v,t1))
+        let t = (t0 + t1) * 0.5 + v.slip
+        let in = t >= v.from && t <= v.to
+        let gain = if in { roll_wave_gain(v,t) } else { v.clip.gain }
+        let h = maxf(1.5,minf(1.0,level * gain) * (a.h - 10.0))
+        let c = if !in { blend(0x1a1a1f,tint,0.24) } else if level * gain > 1.0 { RED } else { blend(BG,tint,0.8) }
+        fill(mut p,r(a.x + x,mid - h * 0.5,step - 0.8,h),c,0.8)
+    }
+}
+
+fn draw_roll_wave(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Rect) {
+    let left = roll_wave_x(v,v.from)
+    let right = roll_wave_x(v,v.to)
+    if right - left < a.w - 1.0 { fill(mut p,r(left,a.y,right - left,a.h),0x222229,3.0) }
+    if v.known { draw_roll_wave_bars(mut p,s,v,tint,a) } else { draw_roll_wave_trim(mut p,s,v,tint,a) }
+    let g = s.roll.g
+    let unit = roll_wave_x(v,1.0) - roll_wave_x(v,0.0)
+    let fin = minf(left + v.clip.fade_in * unit,right)
+    let fout = maxf(right - v.clip.fade_out * unit,left)
+    if v.clip.fade_in > 0.0 { line(mut p,left,a.y + a.h,fin,a.y + 6.0,WHITE,1.25) }
+    if v.clip.fade_out > 0.0 { line(mut p,fout,a.y + 6.0,right,a.y + a.h,WHITE,1.25) }
+    let over = if g.kind != 0u32 { g.kind } else if s.roll.menu != 0u32 { 0u32 } else { roll_wave_grab(v,p.mx,p.my,false) }
+    let y = roll_gain_y(v,v.clip.gain)
+    let on = over == ROLL_GAIN
+    fill(mut p,r(left,y - if on { 1.25 } else { 0.5 },right - left,if on { 2.5 } else { 1.0 }),if on { WHITE } else { DIM })
+    if on { text(mut p,r(right - 134.0,clamp(y - 19.0,a.y,a.y + a.h - 18.0),120.0,18.0),db(v.clip.gain),WHITE,12.0,2,2) }
+    for i in 0u64..2u64 {
+        let x = if i == 0u64 { left } else { right }
+        let held = over == if i == 0u64 { ROLL_IN } else { ROLL_OUT }
+        let c = if held { WHITE } else { tint }
+        fill(mut p,r(x - if i == 0u64 { 0.0 } else { 2.0 },a.y,2.0,a.h),c)
+        fill(mut p,r(x - if i == 0u64 { 0.0 } else { 8.0 },a.y + a.h * 0.5 - 13.0,8.0,26.0),c,2.0)
+        fill(mut p,r(x + if i == 0u64 { 3.25 } else { -4.75 },a.y + a.h * 0.5 - 6.0,1.5,12.0),0x17171c)
+    }
+    circle(mut p,minf(left + 9.0 + v.clip.fade_in * unit,right),a.y + 7.0,if over == ROLL_FADE_IN { 6.5 } else { 5.0 },WHITE)
+    circle(mut p,maxf(right - 9.0 - v.clip.fade_out * unit,left),a.y + 7.0,if over == ROLL_FADE_OUT { 6.5 } else { 5.0 },WHITE)
+    let grip = roll_slip_grip(v)
+    if grip.w > 0.0 {
+        let held = over == ROLL_SLIP
+        fill(mut p,grip,if held { blend(PANEL,tint,0.5) } else { 0x34343d },9.0)
+        text(mut p,grip,"‹ Slip ›",if held { WHITE } else { 0xd4d3db },11.5,2,1)
+    }
+}

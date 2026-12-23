@@ -1,0 +1,131 @@
+namespace cadence
+
+pub extern service Link {
+    fn open() -> i32 = "cadence_link_open"
+    fn send(src: [u8]) -> i32 = "cadence_link_send"
+    fn poll(mut dst: [u8]) -> i32 = "cadence_link_poll"
+    fn close() = "cadence_link_close"
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Link, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live } { run() }
+}
+
+/// Clicks that belong together: same button, close in time and place.
+@derive(Copy)
+struct Clicks { at: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, button: u32 = 9, count: u32 = 0 }
+
+fn plain(code: u32) -> u32 {
+    if code == 127u32 { BACK } else if code == 0xf728u32 { DELETE } else if code >= 65u32 && code <= 90u32 { code+32u32 } else { code }
+}
+
+/// Turns a host event into the shell's input, or None for events it handles itself.
+fn translate(mut s: Studio, mut c: Clicks, e: ui.engine.HostEvent) -> Option<Input> {
+    let base = Input {
+        kind: 0, x: s.mx, y: s.my,
+        ctrl: (e.mods & 1u32) != 0u32, shift: (e.mods & 2u32) != 0u32, alt: (e.mods & 4u32) != 0u32,
+        repeat: (e.mods & ui.engine.MOD_REPEAT) != 0u32,
+    }
+    let x = e.a.to_f32()/16.0
+    let y = e.b.to_f32()/16.0
+    if e.kind == ui.engine.EV_MOVE { return .Some(Input { kind: MOVE, x, y, dx: x-s.mx, dy: y-s.my, repeat: false, ..base }) }
+    if e.kind == ui.engine.EV_DOWN || e.kind == ui.engine.EV_UP {
+        let button = (e.mods >> 16u32) & 3u32
+        if e.kind == ui.engine.EV_UP { return .Some(Input { kind: UP, x, y, button, repeat: false, ..base }) }
+        let again = button == c.button && s.now-c.at < 380000000u64 && (x-c.x).abs()+(y-c.y).abs() < 6.0
+        c = Clicks { at: s.now, x, y, button, count: if again { c.count+1u32 } else { 1u32 } }
+        return .Some(Input { kind: DOWN, x, y, button, double: c.count%2u32 == 0u32, repeat: false, ..base })
+    }
+    if e.kind == ui.engine.EV_SCROLL { return .Some(Input { kind: WHEEL, dx: -x, dy: -y, repeat: false, ..base }) }
+    if e.kind == ui.engine.EV_KEY { return .Some(Input { kind: KEY, key: plain(e.a.to_u32()), ch: if e.a == 32 && !base.ctrl && !base.alt { 32u32 } else { 0u32 }, ..base }) }
+    if e.kind == ui.engine.EV_TEXT { return .Some(Input { kind: KEY, key: plain(e.b.to_u32()), ch: e.b.to_u32(), ..base }) }
+    if e.kind == ui.engine.EV_KEY_UP { return .Some(Input { kind: KEY_UP, key: plain(e.a.to_u32()), ..base }) }
+    if e.kind == ui.engine.EV_BLUR { return .Some(Input { kind: CANCEL, ..base }) }
+    .None
+}
+
+fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let window = ui.Window.open(1280.0,800.0,"Cadence · Blood",ui.tokens.Theme.Dark,ui.SurfaceMode.Standard {})
+    if !window.is_open() { return 2u8 }
+    let s = Studio {}
+    s.host = window.host_handle()
+    s.connected = Link.open() == 1
+    if !s.connected { toast(mut s,"The studio engine did not start"); s.error = true }
+    let _ = window.set_min_size(320.0,360.0)
+    let ev = std.buf.filled<ui.engine.HostEvent>(64,ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let inbox = std.buf.filled<u8>(4194304,0u8)
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,1280.0,800.0) }
+    p.inter = window.font(16u8,"Inter",0u8) && window.font(17u8,"Inter",1u8) && window.font(18u8,"Inter",2u8) && window.font(19u8,"Inter",3u8)
+    let _ = window.font(MONO,"DejaVu Sans Mono",0u8)
+    let clicks = Clicks {}
+    let title = ""
+    let last: u64 = ui.WindowHost.now_ns()
+    let live = true
+    while live {
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut ev,0,64)
+        let moving = s.live.playing || s.sh.drag.kind != D_NONE
+        let n = window.poll(if moving { 6u64 } else { 20u64 },mut into)
+        s.now = ui.WindowHost.now_ns()
+        for i in 0u64..n {
+            let e = ev.get(i)
+            if e.kind == ui.engine.EV_QUIT { ask_quit(mut s); s.sh.dirty = true }
+            if e.kind == ui.engine.EV_RESIZE {
+                s.width = maxf(200.0,e.a.to_f32()/16.0)
+                s.height = maxf(200.0,e.b.to_f32()/16.0)
+                let l = layout(s)
+                if s.sh.fit { fit(mut s,l) }
+                clamp_view(mut s,l)
+                s.sh.dirty = true
+            }
+            if translate(mut s,mut clicks,e) is .Some(got) {
+                input(mut s,p,got)
+                s.sh.dirty = true
+                // Hit regions follow the state the last press produced, not a stale frame.
+                if got.kind == DOWN || got.kind == UP || got.kind == KEY { draw(mut p,s) }
+            }
+        }
+        let budget: u64 = 24
+        while s.connected && budget > 0u64 {
+            budget -= 1
+            let space = std.buf.slice_u8_mut(mut inbox,0,4194304)
+            let got = Link.poll(mut space)
+            if got == 0 { break }
+            if got < 0 {
+                s.connected = false
+                s.live.playing = false
+                toast(mut s,"The studio engine stopped. Reopen Cadence to recover the autosave.")
+                s.error = true
+                s.sh.dirty = true
+                break
+            }
+            let kind = incoming(mut s,std.buf.slice_u8(inbox,0,got.to_u64()))
+            if kind != 0u32 { input(mut s,p,Input { kind, x: s.mx, y: s.my }) }
+            s.sh.dirty = true
+        }
+        if s.sh.clipboard == 1u32 {
+            s.sh.clipboard = 0
+            if window.clipboard_read() is .Some(t) { field_insert(mut s.sh.field,t.lines().get(0) ?? "") }
+        }
+        if files_pump(mut s) { s.sh.dirty = true }
+        if shop_pump(mut s) { s.sh.dirty = true }
+        if rescue_pump(mut s) { s.sh.dirty = true }
+        transmit(mut s)
+        if s.sh.quit { live = false }
+        tick(mut s,minf((s.now-last).to_f32()/1000000000.0,0.05))
+        last = s.now
+        if s.notice != "" && s.now >= s.notice_end { s.notice = ""; s.error = false; s.sh.dirty = true }
+        if s.live.playing { s.sh.dirty = true }
+        if s.sh.dirty {
+            s.sh.dirty = false
+            draw(mut p,s)
+            present(window,p)
+        }
+        let want = if s.song.dirty { "${s.song.name} • Cadence" } else { "${s.song.name} · Cadence" }
+        if want != title { let _ = window.set_title(want); title = want.clone() }
+    }
+    Link.close()
+    // Leaving through the save question means nothing here is lost work.
+    if s.connected { rescue_settle(s) }
+    window.close()
+    0u8
+}

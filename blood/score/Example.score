@@ -1,0 +1,23 @@
+# One phrase, eight times, with one bar played differently.
+#
+# Cadence plays this file and keeps it in step with the song. Save it here and
+# the music changes. Move a note in Cadence and a line changes here. Work on a
+# copy, because Cadence writes into it.
+#
+# Try these one at a time, saving after each. Undo in Cadence takes any back.
+#   1. In the pattern, turn B4 into A4. All eight bars change.
+#   2. On the change line, turn E5 into C5. Only the sixth bar changes.
+#   3. Put a # in front of the change line. The sixth bar joins the others.
+#   4. In Cadence, make one note louder, then look for the new line here.
+
+song "Eight bars" 32 100            # title, length in beats, beats per minute
+meter 0 4/4
+
+pattern hook E4:1/2 G4:1/2 D5 B4 G4 # half a beat, half a beat, then one beat each
+
+track 1 "Lead" "Felt Piano"
+clip 2 "Hook" 0 32                  # starts at beat 0 and lasts 32
+  play 0 hook x8
+  change 21 D5 E5!0.95              # beat 21 is in the sixth bar: higher and louder
+
+end

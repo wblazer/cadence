@@ -1,0 +1,158 @@
+namespace cadence
+
+@derive(std.Json)
+pub struct PhraseChange { note: u64, field: str, text: str }
+@derive(std.Json)
+pub struct PhraseRepeat {
+    repeat: u64
+    clip: u64
+    start: f32
+    at: str
+    state: str
+    notes: Vec<u64> = []
+    different: Vec<PhraseChange> = []
+}
+@derive(std.Json)
+pub struct PhraseLink { phrase: u64, name: str, beats: f32, repeats: Vec<PhraseRepeat> }
+@derive(std.Json)
+pub struct PhraseTake { label: str, lines: Vec<str> = [] }
+@derive(std.Json)
+pub struct PhrasePacket {
+    generation: u64 = 0
+    phrases: Vec<PhraseLink> = []
+    pending: Option<PhraseTake> = .None
+}
+pub struct Phrase {
+    open: bool = false
+    size: u64 = 1
+    copies: u64 = 3
+    pick: u64 = 0
+    link: u64 = 0
+    change: u64 = 0
+    page: u64 = 0
+    view: PhrasePacket = PhrasePacket {}
+}
+
+pub const A_PHRASE: u32 = 190
+const A_PH_SIZE: u32 = 191
+const A_PH_LINK: u32 = 192
+const A_PH_COPY: u32 = 193
+const A_PH_COUNT: u32 = 194
+const A_PH_PICK: u32 = 195
+const A_PH_CHANGE: u32 = 196
+const A_PH_TRY: u32 = 197
+const A_PH_UNLINK: u32 = 198
+const A_PH_LINE: u32 = 199
+
+pub fn phrase_packet(mut s: Studio, bytes: [u8]) {
+    s.phrase.view = std.json.decode_bytes<PhrasePacket>(bytes) ?? PhrasePacket {}
+    s.phrase.page = 0
+    s.phrase.change = 0
+}
+
+fn phrase_note(s: Studio) -> u64 {
+    if s.roll.clip == s.clip && s.roll.sel.len() == 1u64 { s.roll.sel[0] } else { 0u64 }
+}
+
+fn phrase_here(s: Studio) -> Option<(u64,u64)> {
+    let note = phrase_note(s)
+    let first: Option<(u64,u64)> = .None
+    for i in 0u64..s.phrase.view.phrases.len() {
+        let link = s.phrase.view.phrases[i]
+        for j in 0u64..link.repeats.len() {
+            let q = link.repeats[j]
+            if q.clip != s.clip { continue }
+            if note != 0u64 && roll_has(q.notes,note) { return .Some((i,j)) }
+            if first is .None || link.phrase == s.phrase.link && j == s.phrase.pick { first = .Some((i,j)) }
+        }
+    }
+    first
+}
+
+fn phrase_choice(s: Studio, q: PhraseRepeat) -> u64 {
+    if q.different.len() == 0u64 { return 0 }
+    let note = phrase_note(s)
+    let start: u64 = 0
+    for k in 0u64..q.different.len() {
+        if q.different[k].note == note { start = k; break }
+    }
+    (start+s.phrase.change)%q.different.len()
+}
+
+fn phrase_request(mut s: Studio, body: str) {
+    send(mut s,"{\"generation\":${s.song.generation},\"id\":9191,\"action\":\"command\",\"command\":{\"op\":\"phrase\",\"action\":{${body}}}}")
+}
+
+pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
+    if id < A_PHRASE || id > A_PH_LINE { return false }
+    if id == A_PHRASE {
+        if arg == 1u64 { tab_open(mut s,0) }
+        let room = editor_area(s,layout(s))
+        if room.w < 640.0 || room.h < 188.0 {
+            toast(mut s,if room.w < 640.0 { "Widen the window to see linked repeats" } else { "Drag the divider up for linked repeats" })
+            return true
+        }
+        s.phrase.open = arg == 1u64 || !s.phrase.open
+        if s.phrase.open { command(mut s,9190,"{\"op\":\"phrases\"}") }
+        return true
+    }
+    if id == A_PH_LINE { s.phrase.page += 1; return true }
+    if s.song.side != "" { toast(mut s,"Keep or discard the take first"); return true }
+    if s.phrase.view.generation != s.song.generation || roll_drafting(s) {
+        toast(mut s,"Waiting for the latest notes")
+        return true
+    }
+    if id == A_PH_SIZE { s.phrase.size = arg; return true }
+    if id == A_PH_COUNT {
+        s.phrase.copies = if s.phrase.copies == 1u64 { 3 } else if s.phrase.copies == 3u64 { 7 } else { 1 }
+        return true
+    }
+    if id == A_PH_LINK || id == A_PH_COPY {
+        let sizes: [u64; 4] = [2,4,8,16]
+        let span = if s.phrase.size < 4u64 { ",\"start\":0,\"beats\":${sizes[s.phrase.size]}" } else { "" }
+        let what = if id == A_PH_LINK { "\"kind\":\"link\"" } else { "\"kind\":\"copy\",\"copies\":${s.phrase.copies}" }
+        let body = "${what},\"clip\":${s.clip}${span}"
+        phrase_request(mut s,body)
+        return true
+    }
+    if phrase_here(s) is .Some(at) {
+        let link = s.phrase.view.phrases[at.0]
+        let key = link.phrase
+        let q = link.repeats[at.1]
+        if id == A_PH_UNLINK { phrase_request(mut s,"\"kind\":\"unlink\",\"phrase\":${key}"); return true }
+        if id == A_PH_PICK && arg < link.repeats.len() {
+            let clip = link.repeats[arg].clip
+            s.phrase.link = key
+            s.phrase.pick = arg
+            s.phrase.change = 0
+            s.roll.sel.clear()
+            if clip != s.clip && clip_of(s,clip) is .Some(pos) {
+                let track = s.song.tracks[pos.0].id
+                select(mut s,track,clip)
+            }
+            return true
+        }
+        if id == A_PH_CHANGE { s.phrase.change += 1; return true }
+        if id == A_PH_TRY && q.different.len() > 0u64 {
+            let d = q.different[phrase_choice(s,q)]
+            let body = "\"kind\":\"carry\",\"phrase\":${key},\"repeat\":${q.repeat},\"only\":[{\"note\":${d.note},\"field\":${quote(d.field)}}]"
+            phrase_request(mut s,body)
+        }
+    }
+    true
+}
+
+fn phrase_cut(s: Studio, a: ui.Rect) -> ui.Rect {
+    if !s.phrase.open || s.tab != 0u32 || a.w < 640.0 || a.h < 188.0 { return a }
+    r(a.x,a.y+42.0,a.w,a.h-42.0)
+}
+
+fn phrase_tab(mut p: Paint, s: Studio, a: ui.Rect, x: f32, end: f32) -> f32 {
+    if s.tab != 0u32 || !s.sh.panel_open || end-x < 90.0 { return x }
+    let room = editor_area(s,layout(s))
+    if room.w < 640.0 || room.h < 188.0 { return x }
+    let box = r(x+4.0,a.y+7.0,80.0,29.0)
+    button(mut p,box,"Repeats",s.phrase.open,MINT)
+    hit(mut p,box,A_PHRASE,"Link a phrase for this session · Preview a change across its repeats")
+    x+90.0
+}

@@ -1,0 +1,374 @@
+namespace cadence
+
+// The clip launcher. It shares the timeline's track rows, so a jam never costs you your place:
+// columns become scenes, clips become pads, and the overview strip becomes the jam's controls.
+
+@derive(std.Json, Copy)
+pub struct JamStep { beat: f32 = 0.0, clip: Option<u64> = .None, once: bool = false }
+@derive(std.Json)
+pub struct JamTrack { track: u64 = 0, playing: Option<JamStep> = .None, queued: Option<JamStep> = .None, silent: bool = false }
+@derive(std.Json)
+pub struct JamScene { scene: u64 = 0, start: Option<f32> = .None, clips: Vec<u64> = [] }
+@derive(std.Json)
+pub struct JamState {
+    active: bool = false
+    generation: u64 = 0
+    grid: str = "bar"
+    phase: str = ""
+    owner: Option<str> = .None
+    beat: f32 = 0.0
+    playing: bool = false
+    awaiting_audio: bool = false
+    last_decline: Option<str> = .None
+    scene_list: Vec<JamScene> = []
+    track_list: Vec<JamTrack> = []
+}
+@derive(std.Json)
+struct JamPacket { id: u64 = 0, ok: bool = true, data: Option<JamState> = .None }
+
+@derive(Copy)
+pub struct Pad { clip: u64, row: u64, index: u64, scene: u64 }
+
+pub struct Jam {
+    open: bool = false
+    state: JamState = JamState {}
+    pads: Vec<Pad> = []
+    shape: u64 = 0
+    ask_ns: u64 = 0
+    take_ns: u64 = 0
+    x: f32 = 0.0
+    row: u64 = 0
+    scene: u64 = 0
+    once: bool = false
+    leaving: bool = false
+}
+
+pub const A_JAM: u32 = 120
+pub const A_JAM_PAD: u32 = 121
+pub const A_JAM_SCENE: u32 = 122
+pub const A_JAM_STOP: u32 = 123
+pub const A_JAM_GRID: u32 = 124
+pub const A_JAM_ONCE: u32 = 125
+pub const A_JAM_ALL: u32 = 126
+pub const A_JAM_FINISH: u32 = 127
+pub const A_JAM_TAKE: u32 = 128
+pub const A_JAM_BACK: u32 = 129
+pub const A_JAM_PIN: u32 = 130
+pub const A_JAM_AGAIN: u32 = 131
+pub const A_JAM_STAY: u32 = 132
+
+fn launch(mut s: Studio, what: str) {
+    let g = s.jam.state.generation
+    command(mut s,9202,"{\"op\":\"launch\",\"generation\":${g},\"action\":${what}}")
+    s.jam.ask_ns = 0
+}
+
+pub fn jam_ask(mut s: Studio) {
+    s.jam.ask_ns = s.now
+    let n = std.num.max(64u64,s.song.tracks.len())
+    command(mut s,9201,"{\"op\":\"launcher\",\"limit\":${std.num.min(n,256u64)}}")
+}
+
+/// Reads the launcher often while it can change, and only while it is on screen.
+pub fn jam_tick(mut s: Studio) {
+    if !s.jam.open || !s.connected { return }
+    let wait: u64 = if s.jam.state.phase == "performing" || s.jam.state.phase == "finishing" { 90000000 } else { 260000000 }
+    if s.now > s.jam.ask_ns+wait { jam_ask(mut s) }
+}
+
+pub fn jam_take(mut s: Studio) {
+    let id = (std.json.decode<Packet>(s.result) ?? Packet {}).id
+    if id != 9201u64 && id != 9202u64 { return }
+    if id == 9202u64 { jam_ask(mut s); return }
+    let got = std.json.decode<JamPacket>(s.result) ?? JamPacket {}
+    if got.data is .Some(d) {
+        let was = s.jam.state.active
+        s.jam.state = d.clone()
+        s.jam.take_ns = s.now
+        // Leaving the launcher from anywhere, an agent included, returns the timeline.
+        if was && !d.active { s.jam.open = false; s.jam.leaving = false; return }
+        let shape = s.song.generation*4096u64+d.scene_list.len()
+        if shape != s.jam.shape {
+            s.jam.shape = shape
+            let out: Vec<Pad> = []
+            for i in 0u64..s.song.tracks.len() {
+                for k in 0u64..s.song.tracks[i].clips.len() {
+                    let clip = s.song.tracks[i].clips[k].id
+                    for q in 0u64..d.scene_list.len() { if d.scene_list[q].clips.contains(clip) { out.push(Pad { clip, row: i, index: k, scene: q }) } }
+                }
+            }
+            s.jam.pads = move out
+        }
+    }
+}
+
+fn jam_enter(mut s: Studio) {
+    s.jam.open = true
+    s.jam.leaving = false
+    s.jam.x = 0.0
+    s.jam.scene = 0
+    s.jam.row = track_index(s)
+    s.jam.shape = 0
+    if s.song.proposal != "" { toast(mut s,"Keep or discard the take first"); s.jam.open = false; return }
+    launch(mut s,"{\"kind\":\"open\"}")
+}
+
+fn jam_leave(mut s: Studio) {
+    let p = s.jam.state.phase
+    if p == "performing" || p == "finishing" || p == "review" { s.jam.leaving = true; return }
+    launch(mut s,"{\"kind\":\"back\"}")
+    s.jam.open = false
+}
+
+fn grid_of(now: bool) -> str { if now { ",\"grid\":\"now\"" } else { "" } }
+
+fn jam_fire(mut s: Studio, row: u64, scene: u64, now: bool) {
+    if row >= s.song.tracks.len() { return }
+    s.jam.row = row
+    s.jam.scene = scene
+    let track = s.song.tracks[row].id
+    let clip: u64 = 0
+    for q in s.jam.pads { if q.row == row && q.scene == scene { clip = q.clip } }
+    let queued: u64 = 0
+    for t in s.jam.state.track_list { if t.track == track { if t.queued is .Some(w) { if w.clip is .Some(c) { queued = c } } } }
+    if clip == 0u64 { launch(mut s,"{\"kind\":\"stop\",\"track\":${track}${grid_of(now)}}"); return }
+    if !now && queued == clip { launch(mut s,"{\"kind\":\"cancel\",\"track\":${track}}"); return }
+    let once = s.jam.once
+    launch(mut s,"{\"kind\":\"fire\",\"clips\":[${clip}],\"once\":${once}${grid_of(now)}}")
+}
+
+pub fn jam_act(mut s: Studio, id: u32, arg: u64, now: bool = false) -> bool {
+    if id < A_JAM || id > A_JAM_STAY { return false }
+    match id {
+        A_JAM => { if s.jam.open { jam_leave(mut s) } else { jam_enter(mut s) } }
+        A_JAM_PAD => jam_fire(mut s,arg/1024u64,arg%1024u64,now)
+        A_JAM_SCENE => {
+            s.jam.scene = arg
+            let once = s.jam.once
+            launch(mut s,"{\"kind\":\"scene\",\"scene\":${arg+1},\"once\":${once}${grid_of(now)}}")
+        }
+        A_JAM_STOP => { if arg < s.song.tracks.len() { let t = s.song.tracks[arg].id; launch(mut s,"{\"kind\":\"stop\",\"track\":${t}${grid_of(now)}}") } }
+        A_JAM_GRID => {
+            let names: [str; 5] = ["now","half_pulse","pulse","bar","two_bars"]
+            launch(mut s,"{\"kind\":\"grid\",\"grid\":\"${names[arg%5u64]}\"}")
+        }
+        A_JAM_ONCE => s.jam.once = !s.jam.once
+        A_JAM_ALL => launch(mut s,"{\"kind\":\"stop\"${grid_of(now)}}")
+        A_JAM_FINISH => { let hurry = now || s.jam.state.phase == "finishing"; launch(mut s,"{\"kind\":\"finish\"${grid_of(hurry)}}") }
+        A_JAM_TAKE => { launch(mut s,"{\"kind\":\"take\"}"); s.jam.open = false }
+        A_JAM_PIN => launch(mut s,"{\"kind\":\"snapshot\"}")
+        A_JAM_AGAIN => launch(mut s,"{\"kind\":\"restart\"}")
+        A_JAM_STAY => s.jam.leaving = false
+        A_JAM_BACK => {
+            if s.jam.leaving { launch(mut s,"{\"kind\":\"back\",\"discard\":true}"); s.jam.leaving = false; s.jam.open = false }
+            else { jam_leave(mut s) }
+        }
+        _ => {}
+    }
+    true
+}
+
+pub fn jam_key(mut s: Studio, l: Layout, e: Input) -> bool {
+    if !s.jam.open || e.ctrl { return false }
+    let n = s.jam.state.scene_list.len()
+    let rows = s.song.tracks.len()
+    if n == 0u64 || rows == 0u64 { return e.key == ESC && jam_act(mut s,A_JAM_BACK,0) }
+    let phase = s.jam.state.phase.clone()
+    match e.key {
+        ESC => { if s.jam.leaving { s.jam.leaving = false } else { jam_leave(mut s) } }
+        LEFT => { if s.jam.scene > 0u64 { s.jam.scene -= 1 } }
+        RIGHT => { if s.jam.scene+1u64 < n { s.jam.scene += 1 } }
+        UP_KEY => { if s.jam.row > 0u64 { s.jam.row -= 1 } }
+        DOWN_KEY => { if s.jam.row+1u64 < rows { s.jam.row += 1 } }
+        ENTER => { let q = s.jam.scene; if s.jam.leaving { let _ = jam_act(mut s,A_JAM_BACK,0) } else if e.shift { let _ = jam_act(mut s,A_JAM_SCENE,q,e.alt) } else { let y = s.jam.row; jam_fire(mut s,y,q,e.alt) } }
+        DELETE => { let y = s.jam.row; let _ = jam_act(mut s,A_JAM_STOP,y,e.shift) }
+        BACK => { let y = s.jam.row; let _ = jam_act(mut s,A_JAM_STOP,y,e.shift) }
+        32 => {
+            let _ = if phase == "performing" || phase == "finishing" { jam_act(mut s,A_JAM_FINISH,0,e.shift) } else if phase == "review" { jam_act(mut s,A_JAM_TAKE,0) } else { let q = s.jam.scene; jam_act(mut s,A_JAM_SCENE,q) }
+        }
+        113 => {
+            let names: [str; 5] = ["now","half_pulse","pulse","bar","two_bars"]
+            let k: u64 = 0
+            for i in 0u64..5u64 { if names[i] == s.jam.state.grid { k = i } }
+            let _ = jam_act(mut s,A_JAM_GRID,k+1u64)
+        }
+        111 => s.jam.once = !s.jam.once
+        112 => { let _ = jam_act(mut s,A_JAM_PIN,0) }
+        48 => { let _ = jam_act(mut s,A_JAM_ALL,0,e.shift) }
+        106 => jam_leave(mut s)
+        _ => {
+            if e.key >= 49u32 && e.key <= 57u32 { let q = (e.key-49u32).to_u64(); if q < n { let _ = jam_act(mut s,A_JAM_SCENE,q,e.alt) } }
+            else { return false }
+        }
+    }
+    if e.key == UP_KEY || e.key == DOWN_KEY {
+        let y = s.jam.row.to_f32()*s.sh.row
+        if y < s.sh.scroll { s.sh.scroll = y }
+        if y+s.sh.row > s.sh.scroll+l.rows.h { s.sh.scroll = y+s.sh.row-l.rows.h }
+    }
+    let w = pad_width(s,l)
+    let x = s.jam.scene.to_f32()*w
+    if x < s.jam.x { s.jam.x = x }
+    if x+w > s.jam.x+l.rows.w-12.0 { s.jam.x = x+w-l.rows.w+12.0 }
+    true
+}
+
+pub fn pad_width(s: Studio, l: Layout) -> f32 {
+    let n = maxf(1.0,s.jam.state.scene_list.len().to_f32())
+    clamp((l.rows.w-14.0)/n,if l.rows.w < 500.0 { 72.0 } else { 92.0 },168.0)
+}
+
+pub fn jam_scroll(mut s: Studio, l: Layout, by: f32) {
+    let all = s.jam.state.scene_list.len().to_f32()*pad_width(s,l)+14.0
+    s.jam.x = clamp(s.jam.x+by,0.0,maxf(0.0,all-l.rows.w))
+}
+
+/// Beat position of the jam clock between replies.
+fn jam_beat(s: Studio) -> f32 {
+    if s.live.playing { play_beat(s) } else { s.jam.state.beat }
+}
+
+pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
+    let a = l.rows
+    let whole = p.clip
+    let w = pad_width(s,l)
+    let n = s.jam.state.scene_list.len()
+    let beat = jam_beat(s)
+    let pulse = 0.5+0.5*std.f32.cos((s.now%600000000u64).to_f32()/600000000.0*6.2832)
+    fill(mut p,a,0x141419)
+    let first = (s.sh.scroll/s.sh.row).to_u64()
+    let last = std.num.min(s.song.tracks.len(),((s.sh.scroll+a.h)/s.sh.row).to_u64()+1u64)
+    p.clip = a
+    if n == 0u64 { text(mut p,a,"Laying out the pads…",DIM,14.0,1,1) }
+    for i in first..last {
+        let t = s.song.tracks[i]
+        let y = a.y+i.to_f32()*s.sh.row-s.sh.scroll
+        let now: u64 = 0
+        let since: f32 = 0.0
+        let next: u64 = 0
+        let stopping = false
+        let silent = false
+        for q in s.jam.state.track_list {
+            if q.track != t.id { continue }
+            silent = q.silent
+            if q.playing is .Some(v) { now = v.clip ?? 0u64; since = v.beat }
+            if q.queued is .Some(v) { next = v.clip ?? 0u64; stopping = v.clip is .None }
+        }
+        let c = if silent { 0x77767f } else { color(t.color) }
+        for k in 0u64..n {
+            let x = a.x+7.0+k.to_f32()*w-s.jam.x
+            if x > a.x+a.w || x+w < a.x { continue }
+            let box = r(x+2.0,y+3.0,w-4.0,s.sh.row-6.0)
+            let clip: u64 = 0
+            let index: u64 = 0
+            for q in s.jam.pads { if q.row == i && q.scene == k { clip = q.clip; index = q.index } }
+            let cursor = s.jam.row == i && s.jam.scene == k
+            if clip == 0u64 || index >= t.clips.len() {
+                fill(mut p,box,if hot(p,box) { 0x26262e } else { 0x1a1a20 },6.0)
+                if hot(p,box) { fill(mut p,r(x+w*0.5-4.0,y+s.sh.row*0.5-4.0,8.0,8.0),MUTED,1.5) }
+                if cursor { outline(mut p,box,0x85849a,6.0,1.4) }
+                hit(mut p,box,A_JAM_PAD,"Stop ${t.name} on the grid · Shift-click for now",i*1024u64+k)
+                continue
+            }
+            let m = t.clips[index]
+            let on = clip == now
+            let soon = clip == next
+            fill(mut p,box,blend(BG,c,if on { 0.62 } else if hot(p,box) { 0.42 } else { 0.27 }),6.0)
+            let old = p.clip
+            p.clip = intersect(old,r(box.x+1.0,box.y+1.0,box.w-2.0,box.h-2.0))
+            let ink = if on { blend(c,WHITE,0.7) } else { blend(c,WHITE,0.1) }
+            let big = box.h >= 32.0
+            let body = r(box.x+6.0,box.y+(if big { 17.0 } else { 4.0 }),box.w-12.0,box.h-(if big { 24.0 } else { 10.0 }))
+            if m.audio { draw_wave(mut p,m,body,body.x,body.w,ink) } else { draw_notes(mut p,m,body,body.x,body.w/maxf(0.25,m.length),ink) }
+            if big { text(mut p,r(box.x+8.0,box.y+2.0,box.w-14.0,16.0),m.name,if on { WHITE } else { blend(c,WHITE,0.4) },11.5,2) }
+            if on {
+                let into = maxf(0.0,beat-since)
+                let at = into/maxf(0.25,m.length)
+                let turn = at-std.f32.floor(at)
+                fill(mut p,r(box.x,box.y+box.h-4.0,box.w*turn,4.0),WHITE)
+            }
+            p.clip = old
+            if soon { outline(mut p,box,blend(c,WHITE,0.35+0.65*pulse),6.0,2.4) }
+            else if on { outline(mut p,box,if stopping || next != 0u64 { blend(c,BG,0.6*pulse) } else { blend(c,WHITE,0.6) },6.0,1.6) }
+            if cursor { outline(mut p,r(box.x-2.0,box.y-2.0,box.w+4.0,box.h+4.0),WHITE,8.0,1.2) }
+            hit(mut p,box,A_JAM_PAD,if soon { "Queued · click again to call it off" } else { "Launch ${m.name} · Shift-click for now" },i*1024u64+k)
+        }
+        fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x24242b)
+    }
+    // Scenes
+    let z = l.ruler
+    p.clip = z
+    fill(mut p,z,0x1c1c22)
+    for k in 0u64..n {
+        let x = z.x+7.0+k.to_f32()*w-s.jam.x
+        if x > z.x+z.w || x+w < z.x { continue }
+        let box = r(x+2.0,z.y+5.0,w-4.0,z.h-9.0)
+        let q = s.jam.state.scene_list[k]
+        let live = false
+        for t in s.jam.state.track_list { if t.playing is .Some(v) { if v.clip is .Some(c) { if q.clips.contains(c) { live = true } } } }
+        fill(mut p,box,if hot(p,box) { 0x3a3a45 } else if live { blend(BG,MINT,0.22) } else { 0x2a2a32 },6.0)
+        icon(mut p,I_PLAY,box.x+13.0,box.y+box.h*0.5,if live { MINT } else { DIM },10.0)
+        let name = "Mix"
+        if q.start is .Some(b) { name = "Bar ${bar_at(s.song,b).index+1}" }
+        text(mut p,r(box.x+24.0,box.y,box.w-46.0,box.h),name,WHITE,12.0,2)
+        if w > 100.0 { text(mut p,r(box.x,box.y,box.w-9.0,box.h),if k < 9u64 { "${k+1}" } else { "" },MUTED,11.0,1,2) }
+        hit(mut p,box,A_JAM_SCENE,"Launch the whole scene · keys 1 to 9 · Shift-click for now",k)
+    }
+    p.clip = whole
+}
+
+/// The jam's controls take the overview strip, one row the eye already knows.
+pub fn draw_jam_bar(mut p: Paint, s: Studio, l: Layout) {
+    let a = r(0.0,l.over.y,s.width,l.over.h)
+    if a.h <= 0.0 { return }
+    fill(mut p,a,0x1f1f25)
+    fill(mut p,r(0.0,a.y,a.w,1.0),0x34343e)
+    let y = a.y+3.0
+    let h = minf(23.0,a.h-5.0)
+    let x: f32 = 8.0
+    let phase = s.jam.state.phase
+    if s.jam.leaving {
+        text(mut p,r(x+4.0,y,a.w-230.0,h),if a.w > 560.0 { "Leave without keeping this jam?" } else { "Leave this jam?" },WHITE,12.5,2)
+        small(mut p,r(a.w-216.0,y,96.0,h),"Keep playing",false,A_JAM_STAY,"Stay in the launcher · Esc")
+        small(mut p,r(a.w-114.0,y,106.0,h),"Back to song",true,A_JAM_BACK,"Drop the jam and return to where the song was paused · Enter")
+        return
+    }
+    small(mut p,r(x,y,58.0,h),"‹ Song",false,A_JAM_BACK,"Back to the timeline, exactly where you paused · Esc")
+    x += 66.0
+    if a.w > 760.0 {
+        let labels: [str; 5] = ["Now","½","Beat","Bar","2 bars"]
+        let names: [str; 5] = ["now","half_pulse","pulse","bar","two_bars"]
+        for i in 0u64..5u64 {
+            let w: f32 = if i == 1u64 { 28.0 } else { 46.0 }
+            small(mut p,r(x,y,w,h),labels[i],s.jam.state.grid == names[i],A_JAM_GRID,"Launches land on this grid · Q steps through",i)
+            x += w+3.0
+        }
+        x += 6.0
+    } else {
+        small(mut p,r(x,y,58.0,h),title(s.jam.state.grid),true,A_JAM_GRID,"Launch grid · Q",3)
+        x += 66.0
+    }
+    small(mut p,r(x,y,48.0,h),"Once",s.jam.once,A_JAM_ONCE,"Play each clip once instead of looping it · O")
+    x += 52.0
+    if a.w > 560.0 {
+        small(mut p,r(x,y,58.0,h),"Stop all",false,A_JAM_ALL,"Stop every track on the grid · 0")
+        x += 62.0
+        small(mut p,r(x,y,62.0,h),"Pin mix",false,A_JAM_PIN,"Keep what is playing as a new scene · P")
+        x += 70.0
+    }
+    let status = if phase == "performing" { "Live" } else if phase == "finishing" { "Ending on the grid" } else if phase == "review" { "Hear it on the timeline as a take" } else { "Launch a pad or a scene" }
+    let agent = (s.jam.state.owner ?? "") == "agent"
+    let shown = if agent { "Agent · ${status}" } else { status }
+    let right: f32 = if phase == "review" { 190.0 } else if phase == "performing" || phase == "finishing" { 92.0 } else { 0.0 }
+    if a.w-right-x > 80.0 {
+        circle(mut p,x+8.0,y+h*0.5,3.5,if agent { LILAC } else if phase == "performing" { MINT } else { MUTED })
+        text(mut p,r(x+18.0,y,a.w-right-x-24.0,h),shown,DIM,12.0,1)
+    }
+    if phase == "performing" || phase == "finishing" {
+        small(mut p,r(a.w-90.0,y,82.0,h),if phase == "finishing" { "End now" } else { "Finish" },true,A_JAM_FINISH,"End on the grid, then turn it into a take · Space")
+    }
+    if phase == "review" {
+        small(mut p,r(a.w-188.0,y,72.0,h),"Again",false,A_JAM_AGAIN,"Clear this performance and start over")
+        small(mut p,r(a.w-110.0,y,102.0,h),"Make take B",true,A_JAM_TAKE,"Write the jam onto the timeline as a take you can keep or discard · Space")
+    }
+}

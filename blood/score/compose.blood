@@ -1,0 +1,372 @@
+namespace notation
+
+/// Every note of a voice that starts together. Steps come from the gaps between them.
+priv struct Hit {
+    priv at: f64
+    priv parts: Vec<Part> = []
+}
+
+priv struct Voice {
+    priv hits: Vec<Hit> = []
+    priv end: f64 = 0.0
+    priv center: f64 = 0.0
+}
+
+/// The beat a note belongs to. Played timing stays as a small nudge around it.
+priv fn grid(start: f64) -> f64 {
+    for d in [1.0f64, 2.0, 4.0, 8.0, 16.0, 3.0, 6.0, 12.0, 24.0] {
+        let at = (start * d).round() / d
+        if (at - start).abs() < 0.0000005 { return at }
+    }
+    let at = (start * 4.0).round() / 4.0
+    if (at - start).abs() <= 0.0625 { at } else { (start * 8.0).round() / 8.0 }
+}
+
+priv fn micros(x: f64) -> i64 { (x * 1000000.0).round().to_i64() }
+
+priv fn by_time(a: Note, b: Note) -> Ordering {
+    let time = micros(grid(a.start)).cmp(micros(grid(b.start)))
+    if time != .Equal { return time }
+    a.pitch.cmp(b.pitch)
+}
+
+priv fn voices(notes: Vec<Note>, kit: bool) -> Vec<Voice> {
+    let order: Vec<Note> = notes.clone()
+    order.sort_by { a, b => by_time(a, b) }
+    let out: Vec<Voice> = []
+    for n in order {
+        let at = grid(n.start)
+        let key = n.pitch.to_f64()
+        let best = out.len()
+        let cost: f64 = 1000.0
+        for i in 0..out.len() {
+            let last = out[i].hits.len() - 1
+            let same = near(out[i].hits[last].at, at)
+            let away = (out[i].center - key).abs()
+            if kit {
+                if !same && out[i].hits[last].parts[0].pitch == n.pitch { best = i; break }
+                continue
+            }
+            if same {
+                let held = out[i].hits[last].parts[0].held
+                let ratio = if held > n.length { held / n.length } else { n.length / held }
+                if ratio < 1.6 && away <= 19.0 && away - 20.0 < cost { best = i; cost = away - 20.0 }
+            } else if out[i].end <= n.start + 0.15 && away <= 12.0 && away < cost {
+                best = i
+                cost = away
+            }
+        }
+        if best == out.len() { out.push(Voice {}) }
+        let part = Part { pitch: n.pitch, nudge: tidy(n.start - at), held: tidy(n.length), velocity: soft(n.velocity) }
+        let hits = out[best].hits.len()
+        if hits > 0 && near(out[best].hits[hits - 1].at, at) {
+            let count = out[best].hits[hits - 1].parts.len().to_f64()
+            out[best].center = (out[best].center * count + key) / (count + 1.0)
+            out[best].hits[hits - 1].parts.push(part)
+            if n.start + n.length > out[best].end { out[best].end = n.start + n.length }
+        } else {
+            out[best].hits.push(Hit { at, parts: [part] })
+            out[best].center = key
+            out[best].end = n.start + n.length
+        }
+    }
+    out
+}
+
+/// The most common value, when at least two agree.
+priv fn usual(values: Vec<f64>, fallback: f64) -> f64 {
+    let best = fallback
+    let most: u64 = 1
+    for i in 0..values.len() {
+        let count: u64 = 0
+        for other in values { if alike_number(other, values[i]) { count += 1 } }
+        if count > most { most = count; best = values[i] }
+    }
+    best
+}
+
+/// Spells hits `lo..hi` as phrase cells. With `to`, rests pad the phrase to exactly fill `from..to`.
+priv fn spell(voice: Voice, lo: u64, hi: u64, from: f64, to: Option<f64>, bar: f64, kit: bool) -> str {
+    let steps: Vec<f64> = []
+    let levels: Vec<f64> = []
+    if voice.hits[lo].at > from + 0.000001 { steps.push(voice.hits[lo].at - from) }
+    for i in lo..hi {
+        let parts = voice.hits[i].parts
+        levels.push(parts[parts.len() - 1].velocity)
+        if i + 1 < hi { steps.push(voice.hits[i + 1].at - voice.hits[i].at) }
+        else if to is .Some(end) { steps.push(end - voice.hits[i].at) }
+    }
+    let flow = Flow { step: usual(steps, 1.0), velocity: usual(levels, 0.8) }
+    let first = steps.len()
+    if to is .None { first += 1 }
+    first -= hi - lo
+    let helds: Vec<f64> = []
+    for i in lo..hi {
+        let at = first + i - lo
+        if at >= steps.len() || near(steps[at], flow.step) {
+            let parts = voice.hits[i].parts
+            helds.push(parts[parts.len() - 1].held)
+        }
+    }
+    let held = usual(helds, flow.step)
+    if !alike_number(held, flow.step) { flow.held = held }
+    let out = write_steer(flow)
+    if first > 0 {
+        if !out.is_empty() { out.push(" ") }
+        out.push(write_cell([], steps[0], !near(steps[0], flow.step), flow, kit))
+    }
+    for i in lo..hi {
+        let at = first + i - lo
+        if !out.is_empty() { out.push(" ") }
+        let last = if i > lo { voice.hits[i - 1].at } else { from }
+        if ((voice.hits[i].at + 0.0000005) / bar).floor() > ((last + 0.0000005) / bar).floor() { out.push("| ") }
+        let free = at >= steps.len()
+        let step = if free { flow.step } else { steps[at] }
+        out.push(write_cell(voice.hits[i].parts, step, !free && !near(step, flow.step), flow, kit))
+    }
+    out
+}
+
+priv struct Piece {
+    priv at: f64
+    priv lead: f64
+    priv width: f64
+    priv size: u64
+    priv loose: str
+    priv full: str
+}
+
+priv fn slice(voice: Voice, width: f64, bar: f64, kit: bool) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    let lo: u64 = 0
+    while lo < voice.hits.len() {
+        let at = ((voice.hits[lo].at + 0.0000005) / width).floor() * width
+        let hi = lo + 1
+        while hi < voice.hits.len() && voice.hits[hi].at < at + width - 0.0000005 { hi += 1 }
+        let lead = voice.hits[lo].at
+        out.push(Piece {
+            at, lead, width, size: hi - lo,
+            loose: spell(voice, lo, hi, lead, .None, bar, kit), full: spell(voice, lo, hi, at, .Some(at + width), bar, kit),
+        })
+        lo = hi
+    }
+    out
+}
+
+/// Cuts a voice into the phrase length that repeats best.
+priv fn phrases(voice: Voice, bar: f64, kit: bool) -> Vec<Piece> {
+    let best: Vec<Piece> = []
+    let least: u64 = std.u64.MAX
+    for bars in [1.0f64, 2.0, 4.0] {
+        let pieces = slice(voice, bar * bars, bar, kit)
+        let seen: Set<str> = Set.new()
+        let cost: u64 = 0
+        for i in 0..pieces.len() {
+            if i == 0 || pieces[i].full != pieces[i - 1].full || !near(pieces[i].at, pieces[i - 1].at + pieces[i].width) { cost += 16 }
+            if seen.insert(pieces[i].full.clone()) { cost += pieces[i].full.len() + 12 }
+            if pieces[i].full.len() > 110 { cost += pieces[i].full.len() * pieces[i].full.len() / 50 }
+        }
+        if cost < least { least = cost; best = pieces }
+    }
+    best
+}
+
+priv fn bar_at(score: Score, at: f64) -> f64 {
+    let bar: f64 = 4.0
+    for m in score.meters {
+        if m.beat <= at + 0.0000001 { bar = m.numerator.to_f64() * 4.0 / m.denominator.to_f64() }
+    }
+    bar
+}
+
+/// Plain `line` rows for loose notes, without looking for patterns.
+priv fn compose(notes: Vec<Note>, bar: f64, kit: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for voice in voices(notes, kit) {
+        for piece in phrases(voice, bar, kit) {
+            out.push("line ${beat(piece.lead)} ${piece.loose}")
+        }
+    }
+    out
+}
+
+priv fn track_line(track: Track) -> str {
+    let words: Vec<str> = ["track", "${track.id}", quote(track.name), if track.sound.is_empty() { "studio" } else { quote(track.sound) }]
+    set_track(mut words, track)
+    std.text.join(words, " ")
+}
+
+priv fn clip_line(clip: Clip) -> str {
+    let out = "clip ${clip.id} ${quote(clip.name)} ${beat(clip.start)} ${beat(clip.length)}"
+    if clip.audio { out.push(" audio") }
+    if clip.muted { out.push(" mute") }
+    out
+}
+
+priv fn slug(name: str) -> str {
+    let out: str = ""
+    for i in 0..name.len() {
+        let ch = name.byte(i)
+        let low = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
+        if (low >= 'a' && low <= 'z') || (low >= '0' && low <= '9') {
+            out.push(name[i..i + 1])
+        } else if !out.is_empty() && !out.ends_with("-") { out.push("-") }
+        if out.len() >= 20 { break }
+    }
+    while out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() { return "phrase" }
+    lower(out)
+}
+
+priv fn lower(text: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let ch = text.byte(i)
+        bytes.push_byte(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch })
+    }
+    bytes.to_str() ?? "phrase"
+}
+
+/// A whole score from nothing, naming whatever repeats.
+priv fn publish(score: Score) -> str {
+    let clips: Vec<Vec<Vec<Piece>>> = []
+    let counts: Map<str, u64> = Map.new()
+    for track in score.tracks {
+        for clip in track.clips {
+            let parts: Vec<Vec<Piece>> = []
+            for voice in voices(clip.notes, track.kit) {
+                let pieces = phrases(voice, bar_at(score, clip.start), track.kit)
+                for p in pieces { counts.insert(p.full.clone(), (counts.lookup(p.full) ?? 0) + 1) }
+                parts.push(move pieces)
+            }
+            clips.push(move parts)
+        }
+    }
+    let names: Map<str, str> = Map.new()
+    let taken: Set<str> = Set.new()
+    let defs: Vec<str> = []
+    let body: Vec<str> = []
+    let k: u64 = 0
+    for track in score.tracks {
+        body.push("")
+        body.push(track_line(track))
+        for clip in track.clips {
+            body.push(clip_line(clip))
+            for pieces in clips[k] {
+                let i: u64 = 0
+                while i < pieces.len() {
+                    let p = pieces[i]
+                    if p.size < 2 || (counts.lookup(p.full) ?? 0) < 2 {
+                        body.push("  line ${beat(p.lead)} ${p.loose}")
+                        i += 1
+                        continue
+                    }
+                    if !names.contains(p.full) {
+                        let base = if track.kit { slug(phrase_drum(p.full)) } else { slug(clip.name) }
+                        let name = base.clone()
+                        let n: u64 = 2
+                        while !taken.insert(name.clone()) { name = "$base-$n"; n += 1 }
+                        defs.push("pattern $name ${p.full}")
+                        names.insert(p.full.clone(), name)
+                    }
+                    let run: u64 = 1
+                    while i + run < pieces.len() && pieces[i + run].full == p.full
+                        && near(pieces[i + run].at, p.at + p.width * run.to_f64()) { run += 1 }
+                    let line = "  play ${beat(p.at)} ${names.lookup(p.full) ?? ""}"
+                    if run > 1 { line.push(" x$run") }
+                    body.push(line)
+                    i += run
+                }
+            }
+            k += 1
+        }
+    }
+    let out: Vec<str> = ["song ${quote(score.name)} ${beat(score.length)} ${exact(score.bpm)}"]
+    if !score.studio.is_empty() { out.push(studio_line(score)) }
+    for m in score.meters { out.push(meter_line(m)) }
+    for t in score.tempos { out.push(tempo_line(t)) }
+    if !loops_whole(score) { out.push(loop_line(score)) }
+    let mix: Vec<str> = ["mix"]
+    set_mix(mut mix, score)
+    if mix.len() > 1 { out.push(std.text.join(mix, " ")) }
+    if !defs.is_empty() { out.push("") }
+    for d in move defs { out.push(move d) }
+    for b in move body { out.push(move b) }
+    out.push("")
+    out.push("end")
+    out.push("")
+    std.text.join(out, "\n")
+}
+
+/// Kit phrases hold one drum, so its name makes the best label.
+priv fn phrase_drum(text: str) -> str {
+    for word in text.split(" ") {
+        let end = stem(word)
+        if end > 0 && word[0..end] != "." { return word[0..end].clone() }
+    }
+    ""
+}
+
+priv fn studio_line(score: Score) -> str {
+    "studio ${score.studio}   # sounds and effects are in the .score.cadence file beside this one"
+}
+
+priv fn meter_line(m: Meter) -> str { "meter ${beat(m.beat)} ${m.numerator}/${m.denominator}" }
+
+priv fn tempo_line(t: Tempo) -> str {
+    let out = "tempo ${beat(t.beat)} ${exact(t.bpm)}"
+    if t.ramp { out.push(" ramp") }
+    out
+}
+
+priv fn loop_line(score: Score) -> str {
+    "loop ${beat(score.loop_start)} ${beat(score.loop_end)} ${if score.looping { "on" } else { "off" }}"
+}
+
+priv fn loops_whole(score: Score) -> bool {
+    score.looping && score.loop_start == 0.0 && near(score.loop_end, score.length)
+}
+
+/// Sets `key=value` in place, adding it only when it differs from what leaving it out means.
+priv fn assign(mut words: Vec<str>, key: str, value: f64, plain: f64) {
+    let prefix = "$key="
+    for i in 1..words.len() {
+        if !words[i].starts_with(prefix) { continue }
+        let old = std.num.parse_f64(words[i][prefix.len()..words[i].len()]) ?? UNSET
+        if (old - value).abs() > 0.0000005 { words[i] = "$prefix${exact(value)}" }
+        return
+    }
+    if (plain - value).abs() > 0.0000005 { words.push("$prefix${exact(value)}") }
+}
+
+priv fn flag(mut words: Vec<str>, name: str, on: bool) {
+    for i in 1..words.len() {
+        if words[i] != name { continue }
+        if !on { words.remove(i) ?? "" }
+        return
+    }
+    if on { words.push(name.clone()) }
+}
+
+priv fn set_mix(mut words: Vec<str>, score: Score) {
+    assign(mut words, "master", score.master, 0.85)
+    assign(mut words, "swing", score.swing, 0.0)
+    flag(mut words, "click", score.click)
+}
+
+priv fn set_track(mut words: Vec<str>, track: Track) {
+    assign(mut words, "gain", track.gain, 0.7)
+    assign(mut words, "pan", track.pan, 0.0)
+    assign(mut words, "reverb", track.reverb, 0.1)
+    assign(mut words, "delay", track.delay, 0.0)
+    flag(mut words, "mute", track.muted)
+    flag(mut words, "solo", track.solo)
+    let i: u64 = 4
+    while i < words.len() {
+        let key = words[i][0..words[i].find("=") ?? 0].clone()
+        let kept = !tweakable(key)
+        for t in track.tweaks { if t.key == key { kept = true } }
+        if kept { i += 1 } else { words.remove(i) ?? "" }
+    }
+    for t in track.tweaks { assign(mut words, t.key, t.value, UNSET) }
+}

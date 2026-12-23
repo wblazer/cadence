@@ -1,0 +1,211 @@
+namespace cadence
+
+// Runs a circuit briefly, the way the engine does, so each module can show its own signal.
+// This is a picture of a steady C4 (or a test chord for effects), not a meter of the song.
+
+pub struct GridTrace { id: u64, v: Vec<f32> }
+
+@derive(Copy)
+struct GridCell { phase: f64 = 0.0, x: f32 = 0.0, y: f32 = 0.0, z: f32 = 0.0, rng: u32 = 0, high: bool = false, rising: bool = false }
+
+const GRID_RATE: f32 = 48000.0
+const TURN: f32 = 6.2831855
+
+fn wrap(t: f32) -> f32 { t-std.f32.floor(t) }
+fn wrap64(t: f64) -> f64 { t-std.f64.floor(t) }
+
+@overflow(wrap)
+fn grid_white(mut seed: u32) -> f32 {
+    seed = seed ^ (seed << 13u32)
+    seed = seed ^ (seed >> 17u32)
+    seed = seed ^ (seed << 5u32)
+    let v = if seed >= 2147483648u32 { seed.to_f64()-4294967296.0f64 } else { seed.to_f64() }
+    (v/2147483648.0f64).to_f32()
+}
+
+@overflow(wrap)
+fn grid_seed(node: u64) -> u32 {
+    let salt = node.to_u32()*0x9e3779b9u32
+    let rng: u32 = 109u32+0xa511e9b3u32
+    let v = rng ^ salt
+    if v == 0u32 { 1u32 } else { v }
+}
+
+fn blep(t: f32, dt: f32) -> f32 {
+    if t < dt { let x = 1.0-t/dt; return -x*x }
+    if t > 1.0-dt { let x = 1.0+(t-1.0)/dt; return x*x }
+    0.0
+}
+
+fn grid_wave(mode: u64, t: f32, dt: f32, width: f32) -> f32 {
+    match mode {
+        0 => std.f32.sin(TURN*t)
+        1 => 1.0-4.0*(t-0.5).abs()
+        2 => 2.0*t-1.0-blep(t,dt)
+        _ => (if t < width { 1.0 } else { -1.0 })+1.0-width*2.0+blep(t,dt)-blep(wrap(t-width),dt)
+    }
+}
+
+pub fn grid_pulse_hit(index: u64, steps: u64, hits: u64, rotate: u64) -> bool {
+    if steps == 0u64 { return false }
+    let i = (index+steps-rotate%steps)%steps
+    i*hits%steps < hits
+}
+
+pub fn grid_lane_at(u: GridUnit, phase: f32, shift: f32) -> f32 {
+    let n = if u.n[0] == 0u64 { 1u64 } else { u.n[0] }
+    let at = wrap(phase)*n.to_f32()
+    let step = (std.f32.floor(at)+std.f32.round(shift)).to_i64()
+    let i = (((step%n.to_i64())+n.to_i64())%n.to_i64()).to_u64()
+    if u.mode == 0u64 { return u.row[i] }
+    u.row[i]+std.f32.fract(at)*(u.row[(i+1u64)%n]-u.row[i])
+}
+
+fn grid_glide(seconds: f32) -> f32 { 1.0-std.f32.exp(-1.0/(seconds*GRID_RATE)) }
+fn grid_fall(seconds: f32) -> f32 { std.f32.exp(-5.0/maxf(1.0,seconds*GRID_RATE)) }
+
+/// macros: morph, motion, tone, resonance, width.
+pub fn grid_probe(g: GridGraph, effect: bool, macros: [f32; 5]) -> Vec<GridTrace> {
+    let out: Vec<GridTrace> = []
+    if grid_trouble(g,effect) != "" { return out }
+    let live = grid_live(g)
+    let order: Vec<u64> = []
+    for i in grid_order(g) { if live[i] { order.push(i) } }
+    let cells: [GridCell; 32] = [GridCell {}; 32]
+    let from: [[u64; 3]; 32] = [[32u64; 3]; 32]
+    for i in order {
+        cells[i].rng = grid_seed(g.nodes[i].id)
+        for k in 0u64..3u64 { let id = g.nodes[i].unit.src[k]; if id != 0u64 { from[i][k] = grid_at(g,id) } }
+        out.push(GridTrace { id: g.nodes[i].id, v: [] })
+    }
+    // Slot 32 is silence, so an open input reads zero.
+    let bus: [f32; 33] = [0.0; 33]
+    let note: f32 = 261.6256/GRID_RATE
+    for tick in 0u64..704u64 {
+        let song = if effect { 0.25f64+tick.to_f64()/24000.0f64 } else { tick.to_f64()/24000.0f64 }
+        let t = tick.to_f32()/GRID_RATE
+        for k in 0u64..order.len() {
+            let i = order[k]
+            let u = g.nodes[i].unit
+            let m = cells[i]
+            let a = bus[from[i][0]]
+            let b = bus[from[i][1]]
+            let c = bus[from[i][2]]
+            let v: f32 = match u.kind {
+                GU_INPUT => {
+                    let ph = TURN*(if u.mode == 0u64 { 261.63f32 } else { 392.0f32 })*t
+                    0.25*std.f32.sin(ph)+0.1*std.f32.sin(ph*5.0)
+                }
+                GU_BEAT => grid_wave(u.mode,wrap(wrap64(song/u.v[0].to_f64()).to_f32()+u.v[1]),0.0,0.5)
+                GU_FOLLOWER => { let level = a.abs(); m.x += (level-m.x)*grid_glide(if level > m.x { u.v[0] } else { u.v[1] }); m.x }
+                GU_OSC => {
+                    let bend = if u.src[0] == 0u64 { 1.0f32 } else { std.f32.exp2(a/12.0) }
+                    let dt = minf(note*u.v[0]*std.f32.exp2(u.v[1]/1200.0)*bend,0.49)
+                    let ph = wrap(m.phase.to_f32()+b*u.v[2])
+                    m.phase = wrap64(m.phase+dt.to_f64())
+                    grid_wave(u.mode,ph,dt,u.v[3])*minf((0.49-dt)*20.0,1.0)
+                }
+                GU_NOISE => {
+                    let n = grid_white(mut m.rng)
+                    if u.mode == 0u64 { n }
+                    else if u.mode == 1u64 {
+                        m.x = 0.99765*m.x+n*0.099046
+                        m.y = 0.963*m.y+n*0.296516
+                        m.z = 0.57*m.z+n*1.05269
+                        0.225*(m.x+m.y+m.z+n*0.1848)
+                    } else { m.x = 0.997*m.x+n*0.046; m.x }
+                }
+                GU_LFO => {
+                    let ph = wrap(m.phase.to_f32()+u.v[1])
+                    m.phase = wrap64(m.phase+(u.v[0]/GRID_RATE).to_f64())
+                    grid_wave(u.mode,ph,u.v[0]/GRID_RATE,0.5)
+                }
+                GU_CONTROL => match u.mode {
+                    0 => 0.85
+                    1 => 1.0
+                    3 => 0.37
+                    4 => macros[0]
+                    5 => macros[1]
+                    6 => macros[2]
+                    7 => macros[3]
+                    8 => macros[4]
+                    11 => 64.0/127.0
+                    12 => 1.0
+                    _ => 0.0
+                }
+                GU_ENVELOPE => {
+                    let gate = u.src[0] == 0u64 || a > 0.0
+                    if !gate { m.x *= grid_fall(u.v[3]) }
+                    else if !m.high || m.rising { m.x = minf(1.0,m.x+1.0/maxf(1.0,u.v[0]*GRID_RATE)); m.rising = m.x < 1.0 }
+                    else { m.x = u.v[2]+(m.x-u.v[2])*grid_fall(u.v[1]) }
+                    m.high = gate
+                    m.x
+                }
+                GU_STEPS => { let step = (m.phase.to_u64())%8u64; m.phase += (u.v[0]/GRID_RATE).to_f64(); u.row[step] }
+                GU_PHASE => {
+                    let beat = if u.mode == 2u64 { song/4.0f64 } else { song }
+                    wrap64(beat*u.n[0].to_f64()/u.n[1].to_f64()+u.v[0].to_f64()).to_f32()
+                }
+                GU_LANE => grid_lane_at(u,a,b)
+                GU_PULSE => {
+                    let pos = minf(wrap(a),0.9999999)*u.n[0].to_f32()
+                    let cell = pos.to_u64()
+                    if m.y != (cell+1u64).to_f32() {
+                        let push = clamp(b,-1.0,1.0)
+                        let reach = if push < 0.0 { u.n[1] } else { u.n[0]-minu(u.n[0],u.n[1]) }
+                        m.high = grid_pulse_hit(cell,u.n[0],std.f32.round(u.n[1].to_f32()+reach.to_f32()*push).to_u64(),u.n[2])
+                        m.y = (cell+1u64).to_f32()
+                    }
+                    if m.high && std.f32.fract(pos) < u.v[0] { 1.0f32 } else { 0.0f32 }
+                }
+                GU_CONSTANT => u.v[0]
+                GU_SCALE => a*u.v[0]+u.v[1]
+                GU_ADD => a+b
+                GU_MULTIPLY => a*b
+                GU_MIX => a+clamp(u.v[0]+c*u.v[1],0.0,1.0)*(b-a)
+                GU_FILTER => {
+                    let damping = 1.6-1.48*u.v[1]
+                    let hz = u.v[0]/GRID_RATE*(if u.src[1] == 0u64 { 1.0f32 } else { std.f32.exp2(clamp(b*u.v[2],-16.0,16.0)) })
+                    let w = std.f32.tan(3.1415927*clamp(hz,0.000025,0.455))
+                    let k0 = 1.0/(1.0+w*(w+damping))
+                    let delta = a-m.y
+                    let band = k0*m.x+k0*w*delta
+                    let low = m.y+k0*w*m.x+k0*w*w*delta
+                    m.x = 2.0*band-m.x
+                    m.y = 2.0*low-m.y
+                    match u.mode {
+                        0 => low
+                        1 => a-damping*band-low
+                        2 => band
+                        _ => a-damping*band
+                    }
+                }
+                GU_SHAPE => {
+                    let amount = if u.mode == 3u64 { std.f32.exp2(10.0-u.v[0]*0.5625) } else { u.v[0] }
+                    let x = a*amount
+                    match u.mode {
+                        0 => { let y = clamp(x,-3.0,3.0); y*(27.0+y*y)/(27.0+9.0*y*y) }
+                        1 => 1.0-4.0*(wrap(0.25*(x+1.0))-0.5).abs()
+                        2 => clamp(x,-1.0,1.0)
+                        _ => std.f32.round(x)/amount
+                    }
+                }
+                GU_RESONATE => {
+                    let radius = std.f32.exp(-6.9077554/(u.v[1]*GRID_RATE))
+                    let (sn,cs) = std.f32.sin_cos(TURN*minf(note*u.v[0],0.48))
+                    let x = radius*(m.x*cs-m.y*sn)+a*std.f32.sqrt(maxf(0.0,1.0-radius*radius))
+                    m.y = radius*(m.y*cs+m.x*sn)
+                    m.x = x
+                    m.y
+                }
+                GU_HOLD => { let high = b > 0.0; if high && !m.high { m.x = a }; m.high = high; m.x }
+                GU_SLEW => { m.x += (a-m.x)*grid_glide(u.v[0]); m.x }
+                _ => 0.0
+            }
+            cells[i] = m
+            bus[i] = clamp(v,-128.0,128.0)
+            if tick >= 320u64 && tick%4u64 == 0u64 { out[k].v.push(bus[i]) }
+        }
+    }
+    out
+}

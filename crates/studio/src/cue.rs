@@ -98,6 +98,7 @@ fn changed_phrases(a: &Project, take: &Variation) -> Option<(f64, f64)> {
             if (c.start, c.length, c.muted, c.audio)
                 != (old.start, old.length, old.muted, old.audio)
                 || c.takes != old.takes
+                || c.performance != old.performance
             {
                 mark(c.start, c.length);
                 continue;
@@ -505,6 +506,31 @@ mod tests {
         s.act(Command::Discard);
         assert_eq!(s.session.project().length, 64.);
         assert_eq!(s.status.beat, 31.25);
+    }
+
+    #[test]
+    fn a_note_edit_does_not_hide_the_performance_change_in_the_next_clip() {
+        let mut s = Studio::startup(true);
+        s.edit(
+            "Two phrases",
+            serde_json::from_value(json!([
+                {"op":"add_clip","track":1,"id":20,"start":0,"length":8,
+                    "notes":[{"start":0,"length":1,"pitch":65}]},
+                {"op":"add_clip","track":1,"id":30,"start":8,"length":8,
+                    "notes":[{"start":0,"length":6,"pitch":65}]}
+            ]))
+            .unwrap(),
+        );
+        s.act(Command::Propose {
+            label: "Lower the call and bend the answer".into(),
+            edits: serde_json::from_value(json!([
+                {"op":"transpose","clip":20,"semitones":-1},
+                {"op":"performance","clip":30,"points":[{"beat":4,"state":{"bend":2200}}]}
+            ]))
+            .unwrap(),
+        });
+        let cue = s.cue.as_ref().unwrap();
+        assert_eq!((cue.start, cue.end), (0., 16.));
     }
 
     #[test]

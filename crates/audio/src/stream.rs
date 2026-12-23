@@ -5,7 +5,12 @@ use crate::{
 use anyhow::{Result, bail};
 use cadence_core::{REGION_CACHE_PAGES, STREAM_PAD as PAD, STREAM_PAGE as PAGE, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
-use std::{ops::Range, sync::Arc, thread, time::Duration};
+use std::{
+    ops::{BitAndAssign, Range},
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +20,38 @@ pub(crate) use cache::Cache;
 const SAMPLER_PAGES: usize = 512;
 const QUEUE: usize = REGION_CACHE_PAGES + SAMPLER_PAGES;
 const NONE: usize = usize::MAX;
+const PAGE_EDGE: usize = PAGE / 8;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Primed {
+    pub now: bool,
+    pub ahead: bool,
+}
+
+impl Primed {
+    pub const READY: Self = Self {
+        now: true,
+        ahead: true,
+    };
+
+    pub fn later(self) -> Self {
+        Self {
+            now: true,
+            ahead: self.now & self.ahead,
+        }
+    }
+
+    pub fn all(self) -> bool {
+        self.now & self.ahead
+    }
+}
+
+impl BitAndAssign for Primed {
+    fn bitand_assign(&mut self, other: Self) {
+        self.now &= other.now;
+        self.ahead &= other.ahead;
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 struct Key {
@@ -87,6 +124,45 @@ impl Worker {
     }
 }
 
+#[cfg(test)]
+pub(crate) struct SlowDisk {
+    jobs: Consumer<Job>,
+    ready: Producer<Ready>,
+    waiting: std::collections::VecDeque<(u64, Ready)>,
+    clock: u64,
+    pub latency: u64,
+}
+
+#[cfg(test)]
+impl SlowDisk {
+    pub fn advance(&mut self, frames: u64) {
+        let start = self.clock;
+        self.clock += frames;
+        while let Ok(mut job) = self.jobs.pop() {
+            read(job.key, &job.sample, &mut job.data).unwrap();
+            let from = self
+                .waiting
+                .back()
+                .map_or(start, |(due, _)| start.max(*due));
+            self.waiting.push_back((
+                from + self.latency,
+                Ready {
+                    slot: job.slot,
+                    data: job.data,
+                },
+            ));
+        }
+        while self
+            .waiting
+            .front()
+            .is_some_and(|(due, _)| *due <= self.clock)
+        {
+            let (_, done) = self.waiting.pop_front().unwrap();
+            assert!(self.ready.push(done).is_ok());
+        }
+    }
+}
+
 impl Cache {
     pub fn prepare(pages: usize, sampler: bool) -> Self {
         Self::new(pages.min(REGION_CACHE_PAGES) + if sampler { SAMPLER_PAGES } else { 0 })
@@ -112,6 +188,24 @@ impl Reader {
             errors: 0,
             error: None,
         }
+    }
+
+    #[cfg(test)]
+    pub fn simulated(cache: Cache, latency: u64) -> (Self, SlowDisk) {
+        let (send, jobs) = RingBuffer::new(QUEUE);
+        let (ready, recv) = RingBuffer::new(QUEUE);
+        let mut reader = Self::new(true, cache);
+        reader.worker = Some(Worker { send, recv });
+        (
+            reader,
+            SlowDisk {
+                jobs,
+                ready,
+                waiting: Default::default(),
+                clock: 0,
+                latency,
+            },
+        )
     }
 
     pub fn grow(&mut self, space: &mut Cache) {
@@ -180,16 +274,20 @@ impl Reader {
         self.cache.find(key).or_else(|| self.load(sample, key))
     }
 
-    pub fn prime(&mut self, sample: &Arc<Sample>, at: usize, rev: bool) -> bool {
-        self.ready(sample, at, rev).unwrap_or(true)
+    pub fn prime(&mut self, sample: &Arc<Sample>, at: usize, rev: bool) -> Primed {
+        self.request(sample, at, rev).unwrap_or(Primed::READY)
     }
 
     pub fn ready(&mut self, sample: &Arc<Sample>, at: usize, rev: bool) -> Result<bool, ()> {
+        self.request(sample, at, rev).map(Primed::all)
+    }
+
+    fn request(&mut self, sample: &Arc<Sample>, at: usize, rev: bool) -> Result<Primed, ()> {
         let Some(token) = sample.disk.as_ref().and_then(|d| d.token()) else {
-            return Ok(true);
+            return Ok(Primed::READY);
         };
         if self.worker.is_none() || at >= sample.frame_count() {
-            return Ok(true);
+            return Ok(Primed::READY);
         }
         if self.worker.as_ref().is_some_and(|w| w.send.is_abandoned()) {
             self.errors = self.errors.max(1);
@@ -202,7 +300,10 @@ impl Reader {
             Some(i) if self.cache.slots[i].data.is_empty() => Err(()),
             Some(_) => Ok(true),
         };
-        let mut ready = loaded(page)?;
+        let mut ready = Primed {
+            now: loaded(page)?,
+            ahead: true,
+        };
         let next = if rev {
             page.checked_sub(1)
         } else {
@@ -211,7 +312,12 @@ impl Reader {
         if let Some(page) = next
             && page * PAGE < sample.frame_count()
         {
-            ready &= loaded(page)?;
+            let next = loaded(page)?;
+            let left = if rev { at % PAGE } else { PAGE - at % PAGE };
+            if left <= PAGE_EDGE {
+                ready.now &= next;
+            }
+            ready.ahead = next;
         }
         Ok(ready)
     }

@@ -1,0 +1,10 @@
+Package {
+    name: "cadence_sound"
+    version: "0.1.0"
+    batches: [
+        Batch { name: "grid", include: ["blood/sound/*.blood"] }
+    ]
+    ffi: Ffi {
+        symbols: ["cadence_grid_check_v1", "cadence_grid_run_v1", "cadence_grid_tick_v1", "sinf", "cosf", "exp2f"]
+    }
+}

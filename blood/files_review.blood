@@ -1,0 +1,165 @@
+/// The A/B review inside the Agent dialog: what B changes, hearing both sides, then Keep or Discard.
+namespace cadence
+
+pub struct FilesReview {
+    id: u64 = 0
+    asked: u64 = 0
+    ready: bool = false
+    listed: bool = false
+    title: str = ""
+    lines: Vec<str> = []
+    more: u64 = 0
+    complete: bool = true
+    omitted: Vec<str> = []
+    looping: bool = false
+    from: f32 = 0.0
+    beats: f32 = 0.0
+    cue_hint: str = ""
+    issue: str = ""
+}
+
+pub fn files_reviewing(s: Studio) -> bool { s.files.mode == "agent" && !s.song.side.is_empty() }
+
+/// Asks once per revision. The engine compares live A with live B whichever is heard.
+fn files_review_ask(mut s: Studio, again: bool = false) {
+    if !files_reviewing(s) || !again && s.files.review.asked == s.song.generation { return }
+    if s.files.review.asked != s.song.generation { s.files.review = FilesReview {} }
+    s.files.review.asked = s.song.generation
+    s.files.review.id = files_query(mut s, "{\"op\":\"variation\"}")
+}
+
+fn files_strings(v: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if v is .List { items } {
+        for n in 0..items.len() { if items.get(n) is .Str { value } { out.push(value.clone()) } }
+    }
+    out
+}
+
+fn files_cue_hint(review: std.json.Value, from: f64, beats: f64) -> str {
+    let end = from + beats
+    let partial = !files_flag(review, "complete") || files_whole(review, "settings_total") > 0 || files_whole(review, "lines_omitted") > 0
+    let notes = false
+    let outside = "Other bars change too."
+    if files_get(review, "clips") is .List { items } {
+        if files_whole(review, "clips_total") > items.len() { partial = true }
+        for n in 0..items.len() {
+            let one = items.get(n)
+            let change = files_str(one, "change")
+            if change == "unchanged" { continue }
+            if change == "added" || change == "removed" {
+                let at = files_num(one, "start")
+                if files_get(one, "start") is .Number { .. } && (at < from || at >= end) { return outside }
+                partial = true
+            }
+            if files_get(one, "changes") is .List { items: changes } { if changes.len() > 0 { partial = true } }
+            if files_flag(files_get(one, "expression"), "changed") { partial = true }
+            if files_get(one, "rows") is .List { items: rows } {
+                if rows.len() == 0 || files_whole(one, "rows_total") > rows.len() || files_whole(one, "next_offset") > 0 { partial = true }
+                for k in 0..rows.len() {
+                    let row = rows.get(k)
+                    if !(files_get(row, "song_beat") is .Number { .. }) { partial = true; continue }
+                    let at = files_num(row, "song_beat")
+                    if at < from || at >= end { return outside }
+                    if files_str(row, "change") == "moved" { partial = true }
+                    if files_get(row, "start") is .List { items: starts } {
+                        if starts.len() == 2 && files_get(one, "start") is .Number { .. } {
+                            if starts.get(0) is .Number { value } {
+                                let before = files_num(one, "start") + (std.num.parse_f64(value.text) ?? 0.0)
+                                if before < from || before >= end { return outside }
+                            }
+                        } else { partial = true }
+                    }
+                    notes = true
+                }
+            } else { partial = true }
+        }
+    }
+    if partial || !notes { "Preview · check the full song." } else { "Compare the changed notes." }
+}
+
+fn files_review_take(mut s: Studio, ok: bool, words: str, data: std.json.Value) {
+    let v = files_get(data, "review")
+    let cue = files_get(data, "cue")
+    let was = s.files.review.asked
+    s.files.review = FilesReview {
+        asked: was
+        ready: true
+        listed: ok && v is .Object { .. }
+        title: files_str(v, "title")
+        lines: files_strings(files_get(v, "lines"))
+        more: files_whole(v, "lines_omitted")
+        complete: files_flag(v, "complete")
+        omitted: files_strings(files_get(v, "omitted"))
+        looping: files_flag(cue, "active")
+        from: files_num(cue, "start").to_f32()
+        beats: files_num(cue, "beats").to_f32()
+        cue_hint: files_cue_hint(v, files_num(cue, "start"), files_num(cue, "beats"))
+        issue: if ok { "" } else { words.clone() }
+    }
+}
+
+pub struct FilesLine { t: str, c: u32, face: u8, dot: bool, inset: bool = false }
+
+/// Every change as wrapped rows, with anything the engine left out said plainly at the end.
+pub fn files_review_rows(s: Studio, w: f32) -> Vec<FilesLine> {
+    let f = s.files.review
+    let adv = s.files.adv
+    let out: Vec<FilesLine> = []
+    if !f.ready { out.push(FilesLine { t: "Comparing A and B…", c: DIM, face: 0, dot: false }); return out }
+    if !f.listed {
+        let words = if f.issue.is_empty() { "This engine can’t list the changes. Listen to both sides before you decide." } else { "The changes couldn’t be listed: ${f.issue}" }
+        for t in files_wrap(adv, words, w - 20.0, 13.5, 0) { out.push(FilesLine { t: t.clone(), c: PEACH, face: 0, dot: false }) }
+        return out
+    }
+    for line in f.lines {
+        let quiet = line.starts_with("Unchanged") || line.starts_with("Everything else")
+        let notes = line.len() > 0 && line.byte(0) >= 48u8 && line.byte(0) <= 57u8
+        let first = !quiet && !notes
+        for t in files_wrap(adv, line, w - 48.0, 13.5, 0) { out.push(FilesLine { t: t.clone(), c: if quiet { DIM } else if notes { 0xd4d3db } else { WHITE }, face: 0, dot: first, inset: true }); first = false }
+    }
+    if f.lines.len() == 0 && f.complete { out.push(FilesLine { t: "No musical difference. A and B sound the same.", c: DIM, face: 0, dot: false }) }
+    if f.more > 0 { out.push(FilesLine { t: if f.more == 1 { "and 1 more change" } else { "and ${f.more} more changes" }, c: LILAC, face: 2, dot: false }) }
+    if !f.complete {
+        let rest: str = ""
+        for i in 0..f.omitted.len() { if i > 0 { rest.push("; ") }; rest.push(f.omitted[i]) }
+        let words = if rest.is_empty() { "Some changes are not listed here." } else { "Not listed here: $rest" }
+        for t in files_wrap(adv, words, w - 20.0, 13.5, 0) { out.push(FilesLine { t: t.clone(), c: PEACH, face: 0, dot: false }) }
+    }
+    out
+}
+
+pub fn files_review_list(s: Studio, p: ui.Rect) -> ui.Rect { r(p.x + 24.0, p.y + 236.0, p.w - 48.0, maxf(44.0, p.h - 236.0 - 76.0)) }
+
+fn files_review_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
+    let f = s.files
+    let x = p.x + 24.0
+    let w = p.w - 48.0
+    let busy = f.op != 0
+    files_put(mut o, x, p.y + 56.0, w, files_fit(f.adv, "“${s.song.proposal}”", w, 15.0, 2), LILAC, 15.0, 2)
+    files_put(mut o, x, p.y + 80.0, w, files_fit(f.adv, if files_linked(s) { "B is a proposal. Your song and ${files_base(s.song.score_path)} stay as they were until you keep it." } else { "B is a proposal. Your song stays as it was until you keep it." }, w, 12.5, 0), DIM, 12.5)
+    let half = (w - 8.0) * 0.5
+    files_press(mut o, r(x, p.y + 110.0, half, 44.0), FILES_A_SIDE, 0, if s.song.side == "a" { "A · Hearing your song" } else { "A · Your song" }, FILES_K_CHOICE, s.song.side == "a", busy, MINT)
+    files_press(mut o, r(x + half + 8.0, p.y + 110.0, half, 44.0), FILES_A_SIDE, 1, if s.song.side == "b" { "B · Hearing the proposal" } else { "B · The proposal" }, FILES_K_CHOICE, s.song.side == "b", busy, LILAC)
+    let bars = files_bars(s, f.review.from, f.review.beats)
+    let span = "${files_lower(bars[0..1])}${bars[1..bars.len()]}"
+    let known = f.review.ready && f.review.beats > 0.0
+    files_press(mut o, r(x, p.y + 162.0, half, 36.0), FILES_A_CUE, 0, if f.review.looping { "Stop the loop" } else if known { "Loop $span" } else { "Loop the change" }, FILES_K_BUTTON, f.review.looping, busy || !known || s.live.recording, MINT)
+    files_put(mut o, x + half + 10.0, p.y + 172.0, half - 10.0, files_fit(f.adv, if f.review.looping { "Switch A and B while it plays." } else if known { f.review.cue_hint.clone() } else { "" }, half - 10.0, 12.5, 0), DIM, 12.5)
+    files_put(mut o, x, p.y + 212.0, w, if f.review.title.is_empty() { "What B changes" } else { files_fit(f.adv, f.review.title, w, 13.0, 2) }, DIM, 13.0, 2)
+    let list = files_review_list(s, p)
+    o.push(FilesItem { kind: FILES_K_BOX, r: list, c: BG, size: 8.0 })
+    let rows = files_review_rows(s, list.w)
+    for i in 0..rows.len() {
+        let y = list.y + 10.0 + i.to_f32() * 22.0 - f.scroll
+        if y > list.y + list.h || y + 22.0 < list.y { continue }
+        if rows[i].dot { o.push(FilesItem { kind: FILES_K_BOX, r: r(list.x + 14.0, y + 8.0, 5.0, 5.0), c: LILAC, size: 2.5, list: true }) }
+        o.push(FilesItem { kind: FILES_K_TEXT, r: r(list.x + (if rows[i].inset { 28.0 } else { 14.0 }), y, list.w - 36.0, 21.0), label: rows[i].t.clone(), c: rows[i].c, size: 13.5, face: rows[i].face, list: true })
+    }
+    let foot = p.y + p.h - 54.0
+    let right = p.x + p.w - 24.0
+    files_press(mut o, r(right - 104.0, foot, 104.0, 36.0), FILES_A_SIDE, 3, "Keep B", FILES_K_MAIN, false, busy)
+    files_press(mut o, r(right - 210.0, foot, 98.0, 36.0), FILES_A_SIDE, 4, "Discard…", FILES_K_BUTTON, false, busy, RED)
+    if busy || !f.error.is_empty() { files_status(s, mut o, x, foot + 1.0, w - 222.0); return }
+    files_copy(s, mut o, r(x, foot, minf(178.0, w - 222.0), 36.0), 4, if w < 460.0 { "Copy check" } else { "Copy a check for agents" }, FILES_K_BUTTON, !files_ready(s))
+}

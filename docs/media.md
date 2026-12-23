@@ -154,9 +154,12 @@ mix isn't constrained by the audio device deadline.
 The live renderer exchanges owned 8,192-frame pages with 24 guard frames
 per side over bounded queues. The disk worker fills buffers as needed;
 they can be reused across edits until the renderer closes. Cold seeks
-prime for up to half a second before advancing. A late page renders silence
-for that source and reports the interruption, rather than playing stale
-audio or blocking the callback. Offline rendering uses the
+prime for up to half a second before advancing, including the loop entry
+when the loop is about to end. Edits and loop wraps during playback only
+wait for pages that are due now, not for pages still being read ahead. A
+late page renders silence for that source, or pauses the song at a wrap or
+edit so its parts stay together. Both count as late frames. The callback
+never plays stale audio or blocks. Offline rendering uses the
 same interpolation and synchronous page fills on the file worker; a read
 error fails export. `Sample::frame_count()` and `Sample::peaks(range)` are
 resident metadata. Use `Sample::read_frames(start, dst)` and

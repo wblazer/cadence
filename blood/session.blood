@@ -1,0 +1,339 @@
+namespace cadence
+
+@derive(std.Json, Copy)
+pub struct Note { id: u64, start: f32, length: f32, pitch: u64, velocity: f32 }
+
+@derive(std.Json, Copy)
+pub struct Expression {
+    bend: f32 = 0.0
+    modulation: f32 = 0.0
+    expression: f32 = 127.0
+    brightness: f32 = 64.0
+    pressure: f32 = 0.0
+}
+
+@derive(std.Json, Copy)
+pub struct PerformancePoint { beat: f32, state: Expression }
+
+@derive(std.Json, Copy)
+pub struct Point { beat: f32, value: f32 }
+
+@derive(std.Json)
+pub struct Automation { param: str, points: Vec<Point> }
+
+@derive(std.Json)
+pub struct Clip {
+    id: u64
+    name: str
+    start: f32
+    length: f32
+    muted: bool
+    audio: bool
+    peaks: Vec<f32> = []
+    note_count: u64 = 0
+    notes: Vec<Note> = []
+    performance: Vec<PerformancePoint> = []
+    @std.Json(raw: true, rename: "region") audio_json: str = "null"
+}
+
+@derive(std.Json)
+pub struct Track {
+    id: u64
+    name: str
+    instrument: str
+    color: u64
+    gain: f32
+    pan: f32
+    muted: bool
+    solo: bool
+    reverb: f32
+    delay: f32
+    clips: Vec<Clip> = []
+    @std.Json(raw: true) patch: str = "{}"
+    @std.Json(raw: true) inserts: str = "[]"
+    @std.Json(raw: true) routing: str = "{}"
+    automation: Vec<Automation> = []
+    @std.Json(raw: true) sample: str = "null"
+    voice: str = ""
+    print_source: Option<u64> = .None
+    @std.Json(raw: true) plugins: str = "[]"
+}
+
+@derive(std.Json, Copy)
+pub struct Tempo { beat: f32, bpm: f32, ramp: bool = false }
+
+@derive(std.Json, Copy)
+pub struct Meter { beat: f32, numerator: u64, denominator: u64 }
+
+@derive(std.Json)
+pub struct Song {
+    generation: u64 = 0
+    name: str = "Connecting…"
+    bpm: f32 = 112.0
+    length: f32 = 64.0
+    loop_start: f32 = 0.0
+    loop_end: f32 = 64.0
+    looping: bool = false
+    metronome: bool = false
+    swing: f32 = 0.0
+    master: f32 = 0.85
+    dirty: bool = false
+    tempos: Vec<Tempo> = []
+    meters: Vec<Meter> = []
+    tracks: Vec<Track> = []
+    @std.Json(raw: true) inserts: str = "[]"
+    path: str = ""
+    score_path: str = ""
+    score_status: str = ""
+    score_trouble: bool = false
+    score_conflict: bool = false
+    socket: str = ""
+    side: str = ""
+    proposal: str = ""
+    undo: str = ""
+    redo: str = ""
+    next_id: u64 = 1
+    track_count: u64 = 0
+    engine: str = ""
+    projects: str = ""
+    partial: str = ""
+}
+
+/// Where an agent asked the window to look.
+@derive(std.Json)
+pub struct AgentView { start: f32 = 0.0, beats: f32 = 0.0, track_offset: u64 = 0, follow: bool = false }
+
+@derive(std.Json)
+pub struct Pulse {
+    generation: u64 = 0
+    beat: f32 = 0.0
+    playing: bool = false
+    recording: bool = false
+    bpm: f32 = 112.0
+    track: u64 = 0
+    clip: u64 = 0
+    left: f32 = 0.0
+    right: f32 = 0.0
+    peaks: Vec<f32> = []
+    stereo: Vec<f32> = []
+    busy: u64 = 0
+    device: str = ""
+    sample_rate: u64 = 0
+    xruns: u64 = 0
+    silent: bool = false
+    notes: Vec<u64> = []
+    duck: f32 = 0.0
+    take: Option<MicTake> = .None
+    output: str = ""
+    problem: Option<str> = .None
+    task: str = ""
+    percent: f32 = 0.0
+    task_id: u64 = 0
+    panel: str = ""
+    view_serial: u64 = 0
+    view: Option<AgentView> = .None
+    preview: bool = false
+    note_clip: u64 = 0
+    note_take: Vec<TakeNote> = []
+    comp: Option<TakesLive> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct TakeNote { start: f32 = 0.0, length: f32 = 0.0, pitch: u64 = 60, velocity: f32 = 0.8 }
+
+@derive(std.Json)
+struct Packet { kind: str = "", generation: u64 = 0, id: u64 = 0, ok: bool = true, text: str = "" }
+
+pub fn track_index(s: Studio) -> u64 {
+    for i in 0u64..s.song.tracks.len() {
+        if s.song.tracks[i].id == s.track { return i }
+    }
+    s.song.tracks.len()
+}
+
+pub fn clip_index(s: Studio) -> u64 {
+    let t = track_index(s)
+    if t == s.song.tracks.len() { return 0 }
+    for i in 0u64..s.song.tracks[t].clips.len() {
+        if s.song.tracks[t].clips[i].id == s.clip { return i }
+    }
+    s.song.tracks[t].clips.len()
+}
+
+pub fn quote(value: str) -> str { std.json.encode<str>(value) }
+pub fn num(v: f32) -> str { std.json.encode<f32>(v) }
+
+pub fn toast(mut s: Studio, message: str) {
+    s.notice = message.clone()
+    s.notice_end = s.now + 3200000000u64
+    s.error = false
+}
+
+/// Transport and focus may pass a pending edit. Everything else waits its turn.
+fn passes(body: str) -> bool {
+    if body.contains("\"op\":\"preview\"") || body.contains("\"op\":\"launcher\"") || body.contains("\"op\":\"history\"") || body.contains("\"op\":\"view\"") || body.contains("\"op\":\"form_chart\"") { return true }
+    for name in ["play","pause","stop","seek","select","audition","snapshot","preview","preview_end","device"] {
+        if body.contains("\"action\":\"${name}\"") { return true }
+    }
+    false
+}
+
+/// Queues one JSON request. The generation is stamped as it leaves, so a queued edit follows your
+/// own previous edit instead of being refused as stale.
+pub fn send(mut s: Studio, body: str) {
+    // Replacing the song asks about unsaved work first, whichever panel wanted it.
+    if !s.sh.leave && (body.contains("\"action\":\"open\"") || body.contains("\"action\":\"new\"") || body.contains("\"command\":{\"op\":\"song\"") || body.contains("\"command\":{\"op\":\"recover\"")) { s.sh.wish = body.clone(); return }
+    if !s.connected { toast(mut s,"No session connection"); s.error = true; return }
+    if body.len() > 262080u64 || s.outbox.len() >= 256u64 {
+        toast(mut s,"That change is too large to send at once")
+        s.error = true
+        return
+    }
+    s.outbox.push(body.clone())
+}
+
+/// Whether the request itself carries an id, ignoring ids inside its edits.
+fn has_id(body: str) -> bool {
+    let bytes: [u8] = body
+    let depth: u64 = 0
+    let quoted = false
+    let i: u64 = 0
+    while i < bytes.len() {
+        let b = bytes[i]
+        if quoted {
+            if b == 92u8 { i += 1 } else if b == 34u8 { quoted = false }
+        } else if b == 34u8 {
+            if depth == 1u64 && i+5u64 <= bytes.len() && body[i..].starts_with("\"id\":") { return true }
+            quoted = true
+        } else if b == 123u8 || b == 91u8 { depth += 1 } else if b == 125u8 || b == 93u8 { depth -= 1 }
+        i += 1
+    }
+    false
+}
+
+fn stamped(s: Studio, body: str) -> str {
+    if body.starts_with("{\"generation\":") || body.contains("\"generation\":") && !body.contains("\"command\":") { return body.clone() }
+    let rest = std.text.strip_prefix(body,"{") ?? ""
+    // The engine always answers a named request, even one that changed nothing.
+    let name = if passes(body) || has_id(body) { "" } else { "\"id\":9001," }
+    "{${name}\"generation\":${s.song.generation},${rest}"
+}
+
+pub fn action(mut s: Studio, name: str) { send(mut s,"{\"action\":${quote(name)}}") }
+
+pub fn edits(mut s: Studio, label: str, ops: str) {
+    send(mut s,"{\"action\":\"edit\",\"label\":${quote(label)},\"edits\":${ops}}")
+}
+
+pub fn edit(mut s: Studio, label: str, op: str) { edits(mut s,label,"[${op}]") }
+
+/// Lets you hear a control move before release. The final edit still lands as one undo step.
+pub fn preview_edits(mut s: Studio, ops: str) {
+    if s.now < s.sh.preview_ns+33000000u64 { return }
+    s.sh.preview_ns = s.now
+    send(mut s,"{\"action\":\"preview\",\"edits\":${ops}}")
+}
+
+pub fn select(mut s: Studio, track: u64, clip: u64) {
+    s.track = track
+    s.clip = clip
+    send(mut s,"{\"action\":\"select\",\"track\":${track},\"clip\":${clip}}")
+}
+
+fn transmit(mut s: Studio) needs { Link } {
+    if s.outbox.len() == 0u64 { return }
+    if s.sh.pending != 0u64 && s.now > s.sh.pending { s.sh.pending = 0 }
+    let held: Vec<str> = []
+    let blocked = false
+    for body in s.outbox {
+        let free = passes(body)
+        if blocked || !free && s.sh.pending != 0u64 {
+            // Selection and transport keep their order with the edit they follow.
+            if !free || body.contains("\"action\":\"select\"") { held.push(body.clone()); if !free { blocked = true }; continue }
+        }
+        let line = stamped(s,body)
+        if Link.send(line) != 1 { held.push(body.clone()); blocked = true; continue }
+        if !free { s.sh.pending = s.now+4000000000u64; s.sh.pending_gen = s.song.generation; blocked = true }
+    }
+    s.outbox = move held
+}
+
+/// A refusal releases the queue at once; a success may still be followed by its snapshot.
+fn settle(mut s: Studio, ok: bool, generation: u64) {
+    if s.sh.pending == 0u64 { return }
+    if ok && generation != 0u64 && generation == s.song.generation { s.sh.pending = 0; s.sh.drag.settle = minu(s.sh.drag.settle,s.now+1u64); return }
+    if ok { s.sh.pending = minu(s.sh.pending,s.now+400000000u64) } else { s.sh.pending = 0; s.sh.drag = Drag {} }
+}
+fn minu(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+/// A very large song sends notes only for the selected clip. Clips already seen keep their drawing.
+fn keep_notes(old: Song, mut next: Song) {
+    for i in 0u64..next.tracks.len() {
+        for k in 0u64..next.tracks[i].clips.len() {
+            let id = next.tracks[i].clips[k].id
+            let count = next.tracks[i].clips[k].note_count
+            if count == 0u64 || next.tracks[i].clips[k].notes.len() > 0u64 { continue }
+            for t in old.tracks {
+                if t.id != next.tracks[i].id { continue }
+                for was in t.clips { if was.id == id && was.notes.len() == count { next.tracks[i].clips[k].notes = was.notes.clone() } }
+            }
+        }
+    }
+}
+
+fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
+    let packet = std.json.decode_bytes<Packet>(bytes) ?? Packet {}
+    if packet.kind == "pulse" {
+        s.live = std.json.decode_bytes<Pulse>(bytes) ?? Pulse {}
+        s.sh.pulse_ns = s.now
+        takes_pulse(mut s)
+        if s.live.view_serial != s.sh.view_serial { s.sh.view_serial = s.live.view_serial; if s.live.view_serial != 0u64 { return VIEW } }
+        let choosing = false
+        for body in s.outbox { if body.contains("\"action\":\"select\"") { choosing = true } }
+        if !choosing && s.sh.pending == 0u64 { s.track = s.live.track; s.clip = s.live.clip }
+        roll_file_ask(mut s)
+    } else if packet.kind == "snapshot" {
+        try {
+            let next = std.json.decode_bytes<Song>(bytes)?
+            if next.partial == "notes" { keep_notes(s.song,mut next) }
+            if next.path != s.song.path || next.name != s.song.name {
+                s.sh.cutting = false
+                s.sh.copied.clear()
+            }
+            s.song = move next
+            if s.song.generation != s.sh.pending_gen { s.sh.pending = 0 }
+            return SYNC
+        } catch {
+            std.json.Bad { expected, .. } => {
+                toast(mut s,"Unrecognized session data · ${expected}")
+                s.error = true
+            }
+        }
+    } else if packet.kind == "notice" {
+        settle(mut s,packet.ok,packet.generation)
+        if !packet.ok { s.sh.guard_save = false }
+        // An open dialog explains its own refusals beside the thing that failed.
+        if packet.text != "" && (packet.ok || packet.id == 0u64 || packet.id == 9001u64 || s.modal == "" && !s.shop.open) {
+            toast(mut s,packet.text)
+            s.error = !packet.ok
+        }
+        if packet.id != 0u64 {
+            s.result = std.text.from_utf8_slice(bytes) ?? ""
+            return RESULT
+        }
+    } else if packet.kind == "phrases" {
+        phrase_packet(mut s,bytes)
+    } else if packet.kind == "devices" {
+        devices_take(mut s,bytes)
+    } else if packet.kind == "comp" {
+        takes_packet(mut s,bytes)
+    } else if packet.kind == "result" {
+        s.sh.pending = 0
+        s.result = std.text.from_utf8_slice(bytes) ?? ""
+        return RESULT
+    } else {
+        toast(mut s,"Unreadable engine response")
+        s.error = true
+    }
+    0
+}

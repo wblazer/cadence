@@ -10,7 +10,7 @@ use rune::Waker;
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock, mpsc},
+    sync::{Arc, OnceLock, Weak, mpsc},
     time::{Duration, Instant},
 };
 
@@ -118,7 +118,9 @@ pub(crate) struct Studio {
     pub catalog: Catalog,
     pub extensions: crate::actions::extensions::State,
     pub saved: Option<storage::Saved>,
+    pub native_clean: Weak<Project>,
     pub opened_at: u64,
+    pub score: Option<crate::score::Link>,
     pub autosave: Option<Instant>,
     pub busy: usize,
     pub melody_busy: bool,
@@ -126,10 +128,23 @@ pub(crate) struct Studio {
     pub printing: crate::printing::State,
     pub notice: Option<(String, Instant, bool)>,
     pub silent: bool,
+    pub hand: Option<Instant>,
+    pub headless: bool,
+    pub directed: u64,
     pub bridge_error: Option<String>,
 }
 
 impl Studio {
+    pub fn dirty(&self) -> bool {
+        if self.score.is_some() && self.saved.is_none() {
+            self.session.dirty()
+        } else {
+            !self
+                .native_clean
+                .ptr_eq(&Arc::downgrade(self.session.original()))
+        }
+    }
+
     pub fn new() -> Self {
         Self::startup(false)
     }
@@ -145,6 +160,7 @@ impl Studio {
         let session = Session::new(song).expect("Factory project must be valid");
         Self {
             launcher: Default::default(),
+            native_clean: Arc::downgrade(session.original()),
             session,
             selection,
             clipboard: None,
@@ -179,8 +195,12 @@ impl Studio {
             printing: Default::default(),
             saved: None,
             opened_at: 0,
+            score: None,
             notice: None,
             silent: true,
+            hand: None,
+            headless: false,
+            directed: 0,
             bridge_error: None,
         }
     }
@@ -347,8 +367,13 @@ impl Studio {
         }
     }
 
+    pub fn showing(&self, modal: ui::Modal) -> bool {
+        self.headless || self.ui.modal == Some(modal)
+    }
+
     pub fn hand_editing(&self) -> bool {
-        self.input.editor.is_some()
+        self.hand.is_some_and(|until| Instant::now() < until)
+            || self.input.editor.is_some()
             || self.preview.is_some()
             || self.panning()
             || self.confirming_plugin()
@@ -506,6 +531,7 @@ impl Studio {
             self.autosave,
             self.notice.as_ref().map(|(_, until, _)| *until),
             self.audio_poll().map(|delay| instant + delay),
+            self.score.is_some().then(|| instant + crate::score::POLL),
             (self.stretch.active() || self.printing.active())
                 .then(|| instant + Duration::from_millis(60)),
             self.watching_plugins()
@@ -551,6 +577,7 @@ impl Studio {
         changed |= self.pump_output();
         changed |= self.pump_stretch();
         changed |= self.pump_print();
+        changed |= self.pump_score();
         let now = Instant::now();
         if self
             .notice

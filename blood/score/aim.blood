@@ -1,0 +1,117 @@
+namespace notation
+
+/// The note a `change` reached in a `play` or `line`, under any other changes to it.
+priv fn origin(rows: Vec<Row>, tone: Tone) -> Tone {
+    let at = tone
+    let guard: u64 = 0
+    while rows[at.row].words[0] == "change" && guard < 100000 { at = rows[at.row].prior; guard += 1 }
+    at
+}
+
+priv fn origins(r: Reader, k: u64) -> Vec<Tone> {
+    let out: Vec<Tone> = []
+    for t in r.notes[k] { out.push(origin(r.rows, t)) }
+    out
+}
+
+priv fn place_of(tones: Vec<Tone>, t: Tone) -> u64 {
+    for i in 0..tones.len() {
+        let o = tones[i]
+        if o.row == t.row && o.slot == t.slot && o.part == t.part && o.lap == t.lap { return i }
+    }
+    tones.len()
+}
+
+/// `table[i * wide + j]`: how many notes line up by pitch between the first `i` of `a` and `j` of `b`.
+priv fn lineup(a: Vec<Tone>, b: Vec<Tone>, back: bool) -> Vec<u64> {
+    let wide = b.len() + 1
+    let table: Vec<u64> = []
+    for i in 0..(a.len() + 1) * wide { table.push(0) }
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            let x = if back { a[a.len() - 1 - i] } else { a[i] }
+            let y = if back { b[b.len() - 1 - j] } else { b[j] }
+            let up = table[i * wide + j + 1]
+            let left = table[(i + 1) * wide + j]
+            table[(i + 1) * wide + j + 1] = if x.pitch == y.pitch { table[i * wide + j] + 1 } else if up > left { up } else { left }
+        }
+    }
+    table
+}
+
+/// Which notes of `b` could be note `from` of `a`, whatever else was added or taken out.
+priv fn fits(a: Vec<Tone>, b: Vec<Tone>, from: u64) -> Vec<u64> {
+    let ahead = lineup(a, b, false)
+    let behind = lineup(a, b, true)
+    let wide = b.len() + 1
+    let most = ahead[a.len() * wide + b.len()]
+    let out: Vec<u64> = []
+    for j in 0..b.len() {
+        if a[from].pitch == b[j].pitch
+            && ahead[from * wide + j] + 1 + behind[(a.len() - 1 - from) * wide + b.len() - 1 - j] == most { out.push(j) }
+    }
+    out
+}
+
+/// The one pass through its phrase that a note belongs to.
+priv fn pass(tones: Vec<Tone>, of: Tone) -> Vec<Tone> {
+    let out: Vec<Tone> = []
+    for t in tones { if t.row == of.row && t.lap == of.lap { out.push(t) } }
+    out
+}
+
+/// Each `change` in `text` that also stood in `old` but may now alter a different note: the phrase
+/// under it moved, and another note of that pitch sits on its beat.
+priv fn strays(old: str, text: str) -> Vec<str> fails { Problem } {
+    let was = read(old)?
+    let now = read(text)?
+    let out: Vec<str> = []
+    let homes: Map<str, u64> = Map.new()
+    for k in 0..was.heads.len() { homes.insert(was.rows[was.heads[k]].words[1].clone(), k) }
+    for k in 0..now.heads.len() {
+        let .Some(h) = homes.lookup(now.rows[now.heads[k]].words[1]) else { continue }
+        let pairs: Vec<(u64, u64)> = []
+        let i = now.heads[k] + 1
+        while i < now.rows.len() && music(now.rows[i].words[0]) {
+            let j = was.heads[h] + 1
+            while now.rows[i].words[0] == "change" && j < was.rows.len() && music(was.rows[j].words[0]) {
+                if was.rows[j].words == now.rows[i].words { pairs.push((j, i)); break }
+                j += 1
+            }
+            i += 1
+        }
+        if pairs.is_empty() { continue }
+        let a = origins(was, h)
+        let b = origins(now, k)
+        let same = a.len() == b.len()
+        if same {
+            for n in 0..a.len() { if a[n].pitch != b[n].pitch || !near(a[n].start, b[n].start) { same = false; break } }
+        }
+        if same { continue }
+        for pair in pairs {
+            let row = now.rows[pair.1]
+            let name = "line ${row.line}: change ${row.words[1]} ${row.words[2]}"
+            let one = origin(was.rows, was.rows[pair.0].prior)
+            let two = origin(now.rows, now.rows[pair.1].prior)
+            let phrase = pass(a, one)
+            let next = pass(b, two)
+            let from = place_of(phrase, one)
+            let to = place_of(next, two)
+            let first = place_of(a, one)
+            let second = place_of(b, two)
+            if from == phrase.len() || to == next.len() || first == a.len() || second == b.len() { continue }
+            if phrase.len() * next.len() > 4000000 || a.len() * b.len() > 4000000 {
+                out.push("$name is under too many moved notes to tell whether it still means the same one")
+                continue
+            }
+            let near_by = fits(phrase, next, from)
+            let whole_clip = fits(a, b, first)
+            if near_by.len() == 1 && near_by[0] == to && whole_clip.contains(second) && one.lap == two.lap { continue }
+            let hint: str = if whole_clip.len() == 1 && whole_clip[0] != second { "The one it was written for is now at ${beat(b[whole_clip[0]].start)}" }
+                else if near_by.len() == 1 && near_by[0] != to { "The one it was written for may be at ${beat(next[near_by[0]].start)}" }
+                else { "The one it was written for can't be told from its neighbours" }
+            out.push("$name may now alter a different ${row.words[2]}. $hint")
+        }
+    }
+    out
+}

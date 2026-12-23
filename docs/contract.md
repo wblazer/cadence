@@ -190,6 +190,21 @@ generated audio. Do not stack proposals. An intervening edit to A invalidates
 the take. To edit B directly, keep it first. Use `select` to bring the relevant
 clip or instrument into view, then `play` if the user wants to hear it.
 
+`variation.review` compares live A with live B whichever side is heard, only
+when asked, on the studio thread. `title` and `lines` (at most 12) are finished
+text for a person. `changed` and `unchanged` split the whole song into notes,
+expression, clips, audio, tracks, sound, effects, automation, mix, tempo, song
+and midi. `clips[].rows` holds one row per note by stable ID: `beat` is
+clip-relative, `song_beat` and `at` are song positions, and changed fields are
+`[A, B]` pairs. `settings[].changes` are texts per track. A reply carries up to
+16 clips, 48 rows and 160 settings. `complete:false` with `omitted` states what
+is left out; page with `offset` (clips) or `clip`, `offset`, `limit` (rows).
+Expression points, take picks, plug-in values and larger Grid edits are
+summarized and always listed in `omitted`. `propose` returns `title`, `lines`,
+`changed` and `unchanged` as `review`. The comparison is
+`cadence_core::review::Review::new`; it names every song, track, clip, note
+and sound field, so a new one fails to compile there until it is described.
+
 `variation.cue` and `status.transport.comparison` report `{start,beats,active}`.
 The suggested audition spans the first changed bars (up to eight). For
 sound-only changes it prefers the selected phrase on an affected track,

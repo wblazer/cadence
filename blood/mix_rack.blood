@@ -1,0 +1,631 @@
+namespace cadence
+
+/// Values travel as the exact text the engine sent, so an edit never rounds a neighbour.
+@derive(std.Json)
+pub struct MixPlugParam { id: u64, @std.Json(raw: true) value: str, @std.Json(raw: true, omit_empty: true) motion: str = "" }
+
+@derive(std.Json)
+pub struct MixPlug {
+    id: str
+    kind: str
+    name: str
+    bypass: bool = false
+    @std.Json(raw: true) wet: str = "1.0"
+    params: Vec<MixPlugParam> = []
+}
+
+@derive(std.Json)
+pub struct MixDevice { id: str, kind: str, name: str, format: str = "", vendor: str = "", version: str = "", parameters: u64 = 0 }
+
+@derive(std.Json)
+pub struct MixHealth { track: u64, status: str, aligned_frames: u64 = 0, missed_blocks: u64 = 0 }
+
+@derive(std.Json)
+struct MixShelf { total: u64 = 0, devices: Vec<MixDevice> = [], tracks: Vec<MixHealth> = [], sample_rate: u64 = 48000 }
+@derive(std.Json)
+struct MixShelfPacket { data: MixShelf = MixShelf {} }
+
+@derive(std.Json)
+pub struct MixKnob {
+    id: u64
+    name: str
+    module: str = ""
+    min: f64 = 0.0
+    max: f64 = 1.0
+    @std.Json(rename: "default") start: f64 = 0.0
+    stepped: bool = false
+    automatable: bool = false
+}
+
+@derive(std.Json)
+pub struct MixSpec { params: Vec<MixKnob> = [], total: u64 = 0, offset: u64 = 0, format: str = "" }
+@derive(std.Json)
+struct MixSpecPacket { data: MixSpec = MixSpec {} }
+
+@derive(std.Json)
+struct MixFound { folder: str = "", files: Vec<str> = [], installed: bool = false }
+@derive(std.Json)
+struct MixFoundPacket { data: MixFound = MixFound {} }
+
+@derive(std.Json)
+struct MixReview { path: str = "", sha256: str = "", format: str = "" }
+@derive(std.Json)
+struct MixReviewPacket { data: MixReview = MixReview {} }
+
+@derive(std.Json)
+struct MixTrust { devices: u64 = 0 }
+@derive(std.Json)
+struct MixTrustPacket { data: MixTrust = MixTrust {} }
+
+pub struct MixRack {
+    slot: u64 = 0
+    browse: bool = false
+    adding: bool = false
+    // What the engine knows about approved devices and the running ones.
+    shelf: Vec<MixDevice> = []
+    health: Vec<MixHealth> = []
+    rate: u64 = 48000
+    known: bool = false
+    full: bool = false
+    next: u64 = 0
+    // Parameters of the device on screen, one page at a time.
+    spec: MixSpec = MixSpec {}
+    shown: str = ""
+    asked: str = ""
+    page: u64 = 0
+    missing: bool = false
+    // Files a person may review. Zero is the shelf itself.
+    place: u64 = 0
+    folder: str = ""
+    files: Vec<str> = []
+    review: MixReview = MixReview {}
+    forget: str = ""
+    busy: bool = false
+}
+
+pub const MIX_SHELF: u64 = 660006
+pub const MIX_SPEC: u64 = 660007
+pub const MIX_FIND: u64 = 660008
+pub const MIX_INSPECT: u64 = 660009
+pub const MIX_TRUST: u64 = 660010
+pub const MIX_FORGET: u64 = 660011
+
+const MIX_PAGE: u64 = 64
+
+pub const MA_RACK_PICK: u32 = 44
+pub const MA_RACK_TOGGLE: u32 = 45
+pub const MA_RACK_MOVE: u32 = 46
+pub const MA_RACK_REMOVE: u32 = 47
+pub const MA_RACK_ADD: u32 = 48
+pub const MA_RACK_INSERT: u32 = 49
+pub const MA_RACK_MAP: u32 = 50
+pub const MA_RACK_PAGE: u32 = 51
+pub const MA_RACK_PLACE: u32 = 52
+pub const MA_RACK_REVIEW: u32 = 53
+pub const MA_RACK_TRUST: u32 = 54
+pub const MA_RACK_FORGET: u32 = 55
+pub const MA_RACK_CANCEL: u32 = 56
+
+pub fn mix_plugs(t: Track) -> Vec<MixPlug> { if t.plugins == "[]" { [] } else { std.json.decode<Vec<MixPlug>>(t.plugins) ?? [] } }
+
+/// The plug-in instrument that replaces the built-in voice, if one is on.
+pub fn mix_player(t: Track) -> Option<str> {
+    let rack = mix_plugs(t)
+    if rack.len() > 0u64 && rack[0].kind == "instrument" && !rack[0].bypass { .Some(rack[0].name.clone()) } else { .None }
+}
+
+fn mix_double(raw: str) -> f64 { std.json.decode<f64>(raw) ?? 0.0 }
+fn mix_ratio(k: MixKnob, v: f64) -> f32 { clamp(((v-k.min)/(k.max-k.min)).to_f32(),0.0,1.0) }
+
+fn mix_exact(k: MixKnob, at: f32) -> f64 {
+    let v = if at >= 1.0 { k.max } else if at <= 0.0 { k.min } else { k.min+at.to_f64()*(k.max-k.min) }
+    if k.stepped { std.f64.round(v) } else { v }
+}
+
+fn mix_digits(v: f64) -> str {
+    if std.f64.fract(v) == 0.0 { return std.text.fmt_f64_fixed(v,0) }
+    let size = if v < 0.0 { 0.0-v } else { v }
+    if size < 0.001 { return std.text.fmt_f64_sci(v,2) }
+    let out = std.text.fmt_f64_fixed(v,if size >= 100.0 { 1 } else { 3 })
+    while out.ends_with("0") { out = std.text.strip_suffix(out,"0") ?? "" }
+    std.text.strip_suffix(out,".") ?? out
+}
+
+fn mix_slot(s: Studio, c: MixCtl) -> Option<MixPlug> {
+    let i = mix_find(s,c.track)
+    if i == s.song.tracks.len() { return .None }
+    let rack = mix_plugs(s.song.tracks[i])
+    if c.index < rack.len() { .Some(rack[c.index].clone()) } else { .None }
+}
+
+/// Where a plug-in control sits, from 0 to 1 across its own range.
+fn mix_rack_value(s: Studio, c: MixCtl) -> f32 {
+    if mix_slot(s,c) is .Some(slot) {
+        if c.kind == MC_WET { return mix_double(slot.wet).to_f32() }
+        if c.field.to_u64() >= s.mix.rack.spec.params.len() { return 0.0 }
+        let k = s.mix.rack.spec.params[c.field.to_u64()]
+        for p in slot.params {
+            if p.id != k.id { continue }
+            if c.kind == MC_PLUG { return mix_ratio(k,mix_double(p.value)) }
+            return if p.motion == "" || p.motion == "null" { 0.0 } else { mix_ratio(k,mix_double(p.motion)) }
+        }
+        return mix_ratio(k,k.start)
+    }
+    0.0
+}
+
+fn mix_rack_reset(s: Studio, c: MixCtl) -> f32 {
+    if c.kind == MC_WET { return 1.0 }
+    if c.field.to_u64() >= s.mix.rack.spec.params.len() { return 0.0 }
+    let k = s.mix.rack.spec.params[c.field.to_u64()]
+    mix_ratio(k,k.start)
+}
+
+fn mix_rack_text(s: Studio, c: MixCtl, at: f32) -> str {
+    if c.kind == MC_WET { return mix_percent(at) }
+    if c.field.to_u64() >= s.mix.rack.spec.params.len() { return "" }
+    mix_digits(mix_exact(s.mix.rack.spec.params[c.field.to_u64()],at))
+}
+
+fn mix_rack_name(s: Studio, c: MixCtl) -> str {
+    if c.kind == MC_WET { return "Mix" }
+    if c.field.to_u64() >= s.mix.rack.spec.params.len() { return "" }
+    if c.kind == MC_PLUG_END { "Full motion" } else { s.mix.rack.spec.params[c.field.to_u64()].name.clone() }
+}
+
+fn mix_rack_op(track: u64, rack: Vec<MixPlug>) -> str { "{\"op\":\"plugin_rack\",\"track\":${track},\"plugins\":${std.json.encode<Vec<MixPlug>>(rack)}}" }
+
+fn mix_touch(mut slot: MixPlug, k: MixKnob) -> u64 {
+    for i in 0u64..slot.params.len() { if slot.params[i].id == k.id { return i } }
+    slot.params.push(MixPlugParam { id: k.id, value: std.json.encode<f64>(k.start) })
+    slot.params.len()-1
+}
+
+fn mix_rack_set(s: Studio, c: MixCtl, at: f32) -> str {
+    let i = mix_find(s,c.track)
+    if i == s.song.tracks.len() { return "" }
+    let rack = mix_plugs(s.song.tracks[i])
+    if c.index >= rack.len() { return "" }
+    if c.kind == MC_WET { rack[c.index].wet = num(at); return mix_rack_op(c.track,rack) }
+    if s.mix.rack.shown != "${rack[c.index].id}:${s.mix.rack.page}" || c.field.to_u64() >= s.mix.rack.spec.params.len() { return "" }
+    let k = s.mix.rack.spec.params[c.field.to_u64()].clone()
+    let j = mix_touch(mut rack[c.index],k)
+    let v = std.json.encode<f64>(mix_exact(k,at))
+    if c.kind == MC_PLUG { rack[c.index].params[j].value = v } else { rack[c.index].params[j].motion = v }
+    mix_rack_op(c.track,rack)
+}
+
+// ---- keeping up with the engine ----
+
+fn mix_plugin(mut s: Studio, id: u64, body: str) {
+    s.mix.rack.busy = true
+    send(mut s,"{\"action\":\"plugin\",\"id\":${id},${body}}")
+}
+
+/// Ask only for what the page on screen lacks.
+fn mix_rack_sync(mut s: Studio) {
+    if s.tab != 2u32 || s.mix.page != 3u32 || !s.connected { return }
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { return }
+    let rack = mix_plugs(s.song.tracks[i])
+    if s.mix.rack.adding { if s.mix.rack.slot >= rack.len() { return }; s.mix.rack.adding = false }
+    if s.mix.rack.slot >= rack.len() { s.mix.rack.slot = if rack.len() == 0u64 { 0u64 } else { rack.len()-1 } }
+    if !s.mix.rack.known || s.now >= s.mix.rack.next && rack.len() > 0u64 {
+        s.mix.rack.known = true
+        s.mix.rack.next = s.now+1000000000u64
+        send(mut s,"{\"action\":\"command\",\"id\":${MIX_SHELF},\"command\":{\"op\":\"plugins\",\"limit\":256}}")
+    }
+    if rack.len() == 0u64 || s.mix.rack.browse { return }
+    let want = "${rack[s.mix.rack.slot].id}:${s.mix.rack.page}"
+    if want == s.mix.rack.shown || want == s.mix.rack.asked || s.mix.rack.shelf.len() == 0u64 && !s.mix.rack.full { return }
+    s.mix.rack.asked = want.clone()
+    if s.mix.rack.full {
+        // The whole shelf is here, so an unapproved device needs no question.
+        let found = false
+        for e in s.mix.rack.shelf { if e.id == rack[s.mix.rack.slot].id { found = true } }
+        if !found { s.mix.rack.missing = true; s.mix.rack.spec = MixSpec {}; s.mix.rack.shown = want; return }
+    }
+    let from = s.mix.rack.page*MIX_PAGE
+    send(mut s,"{\"action\":\"command\",\"id\":${MIX_SPEC},\"command\":{\"op\":\"plugins\",\"id\":${quote(rack[s.mix.rack.slot].id)},\"offset\":${from},\"limit\":${MIX_PAGE}}}")
+}
+
+fn mix_rack_answer(mut s: Studio, id: u64, ok: bool) -> bool {
+    if id == MIX_SHELF {
+        if ok {
+            let body = std.json.decode<MixShelfPacket>(s.result) ?? MixShelfPacket {}
+            s.mix.rack.full = body.data.total <= body.data.devices.len()
+            s.mix.rack.shelf = move body.data.devices
+            s.mix.rack.health = move body.data.tracks
+            s.mix.rack.rate = body.data.sample_rate
+        }
+        return true
+    }
+    if id == MIX_SPEC {
+        let body = std.json.decode<MixSpecPacket>(s.result) ?? MixSpecPacket {}
+        s.mix.rack.missing = !ok
+        s.mix.rack.spec = move body.data
+        s.mix.rack.shown = s.mix.rack.asked.clone()
+        return true
+    }
+    if id < MIX_FIND || id > MIX_FORGET { return false }
+    s.mix.rack.busy = false
+    if !ok { return true }
+    if id == MIX_FIND {
+        let body = std.json.decode<MixFoundPacket>(s.result) ?? MixFoundPacket {}
+        s.mix.rack.folder = move body.data.folder
+        s.mix.rack.files = move body.data.files
+        s.mix.rack.place = if body.data.installed { 2 } else { 1 }
+    } else if id == MIX_INSPECT {
+        let body = std.json.decode<MixReviewPacket>(s.result) ?? MixReviewPacket {}
+        s.mix.rack.review = move body.data
+    } else {
+        if id == MIX_TRUST {
+            let body = std.json.decode<MixTrustPacket>(s.result) ?? MixTrustPacket {}
+            toast(mut s,if body.data.devices == 1u64 { "Approved 1 device" } else { "Approved ${body.data.devices} devices" })
+        } else { toast(mut s,"Plug-in trust removed") }
+        s.mix.rack.review = MixReview {}
+        s.mix.rack.forget = ""
+        s.mix.rack.place = 0
+        // Everything learned about devices may have changed.
+        s.mix.rack.known = false
+        s.mix.rack.full = false
+        s.mix.rack.shown = ""
+        s.mix.rack.asked = ""
+    }
+    true
+}
+
+// ---- layout ----
+
+const MIX_ROW: f32 = 41.0
+
+fn mix_rack_rail(w: f32) -> f32 { if w < 480.0 { 0.0 } else { clamp(w*0.22,150.0,258.0) } }
+
+fn mix_rack_print(rack: Vec<MixPlug>) -> bool {
+    for d in rack { if !d.bypass { return true } }
+    false
+}
+
+fn mix_rail_height(rack: Vec<MixPlug>) -> f32 { 36.0+maxf(1.0,rack.len().to_f32())*MIX_ROW+(if mix_rack_print(rack) { 37.0 } else { 0.0 }) }
+
+fn mix_rack_cols(w: f32) -> u64 { if w >= 1000.0 { 3 } else if w >= 560.0 { 2 } else { 1 } }
+
+fn mix_rack_body_height(s: Studio, t: Track, rack: Vec<MixPlug>, w: f32) -> f32 {
+    let q = s.mix.rack
+    if q.review.path != "" || q.forget != "" { return 210.0 }
+    if rack.len() == 0u64 || q.browse {
+        let n = if q.place == 0u64 { q.shelf.len() } else { q.files.len() }
+        return 66.0+maxf(2.0,n.to_f32())*(if q.place == 0u64 { 48.0 } else { 38.0 })
+    }
+    let cols = mix_rack_cols(w)
+    let rows = (q.spec.params.len()+cols-1)/cols
+    42.0+(if w < 470.0 { 36.0 } else { 0.0 })+(if q.spec.total > MIX_PAGE { 36.0 } else { 0.0 })+rows.to_f32()*36.0+26.0
+}
+
+fn mix_rack_height(s: Studio, b: ui.Rect) -> f32 {
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { return b.h }
+    let t = s.song.tracks[i]
+    let rack = mix_plugs(t)
+    let rail = mix_rack_rail(b.w)
+    if rail == 0.0 { return maxf(b.h,mix_rail_height(rack)+14.0+mix_rack_body_height(s,t,rack,b.w)) }
+    maxf(b.h,maxf(mix_rail_height(rack),mix_rack_body_height(s,t,rack,b.w-rail-24.0)))
+}
+
+fn mix_receives(s: Studio, id: u64) -> bool { let i = mix_find(s,id); i < s.mix.bus.len() && s.mix.bus[i] }
+
+fn mix_rack_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect) {
+    let rack = mix_plugs(t)
+    if rack.len() == 0u64 && mix_receives(s,t.id) && s.mix.rack.review.path == "" && s.mix.rack.forget == "" {
+        let y = a.y+maxf(0.0,a.h*0.5-52.0)
+        text(mut p,r(a.x,y,a.w,22.0),"This channel receives other tracks",WHITE,15.0,2,1)
+        text(mut p,r(a.x,y+24.0,a.w,18.0),"Use a plug-in on a source track, or the built-in effects here.",DIM,12.0,0,1)
+        mix_chip(mut p,mut h,r(a.x+a.w*0.5-118.0,y+54.0,114.0,30.0),"Track effects",MA_PAGE,0u64,2u64,true,MINT)
+        mix_chip(mut p,mut h,r(a.x+a.w*0.5+4.0,y+54.0,114.0,30.0),"Routing",MA_POP,t.id,MO_ROUTE.to_u64() << 32)
+        return
+    }
+    let rw = mix_rack_rail(a.w)
+    let w = if rw == 0.0 { a.w } else { rw }
+    let browse = rack.len() == 0u64 || s.mix.rack.browse
+    // The device list stays put while a long set of controls scrolls beside it.
+    let top = if rw > 0.0 && mix_rail_height(rack) <= p.clip.h-2.0 { p.clip.y+1.0 } else { a.y }
+    let y = top
+    let add = r(a.x,y,w,30.0)
+    let over = mix_target(p,mut h,add,MA_RACK_ADD)
+    fill(mut p,add,if browse { blend(PANEL,MINT,if over { 0.28 } else { 0.16 }) } else if over { RULE } else { RAISED },5.0)
+    let ink = if browse { MINT } else if over { WHITE } else { DIM }
+    mix_plus(mut p,add.x+16.0,add.y+15.0,ink)
+    text(mut p,r(add.x+30.0,add.y,add.w-34.0,add.h),"Add plug-in",ink,12.5,2)
+    y += 36.0
+    if rack.len() == 0u64 { text(mut p,r(a.x+4.0,y,w-8.0,MIX_ROW-6.0),"No devices yet",MUTED,12.0); y += MIX_ROW }
+    for k in 0u64..rack.len() {
+        let d = rack[k]
+        let c = if d.bypass { MUTED } else if d.kind == "instrument" { PEACH } else { MINT }
+        let b = r(a.x,y,w,MIX_ROW-4.0)
+        let on = !browse && k == s.mix.rack.slot
+        let lit = mix_target(p,mut h,b,MA_RACK_PICK,0u64,k)
+        fill(mut p,b,if on { blend(PANEL,c,0.17) } else if lit { RAISED } else { BG },6.0)
+        let dot = r(b.x,b.y,28.0,b.h)
+        let power = mix_target(p,mut h,dot,MA_RACK_TOGGLE,0u64,k)
+        let cy = b.y+b.h*0.5
+        circle(mut p,b.x+14.0,cy,if power { 6.5 } else { 5.5 },c)
+        if d.bypass { circle(mut p,b.x+14.0,cy,if power { 4.5 } else { 3.5 },if on { blend(PANEL,c,0.17) } else { BG }) }
+        text(mut p,r(b.x+29.0,b.y+3.0,b.w-36.0,17.0),d.name,if d.bypass { MUTED } else { WHITE },12.5,2)
+        text(mut p,r(b.x+29.0,b.y+18.0,b.w-36.0,15.0),if d.bypass { "Off" } else if d.kind == "instrument" { "Instrument" } else { "Effect" },c,11.0)
+        y += MIX_ROW
+    }
+    if mix_rack_print(rack) { mix_chip(mut p,mut h,r(a.x,y+3.0,w,30.0),"Print to audio",MA_POP,t.id,MO_PRINT.to_u64() << 32,true,MINT) }
+    let d = if rw == 0.0 { r(a.x,a.y+mix_rail_height(rack)+14.0,a.w,a.h-mix_rail_height(rack)-14.0) } else { r(a.x+rw+24.0,a.y,a.w-rw-24.0,a.h) }
+    if rw > 0.0 { fill(mut p,r(a.x+rw+11.0,a.y,1.0,a.h),RULE) } else { fill(mut p,r(a.x,d.y-8.0,a.w,1.0),RULE) }
+    if s.mix.rack.review.path != "" { mix_rack_review(mut p,mut h,s,d) }
+    else if s.mix.rack.forget != "" { mix_rack_forgetting(mut p,mut h,s,d) }
+    else if browse { mix_rack_shelf(mut p,mut h,s,rack,d) }
+    else if s.mix.rack.slot < rack.len() { mix_rack_device(mut p,mut h,s,t,rack,d) }
+}
+
+/// Why this device does or does not sound, in a few words.
+fn mix_rack_state(s: Studio, t: Track, slot: MixPlug) -> (str, u32) {
+    if slot.bypass { return ("Bypassed",MUTED) }
+    if s.mix.rack.missing && s.mix.rack.shown.starts_with(slot.id) { return ("Not approved here",RED) }
+    if t.muted { return ("Source muted",MUTED) }
+    for x in s.mix.rack.health {
+        if x.track != t.id { continue }
+        if x.status == "ready" {
+            if x.missed_blocks > 0u64 { return ("Live · ${x.missed_blocks} late blocks",PEACH) }
+            let ms = std.f32.round(x.aligned_frames.to_f32()*1000.0/maxf(1.0,s.mix.rack.rate.to_f32()))
+            return ("Live · ${mix_fixed(ms,0)} ms aligned",MINT)
+        }
+        return if x.status == "starting" { ("Starting…",MUTED) } else if x.status == "unavailable" { ("Could not start on this computer",RED) } else { ("Waiting for audio",MUTED) }
+    }
+    ("Waiting for audio",MUTED)
+}
+
+fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: Vec<MixPlug>, a: ui.Rect) {
+    let k = s.mix.rack.slot
+    let d = rack[k]
+    let c = if d.bypass { MUTED } else if d.kind == "instrument" { PEACH } else { MINT }
+    let (state,sc) = mix_rack_state(s,t,d)
+    let x = a.x+a.w-28.0
+    let ink = mix_icon(mut p,mut h,r(x,a.y+2.0,28.0,28.0),MA_RACK_REMOVE,0u64,k)
+    mix_cross(mut p,x+14.0,a.y+16.0,ink)
+    x -= 84.0
+    mix_chip(mut p,mut h,r(x,a.y+2.0,80.0,28.0),if d.bypass { "Bypassed" } else { "Bypass" },MA_RACK_TOGGLE,0u64,k,d.bypass,PEACH)
+    for n in 0u64..2u64 {
+        let to = if n == 0u64 { k+1 } else if k > 0u64 { k-1 } else { rack.len() }
+        if d.kind == "instrument" || to >= rack.len() || rack[to].kind == "instrument" { continue }
+        x -= 32.0
+        let b = r(x,a.y+2.0,28.0,28.0)
+        let tint = mix_icon(mut p,mut h,b,MA_RACK_MOVE,0u64,to)
+        let v: f32 = if n == 0u64 { 2.0 } else { -2.0 }
+        mix_line(mut p,b.x+10.0,b.y+14.0-v,b.x+14.0,b.y+14.0+v,tint,1.6)
+        mix_line(mut p,b.x+14.0,b.y+14.0+v,b.x+18.0,b.y+14.0-v,tint,1.6)
+    }
+    let wet = MixCtl { kind: MC_WET, track: t.id, index: k }
+    if a.w >= 470.0 { x -= 138.0; mix_bar(mut p,mut h,s,wet,r(x,a.y+2.0,130.0,28.0),c) }
+    text(mut p,r(a.x,a.y-2.0,x-a.x-8.0,20.0),d.name,WHITE,15.0,2)
+    text(mut p,r(a.x,a.y+17.0,x-a.x-8.0,16.0),state,sc,11.5)
+    let y = a.y+42.0
+    if a.w < 470.0 { mix_bar(mut p,mut h,s,wet,r(a.x,y,a.w,30.0),c); y += 36.0 }
+    let want = "${d.id}:${s.mix.rack.page}"
+    if s.mix.rack.shown != want { text(mut p,r(a.x,y,a.w,30.0),"Reading its controls…",DIM,12.5); return }
+    if s.mix.rack.missing {
+        text(mut p,r(a.x,y,a.w,20.0),"Its settings are safe in this song.",WHITE,13.0,2)
+        text(mut p,r(a.x,y+22.0,a.w,18.0),"Approve the original .clap file or .vst3 bundle to reconnect it, or bypass it to keep working.",DIM,12.0)
+        text(mut p,r(a.x,y+42.0,a.w,18.0),"Identity  ${d.id[0..16]}",MUTED,11.5)
+        mix_chip(mut p,mut h,r(a.x,y+68.0,120.0,30.0),"Find plug-ins",MA_RACK_PLACE,0u64,1u64,true,MINT)
+        return
+    }
+    let spec = s.mix.rack.spec
+    if spec.total > MIX_PAGE {
+        let pages = (spec.total+MIX_PAGE-1)/MIX_PAGE
+        for n in 0u64..2u64 {
+            let b = r(a.x+n.to_f32()*32.0,y,28.0,28.0)
+            let tint = mix_icon(mut p,mut h,b,MA_RACK_PAGE,0u64,n)
+            let v: f32 = if n == 0u64 { 2.0 } else { -2.0 }
+            mix_line(mut p,b.x+14.0+v,b.y+10.0,b.x+14.0-v,b.y+14.0,tint,1.6)
+            mix_line(mut p,b.x+14.0-v,b.y+14.0,b.x+14.0+v,b.y+18.0,tint,1.6)
+        }
+        text(mut p,r(a.x+74.0,y,160.0,28.0),"Controls ${spec.offset+1}–${spec.offset+spec.params.len()} of ${spec.total}",DIM,12.0)
+        y += 36.0
+    }
+    let cols = mix_rack_cols(a.w)
+    let cw = (a.w+8.0)/cols.to_f32()
+    for n in 0u64..spec.params.len() {
+        let b = r(a.x+(n%cols).to_f32()*cw,y+(n/cols).to_f32()*36.0,cw-8.0,30.0)
+        if b.y > p.clip.y+p.clip.h || b.y+b.h < p.clip.y { continue }
+        let ctl = MixCtl { kind: MC_PLUG, track: t.id, index: k, field: n.to_u32() }
+        let mapped = false
+        for v in d.params { if v.id == spec.params[n].id { mapped = v.motion != "" && v.motion != "null" } }
+        let room = b.w-(if spec.params[n].automatable { 34.0 } else { 0.0 })
+        let first = if mapped { std.f32.round((room-6.0)*0.56) } else { room }
+        mix_bar(mut p,mut h,s,ctl,r(b.x,b.y,first,30.0),c)
+        if mapped { mix_bar(mut p,mut h,s,MixCtl { kind: MC_PLUG_END, ..ctl },r(b.x+first+6.0,b.y,room-first-6.0,30.0),LILAC) }
+        if spec.params[n].automatable {
+            let m = r(b.x+b.w-30.0,b.y,30.0,30.0)
+            let lit = mix_target(p,mut h,m,MA_RACK_MAP,0u64,n)
+            fill(mut p,m,if mapped { blend(PANEL,LILAC,if lit { 0.34 } else { 0.2 }) } else if lit { RULE } else { RAISED },5.0)
+            let tint = if mapped { LILAC } else if lit { WHITE } else { MUTED }
+            mix_line(mut p,m.x+8.0,m.y+19.0,m.x+13.0,m.y+11.0,tint,1.6)
+            mix_line(mut p,m.x+13.0,m.y+11.0,m.x+17.0,m.y+18.0,tint,1.6)
+            mix_line(mut p,m.x+17.0,m.y+18.0,m.x+22.0,m.y+10.0,tint,1.6)
+        }
+    }
+    y += ((spec.params.len()+cols-1)/cols).to_f32()*36.0
+    let from = ""
+    for e in s.mix.rack.shelf { if e.id == d.id { from = "${mix_format_name(e.format)}  ·  ${e.vendor}  ·  ${e.version}" } }
+    let count = if spec.total == 1u64 { "1 control" } else { "${spec.total} controls" }
+    text(mut p,r(a.x,y+2.0,a.w,18.0),if from == "" { count } else { "${from}  ·  ${count}" },MUTED,11.5)
+}
+
+fn mix_format_name(v: str) -> str { if v == "vst3" { "VST® 3" } else { "CLAP" } }
+
+fn mix_leaf(path: str) -> str {
+    let parts = std.text.split(path,"/")
+    if parts.len() == 0u64 { path.clone() } else { parts[parts.len()-1].clone() }
+}
+
+fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug>, a: ui.Rect) {
+    let q = s.mix.rack
+    let names = ["Approved","My folder","Installed"]
+    let widths = [82.0f32,84.0f32,76.0f32]
+    let x = a.x
+    for n in 0u64..3u64 {
+        mix_chip(mut p,mut h,r(x,a.y+1.0,widths[n],28.0),names[n],MA_RACK_PLACE,0u64,n,q.place == n,MINT)
+        x += widths[n]+4.0
+    }
+    if a.w > 420.0 { text(mut p,r(x+10.0,a.y+1.0,a.w-(x-a.x)-10.0,28.0),if q.place == 0u64 { "Instruments and effects you trust" } else if q.place == 1u64 { q.folder.clone() } else { "User and system plug-in folders" },MUTED,12.0) }
+    let y = a.y+40.0
+    if q.busy { text(mut p,r(a.x,y+18.0,a.w,20.0),"Checking in an isolated process…",DIM,13.0,0,1); return }
+    if q.place == 0u64 {
+        if q.shelf.len() == 0u64 {
+            text(mut p,r(a.x,y+14.0,a.w,20.0),"No approved plug-ins yet",WHITE,14.0,2,1)
+            text(mut p,r(a.x,y+36.0,a.w,18.0),"Look in My folder or Installed, review a file, then trust it.",DIM,12.0,0,1)
+            return
+        }
+        let taken = rack.len() > 0u64 && rack[0].kind == "instrument"
+        for i in 0u64..q.shelf.len() {
+            let b = r(a.x,y+i.to_f32()*48.0,a.w-38.0,43.0)
+            if b.y > p.clip.y+p.clip.h || b.y+b.h < p.clip.y { continue }
+            let e = q.shelf[i]
+            let c = if e.kind == "instrument" { PEACH } else { MINT }
+            let over = mix_target(p,mut h,b,MA_RACK_INSERT,0u64,i)
+            fill(mut p,b,if over { RULE } else { BG },6.0)
+            fill(mut p,r(b.x,b.y+8.0,3.0,b.h-16.0),c,1.5)
+            text(mut p,r(b.x+13.0,b.y+4.0,b.w-90.0,19.0),e.name,WHITE,13.0,2)
+            text(mut p,r(b.x+13.0,b.y+22.0,b.w-90.0,16.0),"${if e.kind == "instrument" { "Instrument" } else { "Effect" }}  ·  ${mix_format_name(e.format)}  ·  ${e.vendor}  ·  ${e.version}",DIM,11.5)
+            text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),if taken && e.kind == "instrument" { "Replace" } else { "Insert" },c,12.0,2,2)
+            let m = r(a.x+a.w-32.0,b.y,32.0,43.0)
+            let ink = mix_icon(mut p,mut h,m,MA_RACK_FORGET,0u64,i)
+            for n in 0u64..3u64 { circle(mut p,m.x+10.0+n.to_f32()*6.0,m.y+21.5,1.7,ink) }
+        }
+        return
+    }
+    if q.files.len() == 0u64 {
+        text(mut p,r(a.x,y+14.0,a.w,20.0),"No plug-ins here",WHITE,14.0,2,1)
+        text(mut p,r(a.x,y+36.0,a.w,18.0),if q.place == 1u64 { "Copy a .clap file or .vst3 bundle into this folder, then look again." } else { "Cadence looks for CLAP and VST® 3 files in the usual Linux folders." },DIM,12.0,0,1)
+        return
+    }
+    for i in 0u64..q.files.len() {
+        let b = r(a.x,y+i.to_f32()*38.0,a.w,34.0)
+        if b.y > p.clip.y+p.clip.h || b.y+b.h < p.clip.y { continue }
+        let over = mix_target(p,mut h,b,MA_RACK_REVIEW,0u64,i)
+        fill(mut p,b,if over { RULE } else { BG },6.0)
+        text(mut p,r(b.x+12.0,b.y,b.w-90.0,b.h),mix_leaf(q.files[i]),WHITE,13.0,2)
+        text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),"Review",MINT,12.0,2,2)
+    }
+}
+
+fn mix_rack_review(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let v = s.mix.rack.review
+    text(mut p,r(a.x,a.y,a.w,22.0),"Trust this ${mix_format_name(v.format)} module?",WHITE,15.0,2)
+    text(mut p,r(a.x,a.y+26.0,a.w,18.0),mix_leaf(v.path),PEACH,13.0,2)
+    text(mut p,r(a.x,a.y+46.0,a.w,18.0),"This is native code. Trusting it allows this exact build in songs and agent edits.",DIM,12.0)
+    text(mut p,r(a.x,a.y+66.0,a.w,16.0),v.path,MUTED,11.5)
+    text(mut p,r(a.x,a.y+88.0,a.w,16.0),"SHA-256",DIM,11.0,2)
+    if v.sha256.len == 64 {
+        text(mut p,r(a.x,a.y+104.0,a.w,16.0),v.sha256[0..32],MINT,11.5)
+        text(mut p,r(a.x,a.y+119.0,a.w,16.0),v.sha256[32..64],MINT,11.5)
+    }
+    if s.mix.rack.busy { text(mut p,r(a.x,a.y+146.0,a.w,30.0),"Checking in an isolated process…",DIM,12.5) }
+    else {
+        mix_chip(mut p,mut h,r(a.x,a.y+146.0,84.0,30.0),"Cancel",MA_RACK_CANCEL)
+        mix_chip(mut p,mut h,r(a.x+92.0,a.y+146.0,130.0,30.0),"Trust and check",MA_RACK_TRUST,0u64,0u64,true,PEACH)
+    }
+    if v.format == "vst3" { text(mut p,r(a.x,a.y+184.0,a.w,16.0),"VST is a registered trademark of Steinberg Media Technologies GmbH.",MUTED,11.0) }
+}
+
+fn mix_rack_forgetting(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let name = "this plug-in"
+    for e in s.mix.rack.shelf { if e.id == s.mix.rack.forget { name = e.name.clone() } }
+    text(mut p,r(a.x,a.y,a.w,22.0),"Remove trust for ${name}?",WHITE,15.0,2)
+    text(mut p,r(a.x,a.y+26.0,a.w,18.0),"Every device from the same file stops here. Songs keep their settings, and you can trust it again.",DIM,12.0)
+    if s.mix.rack.busy { return }
+    mix_chip(mut p,mut h,r(a.x,a.y+58.0,84.0,30.0),"Cancel",MA_RACK_CANCEL)
+    mix_chip(mut p,mut h,r(a.x+92.0,a.y+58.0,116.0,30.0),"Remove trust",MA_RACK_TRUST,0u64,1u64,true,RED)
+}
+
+// ---- actions ----
+
+fn mix_rack_open(mut s: Studio, k: u64) {
+    s.mix.rack.slot = k
+    s.mix.rack.page = 0
+    s.mix.rack.browse = false
+    s.mix.rack.place = 0
+    s.mix.rack.review = MixReview {}
+    s.mix.rack.forget = ""
+    s.mix.scroll = 0.0
+}
+
+fn mix_rack_act(mut s: Studio, h: MixHit) {
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() { return }
+    let track = s.track
+    let rack = mix_plugs(s.song.tracks[i])
+    match h.act {
+        44 => mix_rack_open(mut s,h.n)
+        45 => {
+            if h.n >= rack.len() { return }
+            rack[h.n].bypass = !rack[h.n].bypass
+            mix_edit(mut s,"Bypass plug-in",mix_rack_op(track,rack))
+        }
+        46 => {
+            let from = s.mix.rack.slot
+            if from >= rack.len() || h.n >= rack.len() { return }
+            rack.swap(from,h.n)
+            mix_edit(mut s,"Move plug-in",mix_rack_op(track,rack))
+            if s.song.side != "b" { mix_rack_open(mut s,h.n) }
+        }
+        47 => {
+            let kept: Vec<MixPlug> = []
+            for k in 0u64..rack.len() { if k != h.n { kept.push(rack[k].clone()) } }
+            mix_edit(mut s,"Remove plug-in",mix_rack_op(track,kept))
+            if s.song.side != "b" { mix_rack_open(mut s,if h.n > 0u64 { h.n-1 } else { 0u64 }) }
+        }
+        48 => {
+            let open = !s.mix.rack.browse || rack.len() == 0u64
+            mix_rack_open(mut s,s.mix.rack.slot)
+            s.mix.rack.browse = open
+        }
+        49 => {
+            if h.n >= s.mix.rack.shelf.len() { return }
+            let e = s.mix.rack.shelf[h.n].clone()
+            let slot = MixPlug { id: e.id.clone(), kind: e.kind.clone(), name: e.name.clone() }
+            let next: Vec<MixPlug> = []
+            let instrument = e.kind == "instrument"
+            if instrument { next.push(slot.clone()) }
+            for d in rack { if !instrument || d.kind != "instrument" { next.push(d.clone()) } }
+            if !instrument { next.push(slot) }
+            let at = if instrument { 0u64 } else { next.len()-1 }
+            mix_edit(mut s,"Insert plug-in",mix_rack_op(track,next))
+            if s.song.side != "b" { mix_rack_open(mut s,at); s.mix.rack.adding = true }
+        }
+        50 => {
+            let k = s.mix.rack.slot
+            if k >= rack.len() || h.n >= s.mix.rack.spec.params.len() { return }
+            let knob = s.mix.rack.spec.params[h.n].clone()
+            let j = mix_touch(mut rack[k],knob)
+            let on = rack[k].params[j].motion != "" && rack[k].params[j].motion != "null"
+            let far = if mix_double(rack[k].params[j].value) == knob.max { knob.min } else { knob.max }
+            rack[k].params[j].motion = if on { "" } else { std.json.encode<f64>(far) }
+            mix_edit(mut s,"Map plug-in to Motion",mix_rack_op(track,rack))
+        }
+        51 => {
+            let last = if s.mix.rack.spec.total == 0u64 { 0u64 } else { (s.mix.rack.spec.total-1)/MIX_PAGE }
+            if h.n == 0u64 { if s.mix.rack.page > 0u64 { s.mix.rack.page -= 1 } } else if s.mix.rack.page < last { s.mix.rack.page += 1 }
+            s.mix.scroll = 0.0
+        }
+        52 => {
+            s.mix.rack.browse = true
+            s.mix.scroll = 0.0
+            if h.n == 0u64 { s.mix.rack.place = 0; return }
+            mix_plugin(mut s,MIX_FIND,"\"do\":\"find\",\"installed\":${h.n == 2u64}")
+        }
+        53 => { if h.n < s.mix.rack.files.len() { let path = s.mix.rack.files[h.n].clone(); mix_plugin(mut s,MIX_INSPECT,"\"do\":\"inspect\",\"path\":${quote(path)}"); s.mix.scroll = 0.0 } }
+        54 => {
+            if h.n == 1u64 { let id = s.mix.rack.forget.clone(); mix_plugin(mut s,MIX_FORGET,"\"do\":\"forget\",\"device\":${quote(id)}") }
+            else { let v = s.mix.rack.review.clone(); mix_plugin(mut s,MIX_TRUST,"\"do\":\"trust\",\"path\":${quote(v.path)},\"sha256\":${quote(v.sha256)}") }
+        }
+        55 => { if h.n < s.mix.rack.shelf.len() { s.mix.rack.forget = s.mix.rack.shelf[h.n].id.clone(); s.mix.scroll = 0.0 } }
+        _ => { s.mix.rack.review = MixReview {}; s.mix.rack.forget = "" }
+    }
+}

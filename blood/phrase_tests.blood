@@ -1,0 +1,31 @@
+namespace cadence
+
+test "repeats strip reserves exactly the same space for drawing and hit tests" {
+    let s = roll_case()
+    let area = roll_area()
+    assert phrase_cut(s,area).y == area.y
+    assert phrase_act(mut s,A_PHRASE,0)
+    assert s.outbox[0].contains("\"op\":\"phrases\"")
+    let cut = phrase_cut(s,area)
+    assert cut.y == area.y+42.0 && cut.h == area.h-42.0
+    s.tab = 3
+    assert phrase_cut(s,area).y == area.y
+}
+
+test "repeats carry only the displayed change of the selected occurrence" {
+    let s = roll_case()
+    let bytes: [u8] = "{\"kind\":\"phrases\",\"generation\":9,\"phrases\":[{\"phrase\":7,\"name\":\"Hook\",\"beats\":2,\"repeats\":[{\"repeat\":1,\"clip\":2,\"at\":\"2.1\",\"start\":0,\"state\":\"here\",\"notes\":[3]},{\"repeat\":2,\"clip\":2,\"at\":\"2.3\",\"start\":2,\"state\":\"here\",\"notes\":[5],\"different\":[{\"field\":\"pitch\",\"note\":5,\"text\":\"G4 to B4\"},{\"field\":\"velocity\",\"note\":5,\"text\":\"louder\"}]}]}]}"
+    assert incoming(mut s,bytes) == 0u32
+    s.roll.clip = 2
+    s.roll.sel = [5]
+    assert phrase_act(mut s,A_PH_TRY,0)
+    assert s.outbox.len() == 1u64
+    assert s.outbox[0].contains("\"generation\":9")
+    assert s.outbox[0].contains("\"phrase\":7,\"repeat\":2,\"only\":[{\"note\":5,\"field\":\"pitch\"}]")
+    assert phrase_act(mut s,A_PH_CHANGE,0)
+    assert phrase_act(mut s,A_PH_TRY,0)
+    assert s.outbox[1].contains("\"field\":\"velocity\"")
+    s.song.generation = 10
+    assert phrase_act(mut s,A_PH_TRY,0)
+    assert s.outbox.len() == 2u64
+}

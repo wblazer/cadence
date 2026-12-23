@@ -1,0 +1,66 @@
+# Cadence in Blood
+
+Start with the [launcher for your system](../README.md#choose-a-desktop).
+You need a Vulkan driver and a recent x86-64 CPU with AVX2. Keep the
+downloaded folder together. The window starts `cadence` as its own child.
+It does not need a browser, a server you start yourself or an agent.
+
+## Find your way
+
+Press **Space** to play or pause. **Home** rewinds. **Ctrl+P** finds a
+command, a track name or a position: try `3.2` for the second beat of bar 3.
+Click a track to focus it. **Ctrl+1–5** opens the clip editor, mixer, sound,
+automation or history. **Tab** cycles through them. Drag the horizontal
+divider to give one side more space.
+
+Scroll over clips to move in time or over names to move through tracks.
+**Middle-drag** pans both ways. **Ctrl+scroll** zooms at the pointer;
+**Ctrl+Shift+scroll** changes track height. Select a clip and press **Z**
+to zoom to it. **0** fits the whole song or returns to your previous view.
+
+## Make a change
+
+- Double-click an empty lane to make a clip. Draw notes in the piano roll.
+  On a kit, paint steps. Drag velocity stems for accents. **Ctrl+Z** undoes
+  an edit; **Ctrl+Shift+Z** brings it back.
+- **K** opens the typing keyboard. Try **A D G** as a chord. **Z/X** change
+  octave while it is open, **Shift** plays harder, **Esc** puts it away.
+  Press **R** to record and again to stop. Right-click Record for the
+  microphone or sound and MIDI devices.
+- Drag the top of the ruler to set a loop. Right-click it to select touching
+  clips, split at the edges or try repeating or removing that passage.
+  **Ctrl+X** dims the selected clips; **Ctrl+V** moves them to the playhead
+  on the focused track. **Esc** cancels the cut without losing anything.
+- **I** opens Ideas. Try chords, reorder sections in Form, or look through
+  Cadenza tools. **J** opens the clip launcher. **Ctrl+G** opens the Grid
+  instrument. Search for `Track effects` to find the effects chain.
+- Select an audio clip and press **Ctrl+Shift+T** for Takes. Drag the ruler
+  to mark a passage. **P** sets up a punch; check the input before starting.
+  **Space** stops recording. Click a lane to hear it, drag across it to use
+  part of that take, then **Ctrl+Enter** to keep the comp as one edit.
+
+## Try an edit across repeats
+
+In a clip with a recurring phrase, click **Repeats** beside the piano roll
+tabs. Choose the length of the first phrase, then **Link repeats**. Change
+one note. Select that repeat and the change you want to carry, then click
+**Try in others**. Compare B with your original. Check the exceptions:
+a note that would collide or overwrite a local change can stay as it was.
+Nothing propagates automatically. Links last only for this session; kept
+edits save as ordinary notes. If the strip does not fit, widen the window
+and drag the divider up.
+
+## Keep control
+
+When an idea or agent edit is offered as B, switch between A and B to hear
+it against your song. **Changes** opens the comparison. Its loop previews
+a passage, not necessarily everything that changed. **Keep B** accepts it
+as one undoable change. Discarding a proposal is permanent.
+
+**Ctrl+S** saves a native project. **Ctrl+E** exports. The song menu also
+opens projects, imports audio and MIDI, and connects an agent. A live
+[score file](score/README.md) is an optional experiment, not a requirement
+for editing or MCP. Try it on a copy. Keep the `.score` and its
+`.score.cadence` companion together; save the native project separately.
+
+For building and testing, see [Blood on Linux](platform/README.md).

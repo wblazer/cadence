@@ -1,4 +1,8 @@
-use crate::{dsp::*, kit::Kit, stream::Reader};
+use crate::{
+    dsp::*,
+    kit::Kit,
+    stream::{Primed, Reader},
+};
 use cadence_core::{Expression, Instrument, Patch, Source, Target, Track, Wave};
 use cadence_grid::{Controls, Performance, Program, VoiceState};
 
@@ -413,12 +417,12 @@ impl Voice {
             .1
     }
 
-    pub fn prime(&self, patch: &Patch, reader: &mut Reader) -> bool {
+    pub fn prime(&self, patch: &Patch, reader: &mut Reader) -> Primed {
         let Some(source) = patch.sample.as_ref().filter(|s| s.disk.is_some()) else {
-            return true;
+            return Primed::READY;
         };
         let start = (patch.sample_start as f64 * source.frame_count() as f64) as usize;
-        let mut ready = true;
+        let mut ready = Primed::READY;
         for part in std::iter::once(&self.a).chain(self.b.as_ref()) {
             if part.kind == Instrument::Sampler && !part.done {
                 ready &= reader.prime(source, start.saturating_add(part.position as usize), false);

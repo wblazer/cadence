@@ -1,0 +1,10 @@
+Package {
+    name: "probe"
+    entry: "probe.main"
+    caps: []
+    ffi: Ffi {
+        symbols: ["probe_open", "probe_send", "probe_poll", "probe_close"]
+        linux: Link { c_sources: ["probe.c"] }
+    }
+    batches: [Batch { name: "probe", include: ["blood/platform/ffi/main.blood"] }]
+}

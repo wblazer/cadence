@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(dirname "$(readlink -f "$0")")/../libs
+lib=$root/usr/lib/x86_64-linux-gnu
+export LD_LIBRARY_PATH=$lib:$root/lib
+export CPATH=$root/include:$root/usr/include:$root/usr/include/freetype2:$root/usr/include/harfbuzz
+export LIBRARY_PATH=$root/lib:$lib
+exec "$root/usr/bin/clang-19" "$@"

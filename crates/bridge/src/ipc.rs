@@ -30,11 +30,14 @@ impl Cancel {
 pub struct Call {
     pub request: Request,
     reply: mpsc::SyncSender<Response>,
-    #[cfg(unix)]
-    ticket: local::Ticket,
 }
 
 impl Call {
+    pub fn local(request: Request) -> (Self, mpsc::Receiver<Response>) {
+        let (reply, receive) = mpsc::sync_channel(1);
+        (Self { request, reply }, receive)
+    }
+
     pub fn respond(self, response: Response) {
         let _ = self.reply.try_send(response);
     }

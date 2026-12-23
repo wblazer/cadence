@@ -54,6 +54,17 @@ pub enum Job {
         variation: Option<(Side, String)>,
     },
     Open(String),
+    OpenPath(PathBuf),
+    SavePath {
+        path: PathBuf,
+        overwrite: bool,
+        expected: Option<Saved>,
+    },
+    ExportPath {
+        path: PathBuf,
+        plan: export::Export,
+        overwrite: bool,
+    },
     Recover(u8),
     Save {
         name: String,
@@ -124,6 +135,7 @@ pub enum Origin {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {
     pub name: String,
+    pub path: PathBuf,
     modified: std::time::SystemTime,
     bytes: u64,
     #[cfg(unix)]
@@ -137,6 +149,7 @@ impl Saved {
         let meta = path.symlink_metadata()?;
         ensure!(meta.is_file(), "Not a regular project file");
         Ok(Self {
+            path: path.to_owned(),
             name: path
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -264,7 +277,7 @@ fn atomic(
     Ok(())
 }
 
-fn save(project: &Project, path: &Path, overwrite: bool) -> Result<()> {
+pub(crate) fn save(project: &Project, path: &Path, overwrite: bool) -> Result<()> {
     project.validate()?;
     project.require_audio()?;
     atomic(path, overwrite, |file| {
@@ -291,7 +304,7 @@ fn check_input(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn load(path: &Path) -> Result<Project> {
+pub(crate) fn load(path: &Path) -> Result<Project> {
     check_input(path)?;
     let bytes = fs::read(path)?;
     #[derive(Deserialize)]
@@ -307,6 +320,27 @@ fn load(path: &Path) -> Result<Project> {
     project.validate()?;
     media::open_project(path, &mut project)?;
     Ok(project)
+}
+
+fn save_project(
+    root: &Path,
+    project: &Project,
+    path: PathBuf,
+    overwrite: bool,
+    expected: Option<Saved>,
+) -> Result<Done> {
+    let lock = recovery::lock_file(&root.join(".save.lock"))?;
+    lock.try_lock()
+        .context("Another session is saving. Try again in a moment.")?;
+    if let Some(expected) = expected {
+        ensure!(
+            Saved::read(&path).is_ok_and(|actual| actual == expected),
+            "File changed on disk. Save a copy with Ctrl Shift S."
+        );
+    }
+    save(project, &path, overwrite)?;
+    let saved = Saved::read(&path)?;
+    Ok(Done::Saved(path, saved))
 }
 
 pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project>) -> Result<Done> {
@@ -377,6 +411,30 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             let saved = Saved::read(&path)?;
             Ok(Done::Opened(load(&path)?, Origin::Managed(saved)))
         }
+        Job::OpenPath(path) => {
+            let path = path
+                .canonicalize()
+                .with_context(|| format!("Can't find {}", path.display()))?;
+            let saved = Saved::read(&path)?;
+            Ok(Done::Opened(load(&path)?, Origin::Managed(saved)))
+        }
+        Job::SavePath {
+            path,
+            overwrite,
+            expected,
+        } => save_project(root, project, path, overwrite, expected),
+        Job::ExportPath {
+            path,
+            plan,
+            overwrite,
+        } => {
+            let parent = path.parent().context("Choose an export folder")?;
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .context("Invalid file name")?;
+            plan.run(project, parent, name, overwrite)
+        }
         Job::Recover(slot) => Ok(Done::Opened(
             recovery::load_slot(root, slot)?,
             Origin::Copy(None),
@@ -387,19 +445,11 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
             overwrite,
             expected,
         } => {
-            let path = named_file(&projects, &name, "cadence")?;
-            let lock = recovery::lock_file(&root.join(".save.lock"))?;
-            lock.try_lock()
-                .context("Another session is saving. Try again in a moment.")?;
-            if let Some(expected) = expected {
-                ensure!(
-                    Saved::read(&path).is_ok_and(|actual| actual == expected),
-                    "File changed on disk. Save a copy with Ctrl Shift S."
-                );
-            }
-            save(project, &path, overwrite)?;
-            let saved = Saved::read(&path)?;
-            Ok(Done::Saved(path, saved))
+            let path = match &expected {
+                Some(bound) => bound.path.clone(),
+                None => named_file(&projects, &name, "cadence")?,
+            };
+            save_project(root, project, path, overwrite, expected)
         }
         Job::SavePatch {
             name,

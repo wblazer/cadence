@@ -1,5 +1,5 @@
 mod arrange;
-mod audio;
+pub(crate) mod audio;
 mod automation;
 mod beats;
 mod chords;
@@ -29,6 +29,7 @@ use cadence_core::*;
 use rune::{App, AppSpec, CloseResponse, Cx, El, Key, KeyEvent, Tx, Waker};
 pub(crate) use shortcuts::Copied;
 use std::{cell::Cell, collections::HashMap};
+pub(crate) use style::voice_name;
 use style::*;
 
 const TYPING_KEYS: &str = "awsedftgyhujkolp;";

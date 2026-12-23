@@ -1,0 +1,420 @@
+--- a/pkg/ui/linux/shell_linux.c
++++ b/pkg/ui/linux/shell_linux.c
+@@ -276,4 +276,5 @@
+     if (s->focused == on) return;
+     s->focused = on;
++    if (!on) release_keys(s);
+     push(s, (HostEvent){ .kind = on ? EV_FOCUS : EV_BLUR, .t_ns = mono_ns() });
+ }
+@@ -287,6 +288,6 @@
+ }
+
+-UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, double x_pt, double y_pt) {
+-    push(s, (HostEvent){ .kind = kind, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
++UI_LINUX_INTERNAL void push_point(LinuxShell *s, uint32_t kind, uint32_t mods, double x_pt, double y_pt) {
++    push(s, (HostEvent){ .kind = kind, .mods = mods, .a = clamp_fp16(x_pt), .b = clamp_fp16(y_pt), .t_ns = mono_ns() });
+ }
+
+@@ -475,4 +476,5 @@
+
+ UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st) {
++    if (!st) return 0u;
+     uint32_t m = 0;
+     if (xkb_state_mod_name_is_active(st, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= MOD_PRIMARY;
+@@ -490,6 +492,6 @@
+
+ // One resolved keysym (with its Unicode scalar for plain text, or 0) as a HostEvent.
+-UI_LINUX_INTERNAL void key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat) {
+-    if (!s->xkb_st) return;
++UI_LINUX_INTERNAL int32_t key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat) {
++    if (!s->xkb_st) return 0;
+     uint32_t mods = xkb_mods(s->xkb_st);
+     uint32_t ev_mods = linux_key_event_mods(mods, is_repeat);
+@@ -505,9 +507,13 @@
+     } else if (named != 0) {
+         push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = named, .t_ns = ts });
++        return named;
+     } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) != 0) {
+         // Ctrl or Super chords name the key as pressed, lowercase, so Ctrl+K is 'k' with or without Shift.
+         uint32_t ch = xkb_keysym_to_utf32(sym);
+         if (ch >= 'A' && ch <= 'Z') ch += 32u;
+-        if (ch >= 32u && ch < 0xF700u) push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });
++        if (ch >= 32u && ch < 0xF700u) {
++            push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)ch, .t_ns = ts });
++            return (int32_t)ch;
++        }
+     } else {
+         // Typed text: the character with Shift and Alt applied; a key that types nothing is not text.
+@@ -515,6 +521,20 @@
+         if (ch >= 32u && ch != 127u && (ch < 0xD800u || ch > 0xDFFFu) && (ch < 0xF700u || ch > 0xF8FFu) && ch <= 0x10FFFFu) {
+             push(s, (HostEvent){ .kind = EV_TEXT, .mods = ev_mods, .b = (int32_t)ch, .t_ns = ts });
+-        }
+-    }
++            return (int32_t)ch;
++        }
++    }
++    return 0;
++}
++
++// A release carries the code its press sent, whatever modifiers changed in between.
++UI_LINUX_INTERNAL void key_up(LinuxShell *s, uint32_t key, uint32_t mods) {
++    if (key >= 256u || s->held[key] == 0) return;
++    push(s, (HostEvent){ .kind = UI_EV_KEY_UP, .mods = mods, .a = s->held[key], .b = (int32_t)key, .t_ns = mono_ns() });
++    s->held[key] = 0;
++}
++
++UI_LINUX_INTERNAL void release_keys(LinuxShell *s) {
++    s->x11_rel_key = 0u;
++    for (uint32_t key = 0u; key < 256u; key++) key_up(s, key, xkb_mods(s->xkb_st));
+ }
+
+@@ -523,5 +543,6 @@
+     if (!s->xkb_st) return;
+     xkb_keysym_t sym = xkb_state_key_get_one_sym(s->xkb_st, key);
+-    key_down_sym_repeat(s, sym, xkb_state_key_get_utf32(s->xkb_st, key), is_repeat);
++    int32_t code = key_down_sym_repeat(s, sym, xkb_state_key_get_utf32(s->xkb_st, key), is_repeat);
++    if (key < 256u && s->held[key] == 0) s->held[key] = code;
+ }
+
+@@ -1314,5 +1335,13 @@
+     BORROW_SHELL(s, host);
+     if (!s || s->dead) return 0u;
+-    return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
++    if (s->kind == UI_SURFACE_HEADLESS) return 1u;
++    if (s->cursor_kind == kind) return 1u;
++    s->cursor_kind = kind;
++    if (s->kind == UI_SURFACE_XCB) x11_set_cursor(s);
++    else {
++        wayland_set_cursor(s);
++        (void)wl_display_flush(s->wl_dpy);
++    }
++    return 1u;
+ }
+
+--- a/pkg/ui/linux/shell_linux.h
++++ b/pkg/ui/linux/shell_linux.h
+@@ -161,4 +161,9 @@
+     bool                  pending_full;
+     double                ptr_x, ptr_y;
++    uint32_t              ptr_serial;
++    uint32_t              cursor_kind;
++    struct wl_proxy      *shape_mgr;
++    struct wl_proxy      *shape_dev;
++    xcb_cursor_t          x11_cursor;
+     bool                  axis_fine;
+
+@@ -172,4 +177,7 @@
+     uint32_t              rep_key;
+     uint64_t              rep_next_ns;
++    int32_t               held[256];
++    uint8_t               x11_rel_key;
++    uint32_t              x11_rel_mods;
+
+     // X11
+@@ -251,5 +259,5 @@
+ UI_LINUX_INTERNAL void     set_focus(LinuxShell *s, bool on);
+ UI_LINUX_INTERNAL int32_t  clamp_fp16(double v);
+-UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, double x_pt, double y_pt);
++UI_LINUX_INTERNAL void     push_point(LinuxShell *s, uint32_t kind, uint32_t mods, double x_pt, double y_pt);
+ UI_LINUX_INTERNAL float    ui_scale_of(const LinuxShell *s);
+ UI_LINUX_INTERNAL float    effective_scale(const LinuxShell *s);
+@@ -260,5 +268,7 @@
+ UI_LINUX_INTERNAL uint32_t xkb_mods(struct xkb_state *st);
+ UI_LINUX_INTERNAL void     key_down(LinuxShell *s, uint32_t key);
+-UI_LINUX_INTERNAL void     key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
++UI_LINUX_INTERNAL void     key_up(LinuxShell *s, uint32_t key, uint32_t mods);
++UI_LINUX_INTERNAL void     release_keys(LinuxShell *s);
++UI_LINUX_INTERNAL int32_t  key_down_sym_repeat(LinuxShell *s, xkb_keysym_t sym, uint32_t text_ch, bool is_repeat);
+ UI_LINUX_INTERNAL void     key_down_repeat(LinuxShell *s, uint32_t key, bool is_repeat);
+ #if UI_LINUX_HAS_TEXT_INPUT
+--- a/pkg/ui/linux/text_linux.c
++++ b/pkg/ui/linux/text_linux.c
+@@ -17,4 +17,5 @@
+ #include <string.h>
+ #include <strings.h>
++#include <unistd.h>
+ #include <fontconfig/fontconfig.h>
+ #include <ft2build.h>
+@@ -135,4 +136,28 @@
+ }
+
++// An app can carry its own faces, in $BLOOD_UI_FONTS or in fonts/ beside the executable.
++static void add_app_fonts(void) {
++    static bool added = false;
++    if (added) return;
++    added = true;
++    char dir[PATH_CAP];
++    const char *env = getenv("BLOOD_UI_FONTS");
++    if (env && *env) {
++        if ((size_t)snprintf(dir, sizeof(dir), "%s", env) >= sizeof(dir)) return;
++    } else {
++        ssize_t n = readlink("/proc/self/exe", dir, sizeof(dir) - 1u);
++        if (n <= 0 || (size_t)n >= sizeof(dir) - 1u) return;
++        dir[n] = 0;
++        char *name = strrchr(dir, '/');
++        if (!name || (size_t)(name - dir) + sizeof("/fonts") > sizeof(dir)) return;
++        memcpy(name, "/fonts", sizeof("/fonts"));
++    }
++    if (access(dir, R_OK | X_OK) == 0) FcConfigAppFontAddDir(NULL, (const FcChar8 *)dir);
++}
++
++static bool find_face(const char *family, const char *generic, int weight, FaceFile *out) {
++    return fc_find(FC_FAMILY, family, weight, true, out) || fc_find(FC_FAMILY, generic, weight, false, out);
++}
++
+ static void forget_glyphs(UiText *t) {
+     memset(t->glyphs, 0, sizeof(t->glyphs));
+@@ -159,8 +184,9 @@
+     }
+     t->scale = (isfinite(scale) && scale >= 0.25f) ? scale : 1.0f;
+-    for (uint32_t w = 0; w < 4; w++) fc_find(FC_FAMILY, "sans-serif", fc_weight(w), false, &t->faces[w]);
+-    fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_MONO]);
+-    fc_find(FC_FAMILY, "sans-serif", FC_WEIGHT_LIGHT, false, &t->faces[UI_FACE_LIGHT]);
+-    fc_find(FC_FAMILY, "monospace", FC_WEIGHT_REGULAR, false, &t->faces[UI_FACE_TABULAR_MONO]);
++    add_app_fonts();
++    for (uint32_t w = 0; w < 4; w++) find_face("Inter", "sans-serif", fc_weight(w), &t->faces[w]);
++    find_face("IBM Plex Mono", "monospace", FC_WEIGHT_REGULAR, &t->faces[UI_FACE_MONO]);
++    find_face("Inter", "sans-serif", FC_WEIGHT_LIGHT, &t->faces[UI_FACE_LIGHT]);
++    find_face("IBM Plex Mono", "monospace", FC_WEIGHT_REGULAR, &t->faces[UI_FACE_TABULAR_MONO]);
+     if (!fc_find(FC_FAMILY, "DejaVu Sans", FC_WEIGHT_REGULAR, true, &t->fallback) &&
+         !fc_find(FC_FAMILY, "Noto Sans", FC_WEIGHT_REGULAR, true, &t->fallback)) {
+--- a/pkg/ui/linux/wayland_linux.c
++++ b/pkg/ui/linux/wayland_linux.c
+@@ -416,6 +416,7 @@
+             s->rep_next_ns = mono_ns() + (uint64_t)s->rep_delay_ms * 1000000uLL;
+         }
+-    } else if (s->rep_active && s->rep_key == kc) {
+-        s->rep_active = false;
++    } else {
++        if (s->rep_active && s->rep_key == kc) s->rep_active = false;
++        key_up(s, kc, xkb_mods(s->xkb_st));
+     }
+ }
+@@ -445,10 +446,40 @@
+ };
+
++// staging/cursor-shape-v1: the compositor draws the named cursor from its own theme.
++static const struct wl_interface shape_device_iface;
++static const struct wl_interface *shape_pointer_types[] = { &shape_device_iface, &wl_pointer_interface };
++static const struct wl_interface *shape_tablet_types[] = { &shape_device_iface, NULL };
++static const struct wl_interface *shape_set_types[] = { NULL, NULL };
++static const struct wl_message shape_manager_requests[] = {
++    { "destroy", "", shape_set_types }, { "get_pointer", "no", shape_pointer_types }, { "get_tablet_tool_v2", "no", shape_tablet_types },
++};
++static const struct wl_message shape_device_requests[] = { { "destroy", "", shape_set_types }, { "set_shape", "uu", shape_set_types } };
++static const struct wl_interface shape_manager_iface = { "wp_cursor_shape_manager_v1", 1, 3, shape_manager_requests, 0, NULL };
++static const struct wl_interface shape_device_iface = { "wp_cursor_shape_device_v1", 1, 2, shape_device_requests, 0, NULL };
++
++static void wayland_set_cursor(LinuxShell *s) {
++    static const uint32_t shapes[] = { 1u, 4u, 9u, 26u, 27u };
++    if (!s->shape_dev || s->ptr_serial == 0u) return;
++    wl_proxy_marshal_flags(s->shape_dev, 1, NULL, 1, 0, s->ptr_serial, shapes[s->cursor_kind]);
++}
++
++static void drop_shape_device(LinuxShell *s) {
++    if (s->shape_dev) wl_proxy_marshal_flags(s->shape_dev, 0, NULL, 1, WL_MARSHAL_FLAG_DESTROY);
++    s->shape_dev = NULL;
++    s->ptr_serial = 0u;
++}
++
+ static void ptr_enter(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf, wl_fixed_t x, wl_fixed_t y) {
+-    (void)p; (void)ser; (void)sf;
+-    LinuxShell *s = d;
++    (void)sf;
++    LinuxShell *s = d;
++    s->ptr_serial = ser;
++    if (!s->shape_dev && s->shape_mgr) {
++        s->shape_dev = wl_proxy_marshal_flags(s->shape_mgr, 1, &shape_device_iface, 1, 0, NULL, p);
++    }
++    wayland_set_cursor(s);
+     double us = (double)ui_scale_of(s);
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
++    push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+ }
+ static void ptr_leave(void *d, struct wl_pointer *p, uint32_t ser, struct wl_surface *sf) { (void)d; (void)p; (void)ser; (void)sf; }
+@@ -459,5 +490,5 @@
+     s->ptr_x = wl_fixed_to_double(x) / us;
+     s->ptr_y = wl_fixed_to_double(y) / us;
+-    push_point(s, EV_MOVE, s->ptr_x, s->ptr_y);
++    push_point(s, EV_MOVE, xkb_mods(s->xkb_st), s->ptr_x, s->ptr_y);
+ }
+ // A press and a release carry the point they happened at, so the host can tell a click from a drag.
+@@ -466,5 +497,8 @@
+     LinuxShell *s = d;
+     if (state == WL_POINTER_BUTTON_STATE_PRESSED) wl_clip_set_serial(s, ser);
+-    if (button == 0x110u) push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, s->ptr_x, s->ptr_y);
++    if (button >= 0x110u && button <= 0x112u) {
++        uint32_t mods = xkb_mods(s->xkb_st) | ((button - 0x110u) << 16);
++        push_point(s, state == WL_POINTER_BUTTON_STATE_PRESSED ? EV_DOWN : EV_UP, mods, s->ptr_x, s->ptr_y);
++    }
+ }
+ // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
+@@ -472,7 +506,10 @@
+     (void)p; (void)t;
+     LinuxShell *s = d;
+-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
+-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = clamp_fp16(dy), .t_ns = mono_ns() });
++    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL && axis != WL_POINTER_AXIS_HORIZONTAL_SCROLL) return;
++    int32_t delta = clamp_fp16(-wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4));
++    uint32_t mods = xkb_mods(s->xkb_st) | (s->axis_fine ? UI_WHEEL_PRECISE : 0u);
++    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
++        .a = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? delta : 0,
++        .b = axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? delta : 0, .t_ns = mono_ns() });
+ }
+ static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+@@ -498,4 +535,5 @@
+ static void release_wl_pointer(LinuxShell *s) {
+     if (!s->wl_ptr) return;
++    drop_shape_device(s);
+     if (s->wl_seat_ver >= 3u) wl_pointer_release(s->wl_ptr);
+     else wl_pointer_destroy(s->wl_ptr);
+@@ -512,4 +550,5 @@
+     } else if (s->wl_kbd) {
+         release_wl_keyboard(s);
++        release_keys(s);
+     }
+     if (!s->ignores_mouse && (caps & WL_SEAT_CAPABILITY_POINTER)) {
+@@ -718,4 +757,6 @@
+         s->ti_mgr = wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
+ #endif
++    } else if (strcmp(iface, shape_manager_iface.name) == 0 && !s->shape_mgr) {
++        s->shape_mgr = wl_registry_bind(reg, name, &shape_manager_iface, 1);
+     } else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
+         WlClipState *cs = wl_clip_find(s);
+@@ -792,4 +833,7 @@
+     s->has_active_out = false;
+     if (s->deco_mgr) { zxdg_decoration_manager_v1_destroy(s->deco_mgr); s->deco_mgr = NULL; }
++    drop_shape_device(s);
++    if (s->shape_mgr) wl_proxy_marshal_flags(s->shape_mgr, 0, NULL, 1, WL_MARSHAL_FLAG_DESTROY);
++    s->shape_mgr = NULL;
+     if (s->xdg_base) { xdg_wm_base_destroy(s->xdg_base); s->xdg_base = NULL; }
+     if (s->wl_comp) { wl_compositor_destroy(s->wl_comp); s->wl_comp = NULL; }
+@@ -837,5 +881,12 @@
+     xdg_toplevel_add_listener(s->xdg_top, &top_l, s);
+     char app_id[256];
+-    app_id_of(s->title, app_id, sizeof(app_id));
++    // The program's own name, as X11's WM_CLASS uses, so a desktop entry and window rules can match it.
++    char name[64] = { 0 };
++    FILE *comm = fopen("/proc/self/comm", "rb");
++    if (comm) {
++        if (fgets(name, sizeof(name), comm)) name[strcspn(name, "\n")] = 0;
++        fclose(comm);
++    }
++    app_id_of(name[0] ? name : s->title, app_id, sizeof(app_id));
+     xdg_toplevel_set_title(s->xdg_top, s->title);
+     xdg_toplevel_set_app_id(s->xdg_top, app_id);
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -41,7 +41,7 @@
+ #include "../ui_clips.h"
+
+-#define MAX_QUADS       4096u
+-#define MAX_TRIS        4096u
+-#define MAX_STROKES     4096u
++#define MAX_QUADS       65536u
++#define MAX_TRIS        32768u
++#define MAX_STROKES     16384u
+ #define MAX_GLYPHS      32768u
+ #define MAX_CLIPS       16384u
+--- a/pkg/ui/linux/x11_linux.c
++++ b/pkg/ui/linux/x11_linux.c
+@@ -329,4 +329,30 @@
+     free(r);
+     return a;
++}
++
++// Glyphs of the core cursor font; the default cursor is whatever the desktop set on the root.
++static void x11_set_cursor(LinuxShell *s) {
++    static const uint16_t glyphs[] = { 0u, 60u, 152u, 108u, 116u };
++    xcb_cursor_t old = s->x11_cursor;
++    s->x11_cursor = XCB_CURSOR_NONE;
++    if (s->cursor_kind != UI_CURSOR_DEFAULT) {
++        xcb_font_t font = xcb_generate_id(s->xcb);
++        xcb_open_font(s->xcb, font, 6, "cursor");
++        s->x11_cursor = xcb_generate_id(s->xcb);
++        uint16_t glyph = glyphs[s->cursor_kind];
++        xcb_create_glyph_cursor(s->xcb, s->x11_cursor, font, font, glyph, (uint16_t)(glyph + 1u),
++                                0, 0, 0, 0xFFFFu, 0xFFFFu, 0xFFFFu);
++        xcb_close_font(s->xcb, font);
++    }
++    xcb_change_window_attributes(s->xcb, s->xwin, XCB_CW_CURSOR, &s->x11_cursor);
++    if (old != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, old);
++    xcb_flush(s->xcb);
++}
++
++static uint32_t x11_pointer_mods(uint16_t state) {
++    return ((state & XCB_MOD_MASK_CONTROL) ? MOD_PRIMARY : 0u)
++         | ((state & XCB_MOD_MASK_SHIFT) ? MOD_SHIFT : 0u)
++         | ((state & XCB_MOD_MASK_1) ? MOD_ALT : 0u)
++         | ((state & XCB_MOD_MASK_4) ? MOD_SUPER : 0u);
+ }
+
+@@ -1078,4 +1104,13 @@
+         uint8_t type = ev->response_type & 0x7Fu;
+         bool synthetic = (ev->response_type & 0x80u) != 0u;
++        // Auto-repeat arrives as a release and press sharing one timestamp: only a real release is a key-up.
++        if (s->x11_rel_key != 0u) {
++            const xcb_key_press_event_t *next = (const xcb_key_press_event_t *)ev;
++            if (!(type == XCB_KEY_PRESS && !synthetic && s->x11_has_rel
++                  && next->detail == s->x11_last_rel_detail && next->time == s->x11_last_rel_time)) {
++                key_up(s, s->x11_rel_key, s->x11_rel_mods);
++            }
++            s->x11_rel_key = 0u;
++        }
+         if (type == XCB_CLIENT_MESSAGE) {
+             const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
+@@ -1112,5 +1147,6 @@
+                 if (core_override) {
+                     if (core_sym != XKB_KEY_NoSymbol) {
+-                        key_down_sym_repeat(s, core_sym, xkb_keysym_to_utf32(core_sym), is_rep);
++                        int32_t code = key_down_sym_repeat(s, core_sym, xkb_keysym_to_utf32(core_sym), is_rep);
++                        if (s->held[kp->detail] == 0) s->held[kp->detail] = code;
+                     }
+                 } else {
+@@ -1123,8 +1159,11 @@
+                 &s->x11_has_rel, &s->x11_last_rel_detail, &s->x11_last_rel_time,
+                 s->no_key, synthetic, (uint8_t)kr->detail, (uint32_t)kr->time, (uint32_t)XCB_CURRENT_TIME);
++            s->x11_rel_key = kr->detail;
++            s->x11_rel_mods = x11_pointer_mods(kr->state);
+         } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
+             s->x11_has_rel = false;
+             // A keyboard grab (a menu, a WM drag) or the pointer's own focus moves no window focus.
+             const xcb_focus_in_event_t *fe = (const xcb_focus_in_event_t *)ev;
++            if (type == XCB_FOCUS_OUT && fe->detail != XCB_NOTIFY_DETAIL_POINTER) release_keys(s);
+             if (!s->no_key && fe->mode == XCB_NOTIFY_MODE_NORMAL && fe->detail != XCB_NOTIFY_DETAIL_POINTER) {
+                 set_focus(s, type == XCB_FOCUS_IN);
+@@ -1133,13 +1172,18 @@
+             if (!s->ignores_mouse) {
+                 const xcb_motion_notify_event_t *mn = (const xcb_motion_notify_event_t *)ev;
+-                push_point(s, EV_MOVE, mn->event_x / effective_scale(s), mn->event_y / effective_scale(s));
++                push_point(s, EV_MOVE, x11_pointer_mods(mn->state), mn->event_x / effective_scale(s), mn->event_y / effective_scale(s));
+             }
+         } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
+             if (!s->ignores_mouse) {
+                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
+-                if (bp->detail == 1) {
+-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
+-                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
++                uint32_t mods = x11_pointer_mods(bp->state);
++                if (bp->detail >= 1 && bp->detail <= 3) {
++                    uint32_t button = bp->detail == 2 ? 2u : bp->detail == 3 ? 1u : 0u;
++                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, mods | (button << 16),
++                               bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
++                } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
++                    int32_t delta = (bp->detail & 1) ? -384 : 384;
++                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
++                        .a = bp->detail >= 6 ? delta : 0, .b = bp->detail < 6 ? delta : 0, .t_ns = mono_ns() });
+                 }
+             }
+@@ -1230,4 +1274,8 @@
+         free(ev);
+     }
++    if (s->x11_rel_key != 0u) {
++        key_up(s, s->x11_rel_key, s->x11_rel_mods);
++        s->x11_rel_key = 0u;
++    }
+     if (exposed) ui_linux_request_repaint(s);
+ }

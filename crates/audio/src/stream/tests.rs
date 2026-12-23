@@ -237,20 +237,23 @@ fn mapped_disk_seek_and_loop_chase_match_resident_pcm() {
         b.seek(1.5);
         let mut wraps = 0;
         let mut active = 0;
-        let start = Instant::now();
+        let mut started = false;
         while wraps < 2 {
-            let before = a.beat;
-            let frame = a.frame();
-            if a.beat == before {
-                assert_eq!(frame, [0., 0.]);
-                assert!(start.elapsed() < Duration::from_secs(2));
-                std::thread::sleep(Duration::from_micros(50));
-                continue;
+            for _ in 0..256 {
+                let before = a.beat;
+                let frame = a.frame();
+                if a.priming() {
+                    assert!(!started, "Held at beat {before}, sampler={keys}");
+                    assert_eq!(frame, [0., 0.]);
+                    continue;
+                }
+                started = true;
+                assert_eq!(frame, b.frame(), "beat {before}, sampler={keys}");
+                assert_eq!(a.beat, b.beat);
+                active += usize::from(frame[0].abs() > 0.005);
+                wraps += usize::from(a.beat < before);
             }
-            assert_eq!(frame, b.frame(), "beat {before}, sampler={keys}");
-            assert_eq!(a.beat, b.beat);
-            active += usize::from(frame[0].abs() > 0.005);
-            wraps += usize::from(a.beat < before);
+            a.finish_reads(Duration::from_secs(2));
         }
         assert!(active > 1000);
         assert_eq!(a.media_status(), (0, 0));

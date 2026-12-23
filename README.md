@@ -1,9 +1,31 @@
 # Cadence Studio
 
-A native Rust music workstation for Linux. The piano roll, drummer, modular
+A native music workstation for Linux. The piano roll, drummer, modular
 instruments, recorder, mixer and agent bridge work on **one live song**.
 The musician and a connected agent can inspect the same notes, compare two
 takes at the same beat and undo a change without leaving the studio.
+
+## Choose a desktop
+
+**Blood** is the experimental desktop on this branch. It draws the window,
+handles input and runs the editors. The existing Rust engine still runs the
+session, audio, files, plug-ins and agent connection. Both desktops use the
+same `.cadence` projects. Close one before editing the same song in the other.
+
+| Starting from | Blood desktop with the experimental Grid kernel | Original Rust desktop and Grid |
+| --- | --- | --- |
+| Extracted Linux binary download, inside `Cadence-Blood/` | `./cadence-blood` | `CADENCE_GRID_DSP=rust ./cadence` |
+| Git checkout on NixOS, at the repository root | `nix run ./blood/platform#blood-sound` | `nix run .` |
+| Source archive on NixOS, at the extracted root | `nix run "path:$PWD?dir=blood/platform#blood-sound"` | `nix run .` |
+
+To keep the Blood window but use the original Grid sound code, set
+`CADENCE_GRID_DSP=rust` before the Blood command. The ordinary `./cadence`
+source launcher still builds the Rust version. On Ubuntu, see
+[build instructions](blood/platform/README.md) for the Blood toolchain.
+
+**New to Blood?** Press **Space** to listen, **Ctrl+P** to find a command,
+track or bar, **F1** for gestures. See the [Blood desktop guide](blood/README.md).
+The shortcuts in the rest of this document describe the Rust desktop.
 
 ## Press Space
 
@@ -310,6 +332,7 @@ cargo build --locked -p cadence-clap --example calibration
 python3 scripts/live-test.py target/debug/cadence
 node crates/bridge/tests/studio.mjs target/debug/cadence
 node crates/bridge/tests/takes.mjs target/debug/cadence
+node crates/bridge/tests/review.mjs target/debug/cadence
 ```
 
 `scripts/native-test.py` and `scripts/journeys.py` drive private, silent

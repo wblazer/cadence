@@ -43,7 +43,8 @@ const HELP: &str = r#"Cadence • play the running studio
   cadence ctl cancel_print job=9 --if-revision 7
   cadence ctl return_to_source track=42 source=1 --if-revision 8
   cadence ctl propose --if-revision 7 --label "Pocket" humanize clip=42 timing=0.02 velocity=0.05 seed=5
-  cadence ctl variation                  Inspect before accepting
+  cadence ctl variation                  What the take changes, note by note
+  cadence ctl variation clip=42 offset=48 More changed notes in one clip
   cadence ctl listen start=0 beats=4     Analyze the active take without playback
   cadence ctl listen --wav > take.wav    Short offline WAV on stdout
   cadence ctl export range=loop format=stems preview=true

@@ -1,0 +1,307 @@
+namespace cadence
+
+const MIX_YELLOW: u32 = 0xf1cb6e
+const MIX_INK: u32 = 0x19181e
+
+fn mix_master_width(w: f32) -> f32 { clamp(std.f32.round(w*0.115),112.0,150.0) }
+
+/// Visible channel count, channel width and whether the desk scrolls.
+fn mix_bank(s: Studio, a: ui.Rect) -> (u64, f32, bool) {
+    let n = s.song.tracks.len()
+    let room = a.w-mix_master_width(a.w)
+    let slots = maxf(1.0,std.f32.floor(room/(if a.w < 760.0 { 92.0 } else { 104.0 }))).to_u64()
+    let count = if n < slots { n } else { slots }
+    let w = if count == 0u64 { room } else { minf(room/count.to_f32(),150.0) }
+    (count,w,n > count)
+}
+
+/// First visible channel. A newly selected channel is always revealed.
+pub fn mix_first(s: Studio, a: ui.Rect) -> u64 {
+    let (count,_,_) = mix_bank(s,a)
+    let last = s.song.tracks.len()-count
+    let first = if s.mix.first > last { last } else { s.mix.first }
+    if s.mix.seen == s.track { return first }
+    let i = mix_find(s,s.track)
+    if i == s.song.tracks.len() || i >= first && i < first+count { return first }
+    let next = if i > count/2 { i-count/2 } else { 0u64 }
+    if next > last { last } else { next }
+}
+
+/// Slide room, thumb position, thumb width and the last starting channel.
+fn mix_thumb(s: Studio, h: MixHit) -> (f32, f32, f32, u64) {
+    let n = s.song.tracks.len()
+    let limit = if h.n < n { n-h.n } else { 0u64 }
+    let w = maxf(28.0,h.a.w*h.n.to_f32()/maxf(1.0,n.to_f32()))
+    let slide = h.a.w-w
+    (slide,h.a.x+(if limit == 0u64 { 0.0 } else { slide*s.mix.first.to_f32()/limit.to_f32() }),w,limit)
+}
+
+/// Which channels reach the speakers through solo and routing, and which ones receive.
+fn mix_hearing(s: Studio) -> (Vec<bool>, Vec<bool>) {
+    let n = s.song.tracks.len()
+    let solo = false
+    let heard: Vec<bool> = []
+    let bus: Vec<bool> = []
+    let out: Vec<u64> = []
+    for i in 0u64..n {
+        if s.song.tracks[i].solo { solo = true }
+        heard.push(s.song.tracks[i].solo)
+        bus.push(false)
+        out.push(n)
+    }
+    let from: Vec<u64> = []
+    let to: Vec<u64> = []
+    for i in 0u64..n {
+        if s.song.tracks[i].routing == "{}" { continue }
+        let route = mix_route(s.song.tracks[i])
+        if route.output is .Some(id) {
+            let t = mix_find(s,id)
+            if t < n { bus[t] = true; from.push(i); to.push(t) }
+        }
+        for send in route.sends {
+            let t = mix_find(s,send.target)
+            if t < n { bus[t] = true; from.push(i); to.push(t) }
+        }
+    }
+    if solo {
+        // Soloing a source keeps its buses open, and soloing a bus keeps its sources.
+        let down = heard.clone()
+        let changed = true
+        while changed {
+            changed = false
+            for k in 0u64..from.len() { if down[from[k]] && !down[to[k]] { down[to[k]] = true; changed = true } }
+        }
+        changed = true
+        while changed {
+            changed = false
+            for k in 0u64..from.len() { if heard[to[k]] && !heard[from[k]] { heard[from[k]] = true; changed = true } }
+        }
+        for i in 0u64..n { heard[i] = (heard[i] || down[i]) && !s.song.tracks[i].muted }
+    } else { for i in 0u64..n { heard[i] = !s.song.tracks[i].muted } }
+    (heard,bus)
+}
+
+pub fn mix_dest(s: Studio, id: Option<u64>) -> (str, u32) {
+    if id is .Some(x) {
+        let i = mix_find(s,x)
+        if i < s.song.tracks.len() { return (s.song.tracks[i].name.clone(),color(s.song.tracks[i].color)) }
+    }
+    ("Master",MINT)
+}
+
+fn mix_peak(s: Studio, i: u64) -> (f32, f32) {
+    if s.live.stereo.len() == s.song.tracks.len()*2 && i*2+1 < s.live.stereo.len() { return (s.live.stereo[i*2],s.live.stereo[i*2+1]) }
+    if i < s.live.peaks.len() { return (s.live.peaks[i],s.live.peaks[i]) }
+    (0.0,0.0)
+}
+
+/// Meters share the fader's scale, so a tick reads the same on both.
+fn mix_meter(mut p: Paint, a: ui.Rect, level: f32, c: u32) {
+    fill(mut p,a,0x101014,1.5)
+    let at = mix_position(MixCtl { kind: MC_MASTER },level)
+    let y = a.y+a.h*(1.0-at)
+    fill(mut p,r(a.x,y,a.w,a.h*at),c,1.5)
+    let unity = a.y+a.h*0.29289
+    if y < unity { fill(mut p,r(a.x,y,a.w,unity-y),RED,1.5) }
+}
+
+fn mix_fader(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32, left: f32, right: f32, wide: bool) {
+    let (v,shade,auto) = mix_shown(s,c,tint)
+    let x = std.f32.round(a.x+a.w*(if wide { 0.43 } else { 0.41 }))
+    let top = a.y+9.0
+    let tall = a.h-18.0
+    let y = top+(1.0-mix_position(c,v))*tall
+    fill(mut p,r(x-3.0,top-3.0,6.0,tall+6.0),0x101014,3.0)
+    fill(mut p,r(x-1.0,y,2.0,top+tall-y),blend(0x101014,shade,0.75),1.0)
+    let last: f32 = -99.0
+    for mark in [6.0f32,0.0f32,-6.0f32,-12.0f32,-24.0f32,-36.0f32] {
+        let ty = top+(1.0-mix_position(c,std.f32.exp(mark*0.11512925)))*tall
+        let unity = mark == 0.0
+        fill(mut p,r(x+6.0,ty,if unity { 11.0 } else { 7.0 },1.0),if unity { tint } else { 0x5a5a64 })
+        if ty-last >= 14.0 && (tall > 100.0 || unity || mark == -12.0 || mark == -36.0) {
+            text(mut p,r(a.x+2.0,ty-7.0,x-a.x-22.0,14.0),if mark > 0.0 { "+6" } else if unity { "0" } else { "−${mix_fixed(0.0-mark,0)}" },if unity { tint } else { MUTED },10.5,0,2)
+            last = ty
+        }
+    }
+    let mw: f32 = if wide { 7.0 } else { 5.0 }
+    if wide || s.live.stereo.len() == s.song.tracks.len()*2 {
+        mix_meter(mut p,r(x+21.0,top-2.0,mw,tall+4.0),left,tint)
+        mix_meter(mut p,r(x+23.0+mw,top-2.0,mw,tall+4.0),right,tint)
+    } else { mix_meter(mut p,r(x+22.0,top-2.0,8.0,tall+4.0),left,tint) }
+    let hit = r(x-18.0,a.y,36.0,a.h)
+    let over = mix_control(p,mut h,hit,if auto { MA_AUTO } else { MA_FADER },c,tall)
+    let active = over && !s.mix.drag || mix_busy(s,c)
+    fill(mut p,r(x-17.0,y-8.0,34.0,18.0),0x101014,5.0)
+    fill(mut p,r(x-16.0,y-9.0,32.0,17.0),if active { 0x7a7a86 } else { 0x5e5e69 },4.0)
+    fill(mut p,r(x-15.0,y-1.0,30.0,8.0),if active { 0x5e5e69 } else { 0x484851 },3.0)
+    fill(mut p,r(x-13.0,y-1.0,26.0,2.0),shade,1.0)
+    if s.mix.focus == c && s.focus { outline(mut p,r(x-19.0,y-11.0,38.0,21.0),shade,6.0) }
+}
+
+fn mix_pan(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32) {
+    let (v,shade,auto) = mix_shown(s,c,tint)
+    let over = mix_control(p,mut h,a,if auto { MA_AUTO } else { MA_SCRUB },c,a.w)
+    let active = over && !s.mix.drag || mix_busy(s,c)
+    let y = a.y+a.h-6.0
+    let mid = a.x+a.w*0.5
+    let x = a.x+3.0+(a.w-6.0)*mix_position(c,v)
+    fill(mut p,r(a.x,y-1.5,a.w,3.0),0x101014,1.5)
+    fill(mut p,r(minf(x,mid),y-1.5,(x-mid).abs(),3.0),blend(0x101014,shade,0.75))
+    fill(mut p,r(mid-0.5,y-4.0,1.0,8.0),0x6a6a75)
+    fill(mut p,r(x-3.0,y-5.5,6.0,11.0),if active { WHITE } else { shade },2.0)
+    text(mut p,r(a.x,a.y,a.w,13.0),if auto { "Auto" } else { mix_format(s,c,v) },if auto { LILAC } else if active { WHITE } else { DIM },11.0,0,1)
+}
+
+fn mix_send_bar(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32) {
+    let (v,shade,auto) = mix_shown(s,c,tint)
+    let over = mix_control(p,mut h,a,if auto { MA_AUTO } else { MA_SCRUB },c,110.0)
+    let active = over && !s.mix.drag || mix_busy(s,c)
+    fill(mut p,a,if active { 0x25252c } else { BG },4.0)
+    fill(mut p,r(a.x+2.0,a.y+a.h-3.0,(a.w-4.0)*v,2.0),shade,1.0)
+    let shown = if mix_busy(s,c) { mix_format(s,c,v) } else { mix_name(s,c) }
+    text(mut p,r(a.x,a.y,a.w,a.h-2.0),shown,if auto { LILAC } else if v > 0.0 || active { WHITE } else { MUTED },11.0,0,1)
+}
+
+fn mix_route_title(s: Studio, i: u64, route: MixRoute) -> str {
+    if route.output is .Some(_) {
+        let (name,_) = mix_dest(s,route.output)
+        return "→ ${name}"
+    }
+    if i < s.mix.bus.len() && s.mix.bus[i] { return "Bus" }
+    if route.sends.len() == 1u64 { return "1 send" }
+    if route.sends.len() > 1u64 { return "${route.sends.len()} sends" }
+    if route.duck is .Some(_) { return "Ducked" }
+    "Route"
+}
+
+fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
+    let t = s.song.tracks[i]
+    let c = color(t.color)
+    let on = t.id == s.track
+    let heard = if i < s.mix.heard.len() { s.mix.heard[i] } else { !t.muted }
+    let tint = if heard { c } else { MUTED }
+    let bg = if on { blend(PANEL,c,0.09) } else { PANEL }
+    // The whole strip selects; controls sit on top of it.
+    let over = mix_target(p,mut h,a,MA_SELECT,t.id)
+    fill(mut p,a,if over && !on && !s.mix.drag { blend(PANEL,WHITE,0.02) } else { bg })
+    fill(mut p,r(a.x+a.w-1.0,a.y,1.0,a.h),0x303038)
+    fill(mut p,r(a.x,a.y,a.w-1.0,if on { 3.0 } else { 2.0 }),if on { c } else { blend(PANEL,c,0.6) })
+    text(mut p,r(a.x+8.0,a.y+7.0,a.w-16.0,20.0),t.name,tint,12.5,2)
+    let x = a.x+7.0
+    let w = a.w-15.0
+    let y = a.y+29.0
+    mix_pan(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_PAN },r(x,y,w,25.0),tint)
+    y += 30.0
+    let bottom = a.y+a.h-32.0
+    if a.h >= 236.0 {
+        let half = (w-4.0)*0.5
+        mix_send_bar(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_REVERB },r(x,y,half,22.0),tint)
+        mix_send_bar(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_DELAY },r(x+half+4.0,y,half,22.0),tint)
+        y += 26.0
+    }
+    let route = mix_route(t)
+    if a.h >= 190.0 {
+        let title = mix_route_title(s,i,route)
+        let live = title != "Route"
+        let b = r(x,y,w,21.0)
+        let lit = mix_target(p,mut h,b,MA_POP,t.id,MO_ROUTE.to_u64() << 32)
+        fill(mut p,b,if live { blend(PANEL,MINT,if lit { 0.22 } else { 0.11 }) } else if lit { RULE } else { 0x1b1b21 },4.0)
+        let ink = if live { MINT } else if lit { WHITE } else { MUTED }
+        mix_fork(mut p,b.x+12.0,b.y+10.5,ink)
+        text(mut p,r(b.x+23.0,b.y,b.w-27.0,b.h),title,ink,11.5,2)
+        y += 25.0
+    }
+    let chain = mix_chain(t.inserts)
+    if a.h >= 330.0 {
+        let rows: u64 = if a.h >= 420.0 { 4 } else { 2 }
+        for k in 0u64..rows {
+            let b = r(x,y,w,20.0)
+            if k < chain.len() && !(k+1 == rows && chain.len() > rows) {
+                let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
+                let fc = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
+                fill(mut p,b,if lit { RULE } else { 0x1b1b21 },4.0)
+                circle(mut p,b.x+10.0,b.y+10.0,3.0,fc)
+                text(mut p,r(b.x+19.0,b.y,b.w-22.0,b.h),mix_fx_title(chain[k].kind),if chain[k].bypass { MUTED } else { 0xd4d3db },11.5)
+            } else if k < chain.len() {
+                let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
+                fill(mut p,b,if lit { RULE } else { 0x1b1b21 },4.0)
+                text(mut p,r(b.x+9.0,b.y,b.w-12.0,b.h),"${chain.len()-k} more",DIM,11.5)
+            }
+            y += 22.0
+        }
+        y += 3.0
+    }
+    let gain = MixCtl { kind: MC_TRACK, track: t.id, field: MP_GAIN }
+    let (l,rr) = mix_peak(s,i)
+    mix_fader(mut p,mut h,s,gain,r(a.x,y,a.w-1.0,maxf(38.0,bottom-22.0-y)),tint,l,rr,false)
+    mix_readout(mut p,mut h,s,gain,r(x+w*0.5-34.0,bottom-21.0,68.0,18.0),tint)
+    let fx_w = w-52.0
+    let lit = chain.len() > 0u64
+    let all_off = lit
+    for e in chain { if !e.bypass { all_off = false } }
+    let b = r(x,bottom,fx_w,24.0)
+    let hovered = mix_target(p,mut h,b,MA_FX,t.id,0u64)
+    fill(mut p,b,if lit && !all_off { blend(PANEL,tint,if hovered { 0.28 } else { 0.15 }) } else if hovered { RULE } else { RAISED },5.0)
+    text(mut p,b,if lit { "FX ${chain.len()}" } else { "+ FX" },if lit && !all_off { tint } else if hovered { WHITE } else { DIM },11.5,2,1)
+    mix_switch(mut p,mut h,r(x+w-48.0,bottom,23.0,24.0),"M",MA_MUTE,t.id,t.muted,MIX_YELLOW)
+    mix_switch(mut p,mut h,r(x+w-23.0,bottom,23.0,24.0),"S",MA_SOLO,t.id,t.solo,MINT)
+}
+
+pub fn mix_switch(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act: u32, id: u64, on: bool, c: u32) {
+    let over = mix_target(p,mut h,a,act,id)
+    fill(mut p,a,if on { if over { blend(c,WHITE,0.2) } else { c } } else if over { RULE } else { RAISED },5.0)
+    text(mut p,a,label,if on { MIX_INK } else if over { WHITE } else { DIM },11.5,2,1)
+}
+
+fn mix_readout(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32) {
+    let (v,_,auto) = mix_shown(s,c,tint)
+    let over = mix_control(p,mut h,a,if auto { MA_AUTO } else { MA_UNITY },c)
+    if over && !s.mix.drag { fill(mut p,a,RULE,4.0) }
+    text(mut p,a,if auto { "Auto" } else { mix_level(v) },if auto { LILAC } else { WHITE },12.0,2,1)
+}
+
+fn mix_master_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let _ = mix_target(p,mut h,a,MA_SELECT,0u64)
+    fill(mut p,a,0x29292f)
+    fill(mut p,r(a.x,a.y,a.w,2.0),MINT)
+    fill(mut p,r(a.x,a.y,1.0,a.h),0x131317)
+    text(mut p,r(a.x+10.0,a.y+7.0,a.w-20.0,20.0),"Master",MINT,12.5,2)
+    text(mut p,r(a.x+10.0,a.y+26.0,a.w-20.0,16.0),"Stereo out",DIM,11.5)
+    let bottom = a.y+a.h-32.0
+    let c = MixCtl { kind: MC_MASTER }
+    mix_fader(mut p,mut h,s,c,r(a.x,a.y+46.0,a.w,maxf(38.0,bottom-68.0-a.y)),MINT,s.live.left,s.live.right,true)
+    mix_readout(mut p,mut h,s,c,r(a.x+a.w*0.5-36.0,bottom-21.0,72.0,18.0),MINT)
+    let chain = mix_chain(s.song.inserts)
+    mix_chip(mut p,mut h,r(a.x+10.0,bottom,a.w-20.0,24.0),if chain.len() == 0u64 { "+ Master FX" } else { "Master FX ${chain.len()}" },MA_FX,0u64,0u64,chain.len() > 0u64,MINT)
+}
+
+fn mix_desk(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    fill(mut p,a,BG)
+    let n = s.song.tracks.len()
+    let mw = mix_master_width(a.w)
+    let area = r(a.x,a.y,a.w-mw,a.h)
+    let (count,cw,paged) = mix_bank(s,a)
+    let tall = if paged { a.h-20.0 } else { a.h }
+    let first = mix_first(s,a)
+    let keep = p.clip
+    p.clip = intersect(keep,area)
+    if n == 0u64 { text(mut p,area,"Add a track above to start mixing",DIM,13.0,0,1) }
+    for k in 0u64..count {
+        if first+k < n { mix_strip(mut p,mut h,s,first+k,r(std.f32.round(a.x+cw*k.to_f32()),a.y,std.f32.round(cw*(k+1).to_f32())-std.f32.round(cw*k.to_f32()),tall)) }
+    }
+    if paged {
+        let y = a.y+a.h-20.0
+        let label = r(a.x,y,96.0,20.0)
+        let over = mix_target(p,mut h,label,MA_REVEAL)
+        text(mut p,r(label.x+9.0,y,label.w-9.0,20.0),"${first+1}–${first+count} / ${n}",if over { WHITE } else { DIM },11.5,2)
+        let rail = MixHit { a: r(a.x+100.0,y,area.w-110.0,20.0), act: MA_BANK, n: count }
+        h.push(rail)
+        let (slide,_,tw,limit) = mix_thumb(s,rail)
+        let tx = rail.a.x+slide*first.to_f32()/limit.to_f32()
+        fill(mut p,r(rail.a.x,y+8.0,rail.a.w,4.0),RAISED,2.0)
+        let grab = hot(p,rail.a) || s.mix.drag && s.mix.hit.act == MA_BANK
+        fill(mut p,r(tx,y+(if grab { 6.0 } else { 7.0 }),tw,if grab { 8.0 } else { 6.0 }),if grab { 0x9a9aa6 } else { 0x72727b },4.0)
+    }
+    p.clip = keep
+    mix_master_strip(mut p,mut h,s,r(a.x+a.w-mw,a.y,mw,a.h))
+}

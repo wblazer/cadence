@@ -1,0 +1,17 @@
+Package {
+    name: "cadence"
+    caps: [.Env, .Fs, .Clock]
+    entry: "cadence.main"
+    deps: [
+        Dep { name: "ui", allow_ffi: true },
+        Dep { name: "ui.tokens" },
+    ]
+    ffi: .Some { value: Ffi {
+        symbols: ["cadence_link_*"]
+        linux: Link { c_sources: ["link/link.c"] }
+    } }
+    batches: [
+        Batch { name: "cadence", marks: [.Leaf], include: ["blood/*.blood"], exclude: ["blood/*_tests.blood"] }
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["blood/*_tests.blood"] }
+    ]
+}

@@ -173,7 +173,25 @@ pub enum Command {
         audio: bool,
     },
     History,
-    Variation,
+    Variation {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        clip: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offset: Option<usize>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+    Phrases {
+        phrase: Option<u64>,
+        clip: Option<u64>,
+        start: Option<f64>,
+        beats: Option<f64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clips: Vec<u64>,
+    },
+    Phrase {
+        action: phrase::PhraseAction,
+    },
     New {
         name: Option<String>,
     },
@@ -334,6 +352,7 @@ impl Command {
         matches!(
             self,
             Self::New { .. }
+                | Self::Phrase { .. }
                 | Self::Song { .. }
                 | Self::Open { .. }
                 | Self::Recover { .. }

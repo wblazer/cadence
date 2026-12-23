@@ -1,0 +1,7 @@
+Package {
+    name: "notation"
+    entry: "notation.main"
+    batches: [
+        Batch { name: "score", include: ["blood/score/*.blood"] }
+    ]
+}

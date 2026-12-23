@@ -1,9 +1,11 @@
 use super::Mix;
 use crate::comp::Comp;
-use crate::stream::Reader;
+use crate::stream::{Primed, Reader};
 use cadence_core::{AudioRegion, Project};
 use std::collections::HashMap;
 
+#[cfg(test)]
+mod continuity;
 #[cfg(test)]
 mod scale;
 
@@ -113,7 +115,7 @@ impl Span {
         beat: f64,
         reader: &mut Reader,
         comps: &[Comp],
-    ) -> bool {
+    ) -> Primed {
         let mut ready = reader.prime(
             &project.media[self.media].sample,
             self.lo + self.position(beat) as usize,
@@ -385,21 +387,21 @@ impl Regions {
         }
     }
 
-    pub fn preload_keys(&self, project: &Project, reader: &mut Reader) -> bool {
-        let mut ready = true;
+    pub fn preload_keys(&self, project: &Project, reader: &mut Reader) -> Primed {
+        let mut ready = Primed::READY;
         for &(i, start) in &self.keys {
             if let Some(sample) = &project.tracks[i].patch.sample {
-                ready &= reader.prime(sample, start, false);
+                ready &= reader.prime(sample, start, false).later();
             }
         }
         ready
     }
 
-    pub fn prime(&self, project: &Project, beat: f64, ahead: f64, reader: &mut Reader) -> bool {
+    pub fn prime(&self, project: &Project, beat: f64, ahead: f64, reader: &mut Reader) -> Primed {
         if !self.streaming {
-            return true;
+            return Primed::READY;
         }
-        let mut ready = true;
+        let mut ready = Primed::READY;
         for &i in &self.active {
             ready &= self.spans[i].prime(project, beat, reader, &self.comps);
         }
@@ -408,25 +410,32 @@ impl Regions {
         if approaching_loop {
             for &i in &self.loop_entry {
                 let span = &self.spans[i];
-                span.prime(
-                    project,
-                    self.loop_start.max(span.start),
-                    reader,
-                    &self.comps,
-                );
+                ready &= span
+                    .prime(
+                        project,
+                        self.loop_start.max(span.start),
+                        reader,
+                        &self.comps,
+                    )
+                    .later();
             }
             for &(track, at) in &self.loop_keys {
                 if let Some(sample) = &project.tracks[track].patch.sample {
-                    reader.prime(sample, at, false);
+                    ready &= reader.prime(sample, at, false).later();
                 }
             }
-            self.preload_keys(project, reader);
+            ready &= self.preload_keys(project, reader);
         }
         for span in &self.spans[self.next..] {
             if span.start > beat + ahead || (approaching_loop && span.start >= self.loop_end) {
                 break;
             }
-            ready &= span.prime(project, span.start, reader, &self.comps);
+            let primed = span.prime(project, span.start, reader, &self.comps);
+            ready &= if span.start <= beat + ahead / 64. {
+                primed
+            } else {
+                primed.later()
+            };
         }
         ready
     }

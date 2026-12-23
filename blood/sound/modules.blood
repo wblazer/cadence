@@ -1,0 +1,101 @@
+namespace cadence_sound
+
+priv fn blep(t: f32, dt: f32) -> f32 {
+    if t < dt {
+        let x = 1.0 - t / dt
+        -x * x
+    } else if t > 1.0 - dt {
+        let x = 1.0 + (t - 1.0) / dt
+        x * x
+    } else {
+        0.0
+    }
+}
+
+priv fn oscillator(wave: u8, t: f32, dt: f32, width: f32) -> f32 needs { Math } {
+    match wave {
+        0 => Math.sin(std.f32.TAU * t),
+        1 => 1.0 - 4.0 * (t - 0.5).abs(),
+        2 => 2.0 * t - 1.0 - blep(t, dt),
+        _ => {
+            let square: f32 = if t < width { 1.0 } else { -1.0 }
+            square + 1.0 - width * 2.0 + blep(t, dt) - blep(wrap(t - width), dt)
+        },
+    }
+}
+
+priv fn noise(mut m: Cell, color: u8) -> f32 {
+    let x = m.rng
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    m.rng = x
+    let n = x.to_i32().to_f32() / 2147483648.0
+    match color {
+        0 => n,
+        1 => {
+            m.x = 0.99765 * m.x + n * 0.099046
+            m.y = 0.963 * m.y + n * 0.296516
+            m.z = 0.57 * m.z + n * 1.05269
+            0.225 * (m.x + m.y + m.z + n * 0.1848)
+        },
+        _ => {
+            m.x = 0.997 * m.x + n * 0.046
+            m.x
+        },
+    }
+}
+
+priv fn envelope(mut m: Cell, mut g: Gate, high: bool, op: Op) -> f32 {
+    if !high {
+        m.x = clean(m.x * op.p[3])
+    } else if g.high == 0 || g.rising != 0 {
+        m.x = (m.x + op.p[0]).min(1.0)
+        g.rising = flag(m.x < 1.0)
+    } else {
+        m.x = clean(op.p[2] + (m.x - op.p[2]) * op.p[1])
+    }
+    g.high = flag(high)
+    m.x
+}
+
+priv fn filter(mut m: Cell, input: f32, cutoff: f32, op: Op) -> f32 needs { Math } {
+    let damping = op.p[1]
+    let a = op.p[3]
+    let b = op.p[4]
+    let c = op.p[5]
+    if op.b != 0 {
+        let shift = clamp(cutoff * op.p[2], -16.0, 16.0)
+        let frequency = op.p[0] * Math.exp2(shift)
+        let x = std.f32.PI * clamp(frequency, 0.000025, 0.455)
+        let square = x * x
+        let g = x * (945.0 + square * (square - 105.0)) / (945.0 + square * (15.0 * square - 420.0))
+        a = 1.0 / (1.0 + g * (g + damping))
+        b = a * g
+        c = a * g * g
+    }
+    let delta = input - m.y
+    let band = a * m.x + b * delta
+    let low = m.y + b * m.x + c * delta
+    m.x = clean(2.0 * band - m.x)
+    m.y = clean(2.0 * low - m.y)
+    match op.mode {
+        0 => low,
+        1 => input - damping * band - low,
+        2 => band,
+        _ => input - damping * band,
+    }
+}
+
+priv fn shape(input: f32, mode: u8, amount: f32) -> f32 {
+    let x = input * amount
+    match mode {
+        0 => {
+            let y = clamp(x, -3.0, 3.0)
+            y * (27.0 + y * y) / (27.0 + 9.0 * y * y)
+        },
+        1 => 1.0 - 4.0 * (wrap(0.25 * (x + 1.0)) - 0.5).abs(),
+        2 => clamp(x, -1.0, 1.0),
+        _ => x.round() / amount,
+    }
+}

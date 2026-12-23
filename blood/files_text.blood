@@ -1,0 +1,259 @@
+/// Text fields, measuring and wrapping for the file, export and agent dialogs.
+namespace cadence
+
+/// Raw host codes the kit has no names for.
+priv const FILES_HOME: u32 = 0xf729
+priv const FILES_END: u32 = 0xf72b
+
+pub struct FilesField { text: str = "", caret: u64 = 0, mark: u64 = 0 }
+
+pub fn files_field(value: str) -> FilesField {
+    let n = value.len()
+    FilesField { text: value.clone(), caret: n, mark: 0 }
+}
+
+fn files_lo(f: FilesField) -> u64 { if f.caret < f.mark { f.caret } else { f.mark } }
+fn files_hi(f: FilesField) -> u64 { if f.caret > f.mark { f.caret } else { f.mark } }
+
+fn files_prev(t: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    t.floor_char_boundary(at - 1)
+}
+
+fn files_next(t: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < t.len() && !t.is_char_boundary(i) { i += 1 }
+    if i > t.len() { t.len() } else { i }
+}
+
+fn files_break(c: u8) -> bool { c == 32u8 || c == 47u8 || c == 45u8 || c == 46u8 || c == 95u8 }
+
+fn files_word(t: str, from: u64, back: bool) -> u64 {
+    let i = from
+    if back {
+        while i > 0 && files_break(t.byte(i - 1)) { i -= 1 }
+        while i > 0 && !files_break(t.byte(i - 1)) { i -= 1 }
+    } else {
+        while i < t.len() && files_break(t.byte(i)) { i += 1 }
+        while i < t.len() && !files_break(t.byte(i)) { i += 1 }
+    }
+    i
+}
+
+pub fn files_insert(mut f: FilesField, value: str) {
+    let lo = files_lo(f)
+    let hi = files_hi(f)
+    let out: str = ""
+    out.push(f.text[0..lo])
+    for c in value.chars() {
+        if c >= 32u32 && c != 127u32 { files_push(mut out, c) }
+    }
+    let at = out.len()
+    out.push(f.text[hi..f.text.len()])
+    f.text = move out
+    f.caret = at
+    f.mark = at
+}
+
+fn files_push(mut out: str, c: u32) {
+    let b: Vec<u8> = []
+    if c < 128u32 {
+        b.push(c.to_u8())
+    } else if c < 2048u32 {
+        b.push((192u32 | (c >> 6u32)).to_u8())
+        b.push((128u32 | (c & 63u32)).to_u8())
+    } else if c < 65536u32 {
+        b.push((224u32 | (c >> 12u32)).to_u8())
+        b.push((128u32 | ((c >> 6u32) & 63u32)).to_u8())
+        b.push((128u32 | (c & 63u32)).to_u8())
+    } else {
+        b.push((240u32 | (c >> 18u32)).to_u8())
+        b.push((128u32 | ((c >> 12u32) & 63u32)).to_u8())
+        b.push((128u32 | ((c >> 6u32) & 63u32)).to_u8())
+        b.push((128u32 | (c & 63u32)).to_u8())
+    }
+    out.push(std.text.from_utf8(b) ?? "")
+}
+
+/// Returns true when the key edited or moved inside the field.
+pub fn files_type(mut f: FilesField, e: Input) -> bool {
+    if e.ctrl && e.key == 97u32 {
+        f.mark = 0
+        f.caret = f.text.len()
+        return true
+    }
+    if e.key == LEFT || e.key == RIGHT {
+        let back = e.key == LEFT
+        let to = if f.caret != f.mark && !e.shift && !e.ctrl { if back { files_lo(f) } else { files_hi(f) } }
+            else if e.ctrl { files_word(f.text, f.caret, back) }
+            else if back { files_prev(f.text, f.caret) }
+            else { files_next(f.text, f.caret) }
+        f.caret = to
+        if !e.shift { f.mark = to }
+        return true
+    }
+    if e.key == FILES_HOME || e.key == FILES_END {
+        f.caret = if e.key == FILES_HOME { 0 } else { f.text.len() }
+        if !e.shift { f.mark = f.caret }
+        return true
+    }
+    if e.key == BACK || e.key == DELETE {
+        if f.caret == f.mark {
+            let back = e.key == BACK
+            f.mark = if e.ctrl { files_word(f.text, f.caret, back) }
+                else if back { files_prev(f.text, f.caret) }
+                else { files_next(f.text, f.caret) }
+        }
+        files_insert(mut f, "")
+        return true
+    }
+    if !e.ctrl && !e.alt && e.ch >= 32u32 && e.ch != 127u32 {
+        let one: str = ""
+        files_push(mut one, e.ch)
+        files_insert(mut f, one)
+        return true
+    }
+    false
+}
+
+/// Advance widths for printable ASCII at 100 pt: regular, semibold and mono.
+pub fn files_width(adv: Vec<f32>, t: str, size: f32, face: u8) -> f32 {
+    let base: u64 = if face == 4u8 { 190 } else if face == 0u8 { 0 } else { 95 }
+    let sum: f32 = 0.0
+    for c in t.chars() {
+        if c >= 32u32 && c < 127u32 && adv.len() == 285 { sum += adv[base + c.to_u64() - 32] }
+        else if c >= 0x2e80u32 { sum += 100.0 }
+        else { sum += 58.0 }
+    }
+    sum * size / 100.0
+}
+
+/// The byte offset closest to `x` points from the start of `t`.
+pub fn files_at(adv: Vec<f32>, t: str, x: f32, size: f32) -> u64 {
+    let at: u64 = 0
+    let left: f32 = 0.0
+    while at < t.len() {
+        let next = files_next(t, at)
+        let w = files_width(adv, t[at..next], size, 0u8)
+        if x < left + w * 0.5 { return at }
+        left += w
+        at = next
+    }
+    at
+}
+
+pub fn files_fit(adv: Vec<f32>, t: str, w: f32, size: f32, face: u8) -> str {
+    if files_width(adv, t, size, face) <= w { return t.clone() }
+    let room = w - files_width(adv, "…", size, face)
+    let at: u64 = 0
+    let used: f32 = 0.0
+    while at < t.len() {
+        let next = files_next(t, at)
+        used += files_width(adv, t[at..next], size, face)
+        if used > room { break }
+        at = next
+    }
+    "${t[0..at]}…"
+}
+
+/// Keeps the end of a path, where the useful name is.
+pub fn files_fit_end(adv: Vec<f32>, t: str, w: f32, size: f32, face: u8) -> str {
+    if files_width(adv, t, size, face) <= w { return t.clone() }
+    let room = w - files_width(adv, "…", size, face)
+    let at = t.len()
+    let used: f32 = 0.0
+    while at > 0 {
+        let prev = files_prev(t, at)
+        used += files_width(adv, t[prev..at], size, face)
+        if used > room { break }
+        at = prev
+    }
+    "…${t[at..t.len()]}"
+}
+
+pub fn files_wrap(adv: Vec<f32>, t: str, w: f32, size: f32, face: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let row: str = ""
+    for word in t.split(" ") {
+        let trial = if row.is_empty() { word.clone() } else { "$row $word" }
+        if files_width(adv, trial, size, face) <= w || row.is_empty() {
+            row = move trial
+        } else {
+            out.push(move row)
+            row = word.clone()
+        }
+    }
+    if !row.is_empty() { out.push(move row) }
+    out
+}
+
+pub fn files_base(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != 47u8 { i -= 1 }
+    path[i..path.len()].clone()
+}
+
+pub fn files_parent(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != 47u8 { i -= 1 }
+    if i <= 1 { return "/" }
+    path[0..i - 1].clone()
+}
+
+pub fn files_join(dir: str, name: str) -> str {
+    if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" }
+}
+
+pub fn files_lower(t: str) -> str {
+    let b: Vec<u8> = []
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        b.push(if c >= 65u8 && c <= 90u8 { c + 32u8 } else { c })
+    }
+    std.text.from_utf8(b) ?? ""
+}
+
+/// The lowercase extension without its dot.
+pub fn files_ext(name: str) -> str {
+    let i = name.len()
+    while i > 0 {
+        let c = name.byte(i - 1)
+        if c == 47u8 { return "" }
+        if c == 46u8 {
+            return files_lower(name[i..name.len()]).clone()
+        }
+        i -= 1
+    }
+    ""
+}
+
+/// Orders names without case and by whole numbers, so "Take 2" comes before "Take 10".
+pub fn files_order(a: str, b: str) -> std.Ordering {
+    let x = files_lower(a)
+    let y = files_lower(b)
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        if files_digit(x, i) && files_digit(y, j) {
+            while i < x.len() && x.byte(i) == 48u8 { i += 1 }
+            while j < y.len() && y.byte(j) == 48u8 { j += 1 }
+            let m = i
+            let n = j
+            while files_digit(x, m) { m += 1 }
+            while files_digit(y, n) { n += 1 }
+            if m - i != n - j { return (m - i).cmp(n - j) }
+            while i < m {
+                if x.byte(i) != y.byte(j) { return x.byte(i).cmp(y.byte(j)) }
+                i += 1
+                j += 1
+            }
+            continue
+        }
+        if x.byte(i) != y.byte(j) { return x.byte(i).cmp(y.byte(j)) }
+        i += 1
+        j += 1
+    }
+    (x.len() - i).cmp(y.len() - j)
+}
+
+fn files_digit(t: str, i: u64) -> bool { i < t.len() && t.byte(i) >= 48u8 && t.byte(i) <= 57u8 }

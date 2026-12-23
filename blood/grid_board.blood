@@ -1,0 +1,475 @@
+namespace cadence
+
+const GRID_CARD: u32 = 0x24242a
+const GRID_INK: u32 = 0x211915
+
+@derive(Copy)
+pub struct GridCard { id: u64, x: f32, y: f32 }
+@derive(Copy)
+pub struct GridPin { jack: GridJack, x: f32, y: f32 }
+
+/// Where everything on the board sits, in window coordinates.
+pub struct GridMap {
+    w: f32 = 0.0
+    h: f32 = 0.0
+    cw: f32 = 0.0
+    ch: f32 = 0.0
+    z: f32 = 1.0
+    cards: Vec<GridCard> = []
+    pins: Vec<GridPin> = []
+    out: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// Signal flows left to right: a module stands in the column before the first one that hears it.
+pub fn grid_layout(g: GridGraph, w: f32, h: f32) -> GridMap {
+    let n = minu(g.nodes.len(),GRID_MAX)
+    let depth: [u64; 32] = [0; 32]
+    let wired: [bool; 32] = [false; 32]
+    let deepest: u64 = 0
+    let order = grid_order(g)
+    let k = order.len()
+    while k > 0u64 {
+        k -= 1
+        let to = order[k]
+        for q in 0u64..3u64 {
+            let src = g.nodes[to].unit.src[q]
+            if src == 0u64 { continue }
+            let from = grid_at(g,src)
+            wired[from] = true
+            wired[to] = true
+            if depth[from] <= depth[to] { depth[from] = depth[to]+1; deepest = maxu(deepest,depth[from]) }
+        }
+    }
+    let columns = deepest+1
+    let lanes: Vec<Vec<u64>> = []
+    for _ in 0u64..columns { lanes.push([]) }
+    for i in 0u64..n {
+        let parked = !wired[i] && g.nodes[i].id != g.left && g.nodes[i].id != g.right
+        lanes[if parked { 0u64 } else { deepest-depth[i] }].push(i)
+    }
+    let rank: [f32; 32] = [0.0; 32]
+    let rows: u64 = 1
+    for c in 0u64..columns {
+        let count = lanes[c].len()
+        rows = maxu(rows,count)
+        let want: [f32; 32] = [0.5; 32]
+        for i in lanes[c] {
+            let u = g.nodes[i].unit
+            if u.kind == GU_INPUT { want[i] = if u.mode == 0u64 { -1.0 } else { 2.0 }; continue }
+            let sum: f32 = 0.0
+            let heard: f32 = 0.0
+            for q in 0u64..3u64 { if u.src[q] != 0u64 { sum += rank[grid_at(g,u.src[q])]; heard += 1.0 } }
+            if heard > 0.0 { want[i] = sum/heard }
+        }
+        // Insertion keeps equal neighbours in their own order.
+        for a in 1u64..maxu(count,1u64) {
+            let b = a
+            while b > 0u64 && want[lanes[c][b]] < want[lanes[c][b-1u64]] { let t = lanes[c][b]; lanes[c][b] = lanes[c][b-1u64]; lanes[c][b-1u64] = t; b -= 1 }
+        }
+        for j in 0u64..count { rank[lanes[c][j]] = (j.to_f32()+0.5)/count.to_f32() }
+    }
+    let out_w: f32 = if w < 650.0 { 42.0 } else { 58.0 }
+    let cols = columns.to_f32()
+    let tall = rows.to_f32()
+    // A circuit only slightly too wide tightens up instead of scrolling.
+    let need = 32.0+out_w+cols*113.0
+    let m = GridMap { w: if w >= need*0.88 { w } else { need }, h: maxf(h,30.0+tall*78.0-14.0) }
+    let px = minf((m.w-32.0-out_w)/cols,225.0)
+    let py = minf((m.h-18.0)/tall,157.0)
+    m.cw = clamp(px*0.76,76.0,158.0)
+    m.ch = clamp(py*0.75,62.0,105.0)
+    let left = (m.w-cols*px-out_w)*0.5
+    for c in 0u64..columns {
+        let count = lanes[c].len()
+        for j in 0u64..count {
+            let node = g.nodes[lanes[c][j]]
+            let x = std.f32.round(left+c.to_f32()*px)
+            let mid = std.f32.round(m.h*0.5+3.0+(j.to_f32()-(count.to_f32()-1.0)*0.5)*py)
+            m.cards.push(GridCard { id: node.id, x, y: mid-m.ch*0.5 })
+            m.pins.push(GridPin { jack: GridJack { side: GJ_SEND, node: node.id }, x: x+m.cw, y: mid })
+            let ports = grid_ports(node.unit.kind).len()
+            for q in 0u64..ports {
+                let y = mid+(q.to_f32()-(ports.to_f32()-1.0)*0.5)*minf(m.ch*0.29,22.0)
+                m.pins.push(GridPin { jack: GridJack { side: GJ_IN, node: node.id, port: q }, x, y })
+            }
+        }
+    }
+    let ox = left+cols*px
+    let oy = m.h*0.5+3.0
+    m.out = r(ox,oy-33.0,out_w,66.0)
+    m.pins.push(GridPin { jack: GridJack { side: GJ_LEFT }, x: ox, y: oy-15.0 })
+    m.pins.push(GridPin { jack: GridJack { side: GJ_RIGHT }, x: ox, y: oy+15.0 })
+    m
+}
+
+/// The layout for a viewport, with zoom and scroll applied.
+pub fn grid_map(g: GridGraph, b: ui.Rect, zoom: f32, sx: f32, sy: f32) -> GridMap {
+    let m = grid_layout(g,b.w/zoom,b.h/zoom)
+    m.z = zoom
+    m.w *= zoom
+    m.h *= zoom
+    m.cw *= zoom
+    m.ch *= zoom
+    let x = b.x-clamp(sx,0.0,maxf(0.0,m.w-b.w))
+    let y = b.y-clamp(sy,0.0,maxf(0.0,m.h-b.h))
+    for i in 0u64..m.cards.len() { m.cards[i].x = x+m.cards[i].x*zoom; m.cards[i].y = y+m.cards[i].y*zoom }
+    for i in 0u64..m.pins.len() { m.pins[i].x = x+m.pins[i].x*zoom; m.pins[i].y = y+m.pins[i].y*zoom }
+    m.out = r(x+m.out.x*zoom,y+m.out.y*zoom,m.out.w*zoom,m.out.h*zoom)
+    m
+}
+
+pub fn grid_pin(m: GridMap, j: GridJack) -> (f32, f32) {
+    for q in m.pins { if q.jack == j { return (q.x,q.y) } }
+    (0.0,0.0)
+}
+
+/// A long cable runs between the cards it passes instead of behind them.
+fn grid_detour(m: GridMap, x: f32, y: f32, u: f32, v: f32) -> Option<f32> {
+    if u-x < m.cw { return .None }
+    let mid = (y+v)*0.5
+    let best: Option<f32> = .None
+    let tries: Vec<f32> = [mid]
+    for c in m.cards { if c.x > x && c.x+m.cw < u { tries.push(c.y-17.0*m.z); tries.push(c.y+m.ch+9.0*m.z) } }
+    for at in tries {
+        let clear = true
+        for c in m.cards { if c.x > x && c.x+m.cw < u && at >= c.y-15.0*m.z && at <= c.y+m.ch+5.0*m.z { clear = false } }
+        if !clear { continue }
+        if best is .Some(was) { if (at-mid).abs() >= (was-mid).abs() { continue } }
+        best = .Some(at)
+    }
+    best
+}
+
+fn grid_curve(mut out: Vec<(f32, f32)>, x: f32, y: f32, c1x: f32, c1y: f32, c2x: f32, c2y: f32, u: f32, v: f32, steps: u64) {
+    for i in 1u64..steps+1u64 {
+        let t = i.to_f32()/steps.to_f32()
+        let k = 1.0-t
+        let a = k*k*k
+        let b = 3.0*k*k*t
+        let c = 3.0*k*t*t
+        let d = t*t*t
+        out.push((a*x+b*c1x+c*c2x+d*u,a*y+b*c1y+c*c2y+d*v))
+    }
+}
+
+pub fn grid_cable(m: GridMap, x: f32, y: f32, u: f32, v: f32, loose: bool) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = [(x,y)]
+    if !loose && grid_detour(m,x,y,u,v) is .Some(mid) {
+        let z = m.z
+        grid_curve(mut out,x,y,x+21.0*z,y,x+9.0*z,mid,x+34.0*z,mid,12)
+        out.push((u-34.0*z,mid))
+        grid_curve(mut out,u-34.0*z,mid,u-9.0*z,mid,u-21.0*z,v,u,v,12)
+        return out
+    }
+    let bend = clamp((u-x).abs()*0.52,18.0*m.z,170.0*m.z)
+    grid_curve(mut out,x,y,x+bend,y,u-bend,v,u,v,26)
+    out
+}
+
+/// The cable under a point, named by the socket it feeds.
+pub fn grid_cable_at(g: GridGraph, m: GridMap, x: f32, y: f32) -> GridJack {
+    let best = GridJack {}
+    let near: f32 = 7.0
+    for q in m.pins {
+        if q.jack.side == GJ_SEND { continue }
+        let src = grid_source(g,q.jack)
+        if src == 0u64 { continue }
+        let from = grid_pin(m,GridJack { side: GJ_SEND, node: src })
+        let path = grid_cable(m,from.0,from.1,q.x,q.y,false)
+        for i in 1u64..path.len() {
+            let ax = path[i-1u64].0
+            let ay = path[i-1u64].1
+            let dx = path[i].0-ax
+            let dy = path[i].1-ay
+            let t = clamp(((x-ax)*dx+(y-ay)*dy)/maxf(0.0001,dx*dx+dy*dy),0.0,1.0)
+            let far = std.f32.hypot(x-ax-dx*t,y-ay-dy*t)
+            if far < near { near = far; best = q.jack }
+        }
+    }
+    best
+}
+
+fn grid_draw_cable(mut p: Paint, path: Vec<(f32, f32)>, c: u32, width: f32) {
+    for i in 1u64..path.len() { line(mut p,path[i-1u64].0,path[i-1u64].1,path[i].0,path[i].1,0x0e0e12,width+4.0) }
+    for i in 1u64..path.len() { line(mut p,path[i-1u64].0,path[i-1u64].1,path[i].0,path[i].1,c,width) }
+}
+
+/// Song position of a clocked module, 0 to 1, while the transport runs. Below zero when there is nothing honest to show.
+pub fn grid_clock(s: Studio, g: GridGraph, id: u64) -> f32 {
+    if !s.live.playing { return -1.0 }
+    let u = grid_unit_of(g,id)
+    let beat = play_beat(s)
+    match u.kind {
+        GU_PHASE => {
+            if u.mode == 1u64 || u.n[1] == 0u64 { return -1.0 }
+            let at = beat
+            if u.mode == 2u64 { let b = bar_at(s.song,beat); at = b.index.to_f32()+(beat-b.start)/maxf(0.01,b.width) }
+            wrap(at*u.n[0].to_f32()/u.n[1].to_f32()+u.v[0])
+        }
+        GU_BEAT => wrap(beat/maxf(0.0625,u.v[0])+u.v[1])
+        GU_SCALE => { let v = grid_clock(s,g,u.src[0]); if v < 0.0 { v } else { wrap(v*u.v[0]+u.v[1]) } }
+        GU_LANE => if u.src[1] != 0u64 { -1.0 } else { grid_clock(s,g,u.src[0]) }
+        GU_PULSE => grid_clock(s,g,u.src[0])
+        _ => -1.0
+    }
+}
+
+/// The module's own picture: its shape when it has one, otherwise the signal the probe heard.
+fn grid_points(u: GridUnit, trace: Vec<f32>, w: f32, h: f32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let base = h*0.5
+    match u.kind {
+        GU_ENVELOPE => {
+            let total = maxf(0.01,u.v[0]+u.v[1]+u.v[3])
+            let peak = (0.08+u.v[0]*0.56/total)*w
+            let knee = peak+(0.08+u.v[1]*0.56/total)*w
+            let hold = h-2.0-u.v[2]*(h-4.0)
+            out = [(0.0,h-2.0),(peak,2.0),((knee+peak)*0.5,hold*0.81),(knee,hold),(knee+0.28*w,hold),(w,h-2.0)]
+        }
+        GU_PHASE => {
+            // Two cycles, broken at each wrap so the drop stays vertical.
+            let last: f32 = -1.0
+            for i in 0u64..73u64 {
+                let q = i.to_f32()/72.0
+                let v = wrap(q*2.0+u.v[0])
+                if v < last { out.push((q*w,2.0)) }
+                out.push((q*w,h-2.0-(h-4.0)*v))
+                last = v
+            }
+        }
+        GU_PULSE => {
+            for i in 0u64..u.n[0] {
+                let cell = w/u.n[0].to_f32()
+                let x = i.to_f32()*cell
+                let y = if grid_pulse_hit(i,u.n[0],u.n[1],u.n[2]) { 2.0 } else { h-2.0 }
+                out.push((x,h-2.0))
+                out.push((x,y))
+                out.push((x+u.v[0]*cell,y))
+                out.push((x+u.v[0]*cell,h-2.0))
+                out.push((x+cell,h-2.0))
+            }
+        }
+        _ => {
+            if u.kind == GU_STEPS || u.kind == GU_LANE {
+                let n = if u.kind == GU_LANE { u.n[0] } else { 8u64 }
+                let peak: f32 = 1.0
+                for i in 0u64..n { peak = maxf(peak,u.row[i].abs()) }
+                for i in 0u64..n {
+                    let v = u.row[i]
+                    let next = if u.kind == GU_LANE && u.mode == 1u64 { u.row[(i+1u64)%n] } else { v }
+                    out.push((i.to_f32()*w/n.to_f32(),base-v/peak*(base-2.0)))
+                    out.push(((i.to_f32()+1.0)*w/n.to_f32(),base-next/peak*(base-2.0)))
+                }
+            } else if u.kind == GU_LFO || u.kind == GU_BEAT {
+                for i in 0u64..73u64 {
+                    let q = i.to_f32()/72.0
+                    out.push((w*q,base-(base-2.0)*grid_wave(u.mode,wrap(q*1.5+u.v[1]),0.0,0.5)))
+                }
+            } else {
+                let peak: f32 = if u.kind == GU_CONTROL || u.kind == GU_CONSTANT || u.kind == GU_SCALE || u.kind == GU_MULTIPLY { 1.0 } else { 0.2 }
+                for v in trace { peak = maxf(peak,v.abs()) }
+                let n = trace.len()
+                if n < 2u64 { return [(0.0,base),(w,base)] }
+                for i in 0u64..n { out.push((w*i.to_f32()/(n-1u64).to_f32(),base-trace[i]/peak*(base-2.0))) }
+            }
+        }
+    }
+    out
+}
+
+fn grid_picture(mut p: Paint, s: Studio, g: GridGraph, node: GridNode, a: ui.Rect, back: u32) {
+    let u = node.unit
+    let c = grid_tint(u.kind)
+    let none: Vec<f32> = []
+    let pts = grid_points(u,none,a.w,a.h)
+    for t in s.circuit.traces { if t.id == node.id { pts = grid_points(u,t.v,a.w,a.h) } }
+    let under = blend(back,c,0.1)
+    for i in 1u64..pts.len() {
+        let x0 = pts[i-1u64].0
+        let x1 = pts[i].0
+        if x1-x0 < 0.05 { continue }
+        let y0 = pts[i-1u64].1
+        let y1 = pts[i].1
+        triangle(mut p,a.x+x0,a.y+y0,a.x+x1,a.y+y1,a.x+x1,a.y+a.h,under)
+        triangle(mut p,a.x+x0,a.y+y0,a.x+x1,a.y+a.h,a.x+x0,a.y+a.h,under)
+    }
+    fill(mut p,r(a.x,a.y+a.h*0.5,a.w,1.0),blend(back,c,0.2))
+    let clock = grid_clock(s,g,node.id)
+    if clock >= 0.0 && (u.kind == GU_LANE || u.kind == GU_PULSE) && u.n[0] > 0u64 {
+        let cell = a.w/u.n[0].to_f32()
+        fill(mut p,r(a.x+std.f32.floor(clock*u.n[0].to_f32())*cell,a.y,maxf(1.5,cell),a.h),blend(back,c,0.3))
+    }
+    for i in 1u64..pts.len() { line(mut p,a.x+pts[i-1u64].0,a.y+pts[i-1u64].1,a.x+pts[i].0,a.y+pts[i].1,c,1.55) }
+    if clock >= 0.0 && u.kind == GU_PHASE { circle(mut p,a.x+wrap(clock-u.v[0])*0.5*a.w,a.y+a.h-2.0-(a.h-4.0)*clock,3.2,WHITE) }
+    if clock >= 0.0 && u.kind == GU_BEAT { circle(mut p,a.x+wrap(clock-u.v[1])/1.5*a.w,a.y+a.h*0.5-(a.h*0.5-2.0)*grid_wave(u.mode,clock,0.0,0.5),3.2,WHITE) }
+}
+
+fn grid_tag(mut p: Paint, right: f32, y: f32, label: str, c: u32) {
+    let w = tw(label,10.5)+12.0
+    let a = r(right-w,y-8.5,w,17.0)
+    fill(mut p,a,blend(BG,c,0.24),4.0)
+    text(mut p,a,label,c,10.5,2,1)
+}
+
+fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m: GridMap, card: GridCard, on: bool, live: bool, badge: str) {
+    let node = g.nodes[grid_at(g,card.id)]
+    let c = grid_tint(node.unit.kind)
+    let a = r(card.x,card.y,m.cw,m.ch)
+    let z = m.z
+    let mini = m.cw < 112.0*z
+    let over = live && hot(p,a)
+    let back = if on { 0x303037 } else if over { 0x2a2a31 } else { GRID_CARD }
+    fill(mut p,a,back,8.0*z)
+    outline(mut p,a,if badge != "" { LILAC } else if on || over { c } else { 0x46464f },8.0*z,if on || badge != "" { 1.6 } else { 1.0 })
+    if live { h.push(GridHit { a: intersect(a,p.clip), act: GA_NODE, id: node.id }) }
+    let pad = (if mini { 9.0 } else { 12.0 })*z
+    let wired = false
+    for t in s.circuit.traces { if t.id == node.id { wired = true } }
+    let size = (if mini { 11.5 } else { 13.0 })*z
+    if size >= 6.0 { text(mut p,r(a.x+pad,a.y+6.0*z,a.w-pad*1.4,16.0*z),grid_title(node.unit),WHITE,size,2) }
+    if !mini { text(mut p,r(a.x+pad,a.y+6.0*z,a.w-pad*2.0,16.0*z),grid_two(node.id),c,11.0*z,1,2) }
+    else if z >= 0.7 && badge == "" { text(mut p,r(a.x+2.0,a.y-13.0*z,40.0,12.0*z),grid_two(node.id),blend(BG,c,0.8),10.0*z,1) }
+    let wave = clamp(m.ch-46.0*z,14.0*z,39.0*z)
+    grid_picture(mut p,s,g,node,r(a.x+pad,a.y+(m.ch-wave)*0.5+1.0*z,a.w-pad*2.0,wave),back)
+    let sub = (if mini { 11.0 } else { 12.0 })*z
+    if sub >= 6.0 { text(mut p,r(a.x+pad,a.y+a.h-22.0*z,a.w-pad*1.4,16.0*z),if wired { grid_detail(node.unit) } else { "Unwired" },if wired { DIM } else { PEACH },sub,1) }
+    if badge != "" {
+        let w = tw(badge,10.5*z)+13.0*z
+        let tag = r(a.x+8.0*z,a.y-15.0*z,w,17.0*z)
+        fill(mut p,tag,LILAC,4.0*z)
+        text(mut p,tag,badge,GRID_INK,10.5*z,2,1)
+    }
+}
+
+pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b: ui.Rect, active: bool) {
+    let keep = p.clip
+    p.clip = intersect(keep,b)
+    fill(mut p,b,BG)
+    let c = s.circuit
+    let live = active && !grid_judging(s)
+    let m = grid_map(g,b,c.zoom,c.x,c.y)
+    h.push(GridHit { a: b, act: GA_BOARD })
+    let step = 22.0*m.z
+    let ox = if m.cards.len() > 0u64 { std.f32.fract((m.out.x-b.x)/step)*step } else { 0.0 }
+    let y = b.y+step*0.5
+    while y < b.y+b.h {
+        let x = b.x+ox-step*0.5
+        while x < b.x+b.w { fill(mut p,r(x-0.75,y-0.75,1.5,1.5),0x33333b,0.75); x += step }
+        y += step
+    }
+    let pick = grid_chosen(s,g)
+    let shelf = grid_mark(p)
+    let wire = if live { c.wire } else { GridJack {} }
+    // Under the pointer, or already picked, a cable lights end to end.
+    let lit = c.cable
+    if live && wire.side == GJ_NONE && c.drag == 0u32 && hot(p,b) {
+        let covered = false
+        for q in m.pins { if std.f32.hypot(p.mx-q.x,p.my-q.y) < 11.0 { covered = true } }
+        for k in m.cards { if inside(r(k.x,k.y,m.cw,m.ch),p.mx,p.my) { covered = true } }
+        if !covered { let near = grid_cable_at(g,m,p.mx,p.my); if near.side != GJ_NONE { lit = near } }
+    }
+    for q in m.pins {
+        if q.jack.side == GJ_SEND { continue }
+        let src = grid_source(g,q.jack)
+        if src == 0u64 { continue }
+        let from = grid_pin(m,GridJack { side: GJ_SEND, node: src })
+        let near = src == pick || q.jack.side == GJ_IN && q.jack.node == pick
+        let tint = grid_tint(grid_unit_of(g,src).kind)
+        let shade: f32 = if q.jack == lit { 1.0 } else if wire.side != GJ_NONE { 0.35 } else if near { 1.0 } else { 0.72 }
+        grid_draw_cable(mut p,grid_cable(m,from.0,from.1,q.x,q.y,false),if q.jack == lit { blend(tint,WHITE,0.35) } else { blend(BG,tint,shade) },(if q.jack == lit { 3.4 } else if near { 2.8 } else { 2.0 })*m.z)
+    }
+    grid_lift(mut p,shelf,1)
+    let cards = grid_mark(p)
+    for k in m.cards {
+        let badge = if active && c.compare { grid_delta(c.before,g.nodes[grid_at(g,k.id)]) } else { "" }
+        grid_draw_card(mut p,mut h,s,g,m,k,active && k.id == pick && c.cable.side == GJ_NONE && c.dock != GD_OUTPUT,active,badge)
+    }
+    let o = m.out
+    let spot = live && hot(p,o)
+    fill(mut p,o,if spot { RULE } else { RAISED },8.0*m.z)
+    outline(mut p,o,if live && c.dock == GD_OUTPUT { PEACH } else { 0x505058 },8.0*m.z)
+    text(mut p,r(o.x+8.0*m.z,o.y+10.0*m.z,o.w-8.0*m.z,16.0*m.z),"L",WHITE,12.0*m.z,2,1)
+    text(mut p,r(o.x+8.0*m.z,o.y+40.0*m.z,o.w-8.0*m.z,16.0*m.z),"R",WHITE,12.0*m.z,2,1)
+    text(mut p,r(o.x-10.0,o.y-22.0*m.z,o.w+20.0,16.0*m.z),if g.right == 0u64 { "Mono" } else { "Out" },DIM,12.0*m.z,2,1)
+    if live { h.push(GridHit { a: intersect(o,p.clip), act: GA_OUTPUT }) }
+    grid_lift(mut p,cards,2)
+    let hand = grid_mark(p)
+    // The loose end follows the hand and jumps to the socket it would take.
+    let aim = GridJack {}
+    if wire.side != GJ_NONE {
+        aim = if c.tail { grid_nearest(g,m,wire,s.mx,s.my,c.effect) } else { c.aim }
+        let start = grid_pin(m,wire)
+        let end = if aim.side != GJ_NONE { grid_pin(m,aim) } else { (s.mx,s.my) }
+        if c.tail || aim.side != GJ_NONE {
+            let path = if wire.side == GJ_SEND { grid_cable(m,start.0,start.1,end.0,end.1,true) } else { grid_cable(m,end.0,end.1,start.0,start.1,true) }
+            grid_draw_cable(mut p,path,WHITE,2.8*m.z)
+        }
+    }
+    grid_lift(mut p,hand,3)
+    let sockets = grid_mark(p)
+    let tips: Vec<(f32, f32, str, u32)> = []
+    for q in m.pins {
+        let src = grid_source(g,q.jack)
+        let spot = live && std.f32.hypot(p.mx-q.x,p.my-q.y) < 10.0*maxf(1.0,m.z)
+        let fits = wire.side != GJ_NONE && grid_fits(g,wire,q.jack,c.effect)
+        let tone = if wire == q.jack || fits { WHITE } else if src != 0u64 { grid_tint(grid_unit_of(g,src).kind) } else { 0x898990 }
+        let rr = (if spot || aim == q.jack { 7.5 } else { 6.0 })*m.z
+        if fits || spot || wire == q.jack { circle(mut p,q.x,q.y,rr+3.5*m.z,blend(BG,tone,0.32)) }
+        circle(mut p,q.x,q.y,rr,tone)
+        circle(mut p,q.x,q.y,rr-2.0*m.z,BG)
+        if src != 0u64 || fits { circle(mut p,q.x,q.y,2.1*m.z,tone) }
+        if live {
+            let reach = 11.0*maxf(1.0,m.z)
+            h.push(GridHit { a: intersect(r(q.x-reach,q.y-minf(reach,10.5*m.z),reach*2.0,minf(reach,10.5*m.z)*2.0),p.clip), act: GA_JACK, jack: q.jack })
+        }
+        // Input names appear beside the module under the pointer, and beside every socket a cable can take.
+        if q.jack.side == GJ_IN {
+            let near = false
+            for k in m.cards { if k.id == q.jack.node && live && inside(r(k.x-10.0,k.y,m.cw+20.0,m.ch),p.mx,p.my) { near = true } }
+            if fits || near && wire.side == GJ_NONE {
+                let ports = grid_ports(grid_unit_of(g,q.jack.node).kind)
+                tips.push((q.x-11.0*m.z,q.y,grid_port_name(ports[q.jack.port].key),if fits { WHITE } else if src != 0u64 { tone } else { DIM }))
+            }
+        }
+    }
+    grid_lift(mut p,sockets,4)
+    let labels = grid_mark(p)
+    for t in tips { grid_tag(mut p,t.0,t.1,t.2,t.3) }
+    // More board than window.
+    if m.w > b.w+1.0 {
+        let w = b.w*b.w/m.w
+        fill(mut p,r(b.x+clamp(c.x,0.0,m.w-b.w)/m.w*b.w,b.y+b.h-5.0,w,3.0),0x55555f,1.5)
+    }
+    if m.h > b.h+1.0 {
+        let t = b.h*b.h/m.h
+        fill(mut p,r(b.x+b.w-5.0,b.y+clamp(c.y,0.0,m.h-b.h)/m.h*b.h,3.0,t),0x55555f,1.5)
+    }
+    grid_lift(mut p,labels,5)
+    p.clip = keep
+}
+
+/// The closest socket this cable may plug into. A drop anywhere on a module takes its best socket.
+pub fn grid_nearest(g: GridGraph, m: GridMap, wire: GridJack, x: f32, y: f32, effect: bool) -> GridJack {
+    let best = GridJack {}
+    let near: f32 = 22.0
+    for q in m.pins {
+        let far = std.f32.hypot(x-q.x,y-q.y)
+        if far < near && grid_fits(g,wire,q.jack,effect) { near = far; best = q.jack }
+    }
+    if best.side != GJ_NONE { return best }
+    if inside(m.out,x,y) {
+        let side = GridJack { side: if y < m.out.y+m.out.h*0.5 { GJ_LEFT } else { GJ_RIGHT } }
+        return if grid_fits(g,wire,side,effect) { side } else { GridJack {} }
+    }
+    for k in m.cards {
+        if !inside(r(k.x,k.y,m.cw,m.ch),x,y) || k.id == wire.node { continue }
+        near = 1000.0
+        for q in m.pins {
+            if q.jack.node != k.id { continue }
+            // An open socket wins over one that would lose its cable.
+            let far = (y-q.y).abs()+(if q.jack.side == GJ_IN && grid_source(g,q.jack) != 0u64 { 200.0 } else { 0.0 })
+            if far < near && grid_fits(g,wire,q.jack,effect) { near = far; best = q.jack }
+        }
+    }
+    best
+}

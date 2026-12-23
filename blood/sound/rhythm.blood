@@ -1,0 +1,43 @@
+namespace cadence_sound
+
+priv const END_PHASE: f32 = 0.9999999403953552
+
+priv fn phase(op: Op, f: Frame) -> f32 {
+    let position = match op.mode {
+        0 => f.song,
+        1 => f.note,
+        _ => f.bar,
+    }
+    let cycles = position * op.rate + op.p[0].to_f64()
+    (cycles - cycles.floor()).to_f32().min(END_PHASE)
+}
+
+priv fn lane(t: f32, shift: f32, op: Op) -> f32 {
+    let n = op.length.to_i32()
+    let pos = wrap(t) * n.to_f32()
+    let index = (pos.to_i32() + shift.round().to_i32()) % n
+    let i = (if index < 0 { index + n } else { index }).to_u64()
+    if op.mode == 0 {
+        op.p[i]
+    } else {
+        op.p[i] + pos.fract() * (op.p[(i + 1) % n.to_u64()] - op.p[i])
+    }
+}
+
+priv fn pulse(mut m: Cell, mut g: Gate, t: f32, fill: f32, active: bool, op: Op) -> f32 {
+    let steps = op.length.to_u32()
+    let hits = op.hits.to_u32()
+    let pos = wrap(t).min(END_PHASE) * steps.to_f32()
+    let cell = pos.to_u32()
+    let entered = m.y != (cell + 1).to_f32() || (steps == 1 && (pos - m.x).abs() > 0.5)
+    if entered {
+        let amount = clamp(fill, -1.0, 1.0)
+        let reach = if amount < 0.0 { hits } else { steps - hits }
+        let count = (hits.to_f32() + reach.to_f32() * amount).round().to_u32()
+        let i = cell + steps - op.rotate.to_u32()
+        g.high = flag((i % steps) * count % steps < count)
+        m.y = (cell + 1).to_f32()
+    }
+    m.x = pos
+    if active && g.high != 0 && pos.fract() < op.p[0] { 1.0 } else { 0.0 }
+}

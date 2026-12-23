@@ -4,6 +4,20 @@ use anyhow::{Result, ensure};
 use std::f32::consts::{PI, TAU};
 use std::hash::{DefaultHasher, Hasher};
 
+#[cfg(feature = "blood-sound")]
+mod blood;
+#[cfg(feature = "blood-sound")]
+use cadence_grid_blood::{Cell as Memory, Gate};
+
+/// The code that runs Grid audio in this process: "blood" or "rust". Not for the audio thread.
+pub fn dsp_engine() -> &'static str {
+    #[cfg(feature = "blood-sound")]
+    if blood::selected() {
+        return "blood";
+    }
+    "rust"
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
     pub morph: f32,
@@ -23,6 +37,8 @@ pub struct Program {
     dc: f32,
     meter: bool,
     gestures: bool,
+    #[cfg(feature = "blood-sound")]
+    kernel: Option<cadence_grid_blood::Kernel>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +219,8 @@ impl Program {
             ops.push(op);
         }
         Ok(Self {
+            #[cfg(feature = "blood-sound")]
+            kernel: blood::kernel(&ops),
             meter: ops
                 .iter()
                 .any(|op| matches!(op, Op::Phase(PhaseSync::Bar, ..))),
@@ -244,6 +262,7 @@ impl Program {
     }
 }
 
+#[cfg(not(feature = "blood-sound"))]
 #[derive(Clone, Copy, Debug, Default)]
 struct Memory {
     phase: f64,
@@ -253,6 +272,7 @@ struct Memory {
     rng: u32,
 }
 
+#[cfg(not(feature = "blood-sound"))]
 #[derive(Clone, Copy, Debug, Default)]
 struct Gate {
     high: bool,
@@ -336,6 +356,22 @@ impl VoiceState {
     }
 
     fn run(
+        &mut self,
+        program: &Program,
+        gate: bool,
+        step: f32,
+        controls: Controls,
+        input: [f32; 2],
+        at: &Performance,
+    ) {
+        #[cfg(feature = "blood-sound")]
+        if self.run_blood(program, gate, step, controls, input, at) {
+            return;
+        }
+        self.run_rust(program, gate, step, controls, input, at);
+    }
+
+    fn run_rust(
         &mut self,
         program: &Program,
         gate: bool,
@@ -560,7 +596,21 @@ impl Coefficients {
     }
 }
 
-impl Memory {
+trait Module {
+    fn filter(&mut self, input: f32, mode: FilterMode, damping: f32, c: Coefficients) -> f32;
+    fn noise(&mut self, color: NoiseColor) -> f32;
+    fn envelope(
+        &mut self,
+        gate: &mut Gate,
+        high: bool,
+        attack: f32,
+        decay: f32,
+        sustain: f32,
+        release: f32,
+    ) -> f32;
+}
+
+impl Module for Memory {
     fn filter(&mut self, input: f32, mode: FilterMode, damping: f32, c: Coefficients) -> f32 {
         let delta = input - self.y;
         let band = c.a * self.x + c.b * delta;

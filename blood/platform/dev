@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Prepare a pinned local SDK and stage Cadence as Blood workspace members."""
+
+import concurrent.futures
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+platform = Path(__file__).resolve().parent
+source = platform.parent
+base = Path(os.getenv("CADENCE_BLOOD_SDK", Path.home() / ".cache/cadence-blood")).resolve()
+cache = Path(os.getenv("CADENCE_BLOOD_CACHE", base / "downloads")).resolve()
+pins = (platform / "pins.json").read_bytes()
+host_patch = platform / "linux-host.patch"
+nix = os.getenv("CADENCE_BLOOD_SOURCE")
+sdk = base / hashlib.sha256(nix.encode() if nix else pins + (platform / "clang").read_bytes()
+                            + host_patch.read_bytes()).hexdigest()[:12]
+libs = sdk / "libs"
+multiarch = Path("usr/lib/x86_64-linux-gnu")
+work = sdk / "work"
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def fetch(item):
+    name, pin = item
+    path = cache / name
+    if path.is_file():
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != pin["sha256"]:
+                sys.exit(f"Wrong SHA-256 for {path}; remove the corrupt file before retrying")
+        return path
+    if os.getenv("CADENCE_BLOOD_OFFLINE") == "1":
+        sys.exit(f"Missing offline dependency: {path}")
+    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
+        dest = Path(tmp.name)
+    try:
+        run("curl", "-q", "-fsSL", "--proto", "=https", "--retry", "3", "--connect-timeout",
+            "20", "-o", dest, pin["url"])
+        with dest.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != pin["sha256"]:
+                sys.exit(f"Wrong SHA-256 for {pin['url']}")
+        dest.replace(path)
+    finally:
+        dest.unlink(missing_ok=True)
+    return path
+
+
+def bootstrap():
+    if sdk.is_dir():
+        return
+    print(f"Preparing Linux Blood SDK in {sdk}", file=sys.stderr)
+    if nix:
+        with tempfile.TemporaryDirectory(dir=base) as tmp:
+            stage = Path(tmp) / "sdk"
+            for d in ("home", "runtime"):
+                (stage / d).mkdir(parents=True)
+            run("rsync", "-a", "--chmod=u+w", f"{nix}/", stage / "work")
+            stage.rename(sdk)
+        return
+    cache.mkdir(parents=True, exist_ok=True)
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        files = list(pool.map(fetch, json.loads(pins).items()))
+    with tempfile.TemporaryDirectory(dir=base) as tmp:
+        stage = Path(tmp) / "sdk"
+        for d in ("libs", "tool", "bin", "home", "runtime", "work", "fonts", "notices"):
+            (stage / d).mkdir(parents=True)
+        for archive in files:
+            if archive.name == "src.tar.gz":
+                members = ("std", "pkg/ui", "pkg/abi", "pkg/verify", "LICENSE")
+                run("tar", "-xzf", archive, "-C", stage / "work", "--strip-components=1",
+                    *(f"blood-0.0.19/{m}" for m in members))
+            elif archive.suffix == ".deb":
+                run("dpkg-deb", "-x", archive, stage / "libs")
+            elif archive.suffix in (".ttf", ".txt"):
+                shutil.copy2(archive, stage / ("fonts" if archive.suffix == ".ttf" else "notices"))
+            elif archive.suffix == ".zip":
+                run("unzip", "-q", archive, "-d", stage / "libs")
+            else:
+                run("tar", "-xzf", archive, "-C", stage / "tool")
+        for link in (stage / "libs" / multiarch).glob("*.so"):
+            if link.is_symlink() and not link.exists():
+                host = Path("/") / multiarch / link.readlink()
+                if host.is_file():
+                    link.unlink()
+                    link.symlink_to(host)
+        shutil.copy2(platform / "clang", stage / "bin/clang")
+        run("patch", "-s", "-p1", "--fuzz=0", "--batch", "-i", host_patch, cwd=stage / "work")
+        stage.rename(sdk)
+
+
+def stage_sources(probe):
+    members = ["std"]
+    only = os.getenv("CADENCE_BLOOD_ONLY", "")
+    if not only or probe:
+        members = json.loads((platform / "members.json").read_text())
+    if probe:
+        members += ["blood/platform/ffi"]
+    else:
+        for manifest in sorted(source.rglob("package.blood")):
+            if platform in manifest.parents:
+                continue
+            rel = manifest.parent.relative_to(source)
+            if not only or str(rel) == only:
+                members.append(str(Path("blood") / rel))
+        if only and len(members) == 1:
+            sys.exit(f"No package in blood/{only}")
+    if probe:
+        run("rsync", "-a", "--delete", f"{platform}/ffi/", f"{work}/blood/platform/ffi/", "--mkpath")
+    else:
+        run("rsync", "-a", "--delete", "--delete-excluded", "--exclude=/platform",
+            "--exclude=.blood", "--exclude=target", "--exclude=.git", f"{source}/", f"{work}/blood/")
+    (work / "workspace.blood").write_text("Workspace { members: " + json.dumps(members) + " }\n")
+
+
+def environment():
+    env = os.environ.copy()
+    env.setdefault("BLOOD_JOBS", "1")
+    if nix:
+        return env
+    env["PATH"] = os.pathsep.join(map(str, [sdk / "bin", sdk / "tool", libs / "usr/bin", env["PATH"]]))
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(filter(None, (
+        str(libs / "lib"), str(libs / multiarch), env.get("LD_LIBRARY_PATH"))))
+    env["BLOOD_CC"] = str(sdk / "bin/clang")
+    env.setdefault("BLOOD_UI_FONTS", str(sdk / "fonts"))
+    env["PKG_CONFIG_PATH"] = str(libs / multiarch / "pkgconfig")
+    env["PKG_CONFIG_SYSROOT_DIR"] = str(libs)
+    return env
+
+
+def xvfb(args, env):
+    env.pop("WAYLAND_DISPLAY", None)
+    env.pop("WAYLAND_SOCKET", None)
+    env["XDG_RUNTIME_DIR"] = str(sdk / "runtime")
+    env["VK_DRIVER_FILES"] = str(libs / "usr/share/vulkan/icd.d/lvp_icd.json")
+    run("xvfb-run", "-a", "-s", "-screen 0 1600x1000x24 -nolisten tcp", *args, env=env)
+
+
+def sway(args, env):
+    with tempfile.TemporaryDirectory(prefix="cadence-sway-") as tmp:
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK"):
+            env.pop(name, None)
+        env.update(XDG_RUNTIME_DIR=tmp, WLR_BACKENDS="headless", WLR_RENDERER="pixman",
+                   WLR_LIBINPUT_NO_DEVICES="1",
+                   VK_DRIVER_FILES=str(libs / "usr/share/vulkan/icd.d/lvp_icd.json"))
+        config = Path(tmp) / "config"
+        config.write_text("xwayland disable\noutput * mode 1280x800\ndefault_border none\n")
+        with (Path(tmp) / "log").open("w") as log:
+            server = subprocess.Popen(["sway", "-c", config], env=env, stdout=log, stderr=log)
+        try:
+            for _ in range(200):
+                found = [next(Path(tmp).glob(g), None) for g in ("wayland-?", "sway-ipc*")]
+                if all(found):
+                    break
+                if server.poll() is not None:
+                    sys.exit((Path(tmp) / "log").read_text())
+                time.sleep(0.05)
+            else:
+                sys.exit("Sway did not start")
+            env.update(WAYLAND_DISPLAY=found[0].name, SWAYSOCK=str(found[1]))
+            run(*args, env=env)
+        finally:
+            server.terminate()
+            server.wait()
+
+
+def check_input(env):
+    ui = work / "pkg/ui"
+    build = sdk / "check"
+    build.mkdir(exist_ok=True)
+    flags = ["-std=gnu23", "-O2", "-Wall", "-Wextra", "-I", build]
+    for xml, name in (("wlr-virtual-pointer-unstable-v1", "pointer"), ("virtual-keyboard-unstable-v1", "keyboard")):
+        for kind, suffix in (("client-header", "h"), ("private-code", "c")):
+            run("wayland-scanner", kind, platform / f"check/{xml}.xml", build / f"{name}.{suffix}", env=env)
+    run("clang", *flags, "-o", build / "input", platform / "check/input.c", build / "pointer.c", build / "keyboard.c",
+        "-lwayland-client", "-lxkbcommon", env=env)
+    run("clang", *flags, "-Wno-unused", "-I", ui, "-I", ui / "linux", "-I", ui / "linux/third_party", "-I", ui / "mac",
+        "-o", build / "window", platform / "check/window.c",
+        *(ui / f"linux/{name}_linux.c" for name in ("shell", "wgpu", "text", "a11y", "protocols")),
+        *(f"-l{lib}" for lib in ("wayland-client", "xcb", "xcb-randr", "xkbcommon", "harfbuzz", "fontconfig",
+                                 "freetype", "wgpu_native", "m")), env=env)
+    script = ["/usr/bin/python3", platform / "check/input.py", build, build]
+    xvfb(script, env.copy())
+    sway(script, env.copy())
+
+
+def main(args):
+    os.umask(0o077)
+    if not args:
+        sys.exit("Usage: dev setup | path | smoke | input | cargo ARGS... | exec CMD... | xvfb CMD... | sway CMD... | BLOOD-ARGS...")
+    base.mkdir(parents=True, exist_ok=True)
+    with (base / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        bootstrap()
+        env = environment()
+        action = args[0]
+        if action == "path":
+            print(work)
+            return
+        if action in ("exec", "xvfb", "sway", "cargo"):
+            lock.close()
+            if action == "cargo":
+                env.pop("LD_LIBRARY_PATH", None)
+                os.chdir(source.parent)
+                os.execvpe("cargo", args, env)
+            if action == "exec":
+                os.execvpe(args[1], args[1:], env)
+            (xvfb if action == "xvfb" else sway)(args[1:], env)
+            return
+        env["HOME"] = str(sdk / "home")
+        env["XDG_CACHE_HOME"] = str(sdk / "home/.cache")
+        if action == "setup":
+            run("blood", "--version", env=env)
+            run("clang", "--version", env=env)
+            print(work)
+            return
+        if action == "input":
+            check_input(env)
+            return
+        stage_sources(action == "smoke")
+        if action == "smoke":
+            for name in ("probe", "ui.smoke"):
+                run("blood", "build", "--dev", name + ".main", "-o", sdk / name, cwd=work, env=env)
+            run(sdk / "probe", env=env)
+            xvfb([sdk / "ui.smoke", "--frames", "120"], env)
+            print("Passed: Blood to C byte exchange and 120 native X11 frames")
+        else:
+            run("blood", *args, cwd=work, env=env)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

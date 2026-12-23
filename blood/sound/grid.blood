@@ -1,0 +1,268 @@
+/// Cadence's Grid: the scheduled module graph behind Grid instruments and track effects.
+/// A port of `VoiceState::run` in `crates/grid/src/dsp.rs`, kept bit-identical to it.
+namespace cadence_sound
+
+pub const MAX_OPS: u64 = 32
+pub const MAX_FRAMES: u64 = 4096
+pub const BUS: u64 = 33
+
+priv const INPUT: u8 = 1
+priv const BEAT: u8 = 2
+priv const FOLLOWER: u8 = 3
+priv const OSC: u8 = 4
+priv const NOISE: u8 = 5
+priv const LFO: u8 = 6
+priv const CONTROL: u8 = 7
+priv const ENVELOPE: u8 = 8
+priv const STEPS: u8 = 9
+priv const PHASE: u8 = 10
+priv const LANE: u8 = 11
+priv const PULSE: u8 = 12
+priv const CONSTANT: u8 = 13
+priv const SCALE: u8 = 14
+priv const ADD: u8 = 15
+priv const MULTIPLY: u8 = 16
+priv const MIX: u8 = 17
+priv const FILTER: u8 = 18
+priv const SHAPE: u8 = 19
+priv const RESONATE: u8 = 20
+priv const HOLD: u8 = 21
+priv const SLEW: u8 = 22
+
+@repr(C)
+@derive(Copy)
+pub struct Op {
+    kind: u8
+    mode: u8 = 0
+    a: u8 = 0
+    b: u8 = 0
+    c: u8 = 0
+    length: u8 = 0
+    hits: u8 = 0
+    rotate: u8 = 0
+    rate: f64 = 0.0
+    p: [f32; 8] = [0.0; 8]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Cell {
+    phase: f64 = 0.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    z: f32 = 0.0
+    rng: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Gate {
+    high: u8 = 0
+    rising: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Frame {
+    song: f64 = 0.0
+    note: f64 = 0.0
+    bar: f64 = 0.0
+    step: f32 = 0.0
+    velocity: f32 = 0.0
+    key: f32 = 0.0
+    random: f32 = 0.0
+    input: [f32; 2] = [0.0; 2]
+    morph: f32 = 0.0
+    motion: f32 = 0.0
+    tone: f32 = 0.0
+    resonance: f32 = 0.0
+    width: f32 = 0.0
+    bend: i16 = 0
+    wheel: u8 = 0
+    pressure: u8 = 0
+    brightness: u8 = 64
+    expression: u8 = 127
+    gate: u8 = 0
+}
+
+priv extern service Math {
+    fn sin(x: f32) -> f32 = "sinf";
+    fn cos(x: f32) -> f32 = "cosf";
+    fn exp2(x: f32) -> f32 = "exp2f";
+}
+
+priv extern service Entry {
+    @c_symbol("cadence_grid_tick_v1")
+    fn tick() -> std.ffi.CFn<u64>;
+}
+
+@inline
+priv fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+@inline
+priv fn bounded(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_finite() { clamp(v, lo, hi) } else { 0.0 }
+}
+
+@inline
+priv fn clean(v: f32) -> f32 {
+    if v.abs() > 1e-18 { bounded(v, -65536.0, 65536.0) } else { 0.0 }
+}
+
+@inline
+priv fn flag(on: bool) -> u8 {
+    if on { 1 } else { 0 }
+}
+
+@inline
+priv fn wrap(v: f32) -> f32 {
+    v - v.floor()
+}
+
+priv fn control(mode: u8, f: Frame) -> f32 {
+    match mode {
+        0 => f.velocity,
+        1 => if f.gate != 0 { 1.0 } else { 0.0 },
+        2 => f.key,
+        3 => f.random,
+        4 => bounded(f.morph, 0.0, 1.0),
+        5 => bounded(f.motion, 0.0, 1.0),
+        6 => bounded(f.tone, 0.0, 1.0),
+        7 => bounded(f.resonance, 0.0, 1.0),
+        8 => bounded(f.width, 0.0, 1.0),
+        9 => std.num.min(f.wheel, 127).to_f32() / 127.0,
+        10 => std.num.min(f.pressure, 127).to_f32() / 127.0,
+        11 => std.num.min(f.brightness, 127).to_f32() / 127.0,
+        12 => std.num.min(f.expression, 127).to_f32() / 127.0,
+        _ => clamp(f.bend.to_f32(), -8192.0, 8191.0) / 8192.0,
+    }
+}
+
+priv fn valid(op: Op, i: u64) -> bool {
+    if op.a.to_u64() > i || op.b.to_u64() > i || op.c.to_u64() > i { return false }
+    match op.kind {
+        INPUT => op.mode < 2,
+        OSC | LFO | BEAT | FILTER | SHAPE => op.mode < 4,
+        NOISE | PHASE => op.mode < 3,
+        CONTROL => op.mode < 14,
+        LANE => op.mode < 2 && op.length > 0 && op.length <= 8,
+        PULSE => op.length > 0 && op.length <= 32 && op.hits <= op.length && op.rotate < op.length,
+        _ => op.kind >= INPUT && op.kind <= SLEW,
+    }
+}
+
+priv fn tick(op: Op, mut m: Cell, mut g: Gate, f: Frame, bus: [f32]) -> f32 needs { Math } {
+    let a = bus[op.a.to_u64()]
+    let b = bus[op.b.to_u64()]
+    match op.kind {
+        INPUT => f.input[op.mode.to_u64()],
+        BEAT => {
+            let phase = wrap((f.song * op.rate).fract().to_f32() + op.p[0])
+            oscillator(op.mode, phase, 0.0, 0.5)
+        },
+        FOLLOWER => {
+            let level = a.abs()
+            let amount = if level > m.x { op.p[0] } else { op.p[1] }
+            m.x = clean(m.x + (level - m.x) * amount)
+            m.x
+        },
+        OSC => {
+            let bend = if op.a == 0 { 1.0f32 } else { Math.exp2(a / 12.0) }
+            let dt = (f.step * op.p[0] * bend).min(0.49)
+            let t = wrap(m.phase.to_f32() + b * op.p[1])
+            m.phase = (m.phase + dt.to_f64()).fract()
+            let fade = ((0.49 - dt) * 20.0).min(1.0)
+            oscillator(op.mode, t, dt, op.p[2]) * fade
+        },
+        NOISE => noise(mut m, op.mode),
+        LFO => {
+            let t = wrap(m.phase.to_f32() + op.p[0])
+            m.phase = (m.phase + op.rate).fract()
+            oscillator(op.mode, t, op.rate.to_f32(), 0.5)
+        },
+        CONTROL => control(op.mode, f),
+        ENVELOPE => {
+            let high = if op.a == 0 { f.gate != 0 } else { a > 0.0 }
+            envelope(mut m, mut g, high, op)
+        },
+        STEPS => {
+            let value = op.p[m.phase.to_u64() & 7]
+            m.phase += op.rate
+            if m.phase >= 8.0 { m.phase -= 8.0 }
+            value
+        },
+        PHASE => phase(op, f),
+        LANE => lane(a, b, op),
+        PULSE => pulse(mut m, mut g, a, b, f.gate != 0, op),
+        CONSTANT => op.p[0],
+        SCALE => a * op.p[0] + op.p[1],
+        ADD => a + b,
+        MULTIPLY => a * b,
+        MIX => {
+            let fraction = clamp(op.p[0] + bus[op.c.to_u64()] * op.p[1], 0.0, 1.0)
+            a + fraction * (b - a)
+        },
+        FILTER => filter(mut m, a, b, op),
+        SHAPE => shape(a, op.mode, op.p[0]),
+        RESONATE => {
+            let dt = (f.step * op.p[0]).min(0.48)
+            let s = Math.sin(std.f32.TAU * dt)
+            let c = Math.cos(std.f32.TAU * dt)
+            let x = op.p[1] * (m.x * c - m.y * s) + a * op.p[2]
+            m.y = clean(op.p[1] * (m.y * c + m.x * s))
+            m.x = clean(x)
+            m.y
+        },
+        HOLD => {
+            let high = b > 0.0
+            if high && g.high == 0 { m.x = a }
+            g.high = flag(high)
+            m.x
+        },
+        _ => {
+            m.x = clean(m.x + (a - m.x) * op.p[0])
+            m.x
+        },
+    }
+}
+
+/// Accepts a scheduled program: 1 to 32 known modules, each reading only earlier cables.
+/// The host calls this once per program, before any audio runs.
+@export("cadence_grid_check_v1")
+pub fn check(ops: [Op]) -> u32 needs { Entry } {
+    // Keeps `tick_frame` in the archive; only a `@c_symbol` reference roots a signal-safe entry.
+    let _ = Entry.tick()
+    let n = ops.len()
+    if n == 0 || n > MAX_OPS { return 0 }
+    for i in 0..n {
+        if !valid(ops[i], i) { return 0 }
+    }
+    1
+}
+
+/// Runs a checked program over consecutive frames, one 33-value cable bus per frame.
+/// Never allocates, locks or fails; returns 0 without touching state when the sizes disagree.
+@export("cadence_grid_run_v1")
+pub fn run(ops: [Op], mut cells: [Cell], mut gates: [Gate], frames: [Frame], mut buses: [f32]) -> u32 needs { Math } {
+    let n = ops.len()
+    if n == 0 || n > MAX_OPS || cells.len() < n || gates.len() < n { return 0 }
+    if frames.len() > MAX_FRAMES || buses.len() != frames.len() * BUS { return 0 }
+    for j in 0..frames.len() {
+        let start = j * BUS
+        buses[start] = 0.0
+        for i in 0..n {
+            let v = tick(ops[i], mut cells[i], mut gates[i], frames[j], buses[start..start + BUS])
+            buses[start + i + 1] = bounded(v, -128.0, 128.0)
+        }
+    }
+    1
+}
+
+/// One frame of a checked program for the per-sample voice path. The bare C entry has no trap
+/// boundary, and the compiler refuses arenas and budgets behind it.
+@c_fn("cadence_grid_tick_v1", signal_safe: true)
+pub fn tick_frame(ops: [Op], mut cells: [Cell], mut gates: [Gate], frames: [Frame], mut buses: [f32]) -> u32 needs { Math } {
+    run(ops, mut cells, mut gates, frames, mut buses)
+}

@@ -1,0 +1,93 @@
+namespace cadence
+
+/// The bar holding a beat. Beats are quarters throughout; `width` is the bar's length in quarters.
+@derive(Copy)
+pub struct Bar { index: u64, start: f32, width: f32, numerator: u64, denominator: u64 }
+
+fn meter_width(n: u64, d: u64) -> f32 { n.to_f32()*4.0/d.to_f32() }
+
+pub fn bar_at(song: Song, beat: f32) -> Bar {
+    let at = maxf(0.0,beat)+0.0005
+    let from: f32 = 0.0
+    let count: u64 = 0
+    let n: u64 = 4
+    let d: u64 = 4
+    for m in song.meters {
+        if m.beat > at { break }
+        if m.beat > from { count += std.f32.ceil((m.beat-from)/meter_width(n,d)-0.001).to_u64() }
+        from = m.beat
+        n = m.numerator
+        d = m.denominator
+    }
+    let w = meter_width(n,d)
+    let k = std.f32.floor((at-from)/w)
+    Bar { index: count+k.to_u64(), start: from+k*w, width: w, numerator: n, denominator: d }
+}
+
+/// The next barline after `b`, honouring a meter change inside a short bar.
+pub fn next_bar(song: Song, b: Bar) -> Bar {
+    let edge = b.start+b.width
+    for m in song.meters {
+        if m.beat > b.start+0.001 && m.beat < edge { edge = m.beat }
+    }
+    bar_at(song,edge)
+}
+
+pub fn bar_start(song: Song, index: u64) -> f32 {
+    let b = bar_at(song,0.0)
+    while b.index < index {
+        let ahead = next_bar(song,b)
+        if ahead.index <= b.index || ahead.start > 17000.0 { return b.start }
+        b = ahead
+    }
+    b.start
+}
+
+/// Bar.beat.sixteenth, the way musicians read it.
+pub fn stamp(song: Song, beat: f32) -> str {
+    let b = bar_at(song,beat)
+    let unit = 4.0/b.denominator.to_f32()
+    let within = maxf(0.0,beat+0.0005-b.start)
+    let k = std.f32.floor(within/unit)
+    let six = std.f32.floor((within-k*unit)/0.25)
+    "${b.index+1}.${k.to_u64()+1}.${six.to_u64()+1}"
+}
+
+/// Reads "41", "41.2" or "41.2.3" as a beat.
+pub fn parse_stamp(song: Song, text: str) -> Option<f32> {
+    let parts = text.trim().split(".")
+    if parts.len() == 0u64 || parts.len() > 3u64 { return .None }
+    let v: Vec<u64> = []
+    for q in parts {
+        let n = std.num.parse_u64(q) ?? 0u64
+        if n == 0u64 || n > 20000u64 { return .None }
+        v.push(n)
+    }
+    let start = bar_start(song,v[0]-1)
+    let b = bar_at(song,start)
+    if b.index+1 != v[0] { return .None }
+    let unit = 4.0/b.denominator.to_f32()
+    let beat = start
+    if v.len() > 1u64 { beat += (v[1]-1).to_f32()*unit }
+    if v.len() > 2u64 { beat += (v[2]-1).to_f32()*0.25 }
+    .Some(beat)
+}
+
+/// Tempo in force at a beat, following ramps between points.
+pub fn tempo_at(song: Song, beat: f32) -> f32 {
+    let bpm = song.bpm
+    let from: f32 = 0.0
+    for t in song.tempos {
+        if t.beat <= beat { bpm = t.bpm; from = t.beat; continue }
+        if t.ramp && t.beat > from { return bpm+(t.bpm-bpm)*(beat-from)/(t.beat-from) }
+        break
+    }
+    bpm
+}
+
+/// Start of the tempo section a beat belongs to, None before the first point.
+pub fn tempo_point(song: Song, beat: f32) -> Option<f32> {
+    let found: Option<f32> = .None
+    for t in song.tempos { if t.beat <= beat+0.0005 { found = .Some(t.beat) } }
+    found
+}

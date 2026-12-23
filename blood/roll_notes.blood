@@ -1,0 +1,618 @@
+namespace cadence
+
+fn roll_note_json(n: Note, length: f32) -> str {
+    let start = roll_exact(n.start)
+    let size = roll_fit(start,roll_exact(n.length),roll_exact(length))
+    "{\"id\":${n.id},\"start\":${roll_num(start)},\"length\":${roll_num(size)},\"pitch\":${n.pitch},\"velocity\":${num(n.velocity)}}"
+}
+
+/// Keeps a note that ends on the clip edge exactly on it after f32 positions are widened.
+fn roll_fit(start: f64, size: f64, length: f64) -> f64 {
+    if start + size > length - 0.00002 { length - start } else { size }
+}
+
+/// Sends the previewed notes as one undoable edit and only the fields that changed.
+fn roll_commit(mut s: Studio, v: RollView, label: str) {
+    let clip = s.clip
+    let ops: Vec<str> = []
+    let added: Vec<str> = []
+    let ids: Vec<u64> = []
+    let whole = roll_exact(v.length)
+    if s.roll.gone.len() > 0u64 {
+        ops.push("{\"op\":\"remove_notes\",\"clip\":${clip},\"notes\":${std.json.encode<Vec<u64>>(s.roll.gone)}}")
+    }
+    let found: u64 = 0
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if !roll_draft(s.roll.draft,n.id) { continue }
+        found += 1u64
+        for d in s.roll.draft.view_of()[roll_draft_at(s.roll.draft,n.id)..] {
+            let out = "{\"op\":\"note\",\"clip\":${clip},\"note\":${n.id}"
+            let changed = false
+            let start = roll_exact(d.start)
+            let size = roll_exact(d.length)
+            let fit = roll_fit(start,size,whole)
+            if d.start != n.start { out.push(",\"start\":${roll_num(start)}"); changed = true }
+            if d.length != n.length || (d.start != n.start && fit != size) || start + size > whole {
+                out.push(",\"length\":${roll_num(fit)}")
+                changed = changed || d.length != n.length
+            }
+            if d.pitch != n.pitch { out.push(",\"pitch\":${d.pitch}"); changed = true }
+            if d.velocity != n.velocity { out.push(",\"velocity\":${num(d.velocity)}"); changed = true }
+            out.push("}")
+            if changed { ops.push(move out) }
+            break
+        }
+    }
+    if found < s.roll.draft.len() {
+        for d in s.roll.draft {
+            if d.id >= s.song.next_id {
+                added.push(roll_note_json(d,v.length))
+                ids.push(d.id)
+            }
+        }
+    }
+    if added.len() > 0u64 {
+        ops.push("{\"op\":\"add_notes\",\"clip\":${clip},\"notes\":[${std.text.join(added,",")}]}")
+    }
+    if ops.len() == 0u64 { roll_reset(mut s); return }
+    if ops.len() > 1000u64 {
+        ops.clear()
+        let all: Vec<str> = []
+        for n in s.song.tracks[v.t].clips[v.c].notes {
+            if roll_has(s.roll.gone,n.id) { continue }
+            let m = n
+            let i = roll_draft_at(s.roll.draft,n.id)
+            if i < s.roll.draft.len() { m = s.roll.draft[i] }
+            all.push(roll_note_json(m,v.length))
+        }
+        all.append_move(move added)
+        ops.push("{\"op\":\"replace_notes\",\"clip\":${clip},\"notes\":[${std.text.join(all,",")}]}")
+    }
+    let body = "[${std.text.join(ops,",")}]"
+    if body.len() > 260000u64 {
+        roll_reset(mut s)
+        toast(mut s,"Too many notes for one edit. Select fewer and try again")
+        s.error = true
+        return
+    }
+    let painted = s.roll.g.kind == ROLL_STEP
+    s.error = false
+    edits(mut s,label,body)
+    if s.error { roll_reset(mut s); return }
+    roll_hold(mut s,1)
+    if s.roll.gone.len() > 0u64 {
+        let keep: Vec<u64> = []
+        for id in s.roll.sel { if !roll_has(s.roll.gone,id) { keep.push(id) } }
+        s.roll.sel = move keep
+    }
+    if painted { s.roll.sel.clear() }
+    else if ids.len() > 0u64 {
+        ids.sort_u64()
+        s.roll.sel = move ids
+    }
+    roll_share(mut s)
+}
+
+/// Tells the engine which notes are selected, so agents see the same focus.
+fn roll_share(mut s: Studio) {
+    if s.track == 0u64 || s.clip == 0u64 || s.roll.sel.len() > 4096u64 { return }
+    send(mut s,"{\"action\":\"select\",\"track\":${s.track},\"clip\":${s.clip},\"notes\":${std.json.encode<Vec<u64>>(s.roll.sel)}}")
+}
+
+fn roll_velocity_y(v: RollView, velocity: f32) -> f32 {
+    v.lane.y + v.lane.h - 4.0 - velocity * (v.lane.h - 12.0)
+}
+fn roll_velocity_at(v: RollView, y: f32) -> f32 {
+    clamp((v.lane.y + v.lane.h - 4.0 - y) / maxf(1.0,v.lane.h - 12.0),0.01,1.0)
+}
+
+fn roll_stem(s: Studio, v: RollView, x: f32, y: f32) -> u64 {
+    let n = s.song.tracks[v.t].clips[v.c].notes.len()
+    let best = n
+    let score: f32 = 1000000.0
+    for i in 0u64..n {
+        let note = s.song.tracks[v.t].clips[v.c].notes[i]
+        let dx = roll_abs(roll_x(v,note.start) + 2.0 - x)
+        if dx > 6.0 { continue }
+        let dy = roll_abs(roll_velocity_y(v,note.velocity) - y)
+        let near = dx * dx + dy * dy - if roll_has(s.roll.sel,note.id) { 20.0 } else { 0.0 }
+        if near < score { score = near; best = i }
+    }
+    n = if best < n && roll_abs(roll_velocity_y(v,s.song.tracks[v.t].clips[v.c].notes[best].velocity) - y) < 12.0 { best } else { n }
+    n
+}
+
+fn roll_velocity_down(mut s: Studio, v: RollView, e: Input) {
+    if e.shift {
+        roll_begin(mut s,v,e,ROLL_RAMP)
+        s.roll.g.value0 = roll_velocity_at(v,e.y)
+        return
+    }
+    let hit = roll_stem(s,v,e.x,e.y)
+    if hit == s.song.tracks[v.t].clips[v.c].notes.len() {
+        roll_begin(mut s,v,e,ROLL_LEVELS)
+        roll_velocity_move(mut s,v,e.x)
+        return
+    }
+    let n = s.song.tracks[v.t].clips[v.c].notes[hit]
+    let before = s.roll.sel.clone()
+    if !roll_has(s.roll.sel,n.id) {
+        s.roll.sel.clear()
+        s.roll.sel.push(n.id)
+    }
+    roll_begin(mut s,v,e,ROLL_VELOCITY)
+    s.roll.before = move before
+    s.roll.g.note = n.id
+    s.roll.g.value0 = n.velocity
+}
+
+fn roll_velocity_move(mut s: Studio, v: RollView, from: f32) {
+    let g = s.roll.g
+    let last = roll_velocity_at(v,g.y)
+    if g.kind == ROLL_VELOCITY {
+        s.roll.draft.clear()
+        if !g.live { return }
+        last = if g.ctrl { clamp(g.value0 - (g.y - g.y0) / 500.0,0.01,1.0) }
+            else { clamp(g.value0 - (g.y - g.y0) / maxf(1.0,v.lane.h - 12.0),0.01,1.0) }
+    }
+    if g.kind == ROLL_RAMP {
+        s.roll.draft.clear()
+        if roll_abs(g.x - g.x0) < 3.0 { return }
+    }
+    let picked = s.roll.sel.len() > 0u64
+    let lo = minf(from,g.x) - 4.0
+    let hi = maxf(from,g.x) + 4.0
+    let out: Vec<Note> = []
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if picked && !roll_has(s.roll.sel,n.id) { continue }
+        let m = n
+        let x = roll_x(v,n.start) + 2.0
+        if g.kind == ROLL_VELOCITY {
+            m.velocity = if g.alt { last } else { clamp(n.velocity + last - g.value0,0.01,1.0) }
+        } else if g.kind == ROLL_RAMP {
+            if x < minf(g.x0,g.x) - 3.0 || x > maxf(g.x0,g.x) + 3.0 { continue }
+            m.velocity = g.value0 + (last - g.value0) * clamp((x - g.x0) / (g.x - g.x0),0.0,1.0)
+        } else {
+            if x < lo || x > hi { continue }
+            m.velocity = last
+        }
+        m.velocity = (m.velocity * 1000.0).round() / 1000.0
+        out.push(m)
+    }
+    if g.kind == ROLL_LEVELS {
+        for d in s.roll.draft {
+            let fresh = false
+            for m in out { if m.id == d.id { fresh = true; break } }
+            if !fresh { out.push(d) }
+        }
+    }
+    out.sort_by({ (a: Note, b: Note) -> std.Ordering => a.id.cmp(b.id) })
+    s.roll.draft = move out
+}
+
+fn roll_ids(s: Studio) -> str {
+    if s.roll.sel.len() == 0u64 { "null" } else { std.json.encode<Vec<u64>>(s.roll.sel) }
+}
+
+fn roll_nudge(mut s: Studio, v: RollView, amount: f32, resize: bool) {
+    let delta = amount
+    s.roll.draft.clear()
+    s.roll.gone.clear()
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if !roll_has(s.roll.sel,n.id) { continue }
+        let end = n.start + n.length
+        delta = if resize { maxf(minf(delta,v.length - end),minf(0.0,s.grid - n.length)) }
+            else { maxf(minf(delta,v.length - end),-n.start) }
+    }
+    if roll_abs(delta) < 0.0001 { return }
+    let out: Vec<Note> = []
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if !roll_has(s.roll.sel,n.id) { continue }
+        let m = n
+        if resize { m.length = n.length + delta } else { m.start = maxf(0.0,n.start + delta) }
+        out.push(m)
+    }
+    out.sort_by({ (a: Note, b: Note) -> std.Ordering => a.id.cmp(b.id) })
+    s.roll.draft = move out
+    roll_commit(mut s,v,if resize { "Resize notes" } else { "Nudge notes" })
+}
+
+fn roll_transpose(mut s: Studio, v: RollView, semitones: i64) {
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if s.roll.sel.len() > 0u64 && !roll_has(s.roll.sel,n.id) { continue }
+        let p = n.pitch.to_i64() + semitones
+        if p < 0i64 || p > 127i64 { toast(mut s,"That would leave the MIDI note range"); return }
+    }
+    edit(mut s,"Transpose notes","{\"op\":\"transpose\",\"clip\":${s.clip},\"notes\":${roll_ids(s)},\"semitones\":${semitones}}")
+}
+
+fn roll_erase(mut s: Studio, v: RollView) {
+    if s.roll.sel.len() == 0u64 { toast(mut s,"Select notes first. Shift-drag draws a box around them"); return }
+    s.roll.draft.clear()
+    s.roll.gone = s.roll.sel.clone()
+    roll_commit(mut s,v,"Delete notes")
+}
+
+fn roll_copy(mut s: Studio, v: RollView) -> bool {
+    let first = v.length
+    let out: Vec<Note> = []
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if roll_has(s.roll.sel,n.id) { out.push(n); first = minf(first,n.start) }
+    }
+    if out.len() == 0u64 { toast(mut s,"Select notes to copy first"); return false }
+    let base = (first / s.grid + 0.0001).floor() * s.grid
+    for i in 0u64..out.len() { out[i].start = maxf(0.0,out[i].start - base) }
+    toast(mut s,"Copied ${out.len()} notes")
+    s.roll.copied = move out
+    true
+}
+
+fn roll_insert(mut s: Studio, v: RollView, notes: Vec<Note>, at: f32, label: str) {
+    s.roll.draft.clear()
+    s.roll.gone.clear()
+    let next = s.song.next_id
+    let lost: u64 = 0
+    for n in notes {
+        let m = n
+        m.start = n.start + at
+        if m.start >= v.length - 0.001 { lost += 1u64; continue }
+        m.length = minf(m.length,v.length - m.start)
+        m.id = next
+        next += 1u64
+        s.roll.draft.push(m)
+    }
+    if s.roll.draft.len() == 0u64 {
+        toast(mut s,"There is no room left in this clip. Lengthen it in the arrangement")
+        return
+    }
+    roll_commit(mut s,v,label)
+    if lost > 0u64 { toast(mut s,"${lost} notes did not fit in this clip") }
+}
+
+fn roll_paste(mut s: Studio, v: RollView) {
+    if s.roll.copied.len() == 0u64 { toast(mut s,"Copy notes first"); return }
+    let at = play_beat(s) - v.offset
+    if at < 0.0 || at >= v.length { at = v.start }
+    at = (at / s.grid + 0.0001).floor() * s.grid
+    let notes = s.roll.copied.clone()
+    roll_insert(mut s,v,notes,at,"Paste notes")
+}
+
+fn roll_duplicate(mut s: Studio, v: RollView) {
+    let lo = v.length
+    let hi: f32 = 0.0
+    let notes: Vec<Note> = []
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if !roll_has(s.roll.sel,n.id) { continue }
+        notes.push(n)
+        lo = minf(lo,n.start)
+        hi = maxf(hi,n.start + n.length)
+    }
+    if notes.len() == 0u64 { toast(mut s,"Select notes to duplicate first"); return }
+    let shift = maxf(1.0,((hi - lo) / s.grid - 0.001).ceil()) * s.grid
+    roll_insert(mut s,v,notes,shift,"Duplicate notes")
+}
+
+/// Extends each note to the next onset in the selection, or in the clip when nothing is selected.
+fn roll_legato(mut s: Studio, v: RollView) {
+    let starts: Vec<f32> = []
+    let all = s.roll.sel.len() == 0u64
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if all || roll_has(s.roll.sel,n.id) { starts.push(n.start) }
+    }
+    starts.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    s.roll.draft.clear()
+    s.roll.gone.clear()
+    let out: Vec<Note> = []
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        if !all && !roll_has(s.roll.sel,n.id) { continue }
+        let next = n.start + n.length
+        for x in starts { if x > n.start + 0.02 { next = x; break } }
+        let m = n
+        m.length = maxf(ROLL_MIN,next - n.start)
+        out.push(m)
+    }
+    out.sort_by({ (a: Note, b: Note) -> std.Ordering => a.id.cmp(b.id) })
+    s.roll.draft = move out
+    roll_commit(mut s,v,"Join notes")
+}
+
+fn roll_all(mut s: Studio, v: RollView) {
+    let out: Vec<u64> = []
+    for n in s.song.tracks[v.t].clips[v.c].notes { out.push(n.id) }
+    out.sort_u64()
+    s.roll.sel = move out
+    roll_share(mut s)
+}
+
+fn roll_typed(key: u32) -> u64 {
+    match key {
+        97 => 1u64
+        119 => 2u64
+        115 => 3u64
+        101 => 4u64
+        100 => 5u64
+        102 => 6u64
+        116 => 7u64
+        103 => 8u64
+        121 => 9u64
+        104 => 10u64
+        117 => 11u64
+        106 => 12u64
+        107 => 13u64
+        111 => 14u64
+        108 => 15u64
+        112 => 16u64
+        59 => 17u64
+        39 => 18u64
+        _ => 0u64
+    }
+}
+
+fn roll_key(mut s: Studio, v: RollView, e: Input) -> bool {
+    if s.roll.g.kind != 0u32 { return true }
+    if !e.ctrl && !e.alt && !e.shift && s.track != 0u64 {
+        let step = roll_typed(e.key)
+        if step > 0u64 {
+            if e.repeat || !s.roll.releases { return true }
+            for h in s.roll.held { if h.key == e.key { return true } }
+            let pitch = std.num.min(127u64,(s.roll.octave + 1u64) * 12u64 + step - 1u64)
+            s.roll.held.push(RollHeld { key: e.key, pitch })
+            roll_audition(mut s,pitch,0.84)
+            return true
+        }
+        if e.key == 122u32 && !e.repeat {
+            if s.roll.octave > 0u64 { s.roll.octave -= 1u64 }
+            toast(mut s,"Keyboard starts at C${s.roll.octave}")
+            return true
+        }
+        if e.key == 120u32 && !e.repeat {
+            s.roll.octave = std.num.min(8u64,s.roll.octave + 1u64)
+            toast(mut s,"Keyboard starts at C${s.roll.octave}")
+            return true
+        }
+    }
+    if v.kind != 1u32 { return false }
+    let some = s.roll.sel.len() > 0u64
+    if e.key == ESC {
+        if some { s.roll.sel.clear(); roll_share(mut s); return true }
+        return false
+    }
+    if e.ctrl && e.key == 97u32 { roll_all(mut s,v); return true }
+    if e.ctrl && e.key == 99u32 && some { let _ = roll_copy(mut s,v); return true }
+    if !e.ctrl && e.key == 48u32 { roll_press(mut s,v,10); return true }
+    if (e.key == LEFT || e.key == RIGHT) && !some {
+        let step = if e.shift { roll_bar(s,play_beat(s)).end - roll_bar(s,play_beat(s)).start } else { s.grid }
+        let to = clamp(play_beat(s) + if e.key == LEFT { -step } else { step },0.0,s.song.length)
+        seek(mut s,to)
+        return true
+    }
+    let change = e.key == DELETE || e.key == BACK || (e.ctrl && (e.key == 118u32 || e.key == 100u32 || e.key == 120u32)) || (!e.ctrl && e.key == 113u32) || (some && (e.key == LEFT || e.key == RIGHT || e.key == UP_KEY || e.key == DOWN_KEY))
+    if !change { return false }
+    if (e.key == DELETE || e.key == BACK || e.key == 100u32 || e.key == 120u32) && !some { return false }
+    if e.key == 118u32 && s.roll.copied.len() == 0u64 { return false }
+    if s.roll.wait != 0u32 || roll_locked(mut s) { return true }
+    if e.key == DELETE || e.key == BACK { roll_erase(mut s,v); return true }
+    if e.key == 120u32 { if roll_copy(mut s,v) { roll_erase(mut s,v) }; return true }
+    if e.key == 118u32 { roll_paste(mut s,v); return true }
+    if e.key == 100u32 { roll_duplicate(mut s,v); return true }
+    if e.key == 113u32 { roll_press(mut s,v,40); return true }
+    if e.key == LEFT || e.key == RIGHT {
+        roll_nudge(mut s,v,if e.key == LEFT { -s.grid } else { s.grid },e.shift)
+        return true
+    }
+    let step: i64 = if e.shift { 12i64 } else { 1i64 }
+    roll_transpose(mut s,v,if e.key == UP_KEY { step } else { -step })
+    roll_hold(mut s,2)
+    true
+}
+
+fn roll_tools(s: Studio, v: RollView) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let y = v.bar.y + 5.0
+    let x = v.bar.x + 8.0
+    let tight = v.bar.w < 720.0
+    let w: f32 = if tight { 46.0 } else { 54.0 }
+    out.push(RollButton { id: 1, a: r(x,y,w,26.0), label: "Draw", on: s.roll.tool == 0u32 })
+    out.push(RollButton { id: 2, a: r(x + w + 3.0,y,w,26.0), label: "Select", on: s.roll.tool == 1u32 })
+    out.push(RollButton { id: 3, a: r(x + (w + 3.0) * 2.0,y,w,26.0), label: "Erase", on: s.roll.tool == 2u32 })
+    x += (w + 3.0) * 3.0 + 8.0
+    out.push(RollButton { id: 4, a: r(x,y,66.0,26.0), label: "${roll_grid_name(s.grid)} ▾", on: s.roll.menu == 1u32 })
+    x += 70.0
+    if v.kit {
+        out.push(RollButton { id: 7, a: r(x,y,58.0,26.0), label: "Steps", on: s.roll.steps })
+        x += 62.0
+    } else {
+        let key = if s.roll.scale == 0u32 { "Scale ▾" } else { "${roll_root(s.roll.root)} ${if s.roll.minor { "min" } else { "maj" }} ▾" }
+        out.push(RollButton { id: 5, a: r(x,y,78.0,26.0), label: move key, on: s.roll.scale > 0u32 || s.roll.menu == 2u32 })
+        x += 82.0
+    }
+    out.push(RollButton { id: 6, a: r(x,y,62.0,26.0), label: "Edit ▾", on: s.roll.menu == 3u32 })
+    let right = v.bar.x + v.bar.w - 8.0
+    if v.bar.w >= 560.0 {
+        out.push(RollButton { id: 12, a: r(right - 26.0,y,26.0,26.0), label: "+" })
+        out.push(RollButton { id: 11, a: r(right - 54.0,y,26.0,26.0), label: "−" })
+        out.push(RollButton { id: 10, a: r(right - 92.0,y,36.0,26.0), label: "Fit" })
+        out.push(RollButton { id: 9, a: r(right - 154.0,y,58.0,26.0), label: "Follow", on: s.roll.follow })
+    }
+    out
+}
+
+fn roll_tabs(s: Studio, v: RollView) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let wide = v.tabs.w >= 900.0
+    let x = v.tabs.x + 8.0
+    for i in 0u64..6u64 {
+        let label = match i {
+            0 => "Velocity"
+            1 => if wide { "Pitch bend" } else { "Bend" }
+            2 => if wide { "Modulation" } else { "Mod" }
+            3 => if wide { "Expression" } else { "Expr" }
+            4 => if wide { "Brightness" } else { "Bright" }
+            _ => if wide { "Pressure" } else { "Press" }
+        }
+        let w: f32 = if wide { 82.0 } else { 54.0 }
+        out.push(RollButton { id: 20u32 + i.to_u32(), a: r(x,v.tabs.y + 3.0,w,22.0), label: label, on: s.roll.lane == i.to_u32() })
+        x += w + 2.0
+    }
+    if s.roll.lane > 0u32 {
+        out.append_move(roll_brushes(s,r(x + 6.0,v.tabs.y + 3.0,v.tabs.x + v.tabs.w - x - 14.0,22.0),s.roll.brush))
+    }
+    out
+}
+
+fn roll_brushes(s: Studio, a: ui.Rect, tool: u32) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let w = minf(50.0,(a.w - 100.0) / 4.0 - 2.0)
+    if w < 26.0 { return out }
+    let x = a.x + a.w - (w + 2.0) * 4.0 - 98.0
+    for i in 0u64..4u64 {
+        let label = match i { 0 => "Draw", 1 => "Line", 2 => "Point", _ => "Erase" }
+        out.push(RollButton { id: 30u32 + i.to_u32(), a: r(x,a.y,w,a.h), label: label, on: tool == i.to_u32() })
+        x += w + 2.0
+    }
+    out.push(RollButton { id: 34, a: r(x + 4.0,a.y,46.0,a.h), label: "Snap", on: !s.roll.free })
+    out.push(RollButton { id: 35, a: r(x + 52.0,a.y,46.0,a.h), label: "Clear" })
+    out
+}
+
+fn roll_menu(s: Studio, v: RollView) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let x = v.bar.x + 8.0
+    for b in roll_tools(s,v) {
+        if (s.roll.menu == 1u32 && b.id == 4u32) || (s.roll.menu == 2u32 && b.id == 5u32) || (s.roll.menu == 3u32 && b.id == 6u32) { x = b.a.x }
+    }
+    let y = v.bar.y + 34.0
+    if s.roll.menu == 1u32 {
+        x = minf(x,v.bar.x + v.bar.w - 160.0)
+        out.push(RollButton { id: 0, a: r(x,y,152.0,158.0), label: "" })
+        for i in 0u64..10u64 {
+            let grid = roll_choice(i)
+            out.push(RollButton {
+                id: 80u32 + i.to_u32()
+                a: r(x + 6.0 + (i % 2u64).to_f32() * 71.0,y + 6.0 + (i / 2u64).to_f32() * 29.5,69.0,27.0)
+                label: roll_grid_name(grid), on: roll_abs(s.grid - grid) < 0.0005
+            })
+        }
+    }
+    if s.roll.menu == 2u32 {
+        x = minf(x,v.bar.x + v.bar.w - 262.0)
+        out.push(RollButton { id: 0, a: r(x,y,254.0,158.0), label: "" })
+        for i in 0u64..3u64 {
+            let label = match i { 0 => "Off", 1 => "Highlight", _ => "Fold" }
+            out.push(RollButton { id: 60u32 + i.to_u32(), a: r(x + 6.0 + i.to_f32() * 81.0,y + 6.0,79.0,27.0), label: label, on: s.roll.scale == i.to_u32() })
+        }
+        for i in 0u64..12u64 {
+            out.push(RollButton {
+                id: 64u32 + i.to_u32()
+                a: r(x + 6.0 + (i % 6u64).to_f32() * 40.5,y + 37.0 + (i / 6u64).to_f32() * 29.0,38.5,27.0)
+                label: roll_root(i), on: s.roll.scale > 0u32 && s.roll.root == i
+            })
+        }
+        out.push(RollButton { id: 76, a: r(x + 6.0,y + 96.0,120.0,27.0), label: "Major", on: s.roll.scale > 0u32 && !s.roll.minor })
+        out.push(RollButton { id: 77, a: r(x + 128.0,y + 96.0,120.0,27.0), label: "Minor", on: s.roll.scale > 0u32 && s.roll.minor })
+        out.push(RollButton { id: 78, a: r(x + 6.0,y + 125.0,242.0,27.0), label: "Show notes from other tracks", on: s.roll.ghosts })
+    }
+    if s.roll.menu == 3u32 {
+        x = minf(x,v.bar.x + v.bar.w - 262.0)
+        out.push(RollButton { id: 0, a: r(x,y,254.0,187.0), label: "" })
+        for i in 0u64..12u64 {
+            let label = match i {
+                0 => "Quantize · Q"
+                1 => "Quantize 50%"
+                2 => "Humanize"
+                3 => "Join notes"
+                4 => "Octave up"
+                5 => "Octave down"
+                6 => "Reverse"
+                7 => "Duplicate"
+                8 => "Copy"
+                9 => "Paste"
+                10 => "Select all"
+                _ => "Delete"
+            }
+            out.push(RollButton { id: 40u32 + i.to_u32(), a: r(x + 6.0 + (i % 2u64).to_f32() * 122.0,y + 6.0 + (i / 2u64).to_f32() * 29.5,120.0,27.5), label: label })
+        }
+    }
+    out
+}
+
+fn roll_choice(i: u64) -> f32 {
+    match i {
+        0 => 1.0
+        1 => 0.6666667
+        2 => 0.5
+        3 => 0.33333334
+        4 => 0.25
+        5 => 0.16666667
+        6 => 0.125
+        7 => 0.083333336
+        8 => 0.0625
+        _ => 0.041666668
+    }
+}
+
+fn roll_press(mut s: Studio, v: RollView, id: u32) {
+    if id >= 1u32 && id <= 3u32 { s.roll.tool = id - 1u32; return }
+    if id >= 4u32 && id <= 6u32 {
+        let menu = if id == 4u32 { 1u32 } else if id == 5u32 { 2u32 } else { 3u32 }
+        s.roll.menu = if s.roll.menu == menu { 0 } else { menu }
+        return
+    }
+    if id == 7u32 { s.roll.steps = !s.roll.steps; s.roll.rows = 0.0; s.roll.span = 0.0; return }
+    if id == 9u32 { s.roll.follow = !s.roll.follow; return }
+    if id == 10u32 {
+        s.roll.start = 0.0
+        s.roll.span = v.length
+        s.roll.rows = 0.0
+        return
+    }
+    if id == 11u32 || id == 12u32 {
+        roll_zoom(mut s,v,if id == 11u32 { 1.5 } else { 0.6666667 },v.grid.x + v.grid.w * 0.5)
+        return
+    }
+    if id >= 20u32 && id <= 25u32 { s.roll.lane = id - 20u32; return }
+    if id >= 30u32 && id <= 33u32 {
+        if s.tab == 3u32 { s.roll.trace = id - 30u32 } else { s.roll.brush = id - 30u32 }
+        return
+    }
+    if id == 34u32 { s.roll.free = !s.roll.free; return }
+    if id == 35u32 {
+        if roll_locked(mut s) { return }
+        let curve = roll_lane_curve(s,v)
+        roll_curve_clear(mut s,curve)
+        return
+    }
+    if id >= 80u32 && id < 90u32 {
+        s.grid = roll_choice((id - 80u32).to_u64())
+        s.roll.menu = 0
+        return
+    }
+    if id >= 60u32 && id <= 62u32 { s.roll.scale = id - 60u32; s.roll.rows = 0.0; return }
+    if id >= 64u32 && id <= 77u32 {
+        if s.roll.scale == 0u32 { s.roll.scale = 1 }
+        if id < 76u32 { s.roll.root = (id - 64u32).to_u64() } else { s.roll.minor = id == 77u32 }
+        if s.roll.scale == 2u32 { s.roll.rows = 0.0 }
+        return
+    }
+    if id == 78u32 { s.roll.ghosts = !s.roll.ghosts; return }
+    if id < 40u32 || id > 51u32 { return }
+    s.roll.menu = 0
+    if id == 48u32 { let _ = roll_copy(mut s,v); return }
+    if id == 50u32 { roll_all(mut s,v); return }
+    if roll_locked(mut s) || s.roll.wait != 0u32 { return }
+    let clip = s.clip
+    let ids = roll_ids(s)
+    if id == 40u32 || id == 41u32 {
+        let strength = if id == 41u32 { ",\"strength\":0.5" } else { "" }
+        edit(mut s,"Quantize notes","{\"op\":\"quantize\",\"clip\":${clip},\"notes\":${ids},\"grid\":${roll_num(roll_exact(s.grid))}${strength}}")
+    }
+    if id == 42u32 { edit(mut s,"Humanize notes","{\"op\":\"humanize\",\"clip\":${clip},\"notes\":${ids},\"timing\":0.015,\"velocity\":0.06,\"seed\":${s.song.generation % 100000u64 + 1u64}}") }
+    if id == 43u32 { roll_legato(mut s,v) }
+    if id == 44u32 { roll_transpose(mut s,v,12i64) }
+    if id == 45u32 { roll_transpose(mut s,v,-12i64) }
+    if id == 46u32 { edit(mut s,"Reverse notes","{\"op\":\"reverse\",\"clip\":${clip},\"notes\":${ids}}") }
+    if id == 47u32 { roll_duplicate(mut s,v) }
+    if id == 49u32 { roll_paste(mut s,v) }
+    if id == 51u32 { roll_erase(mut s,v) }
+}

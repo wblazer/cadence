@@ -174,3 +174,19 @@ fn note_take_locks_output_and_source() {
     assert_eq!(studio.capture_source().input.channels, Channels::Auto);
     assert!(studio.recording.is_some());
 }
+
+#[test]
+fn a_take_draft_frees_only_the_input_choice() {
+    let mut studio = crate::takes::tests::editor();
+    studio.start_engine();
+    assert!(studio.input_locked());
+    studio.silent = false;
+    assert!(studio.setup_locked() && !studio.input_locked());
+    let (stop, _cancelled) = mpsc::sync_channel(1);
+    let (_send, readings) = mpsc::channel();
+    studio.audio.check = Some(Check { stop, readings });
+    assert!(studio.input_locked());
+    studio.audio.check = None;
+    studio.cancel_takes();
+    assert!(studio.input.editor.is_none() && !studio.setup_locked());
+}

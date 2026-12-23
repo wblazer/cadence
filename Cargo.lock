@@ -221,10 +221,15 @@ name = "cadence-grid"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "cadence-grid-blood",
  "schemars",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "cadence-grid-blood"
+version = "0.2.0"
 
 [[package]]
 name = "cadence-stretch"

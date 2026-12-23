@@ -12,6 +12,7 @@ use rune::{Cursor, Drag, El, Phase, canvas, el, row};
 mod wave;
 pub use wave::miniature;
 pub(super) use wave::take_shape;
+pub(crate) use wave::{peak_strip, sample_strip, take_strip};
 
 pub fn edit(clip: u64, audio: AudioUpdate) -> Edit {
     Edit::Clip {

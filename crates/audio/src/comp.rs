@@ -1,4 +1,8 @@
-use crate::{MediaWriter, dsp::Frame, stream::Reader};
+use crate::{
+    MediaWriter,
+    dsp::Frame,
+    stream::{Primed, Reader},
+};
 use anyhow::{Context, Result, ensure};
 use cadence_core::{AudioRegion, Clip, Project, Sample, TakeLane, TakeStack};
 use std::{collections::HashMap, path::Path, sync::Arc};
@@ -85,7 +89,7 @@ impl Comp {
         })
     }
 
-    pub fn prime(&self, p: &Project, x: f64, reverse: bool, reader: &mut Reader) -> bool {
+    pub fn prime(&self, p: &Project, x: f64, reverse: bool, reader: &mut Reader) -> Primed {
         let horizon = self.speed * 0.12;
         let pad = self.stack.blend * 0.5;
         let (lo, hi) = if reverse {
@@ -94,7 +98,7 @@ impl Comp {
             (x - pad, x + horizon + pad)
         };
         let picks = &self.stack.picks;
-        let mut ready = true;
+        let mut ready = Primed::READY;
         let first = picks.partition_point(|pick| pick.to < lo);
         for pick in &picks[first..] {
             if pick.from > hi {
@@ -107,7 +111,8 @@ impl Comp {
             let at = x.clamp(pick.from - pad, pick.to + pad);
             let pos = v.lo + v.position(l.audio, l.elapsed(at)) as usize;
             let backwards = l.audio.reverse ^ reverse ^ (l.scale < 0.);
-            ready &= reader.prime(sample, pos, backwards);
+            let primed = reader.prime(sample, pos, backwards);
+            ready &= if at == x { primed } else { primed.later() };
         }
         ready
     }

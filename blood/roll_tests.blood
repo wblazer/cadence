@@ -1,0 +1,234 @@
+namespace cadence
+
+fn roll_case() -> Studio {
+    let s = Studio { connected: true, track: 1, clip: 2, grid: 0.25 }
+    let raw: [u8] = "{\"kind\":\"snapshot\",\"generation\":9,\"name\":\"Tape\",\"bpm\":120,\"length\":32.0,\"next_id\":20,\"meters\":[{\"beat\":0,\"numerator\":4,\"denominator\":4},{\"beat\":8,\"numerator\":3,\"denominator\":4}],\"tracks\":[{\"id\":1,\"name\":\"Pearl\",\"instrument\":\"keys\",\"color\":0,\"muted\":false,\"solo\":false,\"gain\":1.0,\"pan\":0.0,\"reverb\":0.0,\"delay\":0.0,\"clips\":[{\"id\":2,\"name\":\"Head\",\"start\":4.0,\"length\":4,\"muted\":false,\"audio\":false,\"notes\":[{\"id\":3,\"start\":0.0,\"length\":1.0,\"pitch\":60,\"velocity\":0.8},{\"id\":4,\"start\":1.3333333333333333,\"length\":0.3333333333333333,\"pitch\":64,\"velocity\":0.5},{\"id\":5,\"start\":3.6666666666666665,\"length\":0.3333333333333333,\"pitch\":67,\"velocity\":0.6}]}]}]}"
+    assert incoming(mut s,raw) == SYNC
+    s.sh.drag = Drag { kind: D_PANEL }
+    s
+}
+
+fn roll_area() -> ui.Rect { r(0.0,400.0,1000.0,340.0) }
+
+fn roll_act(mut s: Studio, kind: u32, x: f32, y: f32, alt: bool = false, shift: bool = false) {
+    let _ = roll_input(mut s,roll_area(),Input { kind, x, y, alt, shift })
+}
+
+fn roll_edits(s: Studio) -> str {
+    let out = ""
+    for body in s.outbox { if body.contains("\"action\":\"edit\"") { out = body.clone() } }
+    out
+}
+
+test "wire positions return to exact triplets and clip edges" {
+    assert roll_exact(0.33333334) == 1.0f64 / 3.0f64
+    assert roll_exact(0.25) == 0.25f64
+    let off: f32 = 0.7123456
+    assert roll_exact(off) == off.to_f64()
+    let start = roll_exact(3.6666667)
+    assert start + roll_fit(start,roll_exact(0.33333334),4.0f64) <= 4.0f64 + 0.000000001f64
+}
+
+test "bars follow a meter change" {
+    let s = roll_case()
+    assert roll_bar(s,7.9).index == 1u64
+    assert roll_bar(s,8.0).index == 2u64
+    assert roll_bar(s,11.0).index == 3u64
+    assert roll_bar(s,11.0).end == 14.0
+}
+
+test "moving one note sends only what changed and keeps its identity" {
+    let s = roll_case()
+    roll_act(mut s,MOVE,0.0,0.0)
+    let v = roll_view(s,roll_area())
+    let x = roll_x(v,0.4)
+    let y = roll_y(v,60) + v.row * 0.5
+    roll_act(mut s,DOWN,x,y)
+    roll_act(mut s,MOVE,x + 5.0 + v.grid.w / v.span,y)
+    assert s.roll.draft.len() == 1u64
+    roll_act(mut s,UP,roll_x(v,1.4),y)
+    let sent = roll_edits(s)
+    assert sent.contains("\"note\":3,\"start\":1.0}")
+    assert !sent.contains("\"pitch\":60")
+    assert s.roll.g.kind == 0u32 && roll_drafting(s)
+}
+
+test "copying allocates new ids and leaves the originals" {
+    let s = roll_case()
+    let v = roll_view(s,roll_area())
+    let y = roll_y(v,60) + v.row * 0.5
+    roll_act(mut s,DOWN,roll_x(v,0.4),y,true)
+    roll_act(mut s,UP,roll_x(v,2.4),y,true)
+    let sent = roll_edits(s)
+    assert sent.contains("add_notes") && sent.contains("\"id\":20,\"start\":2.0")
+    assert !sent.contains("\"op\":\"note\"")
+    assert s.roll.sel.len() == 1u64 && s.roll.sel[0u64] == 20u64
+}
+
+test "a snapshot from elsewhere cancels the drag without sending an edit" {
+    let s = roll_case()
+    let v = roll_view(s,roll_area())
+    let y = roll_y(v,60) + v.row * 0.5
+    roll_act(mut s,DOWN,roll_x(v,0.4),y)
+    roll_act(mut s,MOVE,roll_x(v,2.4),y)
+    s.song.generation = 10u64
+    roll_act(mut s,SYNC,0.0,0.0)
+    roll_act(mut s,UP,roll_x(v,2.4),y)
+    assert roll_edits(s) == ""
+    assert s.roll.sel.len() == 0u64 && s.roll.draft.len() == 0u64
+}
+
+test "escape cancels a drag and restores the selection" {
+    let s = roll_case()
+    s.roll.clip = 2
+    s.roll.sel.push(4u64)
+    let v = roll_view(s,roll_area())
+    let y = roll_y(v,60) + v.row * 0.5
+    roll_act(mut s,DOWN,roll_x(v,0.4),y)
+    roll_act(mut s,MOVE,roll_x(v,2.4),y)
+    assert s.roll.sel[0u64] == 3u64
+    assert roll_input(mut s,roll_area(),Input { kind: KEY, key: ESC })
+    assert s.roll.sel.len() == 1u64 && s.roll.sel[0u64] == 4u64
+    assert roll_edits(s) == ""
+}
+
+test "a drag the shell has dropped never edits" {
+    let s = roll_case()
+    let v = roll_view(s,roll_area())
+    let y = roll_y(v,60) + v.row * 0.5
+    roll_act(mut s,DOWN,roll_x(v,0.4),y)
+    roll_act(mut s,MOVE,roll_x(v,2.4),y)
+    s.sh.drag = Drag {}
+    roll_act(mut s,MOVE,roll_x(v,2.6),y)
+    assert s.roll.g.kind == 0u32 && s.roll.draft.len() == 0u64
+    assert roll_edits(s) == ""
+}
+
+test "a proposal or a recording blocks note edits with a reason" {
+    let s = roll_case()
+    s.song.side = "b"
+    let v = roll_view(s,roll_area())
+    roll_act(mut s,DOWN,roll_x(v,2.4),roll_y(v,62) + 2.0)
+    roll_act(mut s,UP,roll_x(v,2.4),roll_y(v,62) + 2.0)
+    assert roll_edits(s) == "" && s.notice != ""
+}
+
+test "controller drawing starts at its range and stays whole and ordered" {
+    let path: Vec<Point> = [Point { beat: 0.5, value: -100.0 }, Point { beat: 1.5, value: 4000.0 }, Point { beat: 2.0, value: 0.0 }]
+    let steps = roll_curve_steps(path,1)
+    assert steps[0u64].beat == 0.5
+    for i in 1u64..steps.len() {
+        assert steps[i].beat > steps[i - 1u64].beat && steps[i].beat < 2.0
+        assert steps[i].value == steps[i].value.round()
+    }
+}
+
+test "late song points never collapse onto one beat" {
+    let points: Vec<Point> = [Point { beat: 9000.0, value: 0.1 }, Point { beat: 9000.0, value: 0.9 }]
+    let json = roll_points_json(points,false)
+    assert json.contains("\"beat\":9000.0,") && json.contains("\"beat\":9000.0001,")
+}
+
+test "dragging a note past the top scrolls to higher pitches" {
+    let s = roll_case()
+    let v = roll_view(s,roll_area())
+    let x = roll_x(v,0.4)
+    roll_act(mut s,DOWN,x,roll_y(v,60) + v.row * 0.5)
+    for i in 0u64..30u64 { roll_act(mut s,MOVE,x + (i % 2u64).to_f32(),v.grid.y - 40.0) }
+    assert roll_view(s,roll_area()).top < v.top
+    assert s.roll.draft[0u64].pitch > v.rows[v.top.ceil().to_u64()]
+    assert s.roll.draft[0u64].start == 0.0
+    roll_act(mut s,CANCEL,x,0.0)
+    assert roll_edits(s) == ""
+}
+
+test "right-click drag erases the notes it crosses" {
+    let s = roll_case()
+    let v = roll_view(s,roll_area())
+    let y = roll_y(v,60) + v.row * 0.5
+    let _ = roll_input(mut s,roll_area(),Input { kind: DOWN, x: roll_x(v,0.4), y, button: 1 })
+    let _ = roll_input(mut s,roll_area(),Input { kind: UP, x: roll_x(v,0.4), y, button: 1 })
+    assert roll_edits(s).contains("\"op\":\"remove_notes\",\"clip\":2,\"notes\":[3]")
+}
+
+test "a clip whose notes are not loaded cannot be edited" {
+    let s = roll_case()
+    s.song.partial = "notes"
+    s.song.tracks[0u64].clips[0u64].note_count = 9
+    let v = roll_view(s,roll_area())
+    let y = roll_y(v,62) + v.row * 0.5
+    roll_act(mut s,DOWN,roll_x(v,2.1),y)
+    roll_act(mut s,UP,roll_x(v,2.1),y)
+    assert roll_missing(s) == 6u64 && roll_edits(s) == ""
+}
+
+test "thousands of notes stay within the renderer's shape limit" {
+    let s = roll_case()
+    s.song.tracks[0u64].clips[0u64].notes.clear()
+    for k in 0u64..20000u64 {
+        s.song.tracks[0u64].clips[0u64].notes.push(Note { id: 100u64 + k, start: (k % 2000u64).to_f32() * 0.0019, length: 0.05, pitch: 40u64 + k / 2000u64 * 3u64, velocity: 0.6 })
+    }
+    let _ = roll_input(mut s,roll_area(),Input { kind: KEY, key: 97, ctrl: true })
+    assert s.roll.sel.len() == 20000u64
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,1280.0,800.0) }
+    draw_roll(mut p,s,roll_area())
+    assert p.fb.quads.len() < 40000u64
+}
+
+fn roll_tape(offset: f64, reverse: bool) -> Studio {
+    let s = roll_case()
+    s.song.tempos = [Tempo { beat: 2.0, bpm: 90.0, ramp: false }, Tempo { beat: 6.0, bpm: 150.0, ramp: true }]
+    s.song.tracks[0u64].clips[0u64].audio = true
+    s.song.tracks[0u64].clips[0u64].notes.clear()
+    s.song.tracks[0u64].clips[0u64].audio_json = "{\"source\":9,\"offset\":${roll_num(offset)},\"speed\":1.0,\"gain\":1.0,\"reverse\":${if reverse { "true" } else { "false" }},\"fade_in\":0.0,\"fade_out\":0.0}"
+    s.roll.file = RollFile { source: 9, wanted: 9, seconds: 10.0, asked: 2, asked_at: 9 }
+    s
+}
+
+test "wire seconds follow tempo steps and ramps both ways" {
+    let s = roll_tape(1.0,false)
+    assert roll_abs((roll_secs(s,2.0) - 1.0).to_f32()) < 0.000001
+    // A ramp from 90 to 150 over four beats takes 240 / 60 * ln(150 / 90) seconds.
+    assert roll_abs((roll_secs(s,6.0) - 1.0 - 2.0433025).to_f32()) < 0.00001
+    for beat in [0.5f64,2.0f64,3.7f64,5.99f64,6.0f64,20.0f64] {
+        assert roll_abs((roll_secs_beat(s,roll_secs(s,beat)) - beat).to_f32()) < 0.000001
+    }
+}
+
+test "wire trims keep the other edge and the sound in place" {
+    let s = roll_tape(1.0,false)
+    let v = roll_wave(s,roll_area())
+    assert v.before == 1.0 && v.after > 0.0
+    let cut = roll_secs(s,5.0) - v.begin
+    v.from = cut
+    s.roll.g.kind = ROLL_IN
+    let op = roll_window_op(s,v)
+    assert op.contains("\"start\":5.0,\"length\":3.0") && op.contains("\"offset\":${roll_num(1.0 + cut)}")
+    let b = roll_wave(roll_tape(1.0,true),roll_area())
+    b.to = roll_secs(s,7.0) - b.begin
+    let back = roll_window_op(s,b)
+    assert !back.contains("\"start\"") && back.contains("\"length\":3.0")
+    assert back.contains("\"offset\":${roll_num(1.0 + (b.seconds - b.to))}")
+}
+
+test "wire tape fit lands on a barline" {
+    let s = roll_tape(0.0,false)
+    s.song.tracks[0u64].clips[0u64].length = 3.5
+    let v = roll_wave(s,roll_area())
+    let (name,speed) = roll_fit_bars(s,v)
+    assert name == "1 bar"
+    assert roll_abs((v.seconds / speed - (roll_secs(s,8.0) - v.begin)).to_f32()) < 0.00001
+}
+
+test "dragging a clip edge past the recording stops at its end" {
+    let s = roll_tape(1.0,false)
+    s.roll.whole = false
+    let v = roll_wave(s,roll_area())
+    let y = v.wave.y + 60.0
+    roll_act(mut s,DOWN,v.wave.x + 2.0,y)
+    assert s.roll.g.kind == ROLL_IN
+    roll_act(mut s,MOVE,v.wave.x - 900.0,y)
+    roll_act(mut s,UP,v.wave.x - 900.0,y)
+    let sent = roll_edits(s)
+    assert sent.contains("Trim start") && sent.contains("\"offset\":0.0")
+}

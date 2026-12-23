@@ -1,0 +1,341 @@
+/// Punch recording, loop takes and phrase comping for one audio clip.
+///
+/// The engine owns the draft. It opens and closes the editor through "comp" packets and reports a
+/// running punch in the pulse; this file holds what the window knows about it and what it asks for.
+namespace cadence
+
+pub const TAKES_ID: u64 = 740001
+pub const A_TAKES: u32 = 215
+pub const TAKES_MIN: f64 = 0.0625
+
+pub const TAKES_DESK: u32 = 0
+pub const TAKES_PUNCH: u32 = 1
+pub const TAKES_ADD: u32 = 2
+pub const TAKES_ASK: u32 = 3
+pub const TAKES_MIC: u32 = 4
+
+@derive(std.Json)
+pub struct TakesLane { lane: u64 = 0, name: str = "", start: Option<f64> = .None, end: Option<f64> = .None, online: bool = true, peaks: Option<Vec<f32>> = .None }
+
+/// A stretch of the comp and the take it plays. Lane 0 is the original lead.
+@derive(std.Json, Copy)
+pub struct TakesPart { lane: u64, start: f64, end: f64 }
+
+@derive(std.Json)
+pub struct TakesSheet {
+    open: bool = false
+    clip: u64 = 0
+    name: str = ""
+    bounds: Vec<f64> = []
+    range: Vec<f64> = []
+    selected: u64 = 0
+    @std.Json(raw: true) listening: str = "null"
+    solo: bool = false
+    context: bool = false
+    click: bool = false
+    cycle: bool = true
+    lead_in: str = "count"
+    changed: bool = false
+    can_undo: bool = false
+    note: str = ""
+    blend_ms: f64 = 0.0
+    regions: Vec<TakesPart> = []
+    lead: TakesLane = TakesLane {}
+    lane_count: u64 = 0
+    offset: u64 = 0
+    lanes: Vec<TakesLane> = []
+}
+
+@derive(std.Json)
+pub struct TakesLive { clip: u64 = 0, phase: Option<str> = .None, seconds: f32 = 0.0, level: Vec<f32> = [], count_left: u64 = 0, pass: u64 = 0, progress: f32 = 0.0 }
+
+@derive(Copy)
+pub struct TakesDrag {
+    kind: u32 = 0
+    lane: u64 = 0
+    from: f64 = 0.0
+    to: f64 = 0.0
+    lo: f64 = 0.0
+    hi: f64 = 0.0
+    left: u64 = 0
+    right: u64 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    moved: bool = false
+    /// Nonzero after release: keep showing the result until the engine answers.
+    until: u64 = 0
+}
+
+pub struct Takes {
+    sheet: TakesSheet = TakesSheet {}
+    /// Every lane seen so far. The engine sends at most 128 at a time.
+    lanes: Vec<TakesLane> = []
+    asked: u64 = 0
+    back: u64 = 0
+    refresh: bool = false
+    mode: u32 = 0
+    view: Vec<f64> = []
+    first: u64 = 0
+    snap: bool = true
+    align: bool = true
+    mute: bool = true
+    scroll: f32 = 0.0
+    g: TakesDrag = TakesDrag {}
+    error: str = ""
+    error_end: u64 = 0
+    note: str = ""
+    note_end: u64 = 0
+    leaving: bool = false
+    phase: str = ""
+    pass: u64 = 0
+    trace: Vec<f32> = []
+}
+
+pub fn takes_low(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+pub fn takes_high(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+pub fn takes_far(a: f64, b: f64) -> f64 { if a > b { a-b } else { b-a } }
+fn takes_num(v: f64) -> str { std.json.encode<f64>(v) }
+
+/// Whether the selected clip can have takes.
+pub fn takes_ready(s: Studio) -> bool {
+    let t = track_index(s)
+    let c = clip_index(s)
+    t < s.song.tracks.len() && c < s.song.tracks[t].clips.len() && s.song.tracks[t].clips[c].audio
+}
+
+pub fn takes_open(mut s: Studio) {
+    if !takes_ready(s) { toast(mut s,"Select an audio clip to punch in or comp its takes"); return }
+    let clip = s.clip
+    takes_send(mut s,"\"do\":\"open\",\"clip\":${clip}")
+}
+
+pub fn takes_send(mut s: Studio, body: str) {
+    s.takes.error = ""
+    if !s.connected { takes_fail(mut s,"The studio engine stopped. Close this and reopen Cadence to recover."); return }
+    send(mut s,"{\"action\":\"comp\",\"id\":${TAKES_ID},${body}}")
+}
+
+fn takes_revise(mut s: Studio, edit: str) { takes_send(mut s,"\"do\":\"revise\",\"edit\":{${edit}}") }
+
+fn takes_fail(mut s: Studio, message: str) {
+    s.takes.error = message.clone()
+    s.takes.error_end = s.now+6000000000u64
+    s.takes.g = TakesDrag {}
+}
+
+pub fn takes_recording(s: Studio) -> bool {
+    if !s.connected { return false }
+    if s.live.comp is .Some(c) { return c.phase is .Some(_) }
+    false
+}
+
+/// Everything the engine says about the draft arrives here, including that it closed.
+pub fn takes_packet(mut s: Studio, bytes: [u8]) {
+    let was = s.takes.sheet.open
+    let clip = s.takes.sheet.clip
+    let count = s.takes.sheet.lane_count
+    let note = s.takes.sheet.note.clone()
+    let next = std.json.decode_bytes<TakesSheet>(bytes) ?? TakesSheet {}
+    let lanes: Vec<TakesLane> = []
+    if was && next.open && next.clip == clip && !s.takes.refresh {
+        for l in s.takes.lanes {
+            if l.lane <= next.lane_count && (l.lane <= next.offset || l.lane > next.offset+next.lanes.len()) { lanes.push(l.clone()) }
+        }
+    }
+    s.takes.refresh = false
+    for l in next.lanes { lanes.push(l.clone()) }
+    s.takes.lanes = move lanes
+    s.takes.sheet = move next
+    if s.takes.g.until != 0u64 { s.takes.g = TakesDrag {} }
+    if !s.takes.sheet.open || s.takes.sheet.bounds.len() != 2u64 || s.takes.sheet.range.len() != 2u64 {
+        let leaving = s.takes.leaving
+        if s.modal == "takes" { s.modal = "" }
+        s.takes = Takes { snap: s.takes.snap, align: s.takes.align, mute: s.takes.mute }
+        if leaving { ask_quit(mut s) }
+        return
+    }
+    if !was || clip != s.takes.sheet.clip {
+        s.takes.mode = TAKES_DESK
+        s.takes.view = s.takes.sheet.bounds.clone()
+        s.takes.first = 0
+        s.takes.g = TakesDrag {}
+        s.takes.error = ""
+    }
+    s.modal = "takes"
+    if was && s.takes.sheet.lane_count > count {
+        if s.takes.mode == TAKES_ADD { s.takes.mode = TAKES_DESK }
+        s.takes.first = s.takes.sheet.selected-minu(s.takes.sheet.selected,1u64)
+    }
+    if s.takes.sheet.note != note && s.takes.sheet.note != "" { s.takes.note = s.takes.sheet.note.clone(); s.takes.note_end = s.now+6000000000u64 }
+    if s.takes.sheet.note == "" { s.takes.note = "" }
+    let v0 = takes_high(s.takes.view[0],s.takes.sheet.bounds[0])
+    let v1 = takes_low(s.takes.view[1],s.takes.sheet.bounds[1])
+    s.takes.view = if v1-v0 >= TAKES_MIN { [v0,v1] } else { s.takes.sheet.bounds.clone() }
+    if s.takes.sheet.selected == s.takes.back { s.takes.asked = 0 }
+    takes_fetch(mut s)
+}
+
+/// Asks for the page of any lane on screen that has not arrived, then puts the selection back.
+pub fn takes_fetch(mut s: Studio) {
+    if s.takes.lanes.len() >= s.takes.sheet.lane_count || s.now < s.takes.asked || takes_recording(s) || s.takes.leaving || s.takes.refresh { return }
+    let v = takes_plan(s,r(0.0,0.0,s.width,s.height))
+    let need: u64 = 0
+    for q in s.takes.sheet.regions { if need == 0u64 && q.lane != 0u64 { if takes_lane(s,q.lane) is .None { need = q.lane } } }
+    for i in v.first+1u64..v.first+v.shown+1u64 { if need == 0u64 && i <= s.takes.sheet.lane_count { if takes_lane(s,i) is .None { need = i } } }
+    if need == 0u64 { return }
+    s.takes.asked = s.now+4000000000u64
+    let back = s.takes.sheet.selected
+    s.takes.back = back
+    send(mut s,"{\"action\":\"comp\",\"id\":${TAKES_ID},\"do\":\"set\",\"lane\":${need}}")
+    if need != back { send(mut s,"{\"action\":\"comp\",\"id\":${TAKES_ID},\"do\":\"set\",\"lane\":${back}}") }
+}
+
+/// Follows a running punch and draws its level as it goes by.
+pub fn takes_pulse(mut s: Studio) {
+    let phase = ""
+    let pass: u64 = 0
+    let level: f32 = 0.0
+    let at: f32 = 0.0
+    if s.live.comp is .Some(c) {
+        phase = (c.phase ?? "").clone()
+        pass = c.pass
+        at = c.progress
+        for v in c.level { level = maxf(level,v) }
+    }
+    if phase == "" && s.takes.phase != "" {
+        s.takes.mode = TAKES_DESK
+        s.takes.trace.clear()
+        if s.takes.leaving { let _ = takes_leave(mut s) }
+        else if s.takes.sheet.open { takes_fetch(mut s) }
+    }
+    if phase != "" && s.takes.phase == "" { s.takes.trace.clear(); s.takes.pass = 0 }
+    s.takes.phase = move phase
+    if s.takes.phase == "" || pass == 0u64 { return }
+    if pass != s.takes.pass { s.takes.trace.clear(); s.takes.pass = pass }
+    let want = (clamp(at,0.0,1.0)*255.0).to_u64()+1u64
+    while s.takes.trace.len() < want { s.takes.trace.push(level) }
+}
+
+/// Called before the window closes. True means the takes ask first and quitting continues afterwards.
+pub fn takes_leave(mut s: Studio) -> bool {
+    if s.modal != "takes" || !s.connected { return false }
+    s.takes.leaving = true
+    if takes_recording(s) { takes_send(mut s,"\"do\":\"stop\""); return true }
+    if s.takes.sheet.changed { s.takes.mode = TAKES_ASK } else { takes_send(mut s,"\"do\":\"close\"") }
+    true
+}
+
+fn takes_close(mut s: Studio) {
+    if !s.connected { s.takes = Takes {}; s.modal = ""; return }
+    if s.takes.sheet.changed { if s.takes.mode != TAKES_ASK { takes_send(mut s,"\"do\":\"quiet\"") }; s.takes.mode = TAKES_ASK } else { takes_send(mut s,"\"do\":\"close\"") }
+}
+
+/// The lane's row, or None while its page is still on the way.
+pub fn takes_lane(s: Studio, lane: u64) -> Option<TakesLane> {
+    if lane == 0u64 { return .Some(s.takes.sheet.lead.clone()) }
+    for l in s.takes.lanes { if l.lane == lane { return .Some(l.clone()) } }
+    .None
+}
+
+/// Where a take has sound, limited to the lead.
+pub fn takes_span(s: Studio, lane: u64) -> Option<(f64, f64)> {
+    if lane == 0u64 { return .Some((s.takes.sheet.bounds[0],s.takes.sheet.bounds[1])) }
+    for l in s.takes.lanes {
+        if l.lane != lane { continue }
+        if l.start is .Some(a) { if l.end is .Some(b) { return .Some((a,b)) } }
+    }
+    .None
+}
+
+pub fn takes_listening(s: Studio) -> Option<u64> {
+    let v = s.takes.sheet.listening
+    if !s.live.playing || v == "null" || v == "" { return .None }
+    if v == "\"comp\"" { return .Some(0u64) }
+    .Some((std.num.parse_u64(v) ?? 0u64)+1u64)
+}
+
+/// Paints one phrase over the comp, the way the engine will.
+pub fn takes_paint(parts: Vec<TakesPart>, lane: u64, a: f64, b: f64) -> Vec<TakesPart> {
+    let all: Vec<TakesPart> = []
+    let placed = false
+    for q in parts {
+        if q.start < a { all.push(TakesPart { lane: q.lane, start: q.start, end: takes_low(q.end,a) }) }
+        if !placed && q.end >= b { all.push(TakesPart { lane, start: a, end: b }); placed = true }
+        if q.end > b { all.push(TakesPart { lane: q.lane, start: takes_high(q.start,b), end: q.end }) }
+    }
+    let out: Vec<TakesPart> = []
+    for q in all {
+        if q.end-q.start < 0.0000001 { continue }
+        let n = out.len()
+        if n > 0u64 && out[n-1].lane == q.lane { out[n-1].end = q.end } else { out.push(q) }
+    }
+    out
+}
+
+/// The comp as it will sound once the current gesture is let go.
+pub fn takes_comp(s: Studio) -> Vec<TakesPart> {
+    if takes_phrase(s) is .Some(q) { return takes_paint(s.takes.sheet.regions,q.lane,q.start,q.end) }
+    s.takes.sheet.regions.clone()
+}
+
+/// The phrase the current gesture would paint.
+pub fn takes_phrase(s: Studio) -> Option<TakesPart> {
+    let g = s.takes.g
+    if !g.moved || g.kind != TAKES_G_PAINT && g.kind != TAKES_G_SEAM { return .None }
+    let lane = if g.kind == TAKES_G_PAINT { g.lane } else if g.to < g.from { g.right } else { g.left }
+    if takes_span(s,lane) is .Some(span) {
+        let a = takes_high(takes_low(g.from,g.to),span.0)
+        let b = takes_low(takes_high(g.from,g.to),span.1)
+        if b-a < 0.001 { return .None }
+        return .Some(TakesPart { lane, start: a, end: b })
+    }
+    .None
+}
+
+/// Seconds between two beats, following tempo changes and ramps.
+pub fn takes_seconds(s: Studio, a: f64, b: f64) -> f64 {
+    let sum: f64 = 0.0
+    let step = (b-a)/128.0
+    for i in 0u64..128u64 { sum += step*60.0/takes_high(1.0,tempo_at(s.song,(a+step*(i.to_f64()+0.5)).to_f32()).to_f64()) }
+    sum
+}
+
+/// Beats rounded to the piano roll's grid inside their own bar.
+pub fn takes_snap(s: Studio, beat: f64) -> f64 {
+    let g = if s.grid > 0.0 { s.grid.to_f64() } else { 0.25 }
+    let b = bar_at(s.song,beat.to_f32())
+    let start = b.start.to_f64()
+    let v = start+((beat-start)/g).round()*g
+    let end = start+b.width.to_f64()
+    takes_low(takes_high(v,start),end)
+}
+
+pub fn takes_grid_name(s: Studio) -> str {
+    let g = if s.grid > 0.0 { s.grid } else { 0.25 }
+    if g >= 4.0 { return "bar" }
+    for n in TAKES_GRIDS {
+        if (g*n-4.0).abs() < 0.01 { return "1/${n.to_u64()}" }
+        if (g*n*1.5-4.0).abs() < 0.01 { return "1/${n.to_u64()}T" }
+    }
+    "grid"
+}
+
+const TAKES_GRIDS: [f32; 7] = [1.0,2.0,4.0,8.0,16.0,32.0,64.0]
+const TAKES_FADES: [f64; 13] = [1.0,2.0,3.0,5.0,8.0,12.0,16.0,24.0,40.0,60.0,100.0,160.0,250.0]
+
+pub fn takes_fade(now: f64, up: bool) -> f64 {
+    if up {
+        for v in TAKES_FADES { if v > now+0.25 { return v } }
+        return 250.0
+    }
+    let best: f64 = 1.0
+    for v in TAKES_FADES { if v < now-0.25 { best = v } }
+    best
+}
+
+/// Painted phrases of one lane in the comp, or of every take for the comp itself.
+pub fn takes_count(parts: Vec<TakesPart>, lane: Option<u64>) -> u64 {
+    let n: u64 = 0
+    for q in parts { if q.lane == (lane ?? q.lane) && (q.lane != 0u64 || lane is .Some(_)) { n += 1 } }
+    n
+}

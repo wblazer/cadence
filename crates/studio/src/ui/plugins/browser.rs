@@ -28,35 +28,37 @@ fn list_files(dirs: &[PathBuf]) -> Vec<PathBuf> {
     files
 }
 
+pub(crate) fn find_files(installed: bool) -> Result<(PathBuf, Vec<PathBuf>)> {
+    let dirs = if installed {
+        let mut paths = vec![
+            PathBuf::from("/usr/lib/clap"),
+            PathBuf::from("/usr/local/lib/clap"),
+            PathBuf::from("/run/current-system/sw/lib/clap"),
+            PathBuf::from("/usr/lib/vst3"),
+            PathBuf::from("/usr/local/lib/vst3"),
+            PathBuf::from("/run/current-system/sw/lib/vst3"),
+        ];
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            paths.push(home.join(".clap"));
+            paths.push(home.join(".nix-profile/lib/clap"));
+            paths.push(home.join(".vst3"));
+            paths.push(home.join(".nix-profile/lib/vst3"));
+        }
+        paths
+    } else {
+        let dir = folder();
+        fs::create_dir_all(&dir)?;
+        ensure!(
+            dir.symlink_metadata()?.is_dir(),
+            "Use a real plug-ins folder"
+        );
+        vec![dir]
+    };
+    Ok((folder(), list_files(&dirs)))
+}
+
 fn find(s: &mut Studio, installed: bool) {
-    s.shelf_job(move || {
-        let dirs = if installed {
-            let mut paths = vec![
-                PathBuf::from("/usr/lib/clap"),
-                PathBuf::from("/usr/local/lib/clap"),
-                PathBuf::from("/run/current-system/sw/lib/clap"),
-                PathBuf::from("/usr/lib/vst3"),
-                PathBuf::from("/usr/local/lib/vst3"),
-                PathBuf::from("/run/current-system/sw/lib/vst3"),
-            ];
-            if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-                paths.push(home.join(".clap"));
-                paths.push(home.join(".nix-profile/lib/clap"));
-                paths.push(home.join(".vst3"));
-                paths.push(home.join(".nix-profile/lib/vst3"));
-            }
-            paths
-        } else {
-            let dir = folder();
-            fs::create_dir_all(&dir)?;
-            ensure!(
-                dir.symlink_metadata()?.is_dir(),
-                "Use a real plug-ins folder"
-            );
-            vec![dir]
-        };
-        Ok(Done::Files(installed, list_files(&dirs)))
-    });
+    s.shelf_job(move || Ok(Done::Files(installed, find_files(installed)?.1)));
 }
 
 fn cancel(s: &mut Studio) {

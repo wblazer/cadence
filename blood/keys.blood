@@ -1,0 +1,137 @@
+namespace cadence
+
+/// Your typing keyboard as an instrument, for the selected track.
+pub struct Keys {
+    on: bool = false
+    octave: u64 = 4
+    held: Vec<HeldKey> = []
+}
+@derive(Copy)
+pub struct HeldKey { key: u32 = 0, pitch: u64 = 0, track: u64 = 0 }
+
+pub const A_KEYS: u32 = 180
+pub const A_KEYS_DOWN: u32 = 181
+pub const A_KEYS_UP: u32 = 182
+pub const A_KEYS_NOTE: u32 = 183
+pub const D_KEYS: u32 = 25
+
+const KEYS_ROW: str = "awsedftgyhujkolp;"
+const KEYS_MOUSE: u32 = 1
+
+fn keys_strike(mut s: Studio, key: u32, pitch: u64, velocity: f32) {
+    if s.track == 0u64 || pitch > 127u64 { return }
+    for h in s.keys.held { if h.key == key || h.pitch == pitch && h.track == s.track { return } }
+    let track = s.track
+    s.keys.held.push(HeldKey { key, pitch, track })
+    send(mut s,"{\"action\":\"audition\",\"track\":${track},\"pitch\":${pitch},\"velocity\":${num(velocity)}}")
+    s.sh.dirty = true
+}
+
+/// Lets go of one key, or of everything when `key` is zero.
+pub fn keys_lift(mut s: Studio, key: u32) -> bool {
+    let left: Vec<HeldKey> = []
+    let went: Vec<HeldKey> = []
+    for h in s.keys.held { if key == 0u32 || h.key == key { went.push(h) } else { left.push(h) } }
+    s.keys.held = move left
+    for h in went { send(mut s,"{\"action\":\"audition\",\"track\":${h.track},\"pitch\":${h.pitch},\"velocity\":0.0}") }
+    if went.len() > 0u64 { s.sh.dirty = true }
+    went.len() > 0u64
+}
+
+pub fn keys_act(mut s: Studio, id: u32, arg: u64) -> bool {
+    if id < A_KEYS || id > A_KEYS_NOTE { return false }
+    match id {
+        A_KEYS => { let _ = keys_lift(mut s,0); s.keys.on = !s.keys.on }
+        A_KEYS_DOWN => { let _ = keys_lift(mut s,0); if s.keys.octave > 0u64 { s.keys.octave -= 1 } }
+        A_KEYS_UP => { let _ = keys_lift(mut s,0); if s.keys.octave < 8u64 { s.keys.octave += 1 } }
+        _ => { keys_strike(mut s,KEYS_MOUSE,arg,0.84); s.sh.drag = Drag { kind: D_KEYS } }
+    }
+    true
+}
+
+/// A press or release while the typing keyboard plays. Returns true when it was used.
+pub fn keys_input(mut s: Studio, e: Input) -> bool {
+    if e.kind == KEY_UP { return keys_lift(mut s,e.key) }
+    if !s.keys.on || e.kind != KEY || e.ctrl || e.alt { return false }
+    if e.key == ESC { let _ = keys_act(mut s,A_KEYS,0); return true }
+    if e.key == 122u32 { if !e.repeat { let _ = keys_act(mut s,A_KEYS_DOWN,0) }; return true }
+    if e.key == 120u32 { if !e.repeat { let _ = keys_act(mut s,A_KEYS_UP,0) }; return true }
+    let row: [u8] = KEYS_ROW
+    for i in 0u64..row.len() {
+        if row[i].to_u32() != e.key { continue }
+        if !e.repeat { keys_strike(mut s,e.key,(s.keys.octave+1u64)*12u64+i,if e.shift { 1.0 } else { 0.84 }) }
+        return true
+    }
+    false
+}
+
+/// A take on offer needs the same spot, so the drawn keyboard steps aside while you still play.
+fn keys_shown(s: Studio) -> bool { s.keys.on && !(s.live.take is .Some(_)) && s.song.proposal == "" && s.sh.menu.len() == 0u64 }
+
+fn keys_rect(s: Studio, l: Layout) -> ui.Rect {
+    let w = minf(520.0,s.width-20.0)
+    if grid_shown(s) { let g = grid_area(l); return r(g.x+12.0,g.y+g.h-136.0,minf(w,g.w-24.0),92.0) }
+    let left = if s.width-l.header > w+20.0 { l.header } else { 0.0 }
+    r(left+(s.width-left-w)*0.5,maxf(l.top.h+4.0,l.over.y-104.0),w,92.0)
+}
+
+/// One key of the drawn keyboard: its box and whether it is black.
+fn keys_box(a: ui.Rect, i: u64) -> (ui.Rect,bool) {
+    let whites: [u64; 12] = [0,0,1,1,2,3,3,4,4,5,5,6]
+    let black: [bool; 12] = [false,true,false,true,false,false,true,false,true,false,true,false]
+    let n = (i/12u64)*7u64+whites[i%12u64]
+    let w = a.w/10.0
+    if black[i%12u64] { return (r(a.x+(n.to_f32()+1.0)*w-w*0.31,a.y,w*0.62,a.h*0.58),true) }
+    (r(a.x+n.to_f32()*w+0.5,a.y,w-1.0,a.h),false)
+}
+
+pub fn draw_keys(mut p: Paint, s: Studio, l: Layout) {
+    if !s.keys.on { return }
+    let i = track_index(s)
+    let tint = if i < s.song.tracks.len() { color(s.song.tracks[i].color) } else { PEACH }
+    let a = keys_rect(s,l)
+    p.overlay = true
+    card(mut p,a,10.0)
+    hit(mut p,a,A_NOOP,"Play the selected track from your keyboard · Shift plays harder · Esc closes")
+    let x = a.x+12.0
+    text(mut p,r(x,a.y+8.0,100.0,20.0),if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "Pick a track" },WHITE,13.0,2)
+    let down = r(x,a.y+34.0,26.0,22.0)
+    button(mut p,down,"−")
+    hit(mut p,down,A_KEYS_DOWN,"Octave down · Z")
+    text(mut p,r(x+26.0,a.y+34.0,40.0,22.0),"C${s.keys.octave}",WHITE,12.5,2,1)
+    let up = r(x+66.0,a.y+34.0,26.0,22.0)
+    button(mut p,up,"+")
+    hit(mut p,up,A_KEYS_UP,"Octave up · X")
+    let rec = r(x,a.y+62.0,92.0,22.0)
+    button(mut p,rec,if s.live.recording { "Stop · R" } else { "Record · R" },s.live.recording,RED)
+    hit(mut p,rec,A_RECORD,if s.live.recording { "Finish the recording" } else { "Record what you play into the selected clip" })
+    let box = r(a.x+116.0,a.y+9.0,a.w-150.0,a.h-18.0)
+    let row: [u8] = KEYS_ROW
+    let covered = false
+    for k in 0u64..row.len() { let q = keys_box(box,k); if q.1 && hot(p,q.0) { covered = true } }
+    for pass in 0u64..2u64 {
+        for k in 0u64..row.len() {
+            let got = keys_box(box,k)
+            if got.1 != (pass == 1u64) { continue }
+            let pitch = (s.keys.octave+1u64)*12u64+k
+            if pitch > 127u64 { continue }
+            let lit = false
+            for h in s.keys.held { if h.pitch == pitch { lit = true } }
+            let base = if got.1 { 0x222228 } else { 0xd9d7e0 }
+            fill(mut p,got.0,if lit { tint } else if hot(p,got.0) && (got.1 || !covered) { blend(base,tint,0.35) } else { base },3.0)
+            let word = std.text.from_utf8_slice(row[k..k+1u64]) ?? ""
+            let at = r(got.0.x,got.0.y+got.0.h-19.0,got.0.w,17.0)
+            text(mut p,at,if word == ";" { ";" } else { upper(word) },if lit || !got.1 { 0x2b2a33 } else { 0xb9b7c3 },11.0,2,1)
+            hit(mut p,got.0,A_KEYS_NOTE,"Click or slide to play",pitch)
+        }
+    }
+    chip(mut p,r(a.x+a.w-30.0,a.y+6.0,24.0,24.0),A_KEYS,I_CLOSE,"Put the keyboard away · Esc",DIM,false,11.0)
+    p.overlay = false
+}
+
+fn upper(value: str) -> str {
+    let bytes: [u8] = value
+    let out: Vec<u8> = []
+    for b in bytes { out.push(if b >= 97u8 && b <= 122u8 { b-32u8 } else { b }) }
+    std.text.from_utf8(out) ?? value.clone()
+}

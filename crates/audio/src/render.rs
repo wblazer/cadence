@@ -1,7 +1,7 @@
 use crate::{
     dsp::*,
     fx::{Guard, Rack, Returns},
-    stream::{Cache, Reader},
+    stream::{Cache, Primed, Reader},
     voice::{Color, Trigger, Voice, VoiceTime},
 };
 use cadence_core::{Instrument, Param, Project, Track};
@@ -437,6 +437,7 @@ pub struct Renderer {
     plan: Plan,
     reader: Reader,
     prime_frames: u32,
+    cue: bool,
     sr: f32,
     offline: bool,
     bounce_end: Option<(u64, f64)>,
@@ -478,6 +479,7 @@ impl Renderer {
             reader: Reader::new(offline, std::mem::take(&mut plan.cache)),
             plan,
             prime_frames: 0,
+            cue: false,
             offline,
             bounce_end: None,
             returns: Returns::new(sr, bpm as f32),
@@ -502,7 +504,7 @@ impl Renderer {
             quiet: u64::MAX,
             live_seed: 0x51cab0ba,
         };
-        renderer.preload();
+        renderer.preload(true);
         renderer
     }
 
@@ -514,11 +516,12 @@ impl Renderer {
         (self.reader.underruns, self.reader.errors)
     }
 
-    fn preload(&mut self) {
+    fn preload(&mut self, cue: bool) {
         if self.offline {
             return;
         }
         self.reader.pump();
+        self.cue = cue || (self.cue && self.prime_frames > 0);
         self.prime_frames = if self.prime_start() {
             0
         } else {
@@ -526,7 +529,7 @@ impl Renderer {
         };
     }
 
-    fn prime_regions(&mut self) -> bool {
+    fn prime_regions(&mut self) -> Primed {
         if let Some(deck) = self.plan.deck.as_ref() {
             return deck.prime(&self.plan.project, self.beat, &mut self.reader);
         }
@@ -548,7 +551,21 @@ impl Renderer {
         for voice in &self.voices {
             ready &= voice.prime(&project.tracks[voice.hit.track].patch, &mut self.reader);
         }
-        ready & self.plan.regions.preload_keys(project, &mut self.reader)
+        ready &= self.plan.regions.preload_keys(project, &mut self.reader);
+        if self.cue { ready.all() } else { ready.now }
+    }
+
+    fn count_hold(&mut self) {
+        self.reader.underruns += u64::from(!self.cue);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_reads(&mut self, limit: std::time::Duration) {
+        let start = std::time::Instant::now();
+        while !self.reader.pump() {
+            assert!(start.elapsed() < limit, "Disk worker did not respond");
+            std::thread::yield_now();
+        }
     }
 
     pub(crate) fn priming(&self) -> bool {
@@ -780,7 +797,7 @@ impl Renderer {
         if edge {
             self.declick();
         }
-        self.reposition(self.beat - 0.5 * self.step, self.playing);
+        self.reposition(self.beat - 0.5 * self.step, self.playing, false);
     }
 
     fn sync_time(&mut self) {
@@ -824,7 +841,7 @@ impl Renderer {
         self.fx_beat = self.beat;
         self.sync_time();
         self.controls(true);
-        self.reposition(self.beat, self.playing);
+        self.reposition(self.beat, self.playing, true);
     }
 
     pub fn play(&mut self) {
@@ -837,7 +854,7 @@ impl Renderer {
         self.playing = true;
         self.shift_live_origins(self.beat - self.fx_beat);
         self.quiet = 0;
-        self.reposition(self.beat, true);
+        self.reposition(self.beat, true, true);
     }
 
     pub fn pause(&mut self) {
@@ -846,7 +863,7 @@ impl Renderer {
         self.panic();
     }
 
-    fn reposition(&mut self, from: f64, chase: bool) {
+    fn reposition(&mut self, from: f64, chase: bool, cue: bool) {
         self.next = self.plan.score.cursor(from);
         self.plan.regions.seek(if self.time.is_some() {
             self.plan.project.seconds_at(from)
@@ -855,7 +872,7 @@ impl Renderer {
         });
         self.click.next = self.plan.project.measure(from).click_at_or_after(from);
         if !chase {
-            self.preload();
+            self.preload(true);
             return;
         }
         for i in (0..self.next).rev() {
@@ -885,7 +902,7 @@ impl Renderer {
             hit.elapsed = e.elapsed(&self.plan.project, from);
             self.strike_at(hit, e.start);
         }
-        self.preload();
+        self.preload(cue);
     }
 
     fn strike(&mut self, hit: Trigger) {
@@ -1058,7 +1075,7 @@ impl Renderer {
                 self.beat = start + if carry.abs() <= self.step { carry } else { 0. };
             }
             self.shift_live_origins(start - end);
-            self.reposition(start, true);
+            self.reposition(start, true, false);
             self.controls(false);
         }
         let until = self.beat + self.step * 0.5;
@@ -1093,10 +1110,11 @@ impl Renderer {
             return SILENCE;
         }
         if !self.offline && (self.prime_frames > 0 || self.tick.is_multiple_of(64)) {
-            let changed = self.reader.pump();
+            let idle = self.reader.pump();
             if self.prime_frames > 0 && self.playing {
                 self.prime_frames -= 1;
-                if self.prime_frames > 0 && (!changed || !self.prime_start()) {
+                if self.prime_frames > 0 && ((self.cue && !idle) || !self.prime_start()) {
+                    self.count_hold();
                     return SILENCE;
                 }
                 self.prime_frames = 0;
@@ -1109,6 +1127,7 @@ impl Renderer {
         if self.playing {
             self.schedule();
             if self.prime_frames > 0 {
+                self.count_hold();
                 return SILENCE;
             }
             self.fx_beat = self.beat;

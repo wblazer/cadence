@@ -1,0 +1,155 @@
+namespace cadence
+
+test "hit rectangles own their left edge and exclude the shared right edge" {
+    let a = r(1.0,2.0,4.0,8.0)
+    assert inside(a,1.0,2.0)
+    assert !inside(a,5.0,3.0)
+    assert !inside(a,1.0,10.0)
+}
+
+test "a snapshot keeps musical data and raw device settings" {
+    let s = Studio {}
+    let raw: [u8] = "{\"kind\":\"snapshot\",\"generation\":9007199254740001,\"name\":\"Tape\",\"bpm\":112,\"length\":64.0,\"tracks\":[{\"id\":1,\"name\":\"Pearl\",\"instrument\":\"keys\",\"color\":0,\"muted\":false,\"solo\":false,\"gain\":1.0,\"pan\":0.0,\"reverb\":0.0,\"delay\":0.0,\"patch\":{\"tone\":0.5},\"extra\":null,\"clips\":[{\"id\":2,\"name\":\"Head\",\"start\":0.0,\"length\":4,\"muted\":false,\"audio\":false,\"region\":{\"gain\":1},\"peaks\":[],\"notes\":[{\"id\":3,\"start\":0,\"length\":1.0,\"pitch\":60,\"velocity\":0.8}],\"performance\":[{\"beat\":0,\"state\":{\"bend\":-20,\"modulation\":1,\"expression\":127,\"brightness\":64,\"pressure\":0}}]}]}]}"
+    assert incoming(mut s,raw) == SYNC
+    assert s.song.generation == 9007199254740001u64
+    assert s.song.tracks[0].patch == "{\"tone\":0.5}"
+    assert s.song.tracks[0].inserts == "[]"
+    assert s.song.tracks[0].clips[0].audio_json == "{\"gain\":1}"
+    assert s.song.tracks[0].clips[0].notes[0].pitch == 60u64
+    assert s.song.tracks[0].clips[0].performance[0].state.bend == -20.0
+}
+
+test "a broken snapshot keeps the last good song" {
+    let s = Studio {}
+    let good: [u8] = "{\"kind\":\"snapshot\",\"generation\":4,\"name\":\"Tape\"}"
+    let bad: [u8] = "{\"kind\":\"snapshot\",\"generation\":\"x\"}"
+    assert incoming(mut s,good) == SYNC
+    assert incoming(mut s,bad) == 0u32
+    assert s.error && s.song.generation == 4u64
+}
+
+test "outgoing edits carry the current generation once" {
+    let s = Studio { connected: true }
+    s.song.generation = 7u64
+    edit(mut s,"Mute","{\"op\":\"track\",\"track\":1,\"muted\":true}")
+    action(mut s,"play")
+    assert stamped(s,s.outbox[0]) == "{\"id\":9001,\"generation\":7,\"action\":\"edit\",\"label\":\"Mute\",\"edits\":[{\"op\":\"track\",\"track\":1,\"muted\":true}]}"
+    assert !passes(s.outbox[0]) && passes(s.outbox[1])
+}
+
+test "select clips finds selection before the command that changes the loop" {
+    let s = Studio {}
+    s.sh.field.text = "Select clips"
+    let list = results(s)
+    assert list[0].id == A_MARK_CLIPS && list[0].arg == 1u64
+    s.sh.field.text = "master effects"
+    assert results(s)[0].id == A_SOUND_PAGE && results(s)[0].arg == 4u64
+}
+
+test "the whole song menu fits in the smallest window" {
+    let s = Studio { width: 320.0, height: 360.0 }
+    let l = layout(s)
+    act(mut s,l,A_MENU,0,0.0,0.0)
+    let a = menu_rect(s)
+    assert a.y >= 0.0 && a.y+a.h <= s.height
+    assert menu_step(s) >= 20.0
+}
+
+test "a linked score gives the problem before its file name" {
+    let song = Song { score_path: "/songs/Tide copy.score", score_status: "Tide copy.score and Cadence disagree on two notes", score_conflict: true, score_trouble: true }
+    assert score_label(song) == "Score conflict"
+    song.score_conflict = false
+    assert score_label(song) == "Score needs fixing"
+}
+
+test "a keyboard chord releases on the original track even after selection changes" {
+    let s = Studio { connected: true, track: 3 }
+    assert keys_act(mut s,A_KEYS,0)
+    assert keys_input(mut s,Input { kind: KEY, key: 97 })
+    assert keys_input(mut s,Input { kind: KEY, key: 100 })
+    s.track = 8
+    assert keys_input(mut s,Input { kind: KEY, key: 97, repeat: true })
+    assert s.keys.held.len() == 2u64 && s.outbox.len() == 2u64
+    assert keys_input(mut s,Input { kind: KEY_UP, key: 97 })
+    assert s.outbox[2].contains("\"track\":3,\"pitch\":60,\"velocity\":0.0")
+    assert keys_input(mut s,Input { kind: KEY, key: 120 })
+    assert s.outbox[3].contains("\"track\":3,\"pitch\":64,\"velocity\":0.0")
+    assert s.keys.held.len() == 0u64 && s.keys.octave == 5u64
+    assert !keys_input(mut s,Input { kind: KEY, key: 115, ctrl: true })
+}
+
+test "track meters use separate channels and fall back to the mono peak during a resize" {
+    let s = Studio {}
+    let song: [u8] = "{\"kind\":\"snapshot\",\"tracks\":[{\"id\":2,\"name\":\"Kit\",\"instrument\":\"kit\",\"color\":1,\"gain\":1,\"pan\":0,\"muted\":false,\"solo\":false,\"reverb\":0,\"delay\":0}]}"
+    let pulse: [u8] = "{\"kind\":\"pulse\",\"peaks\":[0.75],\"stereo\":[0.25,0.75]}"
+    assert incoming(mut s,song) == SYNC
+    let _ = incoming(mut s,pulse)
+    let pair = mix_peak(s,0)
+    assert pair.0 == 0.25 && pair.1 == 0.75
+    s.live.stereo.clear()
+    assert mix_peak(s,0).0 == 0.75
+}
+
+test "bars follow odd and changing meters" {
+    let song = Song {}
+    song.meters = [Meter { beat: 0.0, numerator: 7u64, denominator: 8u64 },Meter { beat: 7.0, numerator: 4u64, denominator: 4u64 }]
+    assert bar_at(song,3.4).index == 0u64
+    assert bar_at(song,3.5).index == 1u64
+    assert bar_at(song,7.0).index == 2u64 && bar_at(song,11.0).index == 3u64
+    assert bar_start(song,3) == 11.0
+    assert stamp(song,0.0) == "1.1.1"
+    assert stamp(song,8.25) == "3.2.2"
+    assert parse_stamp(song,"3.2.2") == .Some(8.25)
+    assert parse_stamp(song,"nope") == .None
+    assert parse_stamp(song,"0") == .None
+}
+
+test "tempo ramps read between points" {
+    let song = Song { bpm: 100.0 }
+    song.tempos = [Tempo { beat: 4.0, bpm: 120.0, ramp: true },Tempo { beat: 8.0, bpm: 90.0 }]
+    assert tempo_at(song,2.0) == 110.0
+    assert tempo_at(song,6.0) == 120.0
+    assert tempo_at(song,9.0) == 90.0
+    assert tempo_point(song,1.0) == .None
+    assert tempo_point(song,5.0) == .Some(4.0)
+}
+
+test "a tool is read before it is added, and an update asks first" {
+    let s = Studio {}
+    s.connected = true
+    shop_file(mut s,"/tmp/pulse.cadenza")
+    assert s.shop.open && s.shop.busy
+    assert s.outbox[0].contains("\"do\":\"review\"") && s.outbox[0].contains("\"path\":\"/tmp/pulse.cadenza\"")
+    assert shop_act(mut s,A_SHOP_ADD) && s.outbox.len() == 1u64
+    s.result = "{\"kind\":\"result\",\"ok\":true,\"id\":9108,\"data\":{\"source\":\"@id local.pulse\\n@name Pulse\\n\",\"error\":\"\",\"manifest\":{\"id\":\"local.pulse\",\"name\":\"Pulse\",\"about\":\"\",\"version\":\"1\",\"target\":\"clip\",\"controls\":[]},\"writes\":[\"add_notes\"],\"uses_seed\":false,\"installed\":{\"file\":\"pulse.cadenza\",\"name\":\"Pulse\",\"version\":\"1\",\"same\":false,\"has_previous\":false},\"blocked\":\"\"}}"
+    shop_take(mut s)
+    assert !s.shop.busy && s.shop.lines.len() == 2u64
+    let _ = shop_act(mut s,A_SHOP_ADD)
+    assert s.shop.confirm && s.outbox.len() == 1u64
+    let _ = shop_act(mut s,A_SHOP_ADD)
+    assert s.outbox[1].contains("\"do\":\"install\"") && s.outbox[1].contains("\"replace\":true")
+}
+
+test "a tool with a mistake opens at its line and cannot be added" {
+    let s = Studio {}
+    s.connected = true
+    shop_file(mut s,"/tmp/pulse.cadenza")
+    s.result = "{\"kind\":\"result\",\"ok\":true,\"id\":9108,\"data\":{\"source\":\"a\\nb\\n\",\"error\":\"Line 20: use a number\",\"manifest\":null,\"installed\":null,\"blocked\":\"\"}}"
+    shop_take(mut s)
+    assert s.shop.scroll > 0.0
+    let _ = shop_act(mut s,A_SHOP_ADD)
+    assert s.outbox.len() == 1u64
+}
+
+test "work brought back is unsaved until it has a file" {
+    let s = Studio {}
+    s.connected = true
+    s.sh.guard = "{\"action\":\"command\",\"command\":{\"op\":\"recover\",\"slot\":1}}"
+    guard_go(mut s)
+    assert s.outbox.len() == 1u64 && unsaved(s)
+    rescue_sync(mut s)
+    assert unsaved(s)
+    s.song.path = "/tmp/Kite.cadence"
+    rescue_sync(mut s)
+    assert !unsaved(s)
+}

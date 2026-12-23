@@ -1,0 +1,183 @@
+namespace cadence
+
+priv fn takes_words(parts: Vec<TakesPart>) -> str {
+    let out = ""
+    for q in parts { out.push("${q.lane}:${std.json.encode<f64>(q.start)}-${std.json.encode<f64>(q.end)} ") }
+    out
+}
+
+priv fn takes_part(lane: u64, start: f64, end: f64) -> TakesPart { TakesPart { lane, start, end } }
+
+priv fn takes_sample() -> Studio {
+    let s = Studio { connected: true, now: 1000000000 }
+    s.song.meters = [Meter { beat: 0.0, numerator: 4u64, denominator: 4u64 }]
+    s.song.length = 24.0
+    s.song.bpm = 120.0
+    let raw: [u8] = "{\"kind\":\"comp\",\"open\":true,\"clip\":9,\"name\":\"Flute\",\"bounds\":[0,24],\"range\":[4.0,20.0],\"selected\":0,\"listening\":null,\"solo\":false,\"context\":false,\"click\":false,\"cycle\":true,\"lead_in\":\"count\",\"changed\":false,\"can_undo\":false,\"note\":\"\",\"blend_ms\":12.0,\"regions\":[{\"lane\":0,\"start\":0,\"end\":4},{\"lane\":1,\"start\":4,\"end\":8.000000000000002},{\"lane\":2,\"start\":8.000000000000002,\"end\":24}],\"lead\":{\"lane\":0,\"name\":\"Flute\",\"start\":0,\"end\":24,\"online\":true,\"peaks\":[0,0.5,1]},\"lane_count\":2,\"offset\":0,\"lanes\":[{\"lane\":1,\"name\":\"Brass\",\"start\":4,\"end\":20,\"online\":true,\"peaks\":[1,1]},{\"lane\":2,\"name\":\"Pass 02\",\"start\":4,\"end\":24,\"online\":false,\"peaks\":null}]}"
+    takes_packet(mut s,raw)
+    s
+}
+
+priv fn takes_drag(mut s: Studio, x0: f32, y0: f32, x1: f32, y1: f32, alt: bool = false) {
+    let a = r(0.0,0.0,1280.0,800.0)
+    let _ = takes_input(mut s,a,Input { kind: DOWN, x: x0, y: y0, alt })
+    let _ = takes_input(mut s,a,Input { kind: MOVE, x: x1, y: y1, alt })
+    let _ = takes_input(mut s,a,Input { kind: UP, x: x1, y: y1, alt })
+}
+
+test "takes painting splits, covers and joins phrases" {
+    let parts: Vec<TakesPart> = [takes_part(0,0.0,4.0),takes_part(1,4.0,8.0),takes_part(0,8.0,12.0)]
+    assert takes_words(takes_paint(parts,2,5.0,6.0)) == "0:0.0-4.0 1:4.0-5.0 2:5.0-6.0 1:6.0-8.0 0:8.0-12.0 "
+    assert takes_words(takes_paint(parts,2,4.0,8.0)) == "0:0.0-4.0 2:4.0-8.0 0:8.0-12.0 "
+    assert takes_words(takes_paint(parts,1,2.0,10.0)) == "0:0.0-2.0 1:2.0-10.0 0:10.0-12.0 "
+    assert takes_words(takes_paint(parts,0,4.0,8.0)) == "0:0.0-12.0 "
+    assert takes_words(takes_paint(parts,2,0.0,12.0)) == "2:0.0-12.0 "
+}
+
+test "takes open and close with the engine and keep their settings" {
+    let s = takes_sample()
+    assert s.modal == "takes" && s.takes.view[1] == 24.0
+    assert takes_count(s.takes.sheet.regions,.None) == 2u64
+    assert takes_span(s,2) is .Some(_)
+    assert takes_span(s,3) is .None
+    s.takes.snap = false
+    let raw: [u8] = "{\"kind\":\"comp\",\"open\":false}"
+    takes_packet(mut s,raw)
+    assert s.modal == "" && !s.takes.sheet.open && !s.takes.snap
+}
+
+test "takes painting sends one phrase, trimmed to the recording and settled by the reply" {
+    let s = takes_sample()
+    let v = takes_plan(s,r(0.0,0.0,1280.0,800.0))
+    let y = v.lanes.y+v.row*2.5
+    takes_drag(mut s,takes_x(s,v,2.0),y,takes_x(s,v,6.0),y)
+    assert s.outbox.len() == 1u64
+    assert s.outbox[0].contains("\"kind\":\"pick\",\"lane\":1,\"start\":4.0,\"end\":6.0")
+    assert s.takes.g.until != 0u64
+    let raw: [u8] = "{\"kind\":\"notice\",\"ok\":false,\"id\":740001,\"text\":\"No\"}"
+    assert incoming(mut s,raw) == RESULT
+    assert takes_input(mut s,r(0.0,0.0,1280.0,800.0),Input { kind: RESULT })
+    assert s.takes.error == "No" && s.takes.g.kind == 0u32
+}
+
+test "takes cuts move without leaving a sliver, and never past their neighbours" {
+    let s = takes_sample()
+    let v = takes_plan(s,r(0.0,0.0,1280.0,800.0))
+    let y = v.lanes.y+v.row*0.5
+    takes_drag(mut s,takes_x(s,v,8.0),y,takes_x(s,v,9.0),y)
+    assert s.outbox[0].contains("\"lane\":1,\"start\":6.000000000000001,\"end\":9.0")
+    s.takes.g = TakesDrag {}
+    takes_drag(mut s,takes_x(s,v,8.0),y,takes_x(s,v,1.0),y)
+    assert s.outbox[1].contains("\"lane\":2,\"start\":4.0,\"end\":16.0")
+}
+
+test "takes slide by the time under the pointer" {
+    let s = takes_sample()
+    let v = takes_plan(s,r(0.0,0.0,1280.0,800.0))
+    let y = v.lanes.y+v.row*2.5
+    takes_drag(mut s,takes_x(s,v,10.0),y,takes_x(s,v,9.0),y,true)
+    assert s.outbox[0].contains("\"kind\":\"nudge\",\"lane\":1,\"ms\":-500.0")
+}
+
+test "takes moving a cut just after painting keeps the pending phrase intact" {
+    let s = takes_sample()
+    let v = takes_plan(s,r(0.0,0.0,1280.0,800.0))
+    let y = v.lanes.y+v.row*3.5
+    takes_drag(mut s,takes_x(s,v,5.0),y,takes_x(s,v,6.5),y)
+    assert s.takes.g.until != 0u64
+    let comp = v.lanes.y+v.row*0.5
+    takes_drag(mut s,takes_x(s,v,8.0),comp,takes_x(s,v,9.0),comp)
+    assert s.outbox.len() == 2u64
+    assert s.outbox[1].contains("\"lane\":1,\"start\":7.25") && s.outbox[1].contains("\"end\":9.0")
+}
+
+test "takes ask before unkept work is dropped, and quitting carries on afterwards" {
+    let s = takes_sample()
+    s.takes.sheet.changed = true
+    assert takes_leave(mut s)
+    assert s.takes.mode == TAKES_ASK && s.outbox.len() == 0u64
+    let a = r(0.0,0.0,1280.0,800.0)
+    let _ = takes_input(mut s,a,Input { kind: KEY, key: ESC })
+    assert s.takes.mode == TAKES_DESK && !s.takes.leaving && s.modal == "takes"
+    s.takes.sheet.changed = false
+    ask_quit(mut s)
+    assert s.outbox[0].contains("\"do\":\"close\"") && s.sh.wish == ""
+    let raw: [u8] = "{\"kind\":\"comp\",\"open\":false}"
+    takes_packet(mut s,raw)
+    assert s.sh.wish == "quit"
+}
+
+test "takes punch draws what it hears and returns to the desk" {
+    let s = takes_sample()
+    let on: [u8] = "{\"kind\":\"pulse\",\"playing\":true,\"comp\":{\"clip\":9,\"phase\":\"recording\",\"seconds\":1.5,\"level\":[0.25,0.5],\"count_left\":0,\"pass\":1,\"progress\":0.5}}"
+    let _ = incoming(mut s,on)
+    assert takes_recording(s) && s.takes.trace.len() == 128u64 && s.takes.trace[4] == 0.5
+    s.takes.mode = TAKES_PUNCH
+    let off: [u8] = "{\"kind\":\"pulse\",\"playing\":false,\"comp\":{\"clip\":9,\"phase\":null,\"seconds\":0,\"level\":[0,0],\"count_left\":0,\"pass\":0,\"progress\":0}}"
+    let _ = incoming(mut s,off)
+    assert !takes_recording(s) && s.takes.trace.len() == 0u64 && s.takes.mode == TAKES_DESK
+}
+
+test "takes controls stay inside the card at every size" {
+    let sizes: [(f32, f32); 6] = [(1280.0,800.0),(1920.0,1200.0),(720.0,560.0),(480.0,700.0),(360.0,640.0),(320.0,360.0)]
+    for size in sizes {
+        for mode in [TAKES_DESK,TAKES_PUNCH,TAKES_ADD,TAKES_ASK,TAKES_MIC] {
+            for changed in [false,true] {
+                let s = takes_sample()
+                s.takes.mode = mode
+                s.takes.sheet.changed = changed
+                s.takes.sheet.selected = 2u64
+                let v = takes_plan(s,r(0.0,0.0,size.0,size.1))
+                assert v.card.y >= 0.0 && v.card.y+v.card.h <= size.1+0.5
+                for q in v.items { assert q.a.x >= v.card.x && q.a.x+q.a.w <= v.card.x+v.card.w+0.5 && q.a.y >= v.card.y && q.a.y+q.a.h <= v.card.y+v.card.h+0.5 }
+            }
+        }
+    }
+}
+
+test "takes fades step through useful lengths" {
+    assert takes_fade(12.0,true) == 16.0 && takes_fade(12.0,false) == 8.0
+    assert takes_fade(250.0,true) == 250.0 && takes_fade(1.0,false) == 1.0
+    assert takes_ms(-10.0) == "−10 ms" && takes_ms(2.5) == "+2.5 ms"
+}
+
+test "takes after a timing change refresh the other page and return to the chosen take" {
+    let s = takes_sample()
+    s.width = 1280.0
+    s.height = 800.0
+    s.takes.sheet.selected = 2
+    s.takes.sheet.lane_count = 129
+    let a = r(0.0,0.0,s.width,s.height)
+    let _ = takes_input(mut s,a,Input { kind: KEY, key: RIGHT })
+    assert s.outbox.len() == 1u64
+    let page: [u8] = "{\"kind\":\"comp\",\"open\":true,\"clip\":9,\"bounds\":[0,24],\"range\":[4,20],\"selected\":2,\"lane_count\":129,\"offset\":128,\"lanes\":[{\"lane\":129}],\"regions\":[{\"lane\":2,\"start\":4,\"end\":8}]}"
+    takes_packet(mut s,page)
+    assert takes_span(s,2) is .None
+    assert s.outbox.len() == 2u64 && s.outbox[1].contains("\"do\":\"set\",\"lane\":2")
+    let earlier: [u8] = "{\"kind\":\"comp\",\"open\":true,\"clip\":9,\"bounds\":[0,24],\"range\":[4,20],\"selected\":2,\"lane_count\":129,\"offset\":0,\"lanes\":[{\"lane\":1},{\"lane\":2,\"start\":4.25,\"end\":20}]}"
+    takes_packet(mut s,earlier)
+    assert takes_lane(s,129) is .Some(_)
+    assert (takes_span(s,2) ?? (0.0,0.0)).0 == 4.25
+}
+
+test "takes let a disconnected window close even during a punch" {
+    let s = takes_sample()
+    s.takes.mode = TAKES_PUNCH
+    s.live.comp = .Some(TakesLive { clip: 9, phase: .Some("recording") })
+    s.connected = false
+    let a = r(0.0,0.0,1280.0,800.0)
+    let _ = takes_input(mut s,a,Input { kind: KEY, key: ESC })
+    assert s.modal == "" && s.outbox.len() == 0u64
+}
+
+test "takes stop a punch before asking whether to keep the new passes on quit" {
+    let s = takes_sample()
+    s.live.comp = .Some(TakesLive { clip: 9, phase: .Some("recording") })
+    takes_pulse(mut s)
+    ask_quit(mut s)
+    assert s.takes.leaving && s.outbox.len() == 1u64 && s.outbox[0].contains("\"do\":\"stop\"")
+    s.takes.sheet.changed = true
+    s.live.comp = .Some(TakesLive { clip: 9 })
+    takes_pulse(mut s)
+    assert s.takes.mode == TAKES_ASK && s.sh.wish == "" && s.outbox.len() == 1u64
+}

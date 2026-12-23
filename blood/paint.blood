@@ -1,0 +1,195 @@
+namespace cadence
+
+pub const BG: u32 = 0x17171c
+pub const PANEL: u32 = 0x202026
+pub const RAISED: u32 = 0x2b2b33
+pub const RULE: u32 = 0x393941
+pub const WHITE: u32 = 0xf5f3f0
+pub const DIM: u32 = 0xaba9b4
+pub const MUTED: u32 = 0x888895
+pub const PEACH: u32 = 0xff996d
+pub const MINT: u32 = 0x7cdfbf
+pub const LILAC: u32 = 0xc4a3ff
+pub const RED: u32 = 0xff7283
+
+pub struct Paint {
+    fb: ui.engine.FrameBuffers
+    clip: ui.Rect
+    overlay: bool = false
+    mx: f32 = 0.0
+    my: f32 = 0.0
+    hits: Vec<Hit> = []
+    inter: bool = false
+    clip_at: ui.Rect = ui.Rect.new(-1.0,-1.0,0.0,0.0)
+    clip_ix: u32 = 0
+}
+
+/// A control the shell drew this frame. Pointer input resolves against exactly what was painted.
+pub struct Hit { a: ui.Rect, id: u32, arg: u64, tip: str }
+
+fn begin(mut p: Paint, w: f32, h: f32) {
+    p.fb.clear()
+    p.fb.text.clear()
+    p.hits.clear()
+    p.clip = r(0.0,0.0,w,h)
+    p.clip_at = r(-1.0,-1.0,0.0,0.0)
+    p.overlay = false
+}
+
+pub fn hit(mut p: Paint, a: ui.Rect, id: u32, tip: str = "", arg: u64 = 0) {
+    let at = intersect(a,p.clip)
+    if at.w > 0.0 && at.h > 0.0 { p.hits.push(Hit { a: at, id, arg, tip: tip.clone() }) }
+}
+
+fn clip_index_of(mut p: Paint) -> u32 {
+    let c = p.clip
+    let d = p.clip_at
+    if c.x != d.x || c.y != d.y || c.w != d.w || c.h != d.h || p.fb.clips.len() == 0u64 {
+        p.clip_ix = p.fb.clips.len().to_u32()
+        p.fb.clips.push(ui.engine.clip_rect(c))
+        p.clip_at = c
+    }
+    p.clip_ix
+}
+
+fn present(window: ui.Window, p: Paint) needs { ui.WindowHost } {
+    let _ = ui.WindowHost.present_frame(window.host_handle(),
+        p.fb.quads.view_of(), p.fb.tris.view_of(), p.fb.icons.view_of(),
+        p.fb.runs.view_of(), p.fb.text.view_of(), p.fb.strokes.view_of(),
+        p.fb.images.view_of(), p.fb.clips.view_of(), 0u64, 0u64)
+}
+
+pub fn r(x: f32, y: f32, w: f32, h: f32) -> ui.Rect { ui.Rect.new(x,y,w,h) }
+
+pub fn inside(a: ui.Rect, x: f32, y: f32) -> bool {
+    x >= a.x && x < a.x+a.w && y >= a.y && y < a.y+a.h
+}
+
+pub fn minf(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn maxf(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn clamp(x: f32, lo: f32, hi: f32) -> f32 { maxf(lo, minf(x, hi)) }
+pub fn hot(p: Paint, a: ui.Rect) -> bool {
+    inside(a,p.mx,p.my) && inside(p.clip,p.mx,p.my)
+}
+pub fn intersect(a: ui.Rect, b: ui.Rect) -> ui.Rect {
+    let x = maxf(a.x, b.x)
+    let y = maxf(a.y, b.y)
+    r(x,y,maxf(0.0,minf(a.x+a.w,b.x+b.w)-x),maxf(0.0,minf(a.y+a.h,b.y+b.h)-y))
+}
+pub fn color(i: u64) -> u32 {
+    match i % 10u64 {
+        0 => 0xff996b
+        1 => 0xc5a3ff
+        2 => 0x61cfe5
+        3 => 0xf1cb6e
+        4 => 0x71d8af
+        5 => 0xf68bad
+        6 => 0x86adff
+        7 => 0xffbe95
+        8 => 0xb4d86e
+        _ => 0xdf9ce9
+    }
+}
+fn component(a: u32, b: u32, t: f32) -> u32 {
+    ((a & 255).to_f32() * (1.0-t) + (b & 255).to_f32() * t + 0.5).to_u32()
+}
+pub fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let u = clamp(t,0.0,1.0)
+    (component(a >> 16,b >> 16,u) << 16) | (component(a >> 8,b >> 8,u) << 8) | component(a,b,u)
+}
+
+fn ink(c: u32) -> ui.Color {
+    ui.Color.srgb((c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 1.0)
+}
+
+pub fn fill(mut p: Paint, a: ui.Rect, c: u32, radius: f32 = 0.0) {
+    if a.w <= 0.0 || a.h <= 0.0 || a.x >= p.clip.x+p.clip.w || a.x+a.w <= p.clip.x || a.y >= p.clip.y+p.clip.h || a.y+a.h <= p.clip.y { return }
+    let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
+    p.fb.quads.push(ui.engine.quad(a, p.clip, 0, flags, radius, 0.0, ink(c), ui.Color.clear(), 0.0, 0.0, 0.0, 1.0))
+}
+
+pub fn outline(mut p: Paint, a: ui.Rect, c: u32, radius: f32 = 0.0, width: f32 = 1.0) {
+    if a.w <= 0.0 || a.h <= 0.0 { return }
+    let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
+    p.fb.quads.push(ui.engine.quad(a, p.clip, 0, flags, radius, width, ui.Color.clear(), ink(c), 0.0, 0.0, 0.0, 1.0))
+}
+pub fn circle(mut p: Paint, x: f32, y: f32, radius: f32, c: u32) {
+    fill(mut p, r(x-radius,y-radius,radius*2.0,radius*2.0), c, radius)
+}
+pub fn triangle(mut p: Paint, x1: f32, y1: f32, x2: f32, y2: f32, x3: f32, y3: f32, c: u32) {
+    if p.clip.w <= 0.0 || p.clip.h <= 0.0 { return }
+    let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
+    let ix = clip_index_of(mut p)
+    p.fb.tris.push(ui.engine.tri_solid(x1,y1,x2,y2,x3,y3,ink(c),1.0,ix,flags))
+}
+pub fn line(mut p: Paint, x1: f32, y1: f32, x2: f32, y2: f32, c: u32, width: f32 = 1.0) {
+    let dx = x2-x1
+    let dy = y2-y1
+    let len = std.f32.sqrt(dx*dx+dy*dy)
+    if len < 0.01 || p.clip.w <= 0.0 || p.clip.h <= 0.0 { return }
+    let caps = ui.CAP_ROUND | (if p.overlay { ui.canvas.STROKE_OVERLAY } else { 0u32 })
+    let ix = clip_index_of(mut p)
+    p.fb.strokes.push(ui.engine.stroke_inst(x1,y1,(x1+x2)*0.5,(y1+y2)*0.5,x2,y2,width*0.5,len,0.0,1.0,0.0,0.0,0u32,ui.engine.STROKE_LINE,caps,ink(c),1.0,ix))
+}
+/// Clockwise arc in radians from the positive x axis.
+pub fn arc(mut p: Paint, x: f32, y: f32, radius: f32, from: f32, to: f32, c: u32, width: f32 = 2.0) {
+    if to <= from { return }
+    let n = ((to-from)/0.32).to_u64()+1u64
+    let step = (to-from)/n.to_f32()
+    for i in 0u64..n {
+        let a = from+step*i.to_f32()
+        line(mut p,x+radius*std.f32.cos(a),y+radius*std.f32.sin(a),x+radius*std.f32.cos(a+step),y+radius*std.f32.sin(a+step),c,width)
+    }
+}
+pub fn alpha_fill(mut p: Paint, a: ui.Rect, c: u32, alpha: f32, radius: f32 = 0.0) {
+    if a.w <= 0.0 || a.h <= 0.0 { return }
+    let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
+    p.fb.quads.push(ui.engine.quad(a,p.clip,0,flags,radius,0.0,ink(c),ui.Color.clear(),0.0,0.0,0.0,alpha))
+}
+/// Raised overlay card with a soft shadow.
+pub fn card(mut p: Paint, a: ui.Rect, radius: f32 = 10.0) {
+    let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
+    p.fb.quads.push(ui.engine.quad(a,p.clip,0,flags,radius,1.0,ink(0x26262d),ink(0x44444e),26.0,10.0,0.5,1.0))
+}
+
+/// Estimated label width, good enough to place neighbours without a host round trip.
+pub fn tw(label: str, size: f32) -> f32 {
+    let bytes: [u8] = label
+    let w: f32 = 0.0
+    for b in bytes {
+        w += if b >= 128u8 && b < 192u8 { 0.0 }
+            else if b == 32u8 || b == 46u8 || b == 44u8 || b == 58u8 || b == 39u8 || b == 105u8 || b == 108u8 || b == 73u8 || b == 106u8 { 0.29 }
+            else if b == 109u8 || b == 119u8 || b == 77u8 || b == 87u8 { 0.86 }
+            else if b >= 65u8 && b <= 90u8 { 0.68 }
+            else if b >= 48u8 && b <= 57u8 { 0.62 }
+            else if b == 102u8 || b == 114u8 || b == 116u8 { 0.38 }
+            else { 0.57 }
+    }
+    w*size
+}
+
+pub fn text(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32 = 12.0, face: u8 = 0, align: u8 = 0) {
+    if label.len == 0 || a.w <= 0.0 || a.h <= 0.0 { return }
+    if a.x >= p.clip.x+p.clip.w || a.x+a.w <= p.clip.x || a.y >= p.clip.y+p.clip.h || a.y+a.h <= p.clip.y { return }
+    let off = p.fb.text.len()
+    let slot = if p.inter && face < 4u8 { face+16u8 } else { face }
+    p.fb.text.push_bytes(label)
+    let flags = if p.overlay { align | 128u8 } else { align }
+    let h = minf(a.h,size*2.0)
+    let box = r(a.x,a.y+(a.h-h)*0.5,a.w,h)
+    p.fb.runs.push(ui.engine.text_run(box, p.clip, off.to_u32(), label.len.to_u32(), size, slot, flags,
+        (c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 255))
+}
+
+pub fn button(mut p: Paint, a: ui.Rect, label: str, on: bool = false, accent: u32 = PEACH) {
+    let over = hot(p,a)
+    let base = if on { blend(PANEL,accent,if over { 0.28 } else { 0.16 }) } else if over { RULE } else { RAISED }
+    fill(mut p,a,base,5.0)
+    text(mut p,r(a.x+3.0,a.y,a.w-6.0,a.h),label,if on { accent } else if over { WHITE } else { 0xd4d3db },12.0,1,1)
+}
+
+pub fn db(v: f32) -> str {
+    if v <= 0.00001 { return "−∞ dB" }
+    let d = std.text.fmt_f32_fixed(20.0 * std.f32.log10(v),1)
+    "${d} dB"
+}

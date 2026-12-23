@@ -1,0 +1,183 @@
+namespace cadence
+
+@derive(Copy)
+struct RollAuto { t: u64, rail: ui.Rect, bar: ui.Rect, ruler: ui.Rect, graph: ui.Rect, scroll: ui.Rect, start: f32, span: f32, length: f32 }
+
+fn roll_param(i: u64) -> str {
+    match i { 0 => "gain", 1 => "pan", 2 => "tone", 3 => "resonance", 4 => "morph", 5 => "motion", 6 => "width", 7 => "reverb", _ => "delay" }
+}
+
+fn roll_param_name(param: str) -> str {
+    if param == "gain" { "Volume" } else if param == "pan" { "Pan" } else if param == "tone" { "Tone" }
+    else if param == "resonance" { "Resonance" } else if param == "morph" { "Morph" } else if param == "motion" { "Motion" }
+    else if param == "width" { "Width" } else if param == "reverb" { "Reverb" } else { "Delay" }
+}
+
+fn roll_auto_view(s: Studio, a: ui.Rect) -> RollAuto {
+    let rail = if a.w < 600.0 { 132.0 } else { clamp(s.header,160.0,230.0) }
+    let x = a.x + rail
+    let w = maxf(1.0,a.w - rail)
+    let length = maxf(1.0,s.song.length)
+    let span = if s.roll.song_span > 0.0 { clamp(s.roll.song_span,minf(1.0,length),length) } else { length }
+    let start = s.roll.song_start
+    if s.roll.follow && s.live.playing && s.roll.g.kind == 0u32 && span < length {
+        start += ((play_beat(s) - start) / span).floor() * span
+    }
+    RollAuto {
+        t: track_index(s)
+        rail: r(a.x,a.y,rail,a.h)
+        bar: r(x,a.y,w,36.0)
+        ruler: r(x,a.y + 36.0,w,22.0)
+        graph: r(x,a.y + 58.0,w,maxf(1.0,a.h - 70.0))
+        scroll: r(x,a.y + a.h - 12.0,w,12.0)
+        start: clamp(start,0.0,length - span), span, length
+    }
+}
+
+fn roll_auto_curve(v: RollAuto) -> RollCurve {
+    RollCurve { a: v.graph, start: v.start, span: v.span, length: v.length, lane: 0, t: v.t, c: 0 }
+}
+
+fn roll_auto_rail(s: Studio, v: RollAuto) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let w = (v.rail.w - 24.0) * 0.5
+    let room = clamp((v.rail.h - 46.0) / 5.0,20.0,30.0)
+    for i in 0u64..9u64 {
+        let param = roll_param(i)
+        out.push(RollButton {
+            id: 100u32 + i.to_u32()
+            a: r(v.rail.x + 10.0 + (i % 2u64).to_f32() * (w + 4.0),v.rail.y + 38.0 + (i / 2u64).to_f32() * room,w,room - 3.0)
+            label: roll_param_name(param), on: s.param == param
+        })
+    }
+    out
+}
+
+fn roll_auto_begin(mut s: Studio, v: RollAuto, e: Input, kind: u32) {
+    s.roll.wait = 0
+    s.roll.draft.clear()
+    s.roll.gone.clear()
+    s.roll.stroke.clear()
+    s.roll.curve.clear()
+    s.roll.path.clear()
+    s.roll.song_start = v.start
+    s.roll.song_span = v.span
+    s.roll.before = s.roll.sel.clone()
+    s.roll.g = RollDrag { kind, button: e.button, x0: e.x, y0: e.y, x: e.x, y: e.y, start0: v.start, generation: s.song.generation, clip: s.clip, shift: e.shift, ctrl: e.ctrl, alt: e.alt }
+}
+
+fn roll_auto_cue(mut s: Studio, v: RollAuto, e: Input) {
+    let beat = clamp(v.start + (e.x - v.graph.x) / v.graph.w * v.span,0.0,v.length)
+    if !e.alt { beat = clamp((beat / s.grid).round() * s.grid,0.0,v.length) }
+    seek(mut s,beat)
+}
+
+fn roll_auto_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
+    let v = roll_auto_view(s,a)
+    if v.t == s.song.tracks.len() { return false }
+    if e.kind == KEY { return false }
+    if e.kind == WHEEL {
+        if s.roll.g.kind != 0u32 { return true }
+        if e.ctrl {
+            let factor = std.f32.exp(clamp(e.dy,-96.0,96.0) * 0.008)
+            let at = v.start + clamp((e.x - v.graph.x) / v.graph.w,0.0,1.0) * v.span
+            let span = clamp(v.span * factor,minf(1.0,v.length),v.length)
+            s.roll.song_span = span
+            s.roll.song_start = clamp(at - (at - v.start) * span / v.span,0.0,v.length - span)
+        } else {
+            let d = if e.dx != 0.0 { e.dx } else { e.dy }
+            s.roll.song_span = v.span
+            s.roll.song_start = clamp(v.start + d * 2.0 / v.graph.w * v.span,0.0,v.length - v.span)
+        }
+        s.roll.follow = false
+        return true
+    }
+    if e.kind == DOWN {
+        if s.roll.g.kind != 0u32 { return true }
+        s.roll.menu = 0
+        if e.button == 2u32 && e.x >= v.graph.x { roll_auto_begin(mut s,v,e,ROLL_PAN); s.roll.follow = false; return true }
+        if inside(v.ruler,e.x,e.y) { roll_auto_begin(mut s,v,e,ROLL_CUE); roll_auto_cue(mut s,v,e); return true }
+        if inside(v.scroll,e.x,e.y) { roll_auto_begin(mut s,v,e,ROLL_BAR); s.roll.follow = false; return true }
+        if inside(v.graph,e.x,e.y) {
+            if roll_locked(mut s) { roll_auto_begin(mut s,v,e,ROLL_PRESS); return true }
+            roll_auto_begin(mut s,v,e,ROLL_CURVE)
+            roll_curve_down(mut s,roll_auto_curve(v),e)
+            return true
+        }
+        for b in roll_auto_rail(s,v) { if inside(b.a,e.x,e.y) { s.param = roll_param((b.id - 100u32).to_u64()); break } }
+        for b in roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,24.0),s.roll.trace) {
+            if inside(b.a,e.x,e.y) {
+                if b.id >= 30u32 && b.id <= 33u32 { s.roll.trace = b.id - 30u32 }
+                if b.id == 34u32 { s.roll.free = !s.roll.free }
+                if b.id == 35u32 && !roll_locked(mut s) { roll_curve_clear(mut s,roll_auto_curve(v)) }
+                break
+            }
+        }
+        roll_auto_begin(mut s,v,e,ROLL_PRESS)
+        return true
+    }
+    if s.roll.g.kind == 0u32 { return false }
+    if e.kind != MOVE && e.kind != UP { return false }
+    let old = s.roll.g.x
+    s.roll.g.x = e.x
+    s.roll.g.y = e.y
+    if roll_abs(e.x - s.roll.g.x0) > 2.5 || roll_abs(e.y - s.roll.g.y0) > 2.5 { s.roll.g.live = true }
+    let g = s.roll.g
+    if g.kind == ROLL_PAN { s.roll.song_start = clamp(g.start0 - (e.x - g.x0) / v.graph.w * v.span,0.0,v.length - v.span) }
+    if g.kind == ROLL_BAR { s.roll.song_start = clamp(g.start0 + (e.x - g.x0) / v.scroll.w * v.length,0.0,v.length - v.span) }
+    if g.kind == ROLL_CUE && e.x != old { roll_auto_cue(mut s,v,e) }
+    if g.kind == ROLL_CURVE {
+        roll_curve_move(mut s,roll_auto_curve(v),e)
+        if e.kind == MOVE { roll_curve_hear(mut s,roll_auto_curve(v)) }
+    }
+    if e.kind == UP {
+        if g.kind == ROLL_CURVE { roll_curve_up(mut s,roll_auto_curve(v)) } else { roll_reset(mut s) }
+    }
+    true
+}
+
+fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
+    let old = p.clip
+    p.clip = intersect(old,a)
+    fill(mut p,a,BG)
+    let v = roll_auto_view(s,a)
+    if v.t == s.song.tracks.len() {
+        text(mut p,a,"Choose a track to automate its sound over time",DIM,14.0,0,1)
+        p.clip = old
+        return
+    }
+    let tint = color(s.song.tracks[v.t].color)
+    fill(mut p,v.bar,PANEL)
+    fill(mut p,v.graph,0x1a1a1f)
+    draw_roll_ruler(mut p,s,v.ruler,v.start,v.span,0.0,v.ruler)
+    let k = roll_auto_curve(v)
+    draw_roll_curve(mut p,s,k,tint,r(0.0,0.0,0.0,0.0))
+    text(mut p,r(v.graph.x + 8.0,v.graph.y + 3.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,11.0)
+    text(mut p,r(v.graph.x + 8.0,v.graph.y + v.graph.h - 19.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,11.0)
+    let brushes = roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,24.0),s.roll.trace)
+    let room = v.bar.w - 24.0
+    for b in brushes {
+        room = minf(room,b.a.x - v.bar.x - 20.0)
+        button(mut p,b.a,b.label,b.on,if b.id < 34u32 { LILAC } else { tint })
+    }
+    let count = roll_curve_points(s,k).len()
+    let state = if count == 0u64 { "no automation yet" } else { "${count} ${if count == 1u64 { "point" } else { "points" }}" }
+    text(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),"${roll_param_name(s.param)} · ${state}",DIM,12.5)
+    let head = v.graph.x + (play_beat(s) - v.start) / v.span * v.graph.w
+    if head >= v.graph.x && head < v.graph.x + v.graph.w {
+        fill(mut p,r(head - 0.75,v.ruler.y + 12.0,1.5,v.scroll.y - v.ruler.y - 12.0),WHITE)
+        fill(mut p,r(head - 4.0,v.ruler.y + 8.0,8.0,6.0),WHITE,2.0)
+    }
+    draw_roll_bar(mut p,v.scroll,v.start,v.span,v.length,s.roll.g.kind == ROLL_BAR)
+    fill(mut p,v.rail,PANEL)
+    fill(mut p,r(v.rail.x + v.rail.w - 1.0,v.rail.y,1.0,v.rail.h),RULE)
+    text(mut p,r(v.rail.x + 12.0,v.rail.y + 8.0,v.rail.w - 24.0,22.0),s.song.tracks[v.t].name,tint,14.0,2)
+    for b in roll_auto_rail(s,v) {
+        button(mut p,b.a,b.label,b.on,tint)
+        let param = roll_param((b.id - 100u32).to_u64())
+        for m in s.song.tracks[v.t].automation {
+            if m.param == param && m.points.len() > 0u64 { circle(mut p,b.a.x + b.a.w - 6.0,b.a.y + 6.0,2.0,tint) }
+        }
+    }
+    p.clip = old
+}

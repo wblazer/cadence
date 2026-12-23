@@ -1,0 +1,22 @@
+CADENCE  /  Blood desktop, Linux x86-64
+
+Extract the whole archive, open the Cadence-Blood folder and run
+“cadence-blood”. Keep the folder together: the window, the audio engine and
+its libraries find each other by location. Nothing is installed.
+
+  ./cadence-blood      the new desktop, written in Blood
+  ./cadence            the audio engine it starts for you, and on its own
+                       the original Rust desktop
+
+Both use the same projects, in ~/.local/share/cadence-studio/. Close one
+before opening the same song in the other.
+
+Requirements
+  Ubuntu 24.04, Debian 13, Fedora 40 or newer. A 64-bit Intel or AMD processor
+  with AVX2 (most since 2015); ./cadence also runs on older ones.
+  A Wayland or X11 session with fontconfig, libxkbcommon and a Vulkan
+  driver. The Blood window cannot open without Vulkan; ./cadence can.
+  ALSA (libasound.so.2) for sound.
+  On NixOS build from source instead: nix run ./blood/platform
+
+This is an early build of a new desktop. ./cadence remains the fallback.

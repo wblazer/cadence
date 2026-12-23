@@ -1,0 +1,660 @@
+namespace cadence
+
+/// The Grid: a track's instrument circuit, or the stereo effect after it. Everything shown is the
+/// song's own patch. A gesture sounds while it moves and lands as one Undo step.
+pub struct Circuit {
+    open: bool = false
+    effect: bool = false
+    from_tab: u32 = 2
+    // What the song holds for this track and mode.
+    track: u64 = 0
+    raw: str = ""
+    active: bool = false
+    strange: bool = false
+    graph: GridGraph = GridGraph {}
+    wet: f32 = 1.0
+    macros: [f32; 5] = [0.3,0.15,0.65,0.12,0.35]
+    traces: Vec<GridTrace> = []
+    // The A side of a take, so B can show what it changed.
+    before: GridGraph = GridGraph {}
+    compare: bool = false
+    judged: str = ""
+    was: Vec<GridWas> = []
+    known: bool = false
+    library: Vec<GridGraph> = []
+    effects: Vec<GridGraph> = []
+    asked: bool = false
+    preset: u64 = 0
+    // Selection and view.
+    selected: u64 = 0
+    cable: GridJack = GridJack {}
+    dock: u32 = 0
+    at: GridJack = GridJack {}
+    zoom: f32 = 1.0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    scroll: f32 = 0.0
+    focus: u64 = 0
+    range: u64 = 0
+    // A cable in the hand.
+    wire: GridJack = GridJack {}
+    tail: bool = false
+    aim: GridJack = GridJack {}
+    // The gesture that owns the pointer.
+    drag: u32 = 0
+    hit: GridHit = GridHit {}
+    from: GridGraph = GridGraph {}
+    from_wet: f32 = 1.0
+    from_macros: [f32; 5] = [0.0,0.0,0.0,0.0,0.0]
+    px: f32 = 0.0
+    py: f32 = 0.0
+    t: f32 = 0.0
+    moved: bool = false
+    previewed: bool = false
+    preview_ns: u64 = 0
+    nudge: u64 = 0
+    nudge_name: str = ""
+    // Edits sent and not yet seen in a snapshot, newest last.
+    sent: Vec<str> = []
+    body: str = ""
+    retry: str = ""
+    retried: bool = false
+    // Sounding notes.
+    note: u64 = 0
+    note_on: u64 = 0
+    note_off: u64 = 0
+    keys: Vec<(u32, u64)> = []
+    octave: u64 = 4
+    dry: Vec<(u64, f32)> = []
+}
+
+/// Another track's circuits as they were on side A.
+pub struct GridWas { track: u64, raw: str }
+
+@derive(Copy)
+pub struct GridHit {
+    a: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    act: u32 = 0
+    jack: GridJack = GridJack {}
+    id: u64 = 0
+    n: u64 = 0
+}
+
+pub const GA_NONE: u32 = 0
+pub const GA_BLOCK: u32 = 1
+pub const GA_BOARD: u32 = 2
+pub const GA_NODE: u32 = 3
+pub const GA_JACK: u32 = 4
+pub const GA_OUTPUT: u32 = 5
+pub const GA_FIT: u32 = 6
+pub const GA_BACK: u32 = 7
+pub const GA_MODE: u32 = 8
+pub const GA_DOCK: u32 = 9
+pub const GA_PLAY: u32 = 10
+pub const GA_BYPASS: u32 = 11
+pub const GA_WET: u32 = 12
+pub const GA_TRY: u32 = 13
+pub const GA_USE: u32 = 14
+pub const GA_CLOSE: u32 = 15
+pub const GA_JUMP: u32 = 16
+pub const GA_CANCEL: u32 = 17
+// Everything from here lives in the side panel and can be reached with the arrow keys.
+pub const GA_PARAM: u32 = 20
+pub const GA_STEP: u32 = 21
+pub const GA_COUNT: u32 = 22
+pub const GA_COUNT_BY: u32 = 23
+pub const GA_ROTATE: u32 = 24
+pub const GA_MACRO: u32 = 25
+pub const GA_CHOICE: u32 = 26
+pub const GA_RATE: u32 = 27
+pub const GA_CYCLE: u32 = 28
+pub const GA_RANGE: u32 = 29
+pub const GA_FOLLOW: u32 = 30
+pub const GA_PIN: u32 = 31
+pub const GA_SOURCE: u32 = 32
+pub const GA_SEND: u32 = 33
+pub const GA_SET: u32 = 34
+pub const GA_REMOVE: u32 = 35
+pub const GA_ADD: u32 = 36
+pub const GA_PRESET: u32 = 37
+pub const GA_CLEAR: u32 = 38
+pub const GA_TWIST: u32 = 39
+pub const GA_LISTEN: u32 = 40
+
+pub const GD_BOARD: u32 = 0
+pub const GD_INSPECT: u32 = 1
+pub const GD_PRESETS: u32 = 2
+pub const GD_ADD: u32 = 3
+pub const GD_TWIST: u32 = 4
+pub const GD_SOURCE: u32 = 5
+pub const GD_OUTPUT: u32 = 6
+pub const GD_CABLE: u32 = 7
+
+const GRID_EDIT: u64 = 710001
+const GRID_LIBRARY: u64 = 710002
+const GRID_PROPOSE: u64 = 710003
+
+@derive(std.Json)
+struct GridEntry { graph: GridWireGraph = GridWireGraph {} }
+@derive(std.Json)
+struct GridShelf { graphs: Vec<GridEntry> = [], fx_graphs: Vec<GridEntry> = [] }
+@derive(std.Json)
+struct GridReply { id: u64 = 0, ok: bool = true, stale: bool = false, generation: u64 = 0, data: Option<GridShelf> = .None }
+
+// ---- opening ----
+
+pub fn grid_shown(s: Studio) -> bool { s.circuit.open }
+
+/// Opens the selected track's instrument circuit, or its effect.
+pub fn grid_open(mut s: Studio, effect: bool) {
+    if track_index(s) == s.song.tracks.len() { toast(mut s,"Choose a track to open its Grid"); return }
+    if !s.circuit.open { s.circuit.from_tab = s.tab }
+    s.circuit.open = true
+    s.focus = true
+    if !s.circuit.asked {
+        s.circuit.asked = true
+        send(mut s,"{\"action\":\"command\",\"id\":${GRID_LIBRARY},\"command\":{\"op\":\"library\"}}")
+    }
+    grid_mode(mut s,effect)
+}
+
+pub fn grid_close(mut s: Studio) {
+    if !s.circuit.open { return }
+    grid_flush(mut s)
+    grid_drop(mut s)
+    grid_quiet(mut s)
+    s.circuit.open = false
+    s.circuit.wire = GridJack {}
+    s.circuit.dock = GD_BOARD
+    s.hint = ""
+}
+
+fn grid_mode(mut s: Studio, effect: bool) {
+    s.circuit.effect = effect
+    s.circuit.preset = 0
+    grid_fresh(mut s)
+}
+
+fn grid_fresh(mut s: Studio) {
+    s.circuit.selected = 0
+    s.circuit.cable = GridJack {}
+    s.circuit.wire = GridJack {}
+    s.circuit.dock = GD_BOARD
+    s.circuit.range = 0
+    s.circuit.focus = 0
+    s.circuit.scroll = 0.0
+    s.circuit.x = 0.0
+    s.circuit.y = 0.0
+    s.circuit.zoom = 1.0
+    s.circuit.sent.clear()
+    s.circuit.retry = ""
+    s.circuit.nudge = 0
+    s.circuit.drag = 0
+    s.hint = if s.circuit.open { GRID_HINT } else { "" }
+    grid_load(mut s)
+}
+
+/// Take B is for judging. Its circuit can be heard and read, not edited.
+pub fn grid_judging(s: Studio) -> bool { s.song.side == "b" }
+
+fn grid_slot(raw: str, effect: bool) -> (bool, Option<GridGraph>, GridPatch) {
+    let patch = std.json.decode<GridPatch>(raw) ?? GridPatch {}
+    let found: Option<GridGraph> = .None
+    let there = false
+    if effect { if patch.fx_graph is .Some(w) { there = true; found = grid_decode(w) } }
+    else if patch.graph is .Some(w) { there = true; found = grid_decode(w) }
+    (there,found,patch)
+}
+
+fn grid_load(mut s: Studio) {
+    let i = track_index(s)
+    s.circuit.track = s.track
+    s.circuit.traces.clear()
+    if i == s.song.tracks.len() { s.circuit.raw = ""; s.circuit.active = false; s.circuit.graph = GridGraph {}; return }
+    let raw = s.song.tracks[i].patch.clone()
+    let (there,found,patch) = grid_slot(raw,s.circuit.effect)
+    s.circuit.raw = raw
+    s.circuit.wet = patch.fx_wet
+    s.circuit.macros = [patch.morph,patch.motion,patch.tone,patch.resonance,patch.width]
+    s.circuit.active = found is .Some(_)
+    s.circuit.strange = there && found is .None
+    if found is .Some(g) { s.circuit.graph = g.clone() } else { grid_preview_preset(mut s) }
+    s.circuit.compare = grid_judging(s) && s.circuit.known
+    s.circuit.before = GridGraph {}
+    if s.circuit.compare {
+        let old = ""
+        for w in s.circuit.was { if w.track == s.track { old = w.raw.clone() } }
+        if old != "" { let (_,g,_) = grid_slot(old,s.circuit.effect); if g is .Some(v) { s.circuit.before = v.clone() } }
+    }
+    if s.circuit.selected != 0u64 && !grid_has(s.circuit.graph,s.circuit.selected) { s.circuit.selected = 0; s.circuit.range = 0 }
+    if s.circuit.cable.side != GJ_NONE && grid_source(s.circuit.graph,s.circuit.cable) == 0u64 { s.circuit.cable = GridJack {}; if s.circuit.dock == GD_CABLE { s.circuit.dock = GD_BOARD } }
+    if s.circuit.at.node != 0u64 && !grid_has(s.circuit.graph,s.circuit.at.node) && s.circuit.dock == GD_SOURCE { s.circuit.dock = GD_BOARD }
+    if s.circuit.wire.node != 0u64 && !grid_has(s.circuit.graph,s.circuit.wire.node) { s.circuit.wire = GridJack {} }
+    if s.circuit.compare && s.circuit.judged != s.song.proposal {
+        // A new take opens on what it changed.
+        s.circuit.judged = s.song.proposal.clone()
+        if s.circuit.before.nodes.len() > 0u64 {
+            let first: u64 = 0
+            for n in s.circuit.graph.nodes { if n.id == s.circuit.selected && grid_delta(s.circuit.before,n) != "" { first = n.id; break }; if first == 0u64 && grid_delta(s.circuit.before,n) != "" { first = n.id } }
+            if first != 0u64 { s.circuit.selected = first; let a = grid_area(layout(s)); grid_reveal(mut s,a) }
+        }
+    } else if s.song.proposal == "" { s.circuit.judged = "" }
+    grid_refresh(mut s)
+}
+
+fn grid_preview_preset(mut s: Studio) {
+    let list = if s.circuit.effect { s.circuit.effects.clone() } else { s.circuit.library.clone() }
+    s.circuit.graph = if s.circuit.preset < list.len() { list[s.circuit.preset].clone() } else { GridGraph {} }
+}
+
+fn grid_refresh(mut s: Studio) { s.circuit.traces = grid_probe(s.circuit.graph,s.circuit.effect,s.circuit.macros) }
+
+/// The module the panel describes. Rhythm leads, then whatever feeds the left output.
+pub fn grid_chosen(s: Studio, g: GridGraph) -> u64 {
+    if grid_has(g,s.circuit.selected) { return s.circuit.selected }
+    for n in g.nodes { if n.unit.kind == GU_PHASE { return n.id } }
+    g.left
+}
+
+// ---- edits ----
+
+fn grid_sig(s: Studio) -> str {
+    let c = s.circuit
+    "${if c.active { grid_encode(c.graph) } else { "-" }} ${num(c.wet)} ${num(c.macros[0])} ${num(c.macros[1])} ${num(c.macros[2])} ${num(c.macros[3])} ${num(c.macros[4])}"
+}
+
+fn grid_locked(mut s: Studio) -> bool {
+    if !grid_judging(s) { return false }
+    toast(mut s,"Keep or discard take B before editing")
+    s.error = true
+    true
+}
+
+fn grid_op(track: u64, patch: str) -> str { "{\"op\":\"patch\",\"track\":${track},\"patch\":{${patch}}}" }
+
+fn grid_commit(mut s: Studio, label: str, patch: str) {
+    let body = "{\"action\":\"edit\",\"id\":${GRID_EDIT},\"label\":${quote(label)},\"edits\":[${grid_op(s.circuit.track,patch)}]}"
+    s.circuit.sent.push(grid_sig(s))
+    s.circuit.body = body.clone()
+    s.circuit.retried = false
+    s.circuit.previewed = false
+    send(mut s,body)
+}
+
+fn grid_field(s: Studio) -> str { "\"${if s.circuit.effect { "fx_graph" } else { "graph" }}\":${grid_encode(s.circuit.graph)}" }
+
+/// Installs a changed circuit as one Undo step.
+fn grid_put(mut s: Studio, g: GridGraph, label: str) {
+    if grid_locked(mut s) { return }
+    let fresh = !s.circuit.active
+    s.circuit.graph = g.clone()
+    s.circuit.active = true
+    if fresh && s.circuit.effect { s.circuit.wet = 1.0 }
+    grid_refresh(mut s)
+    let patch = grid_field(s)
+    if fresh && s.circuit.effect { patch.push(",\"fx_wet\":1") }
+    grid_commit(mut s,label,patch)
+}
+
+fn grid_try(mut s: Studio, g: GridGraph, label: str) {
+    if s.song.proposal != "" { toast(mut s,"Keep or discard the current take before trying another"); s.error = true; return }
+    let patch = "\"${if s.circuit.effect { "fx_graph" } else { "graph" }}\":${grid_encode(g)}"
+    if s.circuit.effect && (!s.circuit.active || s.circuit.wet == 0.0) { patch.push(",\"fx_wet\":1") }
+    s.circuit.dock = GD_BOARD
+    s.circuit.selected = 0
+    send(mut s,"{\"action\":\"command\",\"id\":${GRID_PROPOSE},\"command\":{\"op\":\"propose\",\"label\":${quote(label)},\"edits\":[${grid_op(s.circuit.track,patch)}]}}")
+}
+
+fn grid_refuse(mut s: Studio, why: str) { toast(mut s,why); s.error = true }
+
+fn grid_route(mut s: Studio, j: GridJack, source: u64) {
+    if grid_locked(mut s) { return }
+    let g = s.circuit.graph.clone()
+    let (next,why) = grid_connect(g,j,source,s.circuit.effect)
+    s.circuit.wire = GridJack {}
+    s.circuit.tail = false
+    s.circuit.aim = GridJack {}
+    s.circuit.cable = GridJack {}
+    s.circuit.dock = GD_BOARD
+    if why != "" { grid_refuse(mut s,why); return }
+    if grid_source(g,j) == source { return }
+    if j.side == GJ_IN { s.circuit.selected = j.node }
+    let label = if source == 0u64 { "Unplug ${grid_jack_name(g,j)}" } else { "Route ${grid_title(grid_unit_of(g,source))} to ${grid_jack_name(g,j)}" }
+    grid_put(mut s,next,label)
+}
+
+fn grid_delete(mut s: Studio, id: u64) {
+    if grid_locked(mut s) { return }
+    let g = s.circuit.graph.clone()
+    let (next,why) = grid_remove(g,id,s.circuit.effect)
+    if why != "" { grid_refuse(mut s,why); return }
+    let u = grid_unit_of(g,id)
+    // Stay near the gap, on whatever the module used to feed.
+    let after = grid_consumers(g,id)
+    s.circuit.selected = if after.len() > 0u64 && after[0].side == GJ_IN { after[0].node } else { next.left }
+    s.circuit.dock = GD_BOARD
+    grid_put(mut s,next,"Remove ${grid_title(u)}")
+}
+
+/// Adds a module after the selected one, or into the selected cable.
+fn grid_place(mut s: Studio, at: u64) {
+    if grid_locked(mut s) { return }
+    let g = s.circuit.graph.clone()
+    let effect = s.circuit.effect
+    let into = s.circuit.cable
+    let after = if into.side != GJ_NONE { grid_source(g,into) } else { grid_chosen(s,g) }
+    let list = grid_palette(after,effect)
+    if at >= list.len() { return }
+    let u = list[at]
+    let splices = grid_splices(u.kind,effect)
+    let (next,id,why) = if into.side != GJ_NONE && splices { grid_insert(g,into,u,effect) } else { grid_add(g,after,u,effect) }
+    if why != "" { grid_refuse(mut s,why); return }
+    s.circuit.selected = id
+    s.circuit.cable = GridJack {}
+    s.circuit.range = 0
+    s.circuit.dock = GD_INSPECT
+    grid_put(mut s,next,"Add ${grid_title(u)}")
+    // A module that stands beside the signal is only useful once it is wired, so its cable starts in the hand.
+    if !splices { s.circuit.dock = GD_BOARD; s.circuit.wire = GridJack { side: GJ_SEND, node: id }; s.circuit.tail = false; s.circuit.aim = GridJack {} }
+}
+
+fn grid_touch(mut s: Studio) {
+    s.circuit.from = s.circuit.graph.clone()
+    s.circuit.from_wet = s.circuit.wet
+    s.circuit.from_macros = s.circuit.macros
+    s.circuit.moved = false
+    s.circuit.previewed = false
+}
+
+/// Which part of the patch a gesture is changing.
+fn grid_part(s: Studio, act: u32, n: u64) -> str {
+    if act == GA_WET { return "\"fx_wet\":${num(s.circuit.wet)}" }
+    if act == GA_MACRO {
+        let names: [str; 5] = ["morph","motion","tone","resonance","width"]
+        return "\"${names[n]}\":${num(s.circuit.macros[n])}"
+    }
+    grid_field(s)
+}
+
+fn grid_preview(mut s: Studio, act: u32, n: u64) {
+    if s.now < s.circuit.preview_ns+33000000u64 { return }
+    s.circuit.preview_ns = s.now
+    s.circuit.previewed = true
+    send(mut s,"{\"action\":\"preview\",\"edits\":[${grid_op(s.circuit.track,grid_part(s,act,n))}]}")
+}
+
+/// Puts back what the gesture started from.
+fn grid_drop(mut s: Studio) {
+    let act = s.circuit.drag
+    if act == 0u32 && s.circuit.nudge == 0u64 { return }
+    if s.circuit.previewed { action(mut s,"preview_end") }
+    if act == GA_LISTEN || act == GA_PLAY { grid_silence(mut s) }
+    if act != GA_JACK && act != GA_BOARD && act != GA_PLAY || s.circuit.nudge != 0u64 {
+        s.circuit.graph = s.circuit.from.clone()
+        s.circuit.wet = s.circuit.from_wet
+        s.circuit.macros = s.circuit.from_macros
+        grid_refresh(mut s)
+    }
+    s.circuit.wire = GridJack {}
+    s.circuit.tail = false
+    s.circuit.drag = 0
+    s.circuit.nudge = 0
+    s.circuit.previewed = false
+}
+
+fn grid_changed(s: Studio, act: u32) -> bool {
+    if act == GA_WET { return s.circuit.wet != s.circuit.from_wet }
+    if act == GA_MACRO { let n = s.circuit.hit.n; return s.circuit.macros[n] != s.circuit.from_macros[n] }
+    grid_encode(s.circuit.graph) != grid_encode(s.circuit.from)
+}
+
+fn grid_name(s: Studio, h: GridHit) -> str {
+    let u = grid_unit_of(s.circuit.graph,h.id)
+    let owner = "${grid_two(h.id)} ${grid_title(u)}"
+    match h.act {
+        GA_WET => "Grid FX wet level"
+        GA_MACRO => title(grid_macro_name(h.n))
+        GA_PARAM => { let list = grid_params(u.kind); if h.n < list.len() { "${owner} ${list[h.n].name}" } else { owner } }
+        GA_COUNT => { let list = grid_counts(u); if h.n < list.len() { "${owner} ${list[h.n].name}" } else { owner } }
+        GA_COUNT_BY => { let list = grid_counts(u); if h.n/2u64 < list.len() { "${owner} ${list[h.n/2u64].name}" } else { owner } }
+        GA_STEP => "${owner} steps"
+        GA_ROTATE => "${owner} rotation"
+        _ => owner
+    }
+}
+
+pub fn grid_macro_name(n: u64) -> str {
+    let names: [str; 5] = ["morph","motion","tone","resonance","width"]
+    names[minu(n,4u64)].clone()
+}
+
+/// Arrow-key changes gather for a moment, so a run of presses is one Undo step.
+fn grid_flush(mut s: Studio) {
+    if s.circuit.nudge == 0u64 { return }
+    let h = s.circuit.hit
+    s.circuit.nudge = 0
+    if !grid_changed(s,h.act) { if s.circuit.previewed { action(mut s,"preview_end"); s.circuit.previewed = false }; return }
+    let name = s.circuit.nudge_name.clone()
+    let part = grid_part(s,h.act,h.n)
+    grid_commit(mut s,"Set ${name}",part)
+}
+
+// ---- values under the hand ----
+
+/// Range the step bars are drawn in: 1 is 0 to 1, 2 is two octaves either way, 3 is four.
+pub fn grid_range(s: Studio, u: GridUnit) -> u64 {
+    if s.circuit.range != 0u64 { return s.circuit.range }
+    let level = true
+    let far: f32 = 0.0
+    let n = if u.kind == GU_LANE { u.n[0] } else { 8u64 }
+    for i in 0u64..n { if u.row[i] < 0.0 || u.row[i] > 1.0 { level = false }; far = maxf(far,u.row[i].abs()) }
+    if level { 1 } else if far <= 24.0 { 2 } else { 3 }
+}
+
+fn grid_step_value(range: u64, t: f32) -> f32 {
+    let u = clamp(t,0.0,1.0)
+    if range == 1u64 { std.f32.round(u*100.0)/100.0 } else { std.f32.round((2.0*u-1.0)*(if range == 2u64 { 24.0f32 } else { 48.0f32 })) }
+}
+pub fn grid_step_travel(range: u64, v: f32) -> f32 {
+    if range == 1u64 { clamp(v,0.0,1.0) } else { clamp(0.5+v/(if range == 2u64 { 48.0f32 } else { 96.0f32 }),0.0,1.0) }
+}
+
+fn grid_set_count(mut u: GridUnit, n: u64, v: u64) {
+    let list = grid_counts(u)
+    if n >= list.len() { return }
+    u.n[n] = if v < list[n].min { list[n].min } else { minu(v,list[n].max) }
+    if u.kind == GU_PULSE && n == 0u64 { u.n[1] = minu(u.n[1],u.n[0]); u.n[2] = u.n[2]%u.n[0] }
+}
+
+/// Sets a control from its travel, 0 to 1.
+fn grid_turn(mut s: Studio, h: GridHit, t: f32) {
+    if h.act == GA_WET { s.circuit.wet = clamp(t,0.0,1.0); return }
+    if h.act == GA_MACRO { s.circuit.macros[h.n] = clamp(t,0.0,1.0); grid_refresh(mut s); return }
+    let i = grid_at(s.circuit.graph,h.id)
+    if i == s.circuit.graph.nodes.len() { return }
+    let u = s.circuit.graph.nodes[i].unit
+    if h.act == GA_PARAM { let list = grid_params(u.kind); if h.n < list.len() { u.v[h.n] = grid_from_travel(list[h.n],t) } }
+    if h.act == GA_COUNT {
+        let list = grid_counts(u)
+        if h.n < list.len() { let room = (list[h.n].max-list[h.n].min+1u64).to_f32(); grid_set_count(mut u,h.n,list[h.n].min+minu((clamp(t,0.0,1.0)*room).to_u64(),list[h.n].max-list[h.n].min)) }
+    }
+    if h.act == GA_STEP && h.n < 8u64 { u.row[h.n] = grid_step_value(grid_range(s,u),t) }
+    s.circuit.graph.nodes[i].unit = u
+    grid_refresh(mut s)
+}
+
+fn grid_travel_of(s: Studio, h: GridHit) -> f32 {
+    if h.act == GA_WET { return s.circuit.wet }
+    if h.act == GA_MACRO { return s.circuit.macros[h.n] }
+    let u = grid_unit_of(s.circuit.graph,h.id)
+    if h.act == GA_PARAM { let list = grid_params(u.kind); if h.n < list.len() { return grid_travel(list[h.n],u.v[h.n]) } }
+    if h.act == GA_COUNT { let list = grid_counts(u); if h.n < list.len() { return ((u.n[h.n]-list[h.n].min).to_f32()+0.5)/(list[h.n].max-list[h.n].min+1u64).to_f32() } }
+    if h.act == GA_STEP && h.n < 8u64 { return grid_step_travel(grid_range(s,u),u.row[h.n]) }
+    0.0
+}
+
+/// Where a control rests when it is double-clicked.
+fn grid_home(s: Studio, h: GridHit) -> f32 {
+    if h.act == GA_WET { return 1.0 }
+    if h.act == GA_MACRO { let home: [f32; 5] = [0.3,0.15,0.65,0.12,0.35]; return home[h.n] }
+    let u = grid_unit_of(s.circuit.graph,h.id)
+    if h.act == GA_PARAM { let list = grid_params(u.kind); if h.n < list.len() { return grid_travel(list[h.n],list[h.n].home) } }
+    if h.act == GA_STEP { return grid_step_travel(grid_range(s,u),0.0) }
+    grid_travel_of(s,h)
+}
+
+pub fn grid_slides(act: u32) -> bool { act == GA_PARAM || act == GA_STEP || act == GA_COUNT || act == GA_MACRO || act == GA_WET }
+
+/// A macro with a curve belongs to its automation lane.
+pub fn grid_automated(s: Studio, n: u64) -> bool {
+    let i = track_index(s)
+    if i == s.song.tracks.len() { return false }
+    for a in s.song.tracks[i].automation { if a.param == grid_macro_name(n) && a.points.len() > 0u64 { return true } }
+    false
+}
+
+// ---- sound ----
+
+fn grid_rhythmic(g: GridGraph) -> bool { for n in g.nodes { if n.unit.kind == GU_PHASE { return true } }; false }
+
+fn grid_sound(mut s: Studio, pitch: u64, velocity: f32) {
+    send(mut s,"{\"action\":\"audition\",\"track\":${s.circuit.track},\"pitch\":${pitch},\"velocity\":${num(velocity)}}")
+}
+
+fn grid_silence(mut s: Studio) {
+    if s.circuit.note != 0u64 { let k = s.circuit.note; grid_sound(mut s,k,0.0) }
+    s.circuit.note = 0
+    s.circuit.note_off = 0
+}
+
+fn grid_quiet(mut s: Studio) {
+    grid_silence(mut s)
+    let held = s.circuit.keys.clone()
+    for k in held { grid_sound(mut s,k.1,0.0) }
+    s.circuit.keys.clear()
+}
+
+fn grid_strike(mut s: Studio) {
+    grid_silence(mut s)
+    s.circuit.note = 60
+    s.circuit.note_on = s.now
+    grid_sound(mut s,60,0.85)
+}
+
+/// Computer keys play the circuit, A to K from the current octave.
+fn grid_piano(mut s: Studio, e: Input) -> bool {
+    if e.ctrl || e.alt || e.shift { return false }
+    let row: [u32; 13] = [97,119,115,101,100,102,116,103,121,104,117,106,107]
+    if e.key == 122u32 || e.key == 120u32 {
+        if e.kind == KEY && !e.repeat {
+            if e.key == 122u32 && s.circuit.octave > 0u64 { s.circuit.octave -= 1 }
+            if e.key == 120u32 && s.circuit.octave < 7u64 { s.circuit.octave += 1 }
+            let o = s.circuit.octave
+            toast(mut s,"Keys start at C${o}")
+        }
+        return true
+    }
+    for i in 0u64..13u64 {
+        if row[i] != e.key { continue }
+        if e.kind == KEY_UP {
+            for k in 0u64..s.circuit.keys.len() {
+                if s.circuit.keys[k].0 == e.key { let pitch = s.circuit.keys[k].1; let _ = s.circuit.keys.try_remove(k); grid_sound(mut s,pitch,0.0); break }
+            }
+            return true
+        }
+        if e.repeat { return true }
+        let pitch = (s.circuit.octave+1u64)*12u64+i
+        if pitch > 127u64 { return true }
+        s.circuit.keys.push((e.key,pitch))
+        grid_sound(mut s,pitch,0.85)
+        return true
+    }
+    false
+}
+
+// ---- the song moving underneath ----
+
+fn grid_mine(body: str) -> bool { body.contains("\"id\":${GRID_EDIT}") }
+
+fn grid_sync(mut s: Studio) {
+    if !grid_judging(s) {
+        s.circuit.known = true
+        let was: Vec<GridWas> = []
+        for t in s.song.tracks { if t.patch.contains("\"nodes\"") { was.push(GridWas { track: t.id, raw: t.patch.clone() }) } }
+        s.circuit.was = move was
+    }
+    if !s.circuit.open { return }
+    let i = track_index(s)
+    if s.track != s.circuit.track || i == s.song.tracks.len() { grid_drop(mut s); grid_fresh(mut s); return }
+    let raw = s.song.tracks[i].patch.clone()
+    let judged = s.circuit.compare
+    if raw == s.circuit.raw && judged == (grid_judging(s) && s.circuit.known) {
+        if s.circuit.retry != "" { let body = s.circuit.retry.clone(); s.circuit.retry = ""; send(mut s,body) }
+        return
+    }
+    let busy = s.circuit.drag != 0u32 || s.circuit.nudge != 0u64
+    if s.circuit.sent.len() > 0u64 {
+        // Is this our own edit coming back?
+        let (_,found,patch) = grid_slot(raw,s.circuit.effect)
+        let seen = Circuit { active: found is .Some(_), wet: patch.fx_wet, macros: [patch.morph,patch.motion,patch.tone,patch.resonance,patch.width] }
+        if found is .Some(g) { seen.graph = g.clone() }
+        let mark = "${if seen.active { grid_encode(seen.graph) } else { "-" }} ${num(seen.wet)} ${num(seen.macros[0])} ${num(seen.macros[1])} ${num(seen.macros[2])} ${num(seen.macros[3])} ${num(seen.macros[4])}"
+        for k in 0u64..s.circuit.sent.len() {
+            if s.circuit.sent[k] != mark { continue }
+            s.circuit.sent.drop_front(k+1u64)
+            s.circuit.raw = raw
+            s.circuit.retry = ""
+            if s.circuit.sent.len() == 0u64 && !busy { grid_load(mut s) }
+            return
+        }
+    }
+    // Someone else changed this patch. Their version stands and nothing of ours overwrites it.
+    let ours = s.circuit.sent.len() > 0u64 || busy && s.circuit.drag != GA_BOARD && s.circuit.drag != GA_JACK && s.circuit.drag != GA_PLAY
+    s.outbox.retain { body => !grid_mine(body) }
+    grid_drop(mut s)
+    s.circuit.sent.clear()
+    s.circuit.retry = ""
+    grid_load(mut s)
+    if ours { grid_refuse(mut s,"This patch changed somewhere else, so your last move was not applied") }
+}
+
+fn grid_result(mut s: Studio) -> bool {
+    let reply = std.json.decode<GridReply>(s.result) ?? GridReply {}
+    if reply.id == GRID_LIBRARY {
+        if reply.data is .Some(d) {
+            s.circuit.library.clear()
+            s.circuit.effects.clear()
+            for e in d.graphs { if grid_decode(e.graph) is .Some(g) { s.circuit.library.push(g.clone()) } }
+            for e in d.fx_graphs { if grid_decode(e.graph) is .Some(g) { s.circuit.effects.push(g.clone()) } }
+            if s.circuit.open && !s.circuit.active { grid_load(mut s) }
+        } else { s.circuit.asked = false }
+        return true
+    }
+    if reply.id == GRID_PROPOSE { return true }
+    if reply.id != GRID_EDIT { return false }
+    if !reply.ok {
+        if reply.stale && !s.circuit.retried && s.circuit.body != "" {
+            // Something unrelated moved first. A fresh snapshot follows; if this patch is untouched the edit goes again.
+            s.circuit.retried = true
+            s.circuit.retry = s.circuit.body.clone()
+            s.notice = ""
+            s.error = false
+            return true
+        }
+        s.outbox.retain { body => !grid_mine(body) }
+        s.circuit.sent.clear()
+        if s.circuit.drag == 0u32 { grid_load(mut s) }
+        return true
+    }
+    let waiting = false
+    for body in s.outbox { if grid_mine(body) { waiting = true } }
+    if reply.generation == s.song.generation && !waiting && s.circuit.sent.len() > 0u64 && s.circuit.drag == 0u32 && s.circuit.nudge == 0u64 { s.circuit.sent.clear(); grid_load(mut s) }
+    true
+}
+
+/// Once a frame: note endings, gathered key edits, and a track changed from outside the Grid.
+pub fn grid_tick(mut s: Studio) {
+    if s.circuit.note_off != 0u64 && s.now >= s.circuit.note_off { grid_silence(mut s) }
+    if s.circuit.nudge != 0u64 && s.now >= s.circuit.nudge { grid_flush(mut s); s.sh.dirty = true }
+    if s.circuit.open && s.track != s.circuit.track { grid_flush(mut s); grid_drop(mut s); grid_quiet(mut s); grid_fresh(mut s); s.sh.dirty = true }
+}

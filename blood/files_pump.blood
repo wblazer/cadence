@@ -1,0 +1,183 @@
+/// The only part of Files that touches the disk, environment or clipboard.
+namespace cadence
+
+fn files_metrics(mut s: Studio) needs { ui.WindowHost } {
+    if s.files.adv.len() == 285 || s.host == 0 { return }
+    let out: Vec<f32> = []
+    let none: [u8] = ""
+    for face in 0..3u64 {
+        for i in 32..127u64 {
+            let one: [u8; 1] = [i.to_u8()]
+            out.push(ui.WindowHost.measure_text(s.host, one, 100.0, 16 + face * 2, none))
+        }
+    }
+    s.files.adv = move out
+}
+
+/// The pen position before byte `at`, including the kerning with the character after it.
+fn files_pen(s: Studio, t: str, at: u64) -> f32 needs { ui.WindowHost } {
+    if at == 0 { return 0.0 }
+    let all: [u8] = t
+    let none: [u8] = ""
+    if at >= t.len() { return ui.WindowHost.measure_text(s.host, all, 14.0, 16, none) }
+    let next = files_next(t, at)
+    ui.WindowHost.measure_text(s.host, all[0..next], 14.0, 16, none) - ui.WindowHost.measure_text(s.host, all[at..next], 14.0, 16, none)
+}
+
+fn files_caret(mut s: Studio) needs { ui.WindowHost } {
+    let i = s.files.focus_arg
+    if s.host == 0 || s.files.focus != FILES_A_FIELD || i >= s.files.fields.len() { return }
+    let one = s.files.fields[i].clone()
+    s.files.caret_x = files_pen(s, one.text, one.caret)
+    s.files.mark_x = if one.caret == one.mark { s.files.caret_x } else { files_pen(s, one.text, one.mark) }
+}
+
+fn files_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return false }
+    st.kind is .Dir
+}
+
+fn files_offer(mut out: Vec<FilesPlace>, label: str, path: str) needs { std.sys.Fs } {
+    if path.is_empty() || !files_dir(path) { return }
+    for p in out { if p.path == path { return } }
+    out.push(FilesPlace { label: label.clone(), path: path.clone() })
+}
+
+fn files_begin(mut s: Studio) needs { std.sys.Fs, std.sys.Env } {
+    s.files.begin = false
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let root = if s.song.projects.starts_with("/") { files_parent(s.song.projects) } else { "" }
+    let mode = s.files.mode.clone()
+    let out: Vec<FilesPlace> = []
+    if mode == "open" { out.push(FilesPlace { label: "Studio songs", path: FILES_STUDIO }) }
+    if mode == "import" && root != "" { files_offer(mut out, "Cadence imports", files_join(root, "imports")) }
+    if mode == "export" && root != "" { files_offer(mut out, "Exports", files_join(root, "exports")) }
+    if mode != "import" && mode != "tool" { files_offer(mut out, "Your songs", s.song.projects) }
+    if s.song.path.starts_with("/") { files_offer(mut out, "This song’s folder", files_parent(s.song.path)) }
+    files_offer(mut out, "Home", home)
+    for name in ["Music", "Documents", "Downloads", "Desktop"] { files_offer(mut out, name, files_join(home, name)) }
+    files_offer(mut out, "Computer", "/")
+    s.files.places = move out
+    let start = s.files.places[0].path.clone()
+    if mode == "open" {
+        for p in s.files.places {
+            if p.label == "Your songs" {
+                let names = std.sys.Fs.list(p.path) catch { std.sys.IoError { .. } => [] }
+                for e in names { if files_accepts("open", e.name) { start = p.path.clone(); break } }
+            }
+        }
+    } else if mode == "tool" {
+        for p in s.files.places { if p.label == "Downloads" { start = p.path.clone() } }
+    } else if mode != "import" && mode != "export" && s.song.path.starts_with("/") { start = files_parent(s.song.path) }
+    files_go(mut s, start)
+}
+
+fn files_sort(mut f: Files) {
+    let recent = f.recent
+    f.entries.sort_by(|a: FilesEntry, b: FilesEntry| -> std.Ordering {
+        if a.dir != b.dir { if a.dir { std.Ordering.Less } else { std.Ordering.Greater } }
+        else if recent && a.modified != b.modified { b.modified.cmp(a.modified) }
+        else { files_order(a.name, b.name) }
+    })
+}
+
+fn files_list(mut s: Studio) needs { std.sys.Fs, std.sys.Env } {
+    s.files.list_dir = false
+    let dir = s.files.dir.clone()
+    if dir.starts_with("~") { dir = "${std.sys.Env.var("HOME") ?? ""}${dir[1..dir.len()]}" }
+    dir = std.path.normalize(dir)
+    s.files.dir = dir.clone()
+    let out: Vec<FilesEntry> = []
+    let found = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => {
+            s.files.entries = []
+            s.files.list_error = "${files_base(dir)} is missing, or you don’t have permission to read it."
+            files_filter(mut s.files)
+            return
+        }
+    }
+    for e in found {
+        if e.name.starts_with(".") || e.kind is .Other { continue }
+        let path = files_join(dir, e.name)
+        let folder = e.kind is .Dir || e.kind is .Symlink && files_dir(path)
+        if !folder && !files_accepts(s.files.mode, e.name) && s.files.mode != "export" && s.files.mode != "link_score" { continue }
+        // The part of a live score that text can't hold; the .score beside it is the song to open.
+        if !folder && e.name.ends_with(".score.cadence") { continue }
+        let one = FilesEntry { name: e.name.clone(), path: path.clone(), dir: folder }
+        if !folder && out.len() < 4000 {
+            try {
+                let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+                one.size = st.len
+                one.modified = st.modified.ns
+            } catch { std.sys.IoError { .. } => { continue } }
+        }
+        out.push(move one)
+    }
+    s.files.entries = move out
+    files_sort(mut s.files)
+    files_filter(mut s.files)
+}
+
+fn files_follow_score(mut s: Studio) needs { std.sys.Fs } {
+    if s.files.mode != "link_score" || s.song.score_path.is_empty() || s.now < s.files.score_due { return }
+    s.files.score_due = s.now + 250000000
+    let wrong = files_wrong(s)
+    if wrong != s.files.score_line && s.files.score.len() > 0 {
+        s.files.score_line = wrong
+        if wrong > 0 {
+            s.files.scroll = 0.0
+            files_scroll(mut s, r(0.0, 0.0, s.width, s.height), maxf(0.0, wrong.to_f32() - 4.0) * 19.0)
+        }
+    }
+    let path = s.song.score_path.clone()
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch {
+        std.sys.IoError { .. } => {
+            s.files.score = []
+            s.files.score_seen = 0
+            s.files.score_error = "There is no file to show right now."
+            return
+        }
+    }
+    if st.modified.ns == s.files.score_seen { return }
+    s.files.score_seen = st.modified.ns
+    s.files.score_error = ""
+    if st.len > 2097152 { s.files.score = []; s.files.score_error = "This score is too large to show here. It stays linked."; return }
+    let words = try { std.sys.Fs.read_text(path)? } catch { _ => { s.files.score_error = "The score file can’t be read right now."; "" } }
+    s.files.score = words.lines()
+}
+
+/// Performs queued disk, clipboard and measuring work. Call once per loop turn, before drawing.
+/// Returns true when the dialog should be drawn again.
+pub fn files_pump(mut s: Studio) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost } {
+    if !s.connected && s.files.op != 0 {
+        s.files.op = 0
+        s.files.op_id = 0
+        s.files.error = "The Cadence engine stopped before that finished. Reopen Cadence, then check the file."
+    }
+    if s.modal == "" { return false }
+    let beat = s.now / 530000000
+    let again = beat != s.files.beat || s.files.begin || s.files.list_dir || s.files.paste || !s.files.copy.is_empty()
+    s.files.beat = beat
+    files_metrics(mut s)
+    s.files.now = std.sys.Clock.wall().ns
+    if s.files.begin { files_begin(mut s) }
+    if s.files.list_dir { files_list(mut s) }
+    if s.files.preview_due != 0 && s.now >= s.files.preview_due && s.files.preview_id == 0 { files_ask_preview(mut s) }
+    files_follow_score(mut s)
+    if !s.files.copy.is_empty() {
+        let value = std.mem.take(mut s.files.copy)
+        if !ui.engine.host_clipboard_write(s.host, value) {
+            s.files.copied = 0
+            s.files.error = "The clipboard is unavailable. Nothing was copied."
+        }
+    }
+    if s.files.paste {
+        s.files.paste = false
+        if ui.engine.host_clipboard_read(s.host) is .Some(value) {
+            let at = s.files.focus_arg
+            if at < s.files.fields.len() { files_insert(mut s.files.fields[at], value); files_edited(mut s, at) }
+        }
+    }
+    files_caret(mut s)
+    again
+}

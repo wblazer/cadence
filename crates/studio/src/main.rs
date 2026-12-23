@@ -10,6 +10,8 @@ mod midi;
 mod midi_input;
 mod plugins;
 mod printing;
+#[path = "../../../blood/score/mod.rs"]
+mod score;
 mod storage;
 mod stretch;
 mod studio;
@@ -23,15 +25,17 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--clap-worker") => return cadence_clap::worker_main(),
+        Some("--blood") => return actions::blood::serve(&args[1..]),
         Some("ctl") => return cadence_bridge::run_ctl(&args[1..]),
         Some("mcp") => return cadence_bridge::run_mcp(),
+        Some("score") => return score::run(&args[1..]),
         Some("--version" | "-V") => {
             println!("Cadence Studio {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         Some("--help" | "-h") => {
             println!(
-                "Cadence · native music workstation\n\n  ./cadence                 Open the studio\n  ./cadence --blank         Start with an empty phrase\n  ./cadence --silent        Run without an output device\n  ./cadence --version       Show the installed studio version\n  ./cadence ctl status      Inspect the open song\n  ./cadence ctl help        List live commands\n  ./cadence mcp             Start the stdio MCP bridge\n  ./cadence --serve         Serve a silent session without a window\n  ./cadence --snap FILE     Render the studio offscreen"
+                "Cadence · native music workstation\n\n  ./cadence                 Open the studio\n  ./cadence --blank         Start with an empty phrase\n  ./cadence --silent        Run without an output device\n  ./cadence --version       Show the installed studio version\n  ./cadence ctl status      Inspect the open song\n  ./cadence ctl help        List live commands\n  ./cadence mcp             Start the stdio MCP bridge\n  ./cadence score help      Turn songs into editable text and back\n  ./cadence --serve         Serve a silent session without a window\n  ./cadence --snap FILE     Render the studio offscreen"
             );
             return Ok(());
         }

@@ -1,0 +1,241 @@
+namespace cadence
+
+// Sound card, microphone and MIDI, plus the strip that carries a microphone take from start to keep.
+
+@derive(std.Json)
+pub struct DevOutput { state: str = "", selected: Option<str> = .None, profile: str = "normal", requested_hz: Option<u64> = .None }
+@derive(std.Json)
+pub struct DevInput { selected: Option<str> = .None, @std.Json(raw: true) channels: str = "\"auto\"" }
+@derive(std.Json)
+pub struct DevAudio { output: DevOutput = DevOutput {}, input: DevInput = DevInput {} }
+@derive(std.Json)
+pub struct DevMidiOut { port: Option<str> = .None, error: Option<str> = .None }
+@derive(std.Json)
+pub struct DevMidi { input: Option<str> = .None, error: Option<str> = .None, output: DevMidiOut = DevMidiOut {} }
+@derive(std.Json)
+pub struct DevState {
+    silent: bool = false
+    scanning: bool = false
+    outputs: Vec<str> = []
+    inputs: Vec<str> = []
+    midi_inputs: Vec<str> = []
+    midi_outputs: Vec<str> = []
+    audio: DevAudio = DevAudio {}
+    midi: DevMidi = DevMidi {}
+    problem: Option<str> = .None
+}
+/// A microphone take in flight, as the pulse reports it.
+@derive(std.Json)
+pub struct MicTake { phase: str = "", beat: f32 = 0.0, seconds: f32 = 0.0, peak: f32 = 0.0, hearing: bool = false, peaks: Option<Vec<f32>> = .None }
+
+pub struct Devices { open: bool = false, known: bool = false, state: DevState = DevState {}, list: u64 = 0 }
+
+pub const A_DEV: u32 = 140
+pub const A_DEV_CLOSE: u32 = 141
+pub const A_DEV_SCAN: u32 = 142
+pub const A_DEV_LIST: u32 = 143
+pub const A_DEV_PICK: u32 = 144
+pub const A_DEV_FEEL: u32 = 145
+pub const A_DEV_RATE: u32 = 146
+pub const A_DEV_SIDE: u32 = 147
+pub const A_DEV_RELEASE: u32 = 148
+pub const A_MIC: u32 = 149
+pub const A_MIC_STOP: u32 = 150
+pub const A_MIC_HEAR: u32 = 151
+pub const A_MIC_KEEP: u32 = 152
+pub const A_MIC_DROP: u32 = 153
+pub const A_REC_MENU: u32 = 154
+
+fn device(mut s: Studio, body: str) { send(mut s,"{\"action\":\"device\",\"do\":${body}}") }
+fn mic(mut s: Studio, step: str) { send(mut s,"{\"action\":\"take\",\"step\":\"${step}\"}") }
+
+fn port_at(list: [str], name: Option<str>) -> Option<u64> {
+    if name is .Some(n) { for i in 0u64..list.len() { if list[i] == n { return .Some(i) } } }
+    .None
+}
+
+fn choose_output(mut s: Studio, port: Option<u64>, profile: str, rate: u64) {
+    let at = if port is .Some(i) { ",\"port\":${i}" } else { "" }
+    let hz = if rate > 0u64 { ",\"rate\":${rate}" } else { "" }
+    device(mut s,"\"output\"${at}${hz},\"profile\":\"${profile}\"")
+}
+
+pub fn devices_take(mut s: Studio, bytes: [u8]) {
+    s.dev.state = std.json.decode_bytes<DevState>(bytes) ?? DevState {}
+    s.dev.known = true
+}
+
+pub fn devices_act(mut s: Studio, id: u32, arg: u64) -> bool {
+    if id < A_DEV || id > A_REC_MENU { return false }
+    let out = s.dev.state.audio.output.clone()
+    let feels: [str; 3] = ["live","normal","mix"]
+    let rates: [u64; 4] = [0,44100,48000,96000]
+    match id {
+        A_DEV => { s.dev.open = !s.dev.open; s.dev.list = 0; s.idea.open = false; if s.dev.open { device(mut s,if s.dev.known { "\"list\"" } else { "\"scan\"" }) } }
+        A_DEV_CLOSE => s.dev.open = false
+        A_DEV_SCAN => device(mut s,"\"scan\"")
+        A_DEV_LIST => s.dev.list = if s.dev.list == arg { 0u64 } else { arg }
+        A_DEV_PICK => {
+            // The first row of every list is the default, or no connection for MIDI.
+            let port: Option<u64> = if arg == 0u64 { .None } else { .Some(arg-1u64) }
+            let at = if arg == 0u64 { "" } else { ",\"port\":${arg-1u64}" }
+            let list = s.dev.list
+            if list == 1u64 { choose_output(mut s,port,out.profile,out.requested_hz ?? 0u64) }
+            if list == 2u64 { let ch = s.dev.state.audio.input.channels.clone(); device(mut s,"\"input\"${at},\"channels\":${ch}") }
+            if list == 3u64 { device(mut s,"\"midi_input\"${at}") }
+            if list == 4u64 { device(mut s,"\"midi_output\"${at}") }
+            s.dev.list = 0
+        }
+        A_DEV_FEEL => { let port = port_at(s.dev.state.outputs,out.selected); choose_output(mut s,port,feels[arg%3u64],out.requested_hz ?? 0u64) }
+        A_DEV_RATE => { let port = port_at(s.dev.state.outputs,out.selected); choose_output(mut s,port,out.profile,rates[arg%4u64]) }
+        A_DEV_SIDE => {
+            let all: [str; 4] = ["\"auto\"","{\"mono\":1}","{\"mono\":2}","{\"stereo\":1}"]
+            let at = if port_at(s.dev.state.inputs,s.dev.state.audio.input.selected) is .Some(i) { ",\"port\":${i}" } else { "" }
+            device(mut s,"\"input\"${at},\"channels\":${all[arg%4u64]}")
+        }
+        A_DEV_RELEASE => device(mut s,if out.state == "released" || out.state == "unavailable" { "\"retry\"" } else { "\"release\"" })
+        A_MIC => { s.dev.open = false; mic(mut s,"start") }
+        A_MIC_STOP => mic(mut s,"stop")
+        A_MIC_HEAR => mic(mut s,"hear")
+        A_MIC_KEEP => { mic(mut s,"keep"); s.sh.reveal = true }
+        A_MIC_DROP => { if arg == 1u64 { s.sh.drop = 0; mic(mut s,"discard") } else { s.sh.drop = s.now+6000000000u64 } }
+        _ => {}
+    }
+    true
+}
+
+pub fn devices_rect(s: Studio, l: Layout) -> ui.Rect {
+    let w = minf(420.0,s.width-16.0)
+    let h = minf(434.0,s.height-l.top.h-l.status.h-12.0)
+    r(s.width-w-8.0,s.height-l.status.h-h-6.0,w,h)
+}
+
+fn dev_row(mut p: Paint, s: Studio, a: ui.Rect, name: str, value: str, which: u64, tip: str) {
+    text(mut p,r(a.x,a.y,92.0,a.h),name,DIM,12.5,1)
+    let box = r(a.x+92.0,a.y+2.0,a.w-92.0,a.h-4.0)
+    fill(mut p,box,if hot(p,box) { 0x3a3a45 } else { 0x17171c },6.0)
+    text(mut p,r(box.x+10.0,box.y,box.w-34.0,box.h),value,WHITE,12.5,1)
+    icon(mut p,I_CHEVRON,box.x+box.w-15.0,box.y+box.h*0.5,DIM,11.0)
+    hit(mut p,box,A_DEV_LIST,tip,which)
+}
+
+fn output_words(s: Studio) -> str {
+    if s.dev.state.silent { return "Silent mode · nothing reaches the speakers" }
+    match s.dev.state.audio.output.state {
+        "streaming" => "Playing through ${if s.live.device == "" { "the system output" } else { s.live.device.clone() }}"
+        "connecting" => "Connecting…"
+        "released" => "Released, so another app can use the device"
+        _ => "No sound output right now"
+    }
+}
+
+pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
+    if !s.dev.open { return }
+    let a = devices_rect(s,l)
+    let d = s.dev.state
+    let whole = p.clip
+    p.overlay = true
+    card(mut p,a,12.0)
+    hit(mut p,a,A_NOOP,"Sound settings belong to this computer, not to the song")
+    p.clip = intersect(whole,a)
+    let x = a.x+18.0
+    let w = a.w-36.0
+    text(mut p,r(x,a.y+12.0,w,24.0),"Sound and MIDI",WHITE,16.0,2)
+    chip(mut p,r(a.x+a.w-40.0,a.y+10.0,28.0,28.0),A_DEV_CLOSE,I_CLOSE,"Close",DIM,false,12.0)
+    let trouble = d.problem ?? ""
+    circle(mut p,x+4.0,a.y+50.0,3.5,if trouble != "" { RED } else if d.audio.output.state == "streaming" { MINT } else { MUTED })
+    text(mut p,r(x+16.0,a.y+40.0,w-16.0,20.0),if trouble != "" { trouble } else { output_words(s) },if trouble != "" { RED } else { DIM },12.0,1)
+    let y = a.y+70.0
+    if s.dev.list != 0u64 {
+        let names = if s.dev.list == 1u64 { d.outputs.clone() } else if s.dev.list == 2u64 { d.inputs.clone() } else if s.dev.list == 3u64 { d.midi_inputs.clone() } else { d.midi_outputs.clone() }
+        let titles: [str; 4] = ["Speakers","Microphone","MIDI keyboard","MIDI out"]
+        let back = r(x,y,72.0,26.0)
+        button(mut p,back,"‹ Back")
+        hit(mut p,back,A_DEV_LIST,"Back to sound settings",s.dev.list)
+        text(mut p,r(x+84.0,y,w-84.0,26.0),titles[s.dev.list-1u64],WHITE,14.0,2)
+        y += 36.0
+        for i in 0u64..names.len()+1u64 {
+            if y+34.0 > a.y+a.h { break }
+            let row = r(x-6.0,y,w+12.0,32.0)
+            if hot(p,row) { fill(mut p,row,0x3a3a45,6.0) }
+            text(mut p,r(x+6.0,y,w-12.0,32.0),if i > 0u64 { names[i-1u64].clone() } else if s.dev.list > 2u64 { "Not connected" } else { "System default" },if i == 0u64 { DIM } else { WHITE },13.0,1)
+            hit(mut p,row,A_DEV_PICK,"Use this one",i)
+            y += 34.0
+        }
+        if names.len() == 0u64 { text(mut p,r(x+6.0,y+4.0,w-12.0,22.0),if d.scanning { "Looking…" } else { "Nothing else found. Plug it in, then look again." },MUTED,12.0,1) }
+        p.clip = whole
+        p.overlay = false
+        return
+    }
+    dev_row(mut p,s,r(x,y,w,34.0),"Speakers",d.audio.output.selected ?? "System default",1,"Choose where the song plays")
+    y += 40.0
+    text(mut p,r(x,y,92.0,30.0),"Response",DIM,12.5,1)
+    segment(mut p,r(x+92.0,y,w-92.0,30.0),["Live","Normal","Mix"],if d.audio.output.profile == "live" { 0u64 } else if d.audio.output.profile == "mix" { 2u64 } else { 1u64 },A_DEV_FEEL,"Live answers fastest, Mix is steadiest for heavy songs")
+    y += 38.0
+    text(mut p,r(x,y,92.0,30.0),"Rate",DIM,12.5,1)
+    let hz = d.audio.output.requested_hz ?? 0u64
+    segment(mut p,r(x+92.0,y,w-92.0,30.0),["Auto","44.1","48","96 kHz"],if hz == 44100u64 { 1u64 } else if hz == 48000u64 { 2u64 } else if hz == 96000u64 { 3u64 } else { 0u64 },A_DEV_RATE,"Auto follows the device")
+    y += 42.0
+    fill(mut p,r(x,y,w,1.0),0x3b3b45)
+    y += 10.0
+    dev_row(mut p,s,r(x,y,w,34.0),"Microphone",d.audio.input.selected ?? "System default",2,"Choose what a microphone take records")
+    y += 40.0
+    text(mut p,r(x,y,92.0,30.0),"Channels",DIM,12.5,1)
+    let ch = d.audio.input.channels
+    segment(mut p,r(x+92.0,y,w-92.0,30.0),["Auto","Left","Right","Stereo"],if ch.contains("stereo") { 3u64 } else if ch.contains("mono") { if ch.contains("2") { 2u64 } else { 1u64 } } else { 0u64 },A_DEV_SIDE,"Which input channels to record")
+    y += 42.0
+    fill(mut p,r(x,y,w,1.0),0x3b3b45)
+    y += 10.0
+    dev_row(mut p,s,r(x,y,w,34.0),"Keyboard",d.midi.input ?? "Not connected",3,"Choose a MIDI keyboard to play the focused track")
+    y += 40.0
+    dev_row(mut p,s,r(x,y,w,34.0),"MIDI out",d.midi.output.port ?? "Not connected",4,"Send the focused track to other gear")
+    y += 44.0
+    let half = (w-16.0)/3.0
+    let scan = r(x,y,half,34.0)
+    button(mut p,scan,if d.scanning { "Looking…" } else { "Look again" })
+    hit(mut p,scan,A_DEV_SCAN,"Find devices you just plugged in")
+    let free = r(x+half+8.0,y,half,34.0)
+    button(mut p,free,if d.audio.output.state == "released" || d.audio.output.state == "unavailable" { "Reconnect" } else { "Release" })
+    hit(mut p,free,A_DEV_RELEASE,"Let another app use the sound card, or take it back")
+    primary(mut p,r(x+(half+8.0)*2.0,y,half,34.0),"Record mic",A_MIC,"Record the microphone onto a new clip while the song plays")
+    p.clip = whole
+    p.overlay = false
+}
+
+/// The microphone take, in the same place an agent's take appears.
+pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
+    if s.live.take is .Some(t) {
+        let w = minf(620.0,s.width-24.0)
+        let a = r((s.width-w)*0.5,l.over.y-62.0,w,52.0)
+        p.overlay = true
+        card(mut p,a,10.0)
+        hit(mut p,a,A_NOOP,"A microphone take. Your song changes only when you keep it.")
+        let review = t.phase == "review"
+        circle(mut p,a.x+18.0,a.y+26.0,5.0,if review { LILAC } else { RED })
+        if s.sh.drop > s.now { draw_drop(mut p,a,A_MIC_DROP); p.overlay = false; return true }
+        let words = if review { "Take" } else if t.phase == "opening" { "Opening…" } else if t.phase == "recording" { "Recording" } else { "Finishing…" }
+        text(mut p,r(a.x+32.0,a.y+6.0,76.0,22.0),words,WHITE,13.0,2)
+        text(mut p,r(a.x+32.0,a.y+25.0,76.0,18.0),"${std.text.fmt_f32_fixed(t.seconds,1)} s",DIM,12.0,1)
+        let end = a.x+a.w-(if review { 238.0 } else { 88.0 })
+        let lane = r(a.x+112.0,a.y+9.0,maxf(0.0,end-a.x-122.0),34.0)
+        fill(mut p,lane,0x17171c,5.0)
+        if t.peaks is .Some(v) {
+            let step = lane.w/maxf(1.0,v.len().to_f32())
+            for i in 0u64..v.len() { let h = maxf(1.5,minf(1.0,v[i])*30.0); fill(mut p,r(lane.x+i.to_f32()*step,lane.y+17.0-h*0.5,maxf(1.0,step-1.0),h),LILAC,0.8) }
+        } else {
+            fill(mut p,r(lane.x+6.0,lane.y+14.0,(lane.w-12.0)*meter_level(t.peak),6.0),if t.peak > 0.98 { RED } else { MINT },3.0)
+        }
+        if review {
+            let hear = r(end,a.y+10.0,68.0,32.0)
+            button(mut p,hear,if t.hearing { "Stop" } else { "Hear" },t.hearing,LILAC)
+            hit(mut p,hear,A_MIC_HEAR,"Play the take with the song")
+            primary(mut p,r(end+74.0,a.y+10.0,72.0,32.0),"Keep",A_MIC_KEEP,"Place it on the timeline as one undoable edit")
+            let drop = r(end+152.0,a.y+10.0,76.0,32.0)
+            button(mut p,drop,"Discard")
+            hit(mut p,drop,A_MIC_DROP,"Throw this take away")
+        } else { primary(mut p,r(end,a.y+10.0,78.0,32.0),"Stop",A_MIC_STOP,"Stop recording and listen back") }
+        p.overlay = false
+        return true
+    }
+    false
+}

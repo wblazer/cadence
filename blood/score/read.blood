@@ -1,0 +1,306 @@
+namespace notation
+
+/// One instruction: where its words sit in the text, and what they should say after an edit.
+priv struct Row {
+    priv line: u64
+    priv cols: Vec<u64> = []
+    priv words: Vec<str> = []
+    priv now: Vec<str> = []
+    priv after: Vec<str> = []
+    priv prior: Tone = Tone {}
+}
+
+priv fn blank(ch: u8) -> bool {
+    ch == ' ' || ch == '\t' || ch == '\r'
+}
+
+priv fn scan(text: str, line: u64) -> Row fails { Problem } {
+    let row = Row { line }
+    let i: u64 = 0
+    while i < text.len() {
+        if blank(text.byte(i)) { i += 1; continue }
+        if text.byte(i) == '#' { break }
+        let start = i
+        if text.byte(i) == '"' {
+            i += 1
+            while i < text.len() && text.byte(i) != '"' {
+                if text.byte(i) == '\\' { i += 1 }
+                i += 1
+            }
+            if i >= text.len() { fail Problem { message: "unclosed quoted name" } }
+            i += 1
+            if i < text.len() && !blank(text.byte(i)) {
+                fail Problem { message: "put a space after the quoted name" }
+            }
+        } else {
+            while i < text.len() && !blank(text.byte(i)) { i += 1 }
+        }
+        if i - start > 4096 || row.words.len() >= 4096 { fail Problem { message: "split this long line" } }
+        row.cols.push(start)
+        row.words.push(text[start..i].clone())
+    }
+    row
+}
+
+priv struct Reader {
+    priv rows: Vec<Row> = []
+    priv score: Score = Score {}
+    priv patterns: Map<str, Phrase> = Map.new()
+    priv ids: Set<u64> = Set.new()
+    priv top: u64 = 0
+    /// Every clip's notes as the text spells them, in the order of the clips in the score.
+    priv notes: Vec<Vec<Tone>> = []
+    /// The row that opens each of those clips.
+    priv heads: Vec<u64> = []
+    priv span: f64 = 0.0
+    priv events: u64 = 0
+    priv words: u64 = 0
+    priv work: u64 = 0
+    priv looped: bool = false
+    priv mixed: bool = false
+    priv ended: bool = false
+}
+
+priv fn quoted(text: str) -> str fails { Problem } {
+    if !text.starts_with("\"") { fail Problem { message: "put names in double quotes, got $text" } }
+    let name: str = std.json.decode(text) catch {
+        std.json.Bad { .. } => { fail Problem { message: "invalid escape in quoted name" } }
+    }
+    if name.trim().is_empty() { fail Problem { message: "enter a name" } }
+    name
+}
+
+priv fn unique(mut reader: Reader, text: str) -> u64 fails { Problem } {
+    let key = whole(text) catch {
+        Problem { .. } => { fail Problem { message: "start with a number of its own, then the name: got $text" } }
+    }
+    if key == 0 || key > 9000000000000000 { fail Problem { message: "use an ID from 1 up" } }
+    if !reader.ids.insert(key) {
+        fail Problem { message: "ID $key is taken; every track and clip needs its own. ${reader.top + 1} is free so far" }
+    }
+    if key > reader.top { reader.top = key }
+    key
+}
+
+priv fn setting(word: str) -> Option<(str, f64)> fails { Problem } {
+    let at = word.find("=") catch { NotFound {} => { return .None } }
+    .Some((word[0..at].clone(), number(word[at + 1..word.len()])?))
+}
+
+priv fn tempo_row(words: Vec<str>) -> Tempo fails { Problem } {
+    if words.len() != 3 && (words.len() != 4 || words[3] != "ramp") { fail Problem { message: "tempo BEAT BPM [ramp]" } }
+    let out = Tempo { beat: time(words[1])?, bpm: number(words[2])?, ramp: words.len() == 4 }
+    if out.beat <= 0.0 { fail Problem { message: "the song line sets the first tempo; place this later" } }
+    if out.bpm < 30.0 || out.bpm > 300.0 { fail Problem { message: "use 30–300 BPM" } }
+    out
+}
+
+priv fn meter_row(words: Vec<str>) -> Meter fails { Problem } {
+    if words.len() == 3 {
+        let parts = words[2].split("/")
+        if parts.len() == 2 {
+            let out = Meter { beat: time(words[1])?, numerator: whole(parts[0])?, denominator: whole(parts[1])? }
+            if out.numerator > 0 && out.numerator < 256 && out.denominator > 0 && out.denominator < 256 { return out }
+        }
+    }
+    fail Problem { message: "meter BEAT 7/8" }
+}
+
+priv fn header(mut reader: Reader, row: Row) fails { Problem } {
+    let cmd = row.words[0]
+    let words = row.words
+    if reader.score.tracks.len() > 0 { fail Problem { message: "put $cmd before the first track" } }
+    match cmd {
+        "song" => {
+            if !reader.rows.is_empty() { fail Problem { message: "only one song line" } }
+            if words.len() != 4 { fail Problem { message: "start with song \"Title\" BEATS BPM" } }
+            reader.score.name = quoted(words[1])?
+            reader.score.length = number(words[2])?
+            reader.score.bpm = number(words[3])?
+            if reader.score.length < 0.25 || reader.score.length > 16384.0 { fail Problem { message: "a song is 0.25–16384 beats" } }
+            if reader.score.bpm < 30.0 || reader.score.bpm > 300.0 { fail Problem { message: "use 30–300 BPM" } }
+            reader.score.loop_end = reader.score.length
+        },
+        "studio" => {
+            if !reader.score.studio.is_empty() { fail Problem { message: "only one studio line" } }
+            if words.len() != 2 || words[1].len() > 16 { fail Problem { message: "leave this line as Cadence wrote it: studio and one short mark" } }
+            reader.score.studio = words[1].clone()
+        },
+        "pattern" => {
+            if words.len() < 3 { fail Problem { message: "pattern NAME NOTES…" } }
+            if reader.patterns.contains(words[1]) { fail Problem { message: "pattern '${words[1]}' already exists" } }
+            reader.patterns.insert(words[1].clone(), phrase(words)?)
+        },
+        "tempo" => { reader.score.tempos.push(tempo_row(words)?) },
+        "meter" => { reader.score.meters.push(meter_row(words)?) },
+        "loop" => {
+            if reader.looped { fail Problem { message: "only one loop line" } }
+            if words.len() != 4 || (words[3] != "on" && words[3] != "off") { fail Problem { message: "loop START END on|off" } }
+            reader.looped = true
+            reader.score.loop_start = time(words[1])?
+            reader.score.loop_end = time(words[2])?
+            reader.score.looping = words[3] == "on"
+            if reader.score.loop_end > reader.score.length || reader.score.loop_start + 0.0625 > reader.score.loop_end {
+                fail Problem { message: "the loop must fit the song" }
+            }
+        },
+        "mix" => {
+            if reader.mixed || words.len() < 2 { fail Problem { message: "one line: mix master=0.85 swing=0 click" } }
+            reader.mixed = true
+            for i in 1..words.len() {
+                if words[i] == "click" { reader.score.click = true; continue }
+                let .Some(pair) = setting(words[i])? else { fail Problem { message: "mix takes master=, swing= and click, not '${words[i]}'" } }
+                if pair.0 == "master" { reader.score.master = pair.1 }
+                else if pair.0 == "swing" { reader.score.swing = pair.1 }
+                else { fail Problem { message: "mix takes master=, swing= and click, not '${words[i]}'" } }
+            }
+        },
+        _ => { fail Problem { message: "unknown instruction '$cmd'" } },
+    }
+}
+
+priv fn track_row(mut reader: Reader, row: Row) fails { Problem } {
+    let words = row.words
+    if words.len() < 4 { fail Problem { message: "track ID \"Name\" \"Sound\" [gain=0.7 pan=0 reverb=0.1 delay=0 mute solo tone=…]" } }
+    let track = Track { id: unique(mut reader, words[1])?, line: row.line, name: quoted(words[2])? }
+    if words[3] != "studio" { track.sound = quoted(words[3])? }
+    for i in 4..words.len() {
+        if words[i] == "mute" { track.muted = true; continue }
+        if words[i] == "solo" { track.solo = true; continue }
+        let .Some(pair) = setting(words[i])? else { fail Problem { message: "'${words[i]}' isn't a track setting; use mute, solo, gain=, pan=, reverb=, delay= or a sound control like tone=" } }
+        match pair.0 {
+            "gain" => { track.gain = pair.1 },
+            "pan" => { track.pan = pair.1 },
+            "reverb" => { track.reverb = pair.1 },
+            "delay" => { track.delay = pair.1 },
+            _ => {
+                if !tweakable(pair.0) { fail Problem { message: "unknown setting '${pair.0}'" } }
+                track.tweaks.push(Setting { key: pair.0.clone(), value: pair.1 })
+            },
+        }
+    }
+    reader.score.tracks.push(move track)
+    reader.span = 0.0
+}
+
+priv fn clip_row(mut reader: Reader, row: Row) fails { Problem } {
+    let words = row.words
+    if reader.score.tracks.is_empty() { fail Problem { message: "start a track before a clip" } }
+    if words.len() < 5 { fail Problem { message: "clip ID \"Name\" START LENGTH [mute] [audio]" } }
+    let clip = Clip { id: unique(mut reader, words[1])?, line: row.line, name: quoted(words[2])?, start: time(words[3])?, length: time(words[4])? }
+    for i in 5..words.len() {
+        if words[i] == "mute" { clip.muted = true }
+        else if words[i] == "audio" { clip.audio = true }
+        else { fail Problem { message: "a clip only takes mute or audio, not '${words[i]}'" } }
+    }
+    if clip.length < TINY { fail Problem { message: "give the clip a length" } }
+    if clip.start + clip.length > reader.score.length + 0.00000001 {
+        fail Problem { message: "clip ends at beat ${exact(clip.start + clip.length)}, after the song's ${exact(reader.score.length)}" }
+    }
+    if reader.heads.len() >= 4096 { fail Problem { message: "song exceeds 4096 clips" } }
+    reader.span = clip.length
+    reader.heads.push(reader.rows.len())
+    reader.notes.push([])
+    let track = reader.score.tracks.len() - 1
+    reader.score.tracks[track].clips.push(move clip)
+}
+
+priv fn music_row(mut reader: Reader, mut row: Row) fails { Problem } {
+    if reader.span == 0.0 { fail Problem { message: "start a clip before adding notes" } }
+    let track = reader.score.tracks.len() - 1
+    let clip = reader.score.tracks[track].clips.len() - 1
+    if reader.score.tracks[track].clips[clip].audio { fail Problem { message: "an audio clip can't hold notes" } }
+    let into = reader.notes.len() - 1
+    let index = reader.rows.len()
+    let before = reader.notes[into].len()
+    if row.words[0] == "change" {
+        reader.work += before
+        if reader.work > 32000000 { fail Problem { message: "too many changes; split the clip" } }
+        row.prior = change(mut reader.notes[into], index, row.words)?
+    } else if row.words[0] == "line" {
+        if row.words.len() < 3 { fail Problem { message: "line BEAT NOTES…" } }
+        sound(mut reader.notes[into], index, phrase(row.words)?, Play { at: time(row.words[1])? }, MOST_NOTES - reader.events)?
+    } else {
+        let play = playing(row.words)?
+        let .Some(body) = reader.patterns.get_view(row.words[2]) else {
+            fail Problem { message: "no pattern '${row.words[2]}'; define it above the tracks" }
+        }
+        sound(mut reader.notes[into], index, body, play, MOST_NOTES - reader.events)?
+    }
+    reader.events += reader.notes[into].len() - before
+}
+
+/// Runs once a clip is complete, so a `change` may still pull a note back inside it.
+priv fn finish_clip(mut reader: Reader) fails { Problem } {
+    if reader.span == 0.0 { return }
+    let i = reader.notes.len() - 1
+    for n in reader.notes[i] {
+        if n.pitch > 127 { continue }
+        if n.start < 0.0 || n.start + n.length > reader.span + 0.00006 {
+            let row = reader.rows[n.row].line
+            fail Problem { message: "line $row: ${key_name(n.pitch)} at ${beat(n.start)} for ${span(n.length)} doesn't fit the clip's ${exact(reader.span)} beats" }
+        }
+    }
+}
+
+priv fn accept(mut reader: Reader, move row: Row) fails { Problem } {
+    if row.words.is_empty() { return }
+    reader.words += row.words.len()
+    if reader.words > 500000 || reader.rows.len() > 100000 { fail Problem { message: "score too long" } }
+    if reader.ended { fail Problem { message: "unexpected music after end" } }
+    let cmd = row.words[0].clone()
+    if reader.rows.is_empty() && cmd != "song" { fail Problem { message: "start with song \"Title\" BEATS BPM" } }
+    match cmd {
+        "end" => {
+            if row.words.len() != 1 { fail Problem { message: "write end on its own line" } }
+            finish_clip(mut reader)?
+            reader.ended = true
+        },
+        "track" => { finish_clip(mut reader)?; track_row(mut reader, row)? },
+        "clip" => { finish_clip(mut reader)?; clip_row(mut reader, row)? },
+        "play" | "line" | "change" => { music_row(mut reader, mut row)? },
+        _ => { header(mut reader, row)? },
+    }
+    row.now = row.words.clone()
+    reader.rows.push(move row)
+}
+
+priv fn read(text: str) -> Reader fails { Problem } {
+    if text.len() > 8388608 { fail Problem { message: "score exceeds 8 MiB" } }
+    let reader = Reader {}
+    let line: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        line += 1
+        if line > 120000 { fail Problem { message: "score exceeds 120000 lines" } }
+        let end = text.find_from("\n", pos) ?? text.len()
+        try {
+            let row = scan(text[pos..end], line)?
+            accept(mut reader, move row)?
+        } catch {
+            Problem { message } => {
+                if message.starts_with("line ") && message.contains(" doesn't fit ") { fail Problem { message } }
+                fail Problem { message: "line $line: $message" }
+            }
+        }
+        pos = end + 1
+    }
+    if !reader.ended { fail Problem { message: "incomplete score: finish with end on its own line" } }
+    let played: Set<str> = Set.new()
+    for row in reader.rows { if row.words[0] == "play" { played.insert(row.words[2].clone()) } }
+    for row in reader.rows {
+        if row.words[0] == "pattern" && !played.contains(row.words[1]) {
+            reader.score.idle.push("line ${row.line}: nothing plays pattern '${row.words[1]}', so editing it changes no music")
+        }
+    }
+    let k: u64 = 0
+    for track in mut reader.score.tracks {
+        for clip in mut track.clips {
+            for n in reader.notes[k] {
+                clip.notes.push(Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity })
+            }
+            k += 1
+        }
+    }
+    reader
+}

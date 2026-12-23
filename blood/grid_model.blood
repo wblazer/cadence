@@ -1,0 +1,831 @@
+namespace cadence
+
+pub const GU_INPUT: u32 = 1
+pub const GU_BEAT: u32 = 2
+pub const GU_FOLLOWER: u32 = 3
+pub const GU_OSC: u32 = 4
+pub const GU_NOISE: u32 = 5
+pub const GU_LFO: u32 = 6
+pub const GU_CONTROL: u32 = 7
+pub const GU_ENVELOPE: u32 = 8
+pub const GU_STEPS: u32 = 9
+pub const GU_PHASE: u32 = 10
+pub const GU_LANE: u32 = 11
+pub const GU_PULSE: u32 = 12
+pub const GU_CONSTANT: u32 = 13
+pub const GU_SCALE: u32 = 14
+pub const GU_ADD: u32 = 15
+pub const GU_MULTIPLY: u32 = 16
+pub const GU_MIX: u32 = 17
+pub const GU_FILTER: u32 = 18
+pub const GU_SHAPE: u32 = 19
+pub const GU_RESONATE: u32 = 20
+pub const GU_HOLD: u32 = 21
+pub const GU_SLEW: u32 = 22
+
+pub const GRID_MAX: u64 = 32
+pub const GOLD: u32 = 0xf6c773
+pub const JADE: u32 = 0x6bd5c5
+
+/// One module's settings. The tables below give each slot its name, range and place on the wire.
+@derive(Copy)
+pub struct GridUnit {
+    kind: u32 = 0
+    mode: u64 = 0
+    v: [f32; 4] = [0.0,0.0,0.0,0.0]
+    n: [u64; 3] = [0,0,0]
+    row: [f32; 8] = [0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]
+    src: [u64; 3] = [0,0,0]
+}
+
+@derive(Copy)
+pub struct GridNode { id: u64, unit: GridUnit }
+
+/// A circuit. Outputs name node ids; a right output of 0 follows the left.
+pub struct GridGraph { name: str = "", nodes: Vec<GridNode> = [], left: u64 = 0, right: u64 = 0 }
+
+pub struct GridParam { key: str, name: str, min: f32, max: f32, home: f32 }
+pub struct GridCount { key: str, name: str, min: u64, max: u64 }
+pub struct GridPort { key: str, optional: bool = false }
+
+pub fn grid_kind(kind: u32) -> str {
+    let names: [str; 23] = ["","input","beat","follower","osc","noise","lfo","control","envelope","steps","phase","lane","pulse","constant","scale","add","multiply","mix","filter","shape","resonate","hold","slew"]
+    names[kind.to_u64()].clone()
+}
+
+fn gp(key: str, name: str, min: f32, max: f32, home: f32) -> GridParam { GridParam { key: key.clone(), name: name.clone(), min, max, home } }
+fn gn(key: str, name: str, min: u64, max: u64) -> GridCount { GridCount { key: key.clone(), name: name.clone(), min, max } }
+fn need(key: str) -> GridPort { GridPort { key: key.clone() } }
+fn may(key: str) -> GridPort { GridPort { key: key.clone(), optional: true } }
+
+pub fn grid_params(kind: u32) -> Vec<GridParam> {
+    match kind {
+        GU_BEAT => [gp("beats","Cycle",0.0625,64.0,1.0),gp("offset","Start",0.0,1.0,0.0)]
+        GU_FOLLOWER => [gp("attack","Attack",0.0001,2.0,0.003),gp("release","Release",0.0001,5.0,0.25)]
+        GU_OSC => [gp("ratio","Ratio",0.0625,32.0,1.0),gp("detune","Detune",-100.0,100.0,0.0),gp("index","Phase depth",-4.0,4.0,0.25),gp("width","Width",0.05,0.95,0.5)]
+        GU_LFO => [gp("hz","Rate",0.01,200.0,1.0),gp("offset","Start",0.0,1.0,0.0)]
+        GU_ENVELOPE => [gp("attack","Attack",0.0,20.0,0.003),gp("decay","Decay",0.0,20.0,0.25),gp("sustain","Sustain",0.0,1.0,0.0),gp("release","Release",0.0,20.0,0.25)]
+        GU_STEPS => [gp("hz","Rate",0.01,200.0,5.0)]
+        GU_PHASE => [gp("offset","Start",0.0,1.0,0.0)]
+        GU_PULSE => [gp("width","Width",0.05,0.95,0.5)]
+        GU_CONSTANT => [gp("value","Value",-64.0,64.0,1.0)]
+        GU_SCALE => [gp("gain","Gain",-64.0,64.0,1.0),gp("bias","Bias",-64.0,64.0,0.0)]
+        GU_MIX => [gp("balance","Balance",0.0,1.0,0.5),gp("depth","Depth",-2.0,2.0,1.0)]
+        GU_FILTER => [gp("hz","Cutoff",10.0,24000.0,1600.0),gp("resonance","Resonance",0.0,1.0,0.25),gp("octaves","Sweep",-10.0,10.0,2.0)]
+        GU_SHAPE => [gp("drive","Drive",0.1,16.0,2.0)]
+        GU_RESONATE => [gp("ratio","Ratio",0.0625,32.0,1.0),gp("decay","Decay",0.005,12.0,0.5)]
+        GU_SLEW => [gp("seconds","Glide",0.00001,10.0,0.002)]
+        _ => []
+    }
+}
+
+/// A setting that has no effect without its cable or wave stays out of the way.
+pub fn grid_used(u: GridUnit, i: u64) -> bool {
+    if u.kind == GU_OSC && i == 2u64 { return u.src[1] != 0u64 }
+    if u.kind == GU_OSC && i == 3u64 { return u.mode == 3u64 }
+    if u.kind == GU_MIX && i == 1u64 { return u.src[2] != 0u64 }
+    if u.kind == GU_FILTER && i == 2u64 { return u.src[1] != 0u64 }
+    true
+}
+
+/// Whole-number settings.
+pub fn grid_counts(u: GridUnit) -> Vec<GridCount> {
+    match u.kind {
+        GU_PHASE => [gn("cycles","Cycles",1,32),gn("span",if u.mode == 2u64 { "Bars" } else { "Beats" },1,32)]
+        GU_PULSE => [gn("steps","Steps",1,32),gn("hits","Hits",0,u.n[0]),gn("rotate","Rotate",0,if u.n[0] > 1u64 { u.n[0]-1u64 } else { 0u64 })]
+        GU_LANE => [gn("length","Length",1,8)]
+        _ => []
+    }
+}
+
+pub fn grid_ports(kind: u32) -> Vec<GridPort> {
+    match kind {
+        GU_OSC => [may("pitch"),may("phase")]
+        GU_PULSE => [need("phase"),may("fill")]
+        GU_LANE => [need("phase"),may("shift")]
+        GU_ENVELOPE => [may("gate")]
+        GU_MIX => [need("a"),need("b"),may("modulation")]
+        GU_FILTER => [need("input"),may("cutoff")]
+        GU_HOLD => [need("input"),need("clock")]
+        GU_ADD => [need("a"),need("b")]
+        GU_MULTIPLY => [need("a"),need("b")]
+        GU_FOLLOWER => [need("input")]
+        GU_SCALE => [need("input")]
+        GU_SHAPE => [need("input")]
+        GU_RESONATE => [need("input")]
+        GU_SLEW => [need("input")]
+        _ => []
+    }
+}
+
+/// Wire key of the module's one choice, "" when it has none.
+fn grid_mode_key(kind: u32) -> str {
+    match kind {
+        GU_INPUT => "channel"
+        GU_BEAT => "wave"
+        GU_OSC => "wave"
+        GU_LFO => "wave"
+        GU_NOISE => "color"
+        GU_CONTROL => "source"
+        GU_PHASE => "sync"
+        GU_LANE => "mode"
+        GU_FILTER => "mode"
+        GU_SHAPE => "mode"
+        _ => ""
+    }
+}
+
+pub fn grid_modes(kind: u32) -> Vec<str> {
+    match kind {
+        GU_INPUT => ["left","right"]
+        GU_NOISE => ["white","pink","brown"]
+        GU_CONTROL => ["velocity","gate","key","random","morph","motion","tone","resonance","width","wheel","pressure","brightness","expression","bend"]
+        GU_PHASE => ["song","note","bar"]
+        GU_LANE => ["hold","slide"]
+        GU_FILTER => ["lowpass","highpass","bandpass","notch"]
+        GU_SHAPE => ["soft","fold","clip","crush"]
+        GU_BEAT => ["sine","triangle","saw","pulse"]
+        GU_OSC => ["sine","triangle","saw","pulse"]
+        GU_LFO => ["sine","triangle","saw","pulse"]
+        _ => []
+    }
+}
+
+pub fn grid_mode_name(u: GridUnit) -> str {
+    let list = grid_modes(u.kind)
+    if u.mode < list.len() { title(list[u.mode]) } else { "" }
+}
+
+pub fn grid_title(u: GridUnit) -> str {
+    match u.kind {
+        GU_INPUT => if u.mode == 0u64 { "Input L" } else { "Input R" }
+        GU_OSC => "Oscillator"
+        GU_LFO => "LFO"
+        _ => title(grid_kind(u.kind))
+    }
+}
+
+pub fn grid_tint(kind: u32) -> u32 {
+    if kind == GU_OSC || kind == GU_NOISE || kind == GU_RESONATE || kind == GU_INPUT { JADE }
+    else if kind == GU_PHASE || kind == GU_PULSE || kind == GU_LANE { GOLD }
+    else if kind == GU_BEAT || kind == GU_FOLLOWER || kind == GU_CONTROL || kind == GU_LFO || kind == GU_ENVELOPE || kind == GU_STEPS || kind == GU_HOLD || kind == GU_CONSTANT { LILAC }
+    else { PEACH }
+}
+
+fn grid_effect_hint(kind: u32) -> str {
+    match kind {
+        GU_OSC => "A free-running C4 modulator. Multiply by track audio for a metallic ringing sound."
+        GU_LFO => "A wave in Hz. Use Beat for a wave that follows the tempo."
+        GU_NOISE => "Continuous seeded texture. Try sending it to a filter’s cutoff."
+        GU_ENVELOPE => "Trigger with a gate cable, for example a Beat pulse. Otherwise the gate stays open."
+        GU_CONTROL => "Use a track macro, including its automation, to move this effect."
+        GU_STEPS => "Loop eight values in Hz. Send to a multiplier for a rhythmic gate."
+        GU_RESONATE => "Let the input ring at a multiple of middle C."
+        GU_SLEW => "Smooth jumps in a modulator, or roll off the highs in audio."
+        _ => ""
+    }
+}
+
+pub fn grid_hint(u: GridUnit, effect: bool) -> str {
+    if effect && grid_effect_hint(u.kind) != "" { return grid_effect_hint(u.kind) }
+    match u.kind {
+        GU_INPUT => "One channel of track audio, after the instrument and before inserts."
+        GU_BEAT => "A wave locked to the song. Set how many beats make one cycle."
+        GU_PHASE => "Send this ramp to Lane and Pulse. Song counts beats; Note restarts on each key. Bar fits the meter."
+        GU_LANE => "One row per Phase cycle. Send to pitch or use as accents. Shift adds whole steps."
+        GU_PULSE => "Space hits evenly. Send to Envelope gate. Fill samples each step: +1 adds every hit, −1 mutes."
+        GU_CONTROL => match u.mode {
+            9 => "Mod wheel · CC1 · 0–1. Patch to Pulse fill to bring the missing hits back."
+            10 => "Channel pressure · 0–1. Try Pulse fill or filter cutoff. Use Slew for a softer touch."
+            11 => "Brightness · CC74 · 0–1. Starts at 64/127. Try controlling a mix."
+            12 => "Expression · CC11 · 0–1. Starts at full. Also sets the voice volume."
+            13 => "Pitch wheel · −1 to +1. Scale by 7 into Lane shift. Normal pitch bend still applies."
+            _ => "Tap note expression or a moving patch control."
+        }
+        GU_FOLLOWER => "Turn loudness into movement. Try the output on a filter’s cutoff."
+        GU_OSC => "Follow the note. Pitch adds semitones; phase bends the wave."
+        GU_LFO => "A repeating wave that starts with each note."
+        GU_NOISE => "Seeded texture, from white hiss to brown rumble."
+        GU_ENVELOPE => "Shape a note over time. Patch a gate to retrigger."
+        GU_STEPS => "Loop eight values. Send to pitch for a melody."
+        GU_CONSTANT => "Send one steady value to other modules."
+        GU_SCALE => "Multiply the signal by gain, then add bias."
+        GU_ADD => "Sum two signals without changing their level."
+        GU_MULTIPLY => "Multiply two waves, or control volume with an envelope."
+        GU_MIX => "Fade from A to B. Modulation moves the blend."
+        GU_FILTER => "Carve out a frequency range. Modulate in octaves."
+        GU_SHAPE => "Push the signal into saturation, folding or digital grit."
+        GU_RESONATE => "Strike a tuned resonator with noise or a short envelope."
+        GU_HOLD => "Catch the input each time the clock goes positive."
+        GU_SLEW => "Smooth abrupt changes. Try between Steps and pitch."
+        _ => ""
+    }
+}
+
+// ---- the wire ----
+
+/// Every key any module can carry. A module reads only its own.
+@derive(std.Json)
+struct GridWire {
+    kind: str
+    channel: str = ""
+    wave: str = ""
+    color: str = ""
+    source: str = ""
+    sync: str = ""
+    mode: str = ""
+    beats: f32 = 0.0
+    offset: f32 = 0.0
+    attack: f32 = 0.0
+    release: f32 = 0.0
+    ratio: f32 = 0.0
+    detune: f32 = 0.0
+    index: f32 = 0.0
+    width: f32 = 0.0
+    hz: f32 = 0.0
+    decay: f32 = 0.0
+    sustain: f32 = 0.0
+    value: f32 = 0.0
+    gain: f32 = 0.0
+    bias: f32 = 0.0
+    balance: f32 = 0.0
+    depth: f32 = 0.0
+    resonance: f32 = 0.0
+    octaves: f32 = 0.0
+    drive: f32 = 0.0
+    seconds: f32 = 0.0
+    cycles: u64 = 0
+    span: u64 = 0
+    steps: u64 = 0
+    hits: u64 = 0
+    rotate: u64 = 0
+    length: u64 = 0
+    values: Vec<f32> = []
+    input: Option<u64> = .None
+    pitch: Option<u64> = .None
+    phase: Option<u64> = .None
+    fill: Option<u64> = .None
+    shift: Option<u64> = .None
+    gate: Option<u64> = .None
+    a: Option<u64> = .None
+    b: Option<u64> = .None
+    modulation: Option<u64> = .None
+    cutoff: Option<u64> = .None
+    clock: Option<u64> = .None
+}
+
+@derive(std.Json)
+struct GridWireNode { id: u64, unit: GridWire }
+
+@derive(std.Json)
+pub struct GridWireGraph { name: str = "", nodes: Vec<GridWireNode> = [], left: u64 = 0, right: Option<u64> = .None }
+
+/// The parts of a patch the Grid shows.
+@derive(std.Json)
+pub struct GridPatch {
+    graph: Option<GridWireGraph> = .None
+    fx_graph: Option<GridWireGraph> = .None
+    fx_wet: f32 = 1.0
+    morph: f32 = 0.3
+    motion: f32 = 0.15
+    tone: f32 = 0.65
+    resonance: f32 = 0.12
+    width: f32 = 0.35
+}
+
+fn grid_wire_value(w: GridWire, key: str) -> f32 {
+    match key {
+        "beats" => w.beats
+        "offset" => w.offset
+        "attack" => w.attack
+        "release" => w.release
+        "ratio" => w.ratio
+        "detune" => w.detune
+        "index" => w.index
+        "width" => w.width
+        "hz" => w.hz
+        "decay" => w.decay
+        "sustain" => w.sustain
+        "value" => w.value
+        "gain" => w.gain
+        "bias" => w.bias
+        "balance" => w.balance
+        "depth" => w.depth
+        "resonance" => w.resonance
+        "octaves" => w.octaves
+        "drive" => w.drive
+        "seconds" => w.seconds
+        _ => 0.0
+    }
+}
+
+fn grid_wire_count(w: GridWire, key: str) -> u64 {
+    match key {
+        "cycles" => w.cycles
+        "span" => w.span
+        "steps" => w.steps
+        "hits" => w.hits
+        "rotate" => w.rotate
+        "length" => w.length
+        _ => 0
+    }
+}
+
+fn grid_wire_source(w: GridWire, key: str) -> u64 {
+    match key {
+        "input" => w.input ?? 0u64
+        "pitch" => w.pitch ?? 0u64
+        "phase" => w.phase ?? 0u64
+        "fill" => w.fill ?? 0u64
+        "shift" => w.shift ?? 0u64
+        "gate" => w.gate ?? 0u64
+        "a" => w.a ?? 0u64
+        "b" => w.b ?? 0u64
+        "modulation" => w.modulation ?? 0u64
+        "cutoff" => w.cutoff ?? 0u64
+        "clock" => w.clock ?? 0u64
+        _ => 0
+    }
+}
+
+fn grid_wire_mode(w: GridWire, key: str) -> str {
+    match key {
+        "channel" => w.channel.clone()
+        "wave" => w.wave.clone()
+        "color" => w.color.clone()
+        "source" => w.source.clone()
+        "sync" => w.sync.clone()
+        _ => w.mode.clone()
+    }
+}
+
+fn grid_unit(w: GridWire) -> GridUnit {
+    let u = GridUnit {}
+    for k in 1u32..23u32 { if grid_kind(k) == w.kind { u.kind = k } }
+    let params = grid_params(u.kind)
+    for i in 0u64..params.len() { u.v[i] = grid_wire_value(w,params[i].key) }
+    let counts = grid_counts(u)
+    for i in 0u64..counts.len() { u.n[i] = grid_wire_count(w,counts[i].key) }
+    let ports = grid_ports(u.kind)
+    for i in 0u64..ports.len() { u.src[i] = grid_wire_source(w,ports[i].key) }
+    let key = grid_mode_key(u.kind)
+    if key != "" {
+        let want = grid_wire_mode(w,key)
+        let modes = grid_modes(u.kind)
+        let known = false
+        for i in 0u64..modes.len() { if modes[i] == want { u.mode = i; known = true } }
+        if !known { u.kind = 0 }
+    }
+    for i in 0u64..w.values.len() { if i < 8u64 { u.row[i] = w.values[i] } }
+    u
+}
+
+/// None when the circuit holds a module this window does not know, so it is never half-shown or half-saved.
+pub fn grid_decode(w: GridWireGraph) -> Option<GridGraph> {
+    let g = GridGraph { name: w.name.clone(), left: w.left, right: w.right ?? 0u64 }
+    for n in w.nodes {
+        let unit = grid_unit(n.unit)
+        if unit.kind == 0u32 { return .None }
+        g.nodes.push(GridNode { id: n.id, unit })
+    }
+    if g.nodes.len() == 0u64 || g.nodes.len() > GRID_MAX { return .None }
+    .Some(g)
+}
+
+fn grid_encode_unit(u: GridUnit) -> str {
+    let out = "{\"kind\":${quote(grid_kind(u.kind))}"
+    let key = grid_mode_key(u.kind)
+    if key != "" {
+        let modes = grid_modes(u.kind)
+        out.push(",\"${key}\":${quote(modes[u.mode])}")
+    }
+    let params = grid_params(u.kind)
+    for i in 0u64..params.len() { out.push(",\"${params[i].key}\":${num(u.v[i])}") }
+    let counts = grid_counts(u)
+    for i in 0u64..counts.len() { out.push(",\"${counts[i].key}\":${u.n[i]}") }
+    let ports = grid_ports(u.kind)
+    for i in 0u64..ports.len() { if u.src[i] != 0u64 { out.push(",\"${ports[i].key}\":${u.src[i]}") } }
+    if u.kind == GU_STEPS || u.kind == GU_LANE {
+        out.push(",\"values\":[")
+        for i in 0u64..8u64 { if i > 0u64 { out.push(",") }; out.push(num(u.row[i])) }
+        out.push("]")
+    }
+    out.push("}")
+    out
+}
+
+pub fn grid_encode(g: GridGraph) -> str {
+    let out = "{\"name\":${quote(g.name)},\"nodes\":["
+    for i in 0u64..g.nodes.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("{\"id\":${g.nodes[i].id},\"unit\":${grid_encode_unit(g.nodes[i].unit)}}")
+    }
+    out.push("],\"left\":${g.left}")
+    if g.right != 0u64 { out.push(",\"right\":${g.right}") }
+    out.push("}")
+    out
+}
+
+// ---- cables ----
+
+pub const GJ_NONE: u32 = 0
+pub const GJ_SEND: u32 = 1
+pub const GJ_IN: u32 = 2
+pub const GJ_LEFT: u32 = 3
+pub const GJ_RIGHT: u32 = 4
+
+/// A socket. A cable is named by the socket it ends in, since each input takes one.
+@derive(Copy, std.Eq)
+pub struct GridJack { side: u32 = 0, node: u64 = 0, port: u64 = 0 }
+
+/// Position of a node in the list, or the list length.
+pub fn grid_at(g: GridGraph, id: u64) -> u64 {
+    for i in 0u64..g.nodes.len() { if g.nodes[i].id == id { return i } }
+    g.nodes.len()
+}
+pub fn grid_has(g: GridGraph, id: u64) -> bool { id != 0u64 && grid_at(g,id) < g.nodes.len() }
+
+pub fn grid_unit_of(g: GridGraph, id: u64) -> GridUnit {
+    let i = grid_at(g,id)
+    if i < g.nodes.len() { g.nodes[i].unit } else { GridUnit {} }
+}
+
+pub fn grid_port_name(key: str) -> str { if key == "modulation" { "Mod" } else { title(key) } }
+pub fn grid_two(v: u64) -> str { if v < 10u64 { "0${v}" } else { "${v}" } }
+
+pub fn grid_jack_name(g: GridGraph, j: GridJack) -> str {
+    let owner = "${grid_two(j.node)} ${grid_title(grid_unit_of(g,j.node))}"
+    match j.side {
+        GJ_SEND => "${owner} out"
+        GJ_IN => {
+            let ports = grid_ports(grid_unit_of(g,j.node).kind)
+            if j.port < ports.len() { "${owner} · ${grid_port_name(ports[j.port].key)}" } else { owner }
+        }
+        GJ_LEFT => "Left out"
+        GJ_RIGHT => "Right out"
+        _ => ""
+    }
+}
+
+/// The node feeding a socket, 0 when nothing does.
+pub fn grid_source(g: GridGraph, j: GridJack) -> u64 {
+    match j.side {
+        GJ_SEND => j.node
+        GJ_IN => if j.port < 3u64 { grid_unit_of(g,j.node).src[j.port] } else { 0u64 }
+        GJ_LEFT => g.left
+        GJ_RIGHT => g.right
+        _ => 0
+    }
+}
+
+pub fn grid_consumers(g: GridGraph, id: u64) -> Vec<GridJack> {
+    let out: Vec<GridJack> = []
+    for n in g.nodes { for p in 0u64..3u64 { if n.unit.src[p] == id { out.push(GridJack { side: GJ_IN, node: n.id, port: p }) } } }
+    if g.left == id { out.push(GridJack { side: GJ_LEFT }) }
+    if g.right == id { out.push(GridJack { side: GJ_RIGHT }) }
+    out
+}
+
+/// Every module after the ones it listens to. Shorter than the list when a loop is closed.
+pub fn grid_order(g: GridGraph) -> Vec<u64> {
+    let order: Vec<u64> = []
+    let done: [bool; 32] = [false; 32]
+    let n = minu(g.nodes.len(),GRID_MAX)
+    for _ in 0u64..n {
+        let before = order.len()
+        for i in 0u64..n {
+            if done[i] { continue }
+            let ready = true
+            for k in 0u64..3u64 {
+                let src = g.nodes[i].unit.src[k]
+                if src == 0u64 { continue }
+                let at = grid_at(g,src)
+                if at >= n || !done[at] { ready = false }
+            }
+            if ready { done[i] = true; order.push(i) }
+        }
+        if order.len() == before || order.len() == n { break }
+    }
+    order
+}
+
+/// Which modules reach an output, by position.
+pub fn grid_live(g: GridGraph) -> [bool; 32] {
+    let live: [bool; 32] = [false; 32]
+    for i in 0u64..minu(g.nodes.len(),GRID_MAX) { live[i] = g.nodes[i].id == g.left || g.nodes[i].id == g.right }
+    let order = grid_order(g)
+    let k = order.len()
+    while k > 0u64 {
+        k -= 1
+        let i = order[k]
+        if !live[i] { continue }
+        for q in 0u64..3u64 { let src = g.nodes[i].unit.src[q]; if src != 0u64 { live[grid_at(g,src)] = true } }
+    }
+    live
+}
+
+/// Which modules carry track audio in an effect. Follows the engine's own rule for safe output paths.
+pub fn grid_audio(g: GridGraph) -> [bool; 32] {
+    let audio: [bool; 32] = [false; 32]
+    for i in grid_order(g) {
+        let u = g.nodes[i].unit
+        let a = u.src[0] != 0u64 && audio[grid_at(g,u.src[0])]
+        let b = u.src[1] != 0u64 && audio[grid_at(g,u.src[1])]
+        audio[i] = match u.kind {
+            GU_INPUT => true
+            GU_FILTER => a
+            GU_SHAPE => a
+            GU_RESONATE => a
+            GU_SLEW => a
+            GU_SCALE => a && u.v[1] == 0.0
+            GU_MULTIPLY => a || b
+            GU_MIX => a && b
+            GU_ADD => a && b
+            _ => false
+        }
+    }
+    audio
+}
+
+/// Why the engine would refuse this circuit, or "" when it is sound.
+pub fn grid_trouble(g: GridGraph, effect: bool) -> str {
+    if g.nodes.len() > GRID_MAX { return "A Grid holds at most 32 modules" }
+    if !grid_has(g,g.left) || g.right != 0u64 && !grid_has(g,g.right) { return "Both outputs need a module" }
+    for n in g.nodes {
+        let ports = grid_ports(n.unit.kind)
+        for i in 0u64..ports.len() {
+            let src = n.unit.src[i]
+            if src == 0u64 && !ports[i].optional { return "${grid_two(n.id)} ${grid_title(n.unit)} needs its ${grid_port_name(ports[i].key)} connected" }
+            if src != 0u64 && !grid_has(g,src) { return "${grid_two(n.id)} ${grid_title(n.unit)} listens to a missing module" }
+        }
+    }
+    if grid_order(g).len() < g.nodes.len() { return "That cable would feed a module back into itself" }
+    if effect {
+        let audio = grid_audio(g)
+        if !audio[grid_at(g,g.left)] || g.right != 0u64 && !audio[grid_at(g,g.right)] { return "The output must carry track audio. Send this signal to a control input or a Multiply instead" }
+    }
+    ""
+}
+
+/// Plugs a source into a socket, or unplugs it with 0. Returns what stands in the way.
+pub fn grid_plug(mut g: GridGraph, j: GridJack, source: u64) -> str {
+    if j.side == GJ_LEFT {
+        if source == 0u64 { return "The left output always needs a cable. Drop another output on it instead" }
+        g.left = source
+        return ""
+    }
+    if j.side == GJ_RIGHT { g.right = source; return "" }
+    if j.side != GJ_IN { return "Connect an output to an input" }
+    let i = grid_at(g,j.node)
+    if i == g.nodes.len() { return "That module is gone" }
+    let ports = grid_ports(g.nodes[i].unit.kind)
+    if j.port >= ports.len() { return "That module has no such input" }
+    if source == 0u64 && !ports[j.port].optional { return "This input always needs a cable. Drop another output on it instead" }
+    g.nodes[i].unit.src[j.port] = source
+    ""
+}
+
+/// The circuit with one cable changed, and why not if that is refused.
+pub fn grid_connect(g: GridGraph, j: GridJack, source: u64, effect: bool) -> (GridGraph, str) {
+    let next = g.clone()
+    let why = grid_plug(mut next,j,source)
+    if why == "" { why = grid_trouble(next,effect) }
+    (next,why)
+}
+
+/// Resolves a cable drawn from either end into its socket and its source.
+pub fn grid_pair(a: GridJack, b: GridJack) -> Option<(GridJack, u64)> {
+    if a.side == GJ_SEND && b.side != GJ_SEND && b.side != GJ_NONE { return .Some((b,a.node)) }
+    if b.side == GJ_SEND && a.side != GJ_SEND && a.side != GJ_NONE { return .Some((a,b.node)) }
+    .None
+}
+
+pub fn grid_fits(g: GridGraph, a: GridJack, b: GridJack, effect: bool) -> bool {
+    if grid_pair(a,b) is .Some(at) { let (_,why) = grid_connect(g,at.0,at.1,effect); return why == "" }
+    false
+}
+
+// ---- modules ----
+
+/// Whether a new module slips into the signal after the selected one instead of standing beside it.
+pub fn grid_splices(kind: u32, effect: bool) -> bool {
+    if kind == GU_FOLLOWER || kind == GU_LANE || kind == GU_PULSE || effect && kind == GU_HOLD { return false }
+    for p in grid_ports(kind) { if !p.optional { return true } }
+    false
+}
+
+fn grid_append(mut g: GridGraph, unit: GridUnit) -> u64 {
+    let id: u64 = 1
+    while grid_has(g,id) { id += 1 }
+    g.nodes.push(GridNode { id, unit })
+    id
+}
+
+const GRID_FULL: str = "All 32 slots are in use. Remove a module first"
+
+pub fn grid_add(g: GridGraph, after: u64, unit: GridUnit, effect: bool) -> (GridGraph, u64, str) {
+    let next = g.clone()
+    if g.nodes.len() >= GRID_MAX { return (next,0u64,GRID_FULL.clone()) }
+    let id = grid_append(mut next,unit)
+    if grid_splices(unit.kind,effect) { for j in grid_consumers(g,after) { let _ = grid_plug(mut next,j,id) } }
+    let why = grid_trouble(next,effect)
+    (next,id,why)
+}
+
+/// Slips a module into one cable, leaving the source's other cables alone.
+pub fn grid_insert(g: GridGraph, j: GridJack, unit: GridUnit, effect: bool) -> (GridGraph, u64, str) {
+    let next = g.clone()
+    if g.nodes.len() >= GRID_MAX { return (next,0u64,GRID_FULL.clone()) }
+    let id = grid_append(mut next,unit)
+    let why = grid_plug(mut next,j,id)
+    if why == "" { why = grid_trouble(next,effect) }
+    (next,id,why)
+}
+
+pub fn grid_remove(g: GridGraph, id: u64, effect: bool) -> (GridGraph, str) {
+    let next = g.clone()
+    if g.nodes.len() < 2u64 { return (next,"A Grid needs at least one module") }
+    let u = grid_unit_of(g,id)
+    let through: u64 = 0
+    let ports = grid_ports(u.kind)
+    for i in 0u64..ports.len() { if !ports[i].optional && through == 0u64 { through = u.src[i] } }
+    for j in grid_consumers(g,id) {
+        if grid_plug(mut next,j,through) != "" { return (next,"Rewire its outputs before removing this source") }
+    }
+    let at = grid_at(next,id)
+    if at < next.nodes.len() { let _ = next.nodes.try_remove(at) }
+    let why = grid_trouble(next,effect)
+    (next,why)
+}
+
+pub fn grid_make(kind: u32, input: u64) -> GridUnit {
+    let u = GridUnit { kind }
+    let params = grid_params(kind)
+    for i in 0u64..params.len() { u.v[i] = params[i].home }
+    let ports = grid_ports(kind)
+    for i in 0u64..ports.len() { if !ports[i].optional { u.src[i] = input } }
+    u
+}
+
+/// The module shelf, in the order it is shown. Values match the shipped studio's.
+pub fn grid_palette(input: u64, effect: bool) -> Vec<GridUnit> {
+    let list: Vec<GridUnit> = []
+    if effect {
+        list.push(grid_make(GU_FOLLOWER,input))
+        list.push(GridUnit { kind: GU_BEAT, v: [2.0,0.0,0.0,0.0] })
+        list.push(GridUnit { kind: GU_INPUT })
+        list.push(GridUnit { kind: GU_INPUT, mode: 1 })
+    } else {
+        list.push(GridUnit { kind: GU_PHASE, n: [1,2,0] })
+        list.push(GridUnit { kind: GU_LANE, n: [8,0,0], row: [0.0,12.0,7.0,15.0,19.0,7.0,14.0,10.0], src: [input,0,0] })
+        list.push(GridUnit { kind: GU_PULSE, v: [0.5,0.0,0.0,0.0], n: [8,5,0], src: [input,0,0] })
+        list.push(GridUnit { kind: GU_CONTROL, mode: 9 })
+    }
+    list.push(grid_make(GU_FILTER,input))
+    list.push(grid_make(GU_SHAPE,input))
+    list.push(grid_make(GU_RESONATE,input))
+    let scale = grid_make(GU_SCALE,input)
+    scale.v[0] = 0.5
+    list.push(scale)
+    list.push(grid_make(GU_MIX,input))
+    list.push(grid_make(GU_ADD,input))
+    list.push(grid_make(GU_MULTIPLY,input))
+    list.push(grid_make(GU_SLEW,input))
+    if !effect { list.push(grid_make(GU_HOLD,input)); list.push(grid_make(GU_FOLLOWER,input)) }
+    list.push(grid_make(GU_OSC,input))
+    list.push(grid_make(GU_NOISE,input))
+    if effect { list.push(grid_make(GU_HOLD,input)); list.push(GridUnit { kind: GU_CONTROL, mode: 4 }) }
+    list.push(GridUnit { kind: GU_ENVELOPE, v: [0.005,0.4,0.3,0.25] })
+    list.push(grid_make(GU_LFO,input))
+    list.push(GridUnit { kind: GU_STEPS, v: [5.0,0.0,0.0,0.0], row: [0.0,7.0,12.0,7.0,14.0,12.0,19.0,7.0] })
+    list.push(grid_make(GU_CONSTANT,input))
+    list
+}
+
+/// Keeps a step bank's values and cables, and drives it from the song instead of a fixed rate.
+pub fn grid_follow(g: GridGraph, id: u64) -> (GridGraph, str) {
+    let next = g.clone()
+    let at = grid_at(g,id)
+    if at == g.nodes.len() || g.nodes[at].unit.kind != GU_STEPS { return (next,"Select a step bank") }
+    if g.nodes.len() >= GRID_MAX { return (next,GRID_FULL.clone()) }
+    let phase = grid_append(mut next,GridUnit { kind: GU_PHASE, n: [1,2,0] })
+    next.nodes[at].unit = GridUnit { kind: GU_LANE, n: [8,0,0], row: g.nodes[at].unit.row, src: [phase,0,0] }
+    let why = grid_trouble(next,false)
+    (next,why)
+}
+
+pub const GT_TIDE: u64 = 0
+pub const GT_CHIME: u64 = 1
+pub const GT_SKIP: u64 = 2
+
+fn grid_twist_side(mut g: GridGraph, kind: u64, input: u64, source: u64, side: f32) -> u64 {
+    if kind == GT_TIDE { return grid_append(mut g,GridUnit { kind: GU_FILTER, v: [1250.0,0.51,side*1.82,0.0], src: [input,source,0] }) }
+    let ring = grid_append(mut g,GridUnit { kind: GU_MULTIPLY, src: [input,source,0] })
+    if kind == GT_SKIP { return ring }
+    grid_append(mut g,GridUnit { kind: GU_MIX, v: [0.33,1.0,0.0,0.0], src: [input,ring,0] })
+}
+
+pub fn grid_twist(g: GridGraph, kind: u64, bpm: f32) -> (GridGraph, str) {
+    let next = g.clone()
+    let source: u64 = 0
+    if kind == GT_TIDE { source = grid_append(mut next,GridUnit { kind: GU_LFO, v: [0.37,0.125,0.0,0.0] }) }
+    else if kind == GT_CHIME { source = grid_append(mut next,GridUnit { kind: GU_OSC, v: [1.502,0.0,0.25,0.5] }) }
+    else {
+        let steps = grid_append(mut next,GridUnit { kind: GU_STEPS, v: [clamp(bpm/15.0,0.01,200.0),0.0,0.0,0.0], row: [1.0,0.25,0.66,0.25,0.46,0.93,0.26,0.63] })
+        source = grid_append(mut next,GridUnit { kind: GU_SLEW, v: [0.004,0.0,0.0,0.0], src: [steps,0,0] })
+    }
+    next.left = grid_twist_side(mut next,kind,g.left,source,1.0)
+    let right = if g.right != 0u64 { g.right } else if kind == GT_TIDE { g.left } else { 0u64 }
+    next.right = if right != 0u64 { grid_twist_side(mut next,kind,right,source,-1.0) } else { 0u64 }
+    let why = grid_trouble(next,false)
+    (next,why)
+}
+
+/// What a take did to a module, or "" when it is untouched.
+pub fn grid_delta(before: GridGraph, n: GridNode) -> str {
+    if !grid_has(before,n.id) { return "New" }
+    let old = grid_unit_of(before,n.id)
+    if old.kind != n.unit.kind { return "Replaced" }
+    for i in 0u64..3u64 { if old.src[i] != n.unit.src[i] { return "Rewired" } }
+    if grid_encode_unit(old) != grid_encode_unit(n.unit) { "Edited" } else { "" }
+}
+
+// ---- values ----
+
+/// Knob travel. Wide ranges move by ratio or cube so the musical middle has room.
+pub fn grid_travel(p: GridParam, v: f32) -> f32 {
+    if p.min > 0.0 && p.max/p.min > 80.0 { return clamp(std.f32.ln(v/p.min)/std.f32.ln(p.max/p.min),0.0,1.0) }
+    if p.min == -64.0 { return clamp(0.5+0.5*std.f32.cbrt(v/p.max),0.0,1.0) }
+    if p.min == 0.0 && p.max > 10.0 { return clamp(std.f32.cbrt(v/p.max),0.0,1.0) }
+    clamp((v-p.min)/(p.max-p.min),0.0,1.0)
+}
+
+pub fn grid_from_travel(p: GridParam, at: f32) -> f32 {
+    let t = clamp(at,0.0,1.0)
+    let c = 2.0*t-1.0
+    let v = if p.min > 0.0 && p.max/p.min > 80.0 { p.min*std.f32.pow(p.max/p.min,t) }
+        else if p.min == -64.0 { p.max*c*c*c }
+        else if p.min == 0.0 && p.max > 10.0 { p.max*t*t*t }
+        else { p.min+(p.max-p.min)*t }
+    clamp(v,p.min,p.max)
+}
+
+fn places(v: f32, n: u64) -> str { std.text.fmt_f32_fixed(v,n) }
+fn signed(v: f32, n: u64) -> str { if v >= 0.0 { "+${places(v,n)}" } else { "−${places(-v,n)}" } }
+fn percent(v: f32) -> str { "${places(100.0*v,0)}%" }
+fn grid_time(v: f32) -> str { if v < 1.0 { "${places(v*1000.0,1)} ms" } else { "${places(v,2)} s" } }
+fn grid_hertz(v: f32) -> str { if v >= 1000.0 { "${places(v/1000.0,2)} kHz" } else { "${places(v,0)} Hz" } }
+
+pub fn grid_show(p: GridParam, v: f32) -> str {
+    match p.name {
+        "Cycle" => if v == 1.0 { "1 beat" } else { "${places(v,if v == std.f32.round(v) { 0u64 } else { 3u64 })} beats" }
+        "Attack" => grid_time(v)
+        "Decay" => grid_time(v)
+        "Release" => grid_time(v)
+        "Glide" => grid_time(v)
+        "Rate" => "${places(v,2)} Hz"
+        "Cutoff" => grid_hertz(v)
+        "Ratio" => "×${places(v,3)}"
+        "Drive" => "×${places(v,2)}"
+        "Detune" => "${signed(v,1)} ct"
+        "Width" => percent(v)
+        "Balance" => "${percent(v)} B"
+        "Resonance" => percent(v)
+        "Sustain" => percent(v)
+        "Phase depth" => "${signed(v,3)} cyc"
+        "Start" => "${places(v,3)} cyc"
+        "Sweep" => "${signed(v,2)} oct"
+        _ => signed(v,3)
+    }
+}
+
+/// The line under a module's picture.
+pub fn grid_detail(u: GridUnit) -> str {
+    match u.kind {
+        GU_INPUT => "Track audio"
+        GU_BEAT => if u.v[0] == 1.0 { "1 beat" } else { "${brief(u.v[0])} beats" }
+        GU_PHASE => "${grid_mode_name(u)}  ${u.n[0]}:${u.n[1]}"
+        GU_PULSE => "${u.n[1]}/${u.n[0]}  +${u.n[2]}"
+        GU_LANE => "${u.n[0]} · ${grid_mode_name(u)}"
+        GU_FOLLOWER => grid_time(u.v[0])
+        GU_OSC => "${if u.mode == 1u64 { "Tri" } else { grid_mode_name(u) }}  ×${places(u.v[0],2)}"
+        GU_NOISE => grid_mode_name(u)
+        GU_ENVELOPE => "${places(u.v[1]*1000.0,0)} ms"
+        GU_CONTROL => grid_mode_name(u)
+        GU_LFO => "${places(u.v[0],2)} Hz"
+        GU_STEPS => "${places(u.v[0],2)} Hz"
+        GU_CONSTANT => signed(u.v[0],2)
+        GU_SCALE => "×${if u.v[0] < 0.0 { "−" } else { "" }}${places(u.v[0].abs(),2)} ${signed(u.v[1],2)}"
+        GU_FILTER => grid_hertz(u.v[0])
+        GU_SHAPE => "${grid_mode_name(u)}  ×${places(u.v[0],1)}"
+        GU_RESONATE => "×${places(u.v[0],3)}"
+        GU_SLEW => grid_time(u.v[0])
+        GU_MIX => "${percent(u.v[0])} B"
+        GU_HOLD => "On rise"
+        GU_ADD => "${u.src[0]} + ${u.src[1]}"
+        GU_MULTIPLY => "${u.src[0]} × ${u.src[1]}"
+        _ => ""
+    }
+}
+
+pub fn maxu(a: u64, b: u64) -> u64 { if a > b { a } else { b } }

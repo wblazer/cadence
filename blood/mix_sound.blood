@@ -1,0 +1,592 @@
+namespace cadence
+
+const MIX_CARD: u32 = 0x26262c
+
+fn mix_cards(w: f32) -> u64 { if w >= 888.0 { 3 } else if w >= 580.0 { 2 } else { 1 } }
+
+fn mix_body(a: ui.Rect) -> ui.Rect { r(a.x+14.0,a.y+43.0,a.w-28.0,maxf(60.0,a.h-51.0)) }
+
+fn mix_page_height(s: Studio, b: ui.Rect) -> f32 {
+    if s.mix.page == 0u32 {
+        let card = clamp(b.h,188.0,330.0)
+        let at = mix_find(s,s.track)
+        if at < s.song.tracks.len() { if mix_player(s.song.tracks[at]) is .Some(_) { return card } }
+        let n = mix_cards(b.w)
+        let rows: f32 = if n == 3u64 { 1.0 } else if n == 2u64 { 2.0 } else { 3.0 }
+        return card*rows+10.0*(rows-1.0)
+    }
+    if s.mix.page == 3u32 { return mix_rack_height(s,b) }
+    if s.mix.page == 1u32 {
+        let i = mix_find(s,s.track)
+        let n = if i < s.song.tracks.len() { mix_patch(s.song.tracks[i]).mods.len() } else { 0u64 }
+        let list = 42.0+maxf(1.0,n.to_f32())*37.0
+        return if b.w >= 800.0 { maxf(maxf(b.h,160.0),list) } else { list+190.0 }
+    }
+    if b.w < 480.0 {
+        let n = mix_effects(s,if s.mix.master { 0u64 } else { s.track }).len()
+        return maxf(b.h,mix_fx_rail(s,n)+272.0)
+    }
+    maxf(b.h,178.0)
+}
+
+pub fn mix_sound_room(s: Studio, a: ui.Rect) -> f32 {
+    let b = mix_body(a)
+    maxf(0.0,mix_page_height(s,b)-b.h)
+}
+
+pub fn mix_voice_name(s: Studio, t: Track, p: MixPatch) -> str {
+    if mix_player(t) is .None { for n in s.mix.names { if n.patch == t.patch { return n.name.clone() } } }
+    if t.voice != "" { t.voice.clone() } else { mix_title(p.instrument) }
+}
+
+fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    fill(mut p,a,PANEL)
+    let i = mix_find(s,s.track)
+    let some = i < s.song.tracks.len()
+    let master = s.mix.master && s.mix.page == 2u32
+    if !some && !master {
+        text(mut p,r(a.x,a.y,a.w,a.h-20.0),"Select a track to shape its sound",WHITE,14.0,2,1)
+        text(mut p,r(a.x,a.y+24.0,a.w,a.h-20.0),"Sounds, layers, modulation and effects live here.",DIM,12.0,0,1)
+        return
+    }
+    let accent = if master || !some { MINT } else { color(s.song.tracks[i].color) }
+    let x = a.x+14.0
+    if some {
+        let t = s.song.tracks[i]
+        let patch = mix_patch(t)
+        let w = if a.w < 480.0 { clamp(a.w-238.0,90.0,200.0) } else if a.w < 760.0 { clamp(a.w-480.0,96.0,170.0) } else { 200.0 }
+        let b = r(x-4.0,a.y+6.0,w,30.0)
+        let over = mix_target(p,mut h,b,MA_POP,0u64,MO_PRESETS.to_u64() << 32)
+        fill(mut p,b,if over { RULE } else { RAISED },6.0)
+        circle(mut p,b.x+14.0,b.y+15.0,4.0,accent)
+        text(mut p,r(b.x+25.0,b.y,b.w-46.0,b.h),mix_voice_name(s,t,patch),WHITE,if a.w < 760.0 { 12.5 } else { 14.0 },2)
+        mix_chevron(mut p,b.x+b.w-13.0,b.y+15.0,if over { WHITE } else { DIM })
+        x += w+4.0
+        if a.w >= 620.0 {
+            for n in 0u64..2u64 {
+                let k = r(x,a.y+6.0,26.0,30.0)
+                let c = mix_icon(mut p,mut h,k,MA_STEP,0u64,n)
+                let m = k.x+13.0
+                let y = k.y+15.0
+                let d: f32 = if n == 0u64 { 2.0 } else { -2.0 }
+                mix_line(mut p,m+d,y-4.0,m-d,y,c,1.6)
+                mix_line(mut p,m-d,y,m+d,y+4.0,c,1.6)
+                x += 30.0
+            }
+        }
+        x += 8.0
+    }
+    let short = a.w < 480.0
+    let tabs = if short { ["Voice","Mod","FX","Plugs"] } else { ["Voice","Modulation","Effects","Plug-ins"] }
+    let widths = if short { [50.0f32,44.0f32,36.0f32,52.0f32] } else { [58.0f32,92.0f32,68.0f32,74.0f32] }
+    for n in 0u64..4u64 {
+        if !some && n != 2u64 { continue }
+        let b = r(x,a.y+7.0,widths[n],28.0)
+        let on = s.mix.page.to_u64() == n
+        let over = mix_target(p,mut h,b,MA_PAGE,0u64,n)
+        if on || over { fill(mut p,b,if on { blend(PANEL,accent,0.16) } else { RAISED },6.0) }
+        text(mut p,b,tabs[n],if on { accent } else if over { WHITE } else { DIM },12.5,2,1)
+        x += widths[n]+4.0
+    }
+    if some && !master && a.w >= 700.0 {
+        mix_chip(mut p,mut h,r(a.x+a.w-108.0,a.y+7.0,94.0,28.0),"Save sound",MA_POP,s.track,MO_SAVE.to_u64() << 32)
+    }
+    let b = mix_body(a)
+    let keep = p.clip
+    p.clip = intersect(keep,r(a.x,b.y-1.0,a.w,b.h+2.0))
+    let scroll = clamp(s.mix.scroll,0.0,mix_sound_room(s,a))
+    let c = r(b.x,b.y-scroll,b.w,mix_page_height(s,b))
+    if s.mix.page == 2u32 { mix_fx_page(mut p,mut h,s,c) }
+    else if some {
+        let t = s.song.tracks[i]
+        let patch = mix_patch(t)
+        if s.mix.page == 3u32 { mix_rack_page(mut p,mut h,s,t,c) }
+        else if s.mix.page == 1u32 { mix_mod_page(mut p,mut h,s,t,patch,c,accent) } else { mix_voice_page(mut p,mut h,s,t,patch,c,clamp(b.h,188.0,330.0),accent) }
+    }
+    if mix_sound_room(s,a) > 1.0 {
+        let tall = maxf(24.0,b.h*b.h/c.h)
+        fill(mut p,r(a.x+a.w-8.0,b.y+(b.h-tall)*scroll/mix_sound_room(s,a),4.0,tall),0x5a5a64,2.0)
+    }
+    p.clip = keep
+}
+
+fn mix_voice_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, tall: f32, accent: u32) {
+    if mix_player(t) is .Some(name) {
+        // A plug-in instrument takes every note, so the built-in voice controls would do nothing.
+        let b = r(a.x,a.y,a.w,tall)
+        let y = b.y+maxf(0.0,b.h*0.5-62.0)
+        fill(mut p,b,MIX_CARD,8.0)
+        text(mut p,r(b.x,y,b.w,22.0),"${name} plays this track",WHITE,15.0,2,1)
+        text(mut p,r(b.x,y+25.0,b.w,18.0),"The built-in voice is resting. Its settings are kept.",DIM,12.0,0,1)
+        mix_chip(mut p,mut h,r(b.x+b.w*0.5-126.0,y+58.0,122.0,31.0),"Open plug-in",MA_PAGE,0u64,3u64,true,PEACH)
+        mix_chip(mut p,mut h,r(b.x+b.w*0.5+4.0,y+58.0,122.0,31.0),"Use built-in",MA_RACK_TOGGLE,0u64,0u64)
+        return
+    }
+    let n = mix_cards(a.w)
+    let w = (a.w-10.0*(n-1).to_f32())/n.to_f32()
+    mix_source_card(mut p,mut h,s,t,patch,r(a.x,a.y,w,tall),accent)
+    if n == 1u64 {
+        mix_envelope_card(mut p,mut h,s,t,r(a.x,a.y+tall+10.0,w,tall),accent)
+        mix_color_card(mut p,mut h,s,t,patch,r(a.x,a.y+(tall+10.0)*2.0,w,tall),accent)
+    } else {
+        mix_envelope_card(mut p,mut h,s,t,r(a.x+w+10.0,a.y,w,tall),accent)
+        if n == 2u64 { mix_color_card(mut p,mut h,s,t,patch,r(a.x,a.y+tall+10.0,a.w,tall),accent) }
+        else { mix_color_card(mut p,mut h,s,t,patch,r(a.x+(w+10.0)*2.0,a.y,w,tall),accent) }
+    }
+}
+
+fn mix_pc(t: Track, field: u32) -> MixCtl { MixCtl { kind: MC_PATCH, track: t.id, field } }
+fn mix_tc(t: Track, field: u32) -> MixCtl { MixCtl { kind: MC_TRACK, track: t.id, field } }
+fn mix_env_at(s: Studio, t: Track, field: u32) -> f32 { mix_position(mix_pc(t,field),mix_value(s,mix_pc(t,field))) }
+
+fn mix_noise(i: f32) -> f32 { let v = std.f32.sin(i*832.124)*217.2; v-std.f32.floor(v) }
+
+pub fn mix_wave(mut p: Paint, kind: str, a: ui.Rect, c: u32) {
+    let steps: u64 = if kind == "pulse" { 96 } else if a.w > 100.0 { 64 } else { 32 }
+    let px: f32 = 0.0
+    let py: f32 = 0.0
+    for i in 0u64..steps+1 {
+        let x = i.to_f32()/steps.to_f32()
+        let turn = x*2.0
+        let phase = turn-std.f32.floor(turn)
+        let v = match kind {
+            "sine" => std.f32.sin(phase*6.2831855)
+            "triangle" => 1.0-4.0*(phase-0.5).abs()
+            "saw" => 2.0*phase-1.0
+            "pulse" => if phase < 0.5 { 1.0f32 } else { -1.0f32 }
+            _ => mix_noise(i.to_f32())*2.0-1.0
+        }
+        let nx = a.x+x*a.w
+        let ny = a.y+(0.5-0.4*v)*a.h
+        if i > 0u64 { mix_line(mut p,px,py,nx,ny,c,1.5) }
+        px = nx
+        py = ny
+    }
+}
+
+/// The stacked timbre lines, shaped by the same five values as the sound.
+fn mix_contours(mut p: Paint, patch: MixPatch, tone: f32, a: ui.Rect, c: u32) {
+    let n = clamp(a.h/5.0,8.0,22.0).to_u64()
+    let steps = clamp(a.w/7.0,24.0,56.0).to_u64()
+    let turn = (1.0+tone*1.8)*6.2831855
+    for i in 0u64..n {
+        let depth = i.to_f32()/(n-1).to_f32()
+        let shift = (depth-0.5)*(0.6+patch.motion)
+        let tint = blend(BG,c,0.28+(1.0-depth)*0.6)
+        let px: f32 = 0.0
+        let py: f32 = 0.0
+        for j in 0u64..steps+1 {
+            let x = j.to_f32()/steps.to_f32()
+            let win = std.f32.sin(3.1415927*x)
+            let lobe = maxf(0.0,1.0-((x-0.5)*2.3+shift).abs())
+            let ripple = std.f32.sin(turn*(x+shift*0.24)+patch.fm*3.0)*0.65+std.f32.sin(turn*1.8*(x-shift*0.09))*0.35
+            let v = 0.41+depth*0.5-win*win*(lobe*0.35+ripple*0.19)*(0.75+patch.width*0.45)
+            let nx = a.x+x*a.w
+            let ny = a.y+clamp(v,0.02,0.97)*a.h
+            if j > 0u64 { mix_line(mut p,px,py,nx,ny,tint,1.1) }
+            px = nx
+            py = ny
+        }
+    }
+}
+
+fn mix_track_value(s: Studio, t: Track, patch: MixPatch, field: u32) -> f32 {
+    let c = MixCtl { kind: MC_TRACK, track: t.id, field }
+    if mix_automated(s,c) { mix_at(t,patch,field,s.live.beat) } else { mix_value(s,c) }
+}
+
+fn mix_source_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, accent: u32) {
+    fill(mut p,a,MIX_CARD,8.0)
+    let u = a.w-22.0
+    text(mut p,r(a.x+12.0,a.y+8.0,80.0,28.0),"Source",WHITE,12.5,2)
+    let sw = minf(u-148.0,170.0)
+    mix_chip(mut p,mut h,r(a.x+a.w-11.0-sw-31.0-56.0,a.y+8.0,52.0,27.0),"Grid",MA_GRID,0u64,0u64,patch.graph is .Some(_),LILAC)
+    mix_selector(mut p,mut h,r(a.x+a.w-11.0-sw-31.0,a.y+8.0,sw,27.0),if patch.graph is .Some(g) { g.name.clone() } else { mix_title(patch.instrument) },accent,MO_SOURCE)
+    let b = r(a.x+a.w-38.0,a.y+8.0,27.0,27.0)
+    let _ = mix_icon(mut p,mut h,b,MA_HEAR,t.id,0u64)
+    mix_play(mut p,b.x+13.5,b.y+13.5,accent)
+    let pad = r(a.x+11.0,a.y+42.0,u,maxf(44.0,a.h-127.0))
+    let built = patch.graph is .None
+    let synth = built && patch.instrument == "synth"
+    let sampler = built && patch.instrument == "sampler" && mix_sample(t) is .Some(_)
+    let dials: Vec<MixCtl> = []
+    fill(mut p,pad,BG,6.0)
+    let keep = p.clip
+    p.clip = intersect(keep,pad)
+    if sampler { mix_sampler(mut p,mut h,s,t,patch,pad,accent) }
+    else if synth {
+        p.clip = keep
+        let half = (pad.w-8.0)*0.5
+        for n in 0u64..2u64 {
+            let q = r(pad.x+(half+8.0)*n.to_f32(),pad.y,half,pad.h)
+            let over = mix_target(p,mut h,q,MA_POP,0u64,(if n == 0u64 { MO_WAVE_A } else { MO_WAVE_B }).to_u64() << 32)
+            let tint = if n == 0u64 { accent } else { LILAC }
+            fill(mut p,q,if over { 0x202027 } else { BG },6.0)
+            if n == 0u64 { fill(mut p,r(q.x+q.w,q.y,8.0,q.h),MIX_CARD) }
+            let shape = if n == 0u64 { patch.wave_a } else { patch.wave_b }
+            text(mut p,r(q.x+9.0,q.y+4.0,16.0,16.0),if n == 0u64 { "A" } else { "B" },tint,11.5,2)
+            text(mut p,r(q.x+26.0,q.y+4.0,q.w-46.0,16.0),mix_title(shape),if over { WHITE } else { DIM },11.5)
+            mix_chevron(mut p,q.x+q.w-13.0,q.y+12.0,DIM)
+            mix_wave(mut p,shape,r(q.x+10.0,q.y+23.0,q.w-20.0,maxf(16.0,q.h-30.0)),tint)
+        }
+    } else {
+        let ctl = MixCtl { kind: MC_TRACK, track: t.id, field: MP_MORPH }
+        let morph_auto = mix_automated(s,ctl)
+        let tone_auto = mix_automated(s,MixCtl { field: MP_TONE, ..ctl })
+        let over = mix_control(p,mut h,pad,if morph_auto && tone_auto { MA_AUTO } else { MA_PAD },ctl)
+        let morph = mix_track_value(s,t,patch,MP_MORPH)
+        let tone = mix_track_value(s,t,patch,MP_TONE)
+        fill(mut p,pad,blend(BG,accent,if over { 0.06 } else { 0.03 }),6.0)
+        mix_contours(mut p,patch,tone,pad,accent)
+        let x = pad.x+morph*pad.w
+        let y = pad.y+(1.0-tone)*pad.h
+        fill(mut p,r(x,pad.y,1.0,pad.h),0x4a4a54)
+        fill(mut p,r(pad.x,y,pad.w,1.0),0x4a4a54)
+        mix_dot(mut p,x,y,if morph_auto || tone_auto { LILAC } else { accent },over || s.mix.drag && s.mix.hit.act == MA_PAD)
+        if morph_auto || tone_auto {
+            text(mut p,r(pad.x+9.0,pad.y+5.0,pad.w-18.0,15.0),if morph_auto && tone_auto { "Auto · Morph and Tone" } else if morph_auto { "Auto · Morph" } else { "Auto · Tone" },LILAC,11.5,2)
+        }
+    }
+    p.clip = keep
+    if sampler { dials.push(mix_pc(t,MF_START)); dials.push(mix_pc(t,MF_END)) }
+    else if synth { dials.push(mix_pc(t,MF_DETUNE)); dials.push(mix_pc(t,MF_INTERVAL)); dials.push(mix_pc(t,MF_FM)) }
+    else if built && patch.instrument != "kit" { dials.push(mix_pc(t,MF_FM)) }
+    if !synth { dials.push(mix_pc(t,MF_LFO)) }
+    dials.push(MixCtl { kind: MC_TRACK, track: t.id, field: if sampler { MP_REVERB } else { MP_MORPH } })
+    mix_dials(mut p,mut h,s,dials,a.x+11.0,a.y+a.h-76.0,u,37.0,accent)
+}
+
+/// A handle drawn above curves, which always paint over plain rectangles.
+fn mix_dot(mut p: Paint, x: f32, y: f32, c: u32, active: bool) {
+    mix_line(mut p,x-0.02,y,x+0.02,y,BG,if active { 16.0 } else { 13.0 })
+    mix_line(mut p,x-0.02,y,x+0.02,y,WHITE,if active { 13.0 } else { 10.5 })
+    mix_line(mut p,x-0.02,y,x+0.02,y,c,if active { 9.0 } else { 7.5 })
+}
+
+fn mix_sampler(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, accent: u32) {
+    let from = mix_value(s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_START })
+    let to = mix_value(s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_END })
+    let _ = mix_control(p,mut h,a,MA_TRIM,MixCtl { kind: MC_PATCH, track: t.id })
+    let label = "Playable range"
+    if mix_sample(t) is .Some(sample) {
+        label = if sample.seconds > 0.0 { "C4  ·  ${mix_fixed(sample.seconds*(to-from),2)} s  ·  ${sample.name}" } else { "C4  ·  ${sample.name}" }
+        let n = sample.peaks.len()
+        if n > 0u64 {
+            let bars = minf(a.w/3.0,n.to_f32()).to_u64()
+            for i in 0u64..bars {
+                let at = i.to_f32()/bars.to_f32()
+                let v = clamp(sample.peaks[(i*n)/bars],0.02,1.0)*(a.h-24.0)
+                let on = at >= from && at < to
+                fill(mut p,r(a.x+at*a.w,a.y+20.0+(a.h-24.0-v)*0.5,maxf(1.5,a.w/bars.to_f32()-1.0),v),if on { accent } else { 0x3a3a43 },1.0)
+            }
+        }
+    }
+    fill(mut p,r(a.x+from*a.w,a.y+20.0,maxf(1.0,(to-from)*a.w),2.0),accent)
+    fill(mut p,r(clamp(a.x+from*a.w,a.x,a.x+a.w-3.0),a.y+20.0,3.0,a.h-20.0),accent,1.0)
+    fill(mut p,r(clamp(a.x+to*a.w-3.0,a.x,a.x+a.w-3.0),a.y+20.0,3.0,a.h-20.0),accent,1.0)
+    text(mut p,r(a.x+10.0,a.y+2.0,a.w-20.0,17.0),label,DIM,11.5)
+}
+
+fn mix_envelope_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect, accent: u32) {
+    fill(mut p,a,MIX_CARD,8.0)
+    text(mut p,r(a.x+12.0,a.y+8.0,100.0,28.0),"Amplitude",WHITE,12.5,2)
+    text(mut p,r(a.x+a.w-72.0,a.y+8.0,60.0,28.0),"ADSR",MUTED,11.5,0,2)
+    let u = a.w-22.0
+    let g = r(a.x+11.0,a.y+42.0,u,maxf(44.0,a.h-127.0))
+    fill(mut p,g,BG,6.0)
+    let ww = u-20.0
+    let hh = g.h-18.0
+    let x0 = g.x+10.0
+    let x1 = x0+ww*(0.045+0.21*mix_env_at(s,t,MF_ATTACK))
+    let x2 = x1+ww*(0.045+0.21*mix_env_at(s,t,MF_DECAY))
+    let x3 = g.x+u-10.0-ww*(0.045+0.22*mix_env_at(s,t,MF_RELEASE))
+    let y = g.y+9.0+hh*(1.0-mix_env_at(s,t,MF_SUSTAIN))
+    let low = g.y+g.h-9.0
+    let xs = [x0,x1,x2,x3,g.x+u-10.0]
+    let ys = [low,g.y+9.0,y,y,low]
+    let shade = blend(BG,accent,0.13)
+    for k in 0u64..4u64 {
+        let span = xs[k+1]-xs[k]
+        let steps = std.f32.ceil(span/2.0).to_u64()
+        for i in 0u64..steps {
+            let px = xs[k]+i.to_f32()*2.0
+            let py = ys[k]+(ys[k+1]-ys[k])*(px-xs[k])/span
+            fill(mut p,r(px,py,minf(2.0,xs[k+1]-px),low-py),shade)
+        }
+    }
+    for k in 0u64..4u64 { mix_line(mut p,xs[k],ys[k],xs[k+1],ys[k+1],accent,1.8) }
+    for n in 1u64..4u64 {
+        let q = r(xs[n]-11.0,ys[n]-11.0,22.0,22.0)
+        h.push(MixHit { a: intersect(q,p.clip), act: MA_ENV, ctl: MixCtl { kind: MC_PATCH, track: t.id, index: hh.to_u64() }, n, size: ww })
+        let held = s.mix.drag && s.mix.hit.act == MA_ENV && s.mix.hit.n == n
+        mix_dot(mut p,xs[n],ys[n],accent,held || hot(p,q) && !s.mix.drag)
+    }
+    let dials: Vec<MixCtl> = [mix_pc(t,MF_ATTACK),mix_pc(t,MF_DECAY),mix_pc(t,MF_SUSTAIN),mix_pc(t,MF_RELEASE)]
+    mix_dials(mut p,mut h,s,dials,a.x+11.0,a.y+a.h-76.0,u,37.0,accent)
+}
+
+fn mix_color_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, accent: u32) {
+    fill(mut p,a,MIX_CARD,8.0)
+    let u = a.w-22.0
+    text(mut p,r(a.x+12.0,a.y+8.0,60.0,28.0),"Layer",WHITE,12.5,2)
+    let sw = minf(u-70.0,170.0)
+    let name = if patch.layer is .Some(kind) { mix_title(kind) } else { "Off" }
+    mix_selector(mut p,mut h,r(a.x+a.w-11.0-sw,a.y+8.0,sw,27.0),name,if patch.layer is .Some(_) { accent } else { DIM },MO_LAYER)
+    if patch.layer is .Some(_) {
+        let half = (u-7.0)*0.5
+        mix_bar(mut p,mut h,s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_BLEND },r(a.x+11.0,a.y+43.0,half,30.0),accent)
+        mix_bar(mut p,mut h,s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_LAYER },r(a.x+18.0+half,a.y+43.0,half,30.0),accent)
+    } else {
+        let b = r(a.x+11.0,a.y+43.0,u,30.0)
+        let over = mix_target(p,mut h,b,MA_POP,0u64,MO_LAYER.to_u64() << 32)
+        fill(mut p,b,if over { RULE } else { 0x1f1f25 },5.0)
+        let ink = if over { WHITE } else { DIM }
+        let w = mix_width("Blend a second voice",12.0)
+        mix_plus(mut p,b.x+(b.w-w)*0.5-10.0,b.y+15.0,ink)
+        text(mut p,r(b.x+8.0,b.y,b.w,b.h),"Blend a second voice",ink,12.0,0,1)
+    }
+    if a.h > 205.0 {
+        fill(mut p,r(a.x+11.0,a.y+a.h-111.0,u,1.0),RULE)
+        text(mut p,r(a.x+12.0,a.y+a.h-103.0,80.0,16.0),"Color",WHITE,12.5,2)
+    }
+    let dials: Vec<MixCtl> = [mix_tc(t,MP_TONE),mix_tc(t,MP_RESONANCE),mix_tc(t,MP_WIDTH),mix_tc(t,MP_MOTION)]
+    mix_dials(mut p,mut h,s,dials,a.x+11.0,a.y+a.h-76.0,u,37.0,accent)
+}
+
+// ---- modulation ----
+
+fn mix_bar_seconds(s: Studio) -> f32 {
+    let beats: f32 = 4.0
+    for m in s.song.meters { if m.beat <= s.live.beat { beats = m.numerator.to_f32()*4.0/maxf(1.0,m.denominator.to_f32()) } }
+    beats*60.0/maxf(20.0,s.live.bpm)
+}
+
+fn mix_lfo_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect, accent: u32) {
+    fill(mut p,a,MIX_CARD,8.0)
+    text(mut p,r(a.x+12.0,a.y+7.0,a.w-90.0,22.0),"Modulation oscillator",WHITE,12.5,2)
+    text(mut p,r(a.x+a.w-82.0,a.y+7.0,70.0,22.0),"1 bar",MUTED,11.5,0,2)
+    let u = a.w-22.0
+    let g = r(a.x+11.0,a.y+34.0,u,a.h-78.0)
+    fill(mut p,g,BG,6.0)
+    for k in 1u64..8u64 { fill(mut p,r(g.x+u*k.to_f32()/8.0,g.y,1.0,g.h),if k == 4u64 { 0x34343c } else { 0x24242b }) }
+    fill(mut p,r(g.x,g.y+g.h*0.5,u,1.0),0x34343c)
+    let rate = mix_value(s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_LFO })
+    let turns = mix_bar_seconds(s)*rate
+    let steps = clamp(turns*14.0,64.0,420.0).to_u64()
+    let px: f32 = 0.0
+    let py: f32 = 0.0
+    for i in 0u64..steps+1 {
+        let x = i.to_f32()/steps.to_f32()
+        let nx = g.x+x*u
+        let ny = g.y+g.h*(0.5-0.38*std.f32.sin(6.2831855*x*turns))
+        if i > 0u64 { mix_line(mut p,px,py,nx,ny,accent,1.5) }
+        px = nx
+        py = ny
+    }
+    let half = (u-6.0)*0.5
+    mix_bar(mut p,mut h,s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_LFO },r(g.x,a.y+a.h-38.0,half,29.0),accent)
+    mix_bar(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_MOTION },r(g.x+half+6.0,a.y+a.h-38.0,half,29.0),accent)
+}
+
+fn mix_mod_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, accent: u32) {
+    let list = a
+    if a.w >= 800.0 {
+        let w = clamp(a.w*0.34,300.0,500.0)
+        mix_lfo_card(mut p,mut h,s,t,r(a.x,a.y,w,minf(a.h,340.0)),accent)
+        list = r(a.x+w+18.0,a.y,a.w-w-18.0,a.h)
+    } else { mix_lfo_card(mut p,mut h,s,t,r(a.x,a.y+a.h-180.0,a.w,180.0),accent) }
+    let n = patch.mods.len()
+    text(mut p,r(list.x,list.y,150.0,30.0),"Modulation routes",WHITE,13.0,2)
+    text(mut p,r(list.x+132.0,list.y,60.0,30.0),"${n} / 8",DIM,12.0)
+    if n < 8u64 { mix_chip(mut p,mut h,r(list.x+list.w-100.0,list.y+1.0,100.0,28.0),"Add route",MA_MOD_ADD) }
+    if n == 0u64 {
+        text(mut p,r(list.x,list.y+46.0,list.w,20.0),"Give each note a different shape",WHITE,14.0,2)
+        text(mut p,r(list.x,list.y+70.0,list.w,18.0),"Route velocity to tone, or move pitch and pan with the LFO.",DIM,12.0)
+        text(mut p,r(list.x,list.y+89.0,list.w,18.0),"A negative amount inverts the motion.",DIM,12.0)
+    }
+    let w = (list.w-24.0-38.0-12.0)/3.0
+    for i in 0u64..n {
+        let y = list.y+40.0+i.to_f32()*37.0
+        let x = list.x
+        mix_selector(mut p,mut h,r(x,y,w,30.0),mix_title(patch.mods[i].source),WHITE,MO_MOD_SOURCE,i)
+        mix_line(mut p,x+w+6.0,y+15.0,x+w+18.0,y+15.0,accent,1.5)
+        mix_line(mut p,x+w+14.0,y+11.5,x+w+18.0,y+15.0,accent,1.5)
+        mix_line(mut p,x+w+14.0,y+18.5,x+w+18.0,y+15.0,accent,1.5)
+        mix_selector(mut p,mut h,r(x+w+24.0,y,w,30.0),mix_title(patch.mods[i].target),WHITE,MO_MOD_TARGET,i)
+        mix_bar(mut p,mut h,s,MixCtl { kind: MC_MOD, track: t.id, index: i },r(x+w*2.0+32.0,y,w,30.0),accent)
+        let b = r(list.x+list.w-30.0,y,30.0,30.0)
+        let ink = mix_icon(mut p,mut h,b,MA_MOD_REMOVE,0u64,i)
+        mix_cross(mut p,b.x+15.0,b.y+15.0,ink)
+    }
+}
+
+// ---- effects ----
+
+/// The response drawing for one effect. Three passes give moving effects some depth.
+pub fn mix_art(mut p: Paint, e: MixFx, a: ui.Rect, c: u32) {
+    let steps = clamp(a.w/4.0,24.0,120.0).to_u64()
+    let g = e.amount
+    let t = e.tone
+    let u = e.time
+    for pass in 0u64..3u64 {
+        let depth: f32 = 0.5+pass.to_f32()*0.25
+        let tint = blend(BG,c,if pass == 2u64 { 0.95 } else { 0.26 })
+        let px: f32 = 0.0
+        let py: f32 = 0.0
+        for i in 0u64..steps+1 {
+            let x = i.to_f32()/steps.to_f32()
+            let d = (x-t)*9.0
+            let v = match e.kind {
+                "bell_eq" => { let q = d*0.4*std.f32.exp2(5.0*u); 1.7*(g-0.5)/(1.0+q*q) }
+                "low_cut" => -0.9/(1.0+std.f32.exp(d*(1.6+u)))+0.45*g*std.f32.exp(0.0-d*d*1.1)
+                "drive" => std.f32.tanh((x-0.5)*(2.0+10.0*g))*0.79+(0.45-t)*0.22
+                "tape" => std.f32.tanh((x-0.5)*(2.0+10.0*g))*0.79+(0.45-t)*0.22
+                "filter" => clamp((u-0.5)*1.5*std.f32.tanh(d)+g*0.7*std.f32.exp(0.0-d*d),-0.9,0.9)
+                "chorus" => std.f32.sin(6.2831855*(x*(2.0+u*2.0)+depth*0.35)*(1.0+g*0.12))*0.77
+                "compressor" => minf((x-0.5)*1.8,0.2+(1.0-g)*0.6+(x-0.5)*0.2)
+                "delay" => {
+                    let at = x*(3.0+std.f32.round(u*5.0))
+                    let whole = std.f32.floor(at)
+                    (1.0-((at-whole)*2.0-1.0).abs())*std.f32.pow(g*0.8+0.2,whole)*1.3-0.55
+                }
+                "reverb" => std.f32.sin(180.0*x+0.6*depth)*std.f32.cos(43.0*x)*std.f32.exp(0.0-x*(4.0-3.0*u))
+                "pump" => { let f = x*2.0-std.f32.floor(x*2.0); 0.65-1.55*g*std.f32.pow(1.0-f,1.0+t*5.0) }
+                "auto_pan" => g*std.f32.tanh(std.f32.sin(6.2831855*x*(1.0+0.02*depth)))*(1.0+t*0.25)
+                _ => std.f32.tanh(std.f32.sin(x*(0.45+x*0.55)*25.132741+depth)*(0.25+0.6*g))
+            }
+            let nx = a.x+x*a.w
+            let ny = clamp(a.y+a.h*(0.5-v*depth*0.44),a.y+1.0,a.y+a.h-1.0)
+            if i > 0u64 { mix_line(mut p,px,py,nx,ny,tint,if pass == 2u64 { 1.8 } else { 1.0 }) }
+            px = nx
+            py = ny
+        }
+    }
+}
+
+fn mix_fx_rail(s: Studio, n: u64) -> f32 {
+    let i = mix_find(s,s.track)
+    let track = !s.mix.master && i < s.song.tracks.len()
+    let blend = track && mix_patch(s.song.tracks[i]).fx_graph is .Some(_)
+    33.0+n.to_f32()*30.0+(if n < 6u64 { 31.0 } else { 0.0 })+(if track { 35.0 } else { 0.0 })+(if blend { 33.0 } else { 0.0 })+14.0
+}
+
+fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let i = mix_find(s,s.track)
+    let some = i < s.song.tracks.len()
+    let id = if s.mix.master || !some { 0u64 } else { s.track }
+    let chain = mix_effects(s,id)
+    let stacked = a.w < 480.0
+    let rw = if stacked { a.w } else { clamp(a.w*0.24,164.0,280.0) }
+    let half = (rw-4.0)*0.5
+    if some {
+        mix_chip(mut p,mut h,r(a.x,a.y,half,27.0),"Track",MA_CHAIN,0u64,0u64,id != 0u64,color(s.song.tracks[i].color))
+        mix_chip(mut p,mut h,r(a.x+half+4.0,a.y,half,27.0),"Master",MA_CHAIN,0u64,1u64,id == 0u64,MINT)
+    } else { text(mut p,r(a.x,a.y,rw,27.0),"Master effects",MINT,12.5,2) }
+    let y = a.y+33.0
+    let patch = if id != 0u64 { mix_patch(s.song.tracks[i]) } else { MixPatch {} }
+    let wet = patch.fx_graph is .Some(_)
+    let foot: f32 = 32.0+(if id != 0u64 { 31.0 } else { 0.0 })+(if wet { 31.0 } else { 0.0 })
+    let row = if stacked { 30.0 } else { clamp((a.h-33.0-foot)/6.0,22.0,31.0) }
+    for k in 0u64..chain.len() {
+        let c = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
+        let b = r(a.x,y,rw,row-2.0)
+        let on = k == s.mix.fx
+        let over = mix_target(p,mut h,b,MA_FX_PICK,0u64,k)
+        fill(mut p,b,if on { blend(PANEL,c,0.17) } else if over { RAISED } else { BG },5.0)
+        let dot = r(b.x,b.y,28.0,b.h)
+        let lit = mix_target(p,mut h,dot,MA_FX_TOGGLE,0u64,k)
+        let cy = b.y+b.h*0.5
+        circle(mut p,b.x+14.0,cy,if lit { 6.5 } else { 5.5 },c)
+        if chain[k].bypass { circle(mut p,b.x+14.0,cy,if lit { 4.5 } else { 3.5 },if on { blend(PANEL,c,0.17) } else { BG }) }
+        text(mut p,r(b.x+29.0,b.y,b.w-36.0,b.h),mix_fx_title(chain[k].kind),if chain[k].bypass { MUTED } else { WHITE },12.5,2)
+        y += row
+    }
+    if chain.len() < 6u64 {
+        let b = r(a.x,y+1.0,rw,28.0)
+        let over = mix_target(p,mut h,b,MA_POP,0u64,MO_INSERT.to_u64() << 32)
+        fill(mut p,b,if over { RULE } else { RAISED },5.0)
+        mix_plus(mut p,b.x+15.0,b.y+14.0,if over { WHITE } else { DIM })
+        text(mut p,r(b.x+29.0,b.y,b.w-32.0,b.h),"Add effect",if over { WHITE } else { DIM },12.5,2)
+    }
+    if id != 0u64 {
+        let up: f32 = if wet { 31.0 } else { 0.0 }
+        let b = r(a.x,if stacked { y+(if chain.len() < 6u64 { 34.0 } else { 0.0 }) } else { a.y+a.h-29.0-up },rw,28.0)
+        mix_chip(mut p,mut h,b,if patch.fx_graph is .Some(g) { "FX Grid · ${g.name}" } else { "FX Grid" },MA_GRID,0u64,1u64,wet,LILAC)
+        y = b.y+31.0
+    }
+    if wet {
+        let b = r(a.x,y,rw,28.0)
+        mix_bar(mut p,mut h,s,MixCtl { kind: MC_PATCH, track: id, field: MF_WET },b,LILAC)
+    }
+    if stacked {
+        let top = mix_fx_rail(s,chain.len())
+        fill(mut p,r(a.x,a.y+top-7.0,a.w,1.0),RULE)
+        mix_fx_detail(mut p,mut h,s,id,chain,r(a.x,a.y+top,a.w,a.h-top))
+        return
+    }
+    fill(mut p,r(a.x+rw+11.0,a.y,1.0,a.h),RULE)
+    mix_fx_detail(mut p,mut h,s,id,chain,r(a.x+rw+24.0,a.y,a.w-rw-24.0,a.h))
+}
+
+fn mix_fx_detail(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, chain: Vec<MixFx>, a: ui.Rect) {
+    if s.mix.fx >= chain.len() {
+        let y = a.y+a.h*0.5-44.0
+        text(mut p,r(a.x,y,a.w,22.0),"Start a signal chain",WHITE,15.0,2,1)
+        text(mut p,r(a.x,y+24.0,a.w,18.0),"Effects run in order, from top to bottom.",DIM,12.0,0,1)
+        mix_chip(mut p,mut h,r(a.x+a.w*0.5-58.0,y+54.0,116.0,30.0),"Add effect",MA_POP,0u64,MO_INSERT.to_u64() << 32,true,PEACH)
+        return
+    }
+    let k = s.mix.fx
+    let e = chain[k].clone()
+    let c = if e.bypass { MUTED } else { mix_fx_color(e.kind) }
+    let name = mix_fx_title(e.kind)
+    text(mut p,r(a.x,a.y,160.0,28.0),name,c,15.0,2)
+    let nw = mix_width(name,15.0)+16.0
+    if a.w > 600.0 { text(mut p,r(a.x+nw,a.y,a.w-nw-196.0,28.0),mix_fx_about(e.kind),DIM,12.0) }
+    let x = a.x+a.w
+    x -= 28.0
+    let ink = mix_icon(mut p,mut h,r(x,a.y,28.0,27.0),MA_FX_REMOVE,0u64,k)
+    mix_cross(mut p,x+14.0,a.y+13.5,ink)
+    x -= 84.0
+    mix_chip(mut p,mut h,r(x,a.y,80.0,27.0),if e.bypass { "Bypassed" } else { "Bypass" },MA_FX_TOGGLE,0u64,k,e.bypass,PEACH)
+    if chain.len() > 1u64 {
+        for n in 0u64..2u64 {
+            let end = if n == 0u64 { k+1 == chain.len() } else { k == 0u64 }
+            x -= 32.0
+            if end { continue }
+            let b = r(x,a.y,28.0,27.0)
+            let tint = mix_icon(mut p,mut h,b,MA_FX_MOVE,0u64,1u64-n)
+            let d: f32 = if n == 0u64 { 2.0 } else { -2.0 }
+            mix_line(mut p,b.x+10.0,b.y+13.5-d,b.x+14.0,b.y+13.5+d,tint,1.6)
+            mix_line(mut p,b.x+14.0,b.y+13.5+d,b.x+18.0,b.y+13.5-d,tint,1.6)
+        }
+    }
+    let ctl = MixCtl { kind: MC_FX, track: id, index: k, field: MX_TONE }
+    let shown = MixFx { kind: e.kind.clone(), amount: mix_value(s,MixCtl { field: MX_AMOUNT, ..ctl }), tone: mix_value(s,ctl), time: mix_value(s,MixCtl { field: MX_TIME, ..ctl }) }
+    let wide = a.w > 380.0
+    let g = r(a.x,a.y+36.0,if wide { minf(a.w*0.4,420.0) } else { a.w },if wide { a.h-37.0 } else { maxf(44.0,a.h-122.0) })
+    let over = mix_control(p,mut h,g,MA_PAD,ctl)
+    fill(mut p,g,if over { 0x1a1a20 } else { BG },7.0)
+    for n in 1u64..8u64 { fill(mut p,r(g.x+std.f32.round(g.w*n.to_f32()/8.0),g.y,1.0,g.h),0x23232a) }
+    fill(mut p,r(g.x,g.y+std.f32.round(g.h*0.5),g.w,1.0),0x2d2d35)
+    let keep = p.clip
+    p.clip = intersect(keep,g)
+    mix_art(mut p,shown,g,c)
+    mix_dot(mut p,g.x+shown.tone*g.w,g.y+(1.0-shown.amount)*g.h,c,over && !s.mix.drag || s.mix.drag && s.mix.hit.act == MA_PAD)
+    p.clip = keep
+    let dials: Vec<MixCtl> = [MixCtl { field: MX_AMOUNT, ..ctl },ctl,MixCtl { field: MX_TIME, ..ctl },MixCtl { field: MX_MIX, ..ctl }]
+    if wide {
+        let dw = a.w-g.w-14.0
+        if dw < 280.0 {
+            // Two rows of two when four dials would crowd each other's labels.
+            let d = clamp(g.h*0.5-38.0,30.0,52.0)
+            let top: Vec<MixCtl> = [dials[0],dials[1]]
+            let low: Vec<MixCtl> = [dials[2],dials[3]]
+            mix_dials(mut p,mut h,s,top,g.x+g.w+14.0,g.y,dw,d,c)
+            mix_dials(mut p,mut h,s,low,g.x+g.w+14.0,g.y+g.h*0.5+1.0,dw,d,c)
+            return
+        }
+        let d = clamp(minf(dw/4.0*0.62,g.h-52.0),38.0,68.0)
+        mix_dials(mut p,mut h,s,dials,g.x+g.w+14.0,g.y+(g.h-d-34.0)*0.5,dw,d,c)
+    } else { mix_dials(mut p,mut h,s,dials,a.x,a.y+a.h-76.0,a.w,37.0,c) }
+}

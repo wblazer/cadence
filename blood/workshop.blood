@@ -1,0 +1,289 @@
+namespace cadence
+
+/// Reading, adding and updating Cadenza tools. Nothing here runs a tool.
+/// The files stay ordinary text: edit one in any editor and Cadence picks up the save.
+pub struct Workshop {
+    open: bool = false
+    origin: str = ""
+    lines: Vec<str> = []
+    check: ToolCheck = ToolCheck {}
+    busy: bool = false
+    confirm: bool = false
+    scroll: f32 = 0.0
+    paste: bool = false
+    copy: str = ""
+    folder: str = ""
+    seen: u64 = 0
+    due: u64 = 0
+}
+
+@derive(std.Json)
+pub struct ToolHome { file: str = "", name: str = "", version: str = "", same: bool = false, has_previous: bool = false }
+@derive(std.Json)
+pub struct ToolCard { id: str = "", name: str = "", about: str = "", version: str = "", target: str = "" }
+@derive(std.Json)
+pub struct ToolCheck {
+    source: str = ""
+    error: str = ""
+    manifest: Option<ToolCard> = .None
+    installed: Option<ToolHome> = .None
+    blocked: str = ""
+    writes: Option<Vec<str>> = .None
+}
+@derive(std.Json)
+struct ToolCheckPacket { id: u64 = 0, ok: bool = true, text: str = "", data: Option<ToolCheck> = .None }
+@derive(std.Json)
+struct ToolSaved { id: str = "", file: str = "", generation: u64 = 0 }
+@derive(std.Json)
+struct ToolSavedPacket { id: u64 = 0, ok: bool = true, text: str = "", data: Option<ToolSaved> = .None }
+
+pub const A_SHOP_PASTE: u32 = 170
+pub const A_SHOP_VIEW: u32 = 171
+pub const A_SHOP_FORK: u32 = 172
+pub const A_SHOP_PREV: u32 = 173
+pub const A_SHOP_ADD: u32 = 174
+pub const A_SHOP_BACK: u32 = 175
+pub const A_SHOP_PATH: u32 = 176
+pub const A_SHOP_FILE: u32 = 177
+
+const SHOP_REVIEW: u64 = 9108
+const SHOP_INSTALL: u64 = 9109
+const SHOP_ROW: f32 = 19.0
+const MONO: u8 = 20
+
+/// `what` is one JSON field: a path, a source, a previous version or a copy.
+pub fn shop_review(mut s: Studio, origin: str, what: str) {
+    s.shop.open = true
+    s.shop.busy = true
+    s.shop.confirm = false
+    s.shop.origin = origin.clone()
+    s.shop.scroll = 0.0
+    s.shop.lines = []
+    s.shop.check = ToolCheck {}
+    send(mut s,"{\"action\":\"tool\",\"do\":\"review\",\"id\":${SHOP_REVIEW},${what}}")
+}
+
+pub fn shop_file(mut s: Studio, path: str) { shop_review(mut s,path,"\"path\":${quote(path)}") }
+
+fn shop_install(mut s: Studio, replace: bool) {
+    s.shop.busy = true
+    let source = quote(s.shop.check.source)
+    send(mut s,"{\"action\":\"tool\",\"do\":\"install\",\"id\":${SHOP_INSTALL},\"source\":${source},\"replace\":${replace}}")
+}
+
+pub fn shop_take(mut s: Studio) {
+    let id = (std.json.decode<Packet>(s.result) ?? Packet {}).id
+    if id == SHOP_REVIEW {
+        s.shop.busy = false
+        let got = std.json.decode<ToolCheckPacket>(s.result) ?? ToolCheckPacket {}
+        if got.data is .Some(d) {
+            s.shop.check = d.clone()
+            s.shop.lines = d.source.lines()
+            let at = shop_error_line(s)
+            if at > 0u64 { s.shop.scroll = maxf(0.0,(at.to_f32()-5.0)*SHOP_ROW) }
+        } else { s.shop.check.error = if got.text == "" { "This tool can’t be read." } else { got.text.clone() } }
+    }
+    if id == SHOP_INSTALL {
+        s.shop.busy = false
+        s.shop.confirm = false
+        let got = std.json.decode<ToolSavedPacket>(s.result) ?? ToolSavedPacket {}
+        if got.data is .Some(d) {
+            s.shop.open = false
+            s.shop.seen = 0
+            s.idea.tool = Tool {}
+            s.idea.scroll = 0.0
+            command(mut s,9104,"{\"op\":\"extensions\",\"refresh\":false}")
+            command(mut s,9105,"{\"op\":\"extension\",\"id\":${quote(d.id)}}")
+            toast(mut s,"Added. Edit ${files_base(d.file)} in any editor and it reloads here.")
+        } else { s.shop.check.error = got.text.clone() }
+    }
+}
+
+/// The line an error names, counting from one. Zero when it names none.
+fn shop_error_line(s: Studio) -> u64 {
+    let rest = std.text.strip_prefix(s.shop.check.error,"Line ") ?? ""
+    std.num.parse_u64(rest.split(":").get(0) ?? "") ?? 0u64
+}
+
+pub fn shop_act(mut s: Studio, id: u32) -> bool {
+    if id < A_SHOP_PASTE || id > A_SHOP_FILE { return false }
+    if s.shop.busy && id != A_SHOP_BACK { return true }
+    match id {
+        A_SHOP_PASTE => s.shop.paste = true
+        A_SHOP_FILE => files_open(mut s,"tool")
+        A_SHOP_VIEW => { let at = s.idea.tool.manifest.name.clone(); let src = quote(s.idea.tool.source); shop_review(mut s,at,"\"source\":${src}") }
+        A_SHOP_FORK => {
+            let from = if s.shop.open { if s.shop.check.manifest is .Some(m) { m.id.clone() } else { "" } } else { s.idea.tool.manifest.id.clone() }
+            if from == "" { return true }
+            let params = ""
+            if from == s.idea.tool.manifest.id {
+                for i in 0u64..s.idea.values.len() {
+                    if i > 0u64 { params.push(",") }
+                    params.push("${quote(s.idea.tool.manifest.controls[i].key)}:${num(s.idea.values[i])}")
+                }
+            }
+            shop_review(mut s,"Your own copy","\"fork\":${quote(from)},\"params\":{${params}}")
+        }
+        A_SHOP_PREV => { if s.shop.check.manifest is .Some(m) { let from = quote(m.id); shop_review(mut s,"The version before","\"previous\":${from}") } }
+        A_SHOP_ADD => {
+            if s.shop.check.error != "" || s.shop.check.blocked != "" || s.shop.check.manifest is .None { return true }
+            let same = false
+            let other = false
+            if s.shop.check.installed is .Some(q) { same = q.same; other = !q.same }
+            if same {
+                s.shop.open = false
+                if s.shop.check.manifest is .Some(m) { let from = quote(m.id); command(mut s,9105,"{\"op\":\"extension\",\"id\":${from}}") }
+            } else if other && !s.shop.confirm { s.shop.confirm = true }
+            else { shop_install(mut s,other) }
+        }
+        A_SHOP_BACK => { if s.shop.confirm { s.shop.confirm = false } else { s.shop.open = false } }
+        A_SHOP_PATH => { s.shop.copy = s.shop.folder.clone(); toast(mut s,"Copied the tools folder") }
+        _ => {}
+    }
+    true
+}
+
+/// Clipboard and disk work, once per loop turn. Watches the tools folder while tools are on screen.
+pub fn shop_pump(mut s: Studio) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if s.shop.copy != "" {
+        let value = std.mem.take(mut s.shop.copy)
+        let _ = ui.engine.host_clipboard_write(s.host,value)
+    }
+    if s.shop.paste {
+        s.shop.paste = false
+        let got = ui.engine.host_clipboard_read(s.host) ?? ""
+        if got.trim() == "" { toast(mut s,"Copy a tool’s source first, then paste it here") }
+        else { shop_review(mut s,"From the clipboard","\"source\":${quote(got)}") }
+        return true
+    }
+    if !s.idea.open || s.idea.page != 2u64 || s.shop.folder == "" || s.now < s.shop.due { return false }
+    s.shop.due = s.now+700000000u64
+    let mark: u64 = 7
+    let found = std.sys.Fs.list(s.shop.folder) catch { std.sys.IoError { .. } => return false }
+    for e in found {
+        if !e.name.ends_with(".cadenza") { continue }
+        let path = files_join(s.shop.folder,e.name)
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => continue }
+        // Order never matters, so each file adds its own mixed stamp.
+        mark = mark.wrapping_add((st.modified.ns.to_u64() ^ st.len.wrapping_mul(1099511628211u64)).wrapping_mul(0x9e3779b97f4a7c15u64))
+    }
+    let before = s.shop.seen
+    s.shop.seen = mark
+    if before == 0u64 || before == mark { return false }
+    command(mut s,9104,"{\"op\":\"extensions\",\"refresh\":true}")
+    if s.idea.tool.manifest.id != "" { let id = quote(s.idea.tool.manifest.id); command(mut s,9105,"{\"op\":\"extension\",\"id\":${id}}") }
+    toast(mut s,"Tools reloaded")
+    true
+}
+
+fn shop_rect(s: Studio) -> ui.Rect {
+    let w = minf(760.0,s.width-20.0)
+    let h = minf(640.0,s.height-24.0)
+    r((s.width-w)*0.5,(s.height-h)*0.5,w,h)
+}
+
+/// Header above the source: title, facts and either the description or what went wrong.
+fn shop_code(s: Studio) -> ui.Rect {
+    let a = shop_rect(s)
+    r(a.x+18.0,a.y+112.0,a.w-36.0,maxf(40.0,a.h-112.0-92.0))
+}
+
+pub fn shop_wheel(mut s: Studio, dy: f32) {
+    let tall = s.shop.lines.len().to_f32()*SHOP_ROW+20.0
+    s.shop.scroll = clamp(s.shop.scroll+dy*1.6,0.0,maxf(0.0,tall-shop_code(s).h))
+}
+
+fn shop_word(row: str) -> str {
+    let t = row.trim()
+    let bytes: [u8] = t
+    let i: u64 = 0
+    while i < bytes.len() && bytes[i] != 32u8 && bytes[i] != 40u8 { i += 1 }
+    t[0..i].clone()
+}
+
+fn shop_ink(row: str) -> u32 {
+    let t = row.trim()
+    if t.starts_with("//") { return MUTED }
+    if t.starts_with("@") { return LILAC }
+    let word = shop_word(row)
+    if word == "for" || word == "if" || word == "let" { return MINT }
+    if word == "add" || word == "set" || word == "drop" || word == "mix" || word == "point" { return PEACH }
+    0xd4d3db
+}
+
+fn draw_shop(mut p: Paint, s: Studio) {
+    if !s.shop.open { return }
+    p.overlay = true
+    let whole = p.clip
+    alpha_fill(mut p,whole,0x0c0c0f,0.5)
+    hit(mut p,whole,A_NOOP)
+    let a = shop_rect(s)
+    card(mut p,a,12.0)
+    let c = s.shop.check
+    let x = a.x+18.0
+    let w = a.w-36.0
+    chip(mut p,r(a.x+a.w-44.0,a.y+12.0,30.0,30.0),A_SHOP_BACK,I_CLOSE,"Close without adding · Esc",DIM,false,12.0)
+    let bad = c.error != ""
+    let title = "Reading…"
+    let facts = s.shop.origin.clone()
+    let about = ""
+    if c.manifest is .Some(m) {
+        title = m.name.clone()
+        let on = if m.target == "clip" { "works on clips" } else if m.target == "midi" { "works on MIDI clips" } else { "works on notes" }
+        facts = "${m.id} · version ${m.version} · ${on}"
+        if c.writes is .Some(list) {
+            for q in list { facts.push(match q { "add_notes" => ", adds notes", "change_notes" => ", edits notes", "remove_notes" => ", removes notes", "clip_automation" => ", draws automation", "track_mix" => ", moves the mix", _ => "" }) }
+        }
+        about = m.about.clone()
+    } else if !s.shop.busy { title = "This tool needs a fix" }
+    text(mut p,r(x,a.y+14.0,w-50.0,26.0),title,WHITE,18.0,2)
+    text(mut p,r(x,a.y+42.0,w-20.0,20.0),facts,LILAC,12.0,1)
+    let say = if s.shop.confirm { "This replaces the version you have. That one is kept, and Previous brings it back." } else if bad { c.error.clone() } else { about }
+    let rows = wrapped(say,w-8.0,12.5)
+    for i in 0u64..std.num.min(2u64,rows.len()) { text(mut p,r(x,a.y+66.0+i.to_f32()*18.0,w+4.0,18.0),rows[i],if bad { RED } else if s.shop.confirm { PEACH } else { 0xd4d3db },12.5,1) }
+    let code = shop_code(s)
+    fill(mut p,code,0x141419,8.0)
+    p.clip = intersect(whole,r(code.x,code.y+1.0,code.w,code.h-2.0))
+    let wrong = shop_error_line(s)
+    let first = (s.shop.scroll/SHOP_ROW).to_u64()
+    for i in first..std.num.min(s.shop.lines.len(),first+(code.h/SHOP_ROW).to_u64()+2u64) {
+        let y = code.y+10.0+i.to_f32()*SHOP_ROW-s.shop.scroll
+        if i+1 == wrong { fill(mut p,r(code.x+2.0,y,code.w-4.0,SHOP_ROW),blend(BG,RED,0.28),4.0) }
+        text(mut p,r(code.x,y,34.0,SHOP_ROW),"${i+1}",0x5d5c67,11.0,MONO,2)
+        text(mut p,r(code.x+46.0,y,code.w-52.0,SHOP_ROW),s.shop.lines[i].replace("\t","    "),shop_ink(s.shop.lines[i]),12.5,MONO)
+    }
+    let tall = s.shop.lines.len().to_f32()*SHOP_ROW+20.0
+    if tall > code.h { fill(mut p,r(code.x+code.w-6.0,code.y+4.0+(code.h-8.0)*s.shop.scroll/tall,3.0,maxf(20.0,(code.h-8.0)*code.h/tall)),0x5a5a64,1.5) }
+    p.clip = whole
+    text(mut p,r(x,a.y+a.h-86.0,w,20.0),"Adding a tool never runs it. Connected agents can read and use the tools you add.",MUTED,12.0,0)
+    let y = a.y+a.h-54.0
+    let known = c.manifest is .Some(_)
+    let same = false
+    let older = false
+    let update = false
+    if c.installed is .Some(q) { same = q.same; older = q.same && q.has_previous; update = !q.same }
+    let bx = x
+    if known && !s.shop.confirm {
+        let box = r(bx,y,112.0,36.0)
+        button(mut p,box,"Make a copy",false,LILAC)
+        hit(mut p,box,A_SHOP_FORK,"A new tool of your own, starting from this one and your settings")
+        bx += 120.0
+        if older {
+            let was = r(bx,y,90.0,36.0)
+            button(mut p,was,"Previous")
+            hit(mut p,was,A_SHOP_PREV,"Read the version before your last update")
+        }
+    }
+    let go = r(a.x+a.w-18.0-132.0,y,132.0,36.0)
+    if known && !bad && !s.shop.busy {
+        if c.blocked == "" {
+            primary(mut p,go,if s.shop.confirm { "Replace it" } else if same { "Use this tool" } else if update && s.shop.origin == "The version before" { "Go back…" } else if update { "Update…" } else { "Add tool" },A_SHOP_ADD,"Enter")
+        } else { text(mut p,r(a.x+a.w-18.0-300.0,y,300.0,36.0),if c.blocked == "builtin" { "Built in · make a copy to change it" } else { "Another tool uses this ID · make a copy" },PEACH,12.5,1,2) }
+    }
+    if s.shop.confirm {
+        let stay = r(go.x-94.0,y,86.0,36.0)
+        button(mut p,stay,"Cancel")
+        hit(mut p,stay,A_SHOP_BACK,"Keep the version you have")
+    }
+    p.overlay = false
+}

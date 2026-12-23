@@ -1,0 +1,889 @@
+namespace cadence
+
+@derive(Copy)
+pub struct GridPlan { head: ui.Rect, board: ui.Rect, strip: ui.Rect, side: ui.Rect, narrow: bool, open: bool, bar: ui.Rect }
+
+pub fn grid_plan(s: Studio, a: ui.Rect) -> GridPlan {
+    let head: f32 = if a.h < 420.0 { 42.0 } else { 52.0 }
+    let body = r(a.x,a.y+head,a.w,maxf(0.0,a.h-head))
+    let narrow = a.w < 840.0
+    let w = if narrow { minf(clamp(a.w*0.42,256.0,324.0),a.w) } else { clamp(a.w*0.233,256.0,324.0) }
+    let open = !narrow || s.circuit.dock != GD_BOARD
+    let bw = if narrow { a.w } else { a.w-w }
+    let foot: f32 = if body.h < 300.0 { 27.0 } else { 40.0 }
+    // A take under review keeps its own row, so the choice never covers the wiring.
+    let bar: f32 = if s.song.proposal != "" { 56.0 } else { 0.0 }
+    let bh = maxf(0.0,body.h-foot-bar)
+    GridPlan {
+        head: r(a.x,a.y,a.w,head)
+        board: r(a.x,body.y,bw,bh)
+        bar: r(a.x,body.y+bh,bw,bar)
+        strip: r(a.x,body.y+bh+bar,bw,foot)
+        side: r(a.x+a.w-w,body.y,w,body.h)
+        narrow, open
+    }
+}
+
+/// Room kept for the shell's take bar while the Grid is showing.
+pub fn grid_bar(s: Studio) -> ui.Rect { let l = layout(s); grid_plan(s,grid_area(l)).bar }
+
+/// Everything between the top bar and the status bar.
+pub fn grid_area(l: Layout) -> ui.Rect { r(0.0,l.top.h,l.top.w,maxf(0.0,l.status.y-l.top.h)) }
+
+const GRID_HINT: str = "Drag between sockets to wire  ·  Right-click a socket to unplug  ·  Drag empty space to move, Ctrl+wheel to zoom"
+
+// ---- depth ----
+
+/// Blood paints fills, then lines, then text. Numbered bands stack whole layers instead, so a card can sit on a cable.
+struct GridMark { quads: u64, tris: u64, strokes: u64, runs: u64 }
+fn grid_mark(p: Paint) -> GridMark { GridMark { quads: p.fb.quads.len(), tris: p.fb.tris.len(), strokes: p.fb.strokes.len(), runs: p.fb.runs.len() } }
+
+fn grid_lift(mut p: Paint, m: GridMark, band: u32) {
+    for i in m.quads..p.fb.quads.len() { p.fb.quads[i].flags = p.fb.quads[i].flags | (band << ui.engine.QUAD_DRAW_BAND_SHIFT) }
+    for i in m.tris..p.fb.tris.len() { p.fb.tris[i] = p.fb.tris[i].with_band(band) }
+    for i in m.strokes..p.fb.strokes.len() { p.fb.strokes[i] = p.fb.strokes[i].with_band(band) }
+    let at: [f32; 4] = [-1.0,-1.0,-1.0,-1.0]
+    let slot: u32 = 0
+    for i in m.runs..p.fb.runs.len() {
+        let c = std.simd.f32x4.to_array(p.fb.runs[i].clip)
+        if c[0] != at[0] || c[1] != at[1] || c[2] != at[2] || c[3] != at[3] {
+            slot = p.fb.clips.len().to_u32()
+            p.fb.clips.push(ui.engine.clip_rect(r(c[0],c[1],c[2],c[3])))
+            at = c
+        }
+        p.fb.runs[i].clip = std.simd.f32x4.from_array([std.f32.from_bits(slot),std.f32.from_bits(band),0.0,0.0])
+        p.fb.runs[i].align = p.fb.runs[i].align | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
+    }
+}
+
+// ---- header and footer ----
+
+fn grid_glyph(mut p: Paint, x: f32, y: f32, c: u32) {
+    outline(mut p,r(x-7.0,y-7.0,5.0,5.0),c,1.2,1.4)
+    outline(mut p,r(x+2.0,y+2.0,5.0,5.0),c,1.2,1.4)
+    line(mut p,x-2.0,y-4.5,x+3.0,y-4.5,c,1.4)
+    line(mut p,x+3.0,y-4.5,x+4.5,y+2.0,c,1.4)
+}
+
+fn grid_twine(mut p: Paint, x: f32, y: f32, c: u32) {
+    for i in 0u64..12u64 {
+        let a = i.to_f32()/12.0
+        let b = (i+1u64).to_f32()/12.0
+        line(mut p,x-9.0+18.0*a,y+4.5*std.f32.cos(3.1415927*a),x-9.0+18.0*b,y+4.5*std.f32.cos(3.1415927*b),c,1.6)
+        line(mut p,x-9.0+18.0*a,y-4.5*std.f32.cos(3.1415927*a),x-9.0+18.0*b,y-4.5*std.f32.cos(3.1415927*b),c,1.6)
+    }
+}
+
+fn grid_head(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) {
+    let c = s.circuit
+    let small = a.w < 790.0
+    let tiny = a.w < 645.0
+    let judging = grid_judging(s)
+    fill(mut p,a,PANEL)
+    fill(mut p,r(a.x,a.y+a.h-1.0,a.w,1.0),RULE)
+    h.push(GridHit { a, act: GA_BLOCK })
+    let gap: f32 = if tiny { 5.0 } else { 9.0 }
+    let y = a.y+a.h*0.5-16.0
+    let x = a.x+(if small { 9.0 } else { 16.0 })
+    let back = r(x,y,if tiny { 30.0 } else { 76.0 },32.0)
+    let over = grid_hit(p,mut h,back,GA_BACK)
+    fill(mut p,back,if over { RULE } else { RAISED },6.0)
+    line(mut p,back.x+17.0,y+11.5,back.x+12.5,y+16.0,DIM,1.6)
+    line(mut p,back.x+12.5,y+16.0,back.x+17.0,y+20.5,DIM,1.6)
+    if !tiny { text(mut p,r(back.x+26.0,y,48.0,32.0),"Sound",WHITE,13.0,2) }
+    x += back.w+gap
+    if a.w >= 960.0 {
+        fill(mut p,r(x,y+5.0,1.0,22.0),RULE)
+        grid_glyph(mut p,x+19.0,y+16.0,DIM)
+        text(mut p,r(x+33.0,y,40.0,32.0),"Grid",WHITE,16.0,2)
+        x += 33.0+36.0+gap
+    }
+    let iw: f32 = if tiny { 38.0 } else if small { 44.0 } else { 84.0 }
+    let ew: f32 = if tiny { 34.0 } else if small { 38.0 } else { 64.0 }
+    fill(mut p,r(x,y,iw+ew+8.0,32.0),0x17171b,7.0)
+    for i in 0u64..2u64 {
+        let on = c.effect == (i == 1u64)
+        let tone = if i == 1u64 { LILAC } else { JADE }
+        let b = r(if i == 0u64 { x+3.0 } else { x+iw+5.0 },y+3.0,if i == 0u64 { iw } else { ew },26.0)
+        let lit = grid_hit(p,mut h,b,GA_MODE,0,i)
+        if on { fill(mut p,b,blend(0x17171b,tone,0.2),5.0) } else if lit { fill(mut p,b,RAISED,5.0) }
+        text(mut p,b,if i == 0u64 { if small { "Inst" } else { "Instrument" } } else { if small { "FX" } else { "Effect" } },if on { tone } else { DIM },if tiny { 12.0 } else { 13.0 },2,1)
+    }
+    x += iw+ew+8.0+gap
+    // The right side is laid out first, so the name takes what is left.
+    let right = a.x+a.w-(if small { 9.0 } else { 16.0 })
+    let ready = c.active && !c.strange
+    if ready || c.graph.nodes.len() > 0u64 {
+        if ready {
+            let w: f32 = if tiny { 30.0 } else if small { 58.0 } else { 90.0 }
+            let b = r(right-w,y,w,32.0)
+            let lit = grid_hit(p,mut h,b,GA_PLAY)
+            fill(mut p,b,if lit || c.drag == GA_PLAY { 0xffae88 } else { PEACH },6.0)
+            triangle(mut p,b.x+(if tiny { 11.0 } else { 13.0 }),y+10.5,b.x+(if tiny { 11.0 } else { 13.0 }),y+21.5,b.x+(if tiny { 20.0 } else { 22.0 }),y+16.0,GRID_INK)
+            if !tiny { text(mut p,r(b.x+29.0,y,w-31.0,32.0),if small { "C4" } else { "Play C4" },GRID_INK,13.0,2) }
+            right -= w+gap
+            if judging {
+                let w = tw("Keep B to edit",12.5)+6.0
+                if right-w > x+60.0 { text(mut p,r(right-w,y,w,32.0),"Keep B to edit",LILAC,12.5,2,2); right -= w+gap }
+            } else {
+                let w: f32 = if tiny { 30.0 } else if small { 62.0 } else { 86.0 }
+                let b = r(right-w,y,w,32.0)
+                let lit = grid_hit(p,mut h,b,GA_DOCK,0,GD_ADD.to_u64())
+                fill(mut p,b,if c.dock == GD_ADD { blend(PANEL,PEACH,0.22) } else if lit { RULE } else { RAISED },6.0)
+                icon(mut p,I_PLUS,b.x+15.0,y+16.0,WHITE,13.0)
+                if !tiny { text(mut p,r(b.x+27.0,y,w-28.0,32.0),if small { "Add" } else { "Module" },WHITE,13.0,2) }
+                right -= w+gap
+            }
+            if c.effect {
+                let w: f32 = if tiny { 74.0 } else if small { 89.0 } else { 124.0 }
+                let b = r(right-w,y-1.0,w,34.0)
+                if judging { text(mut p,b,"Wet ${std.text.fmt_f32_fixed(c.wet*100.0,0)}%",LILAC,12.5,2,2) }
+                else {
+                    let lit = grid_hit(p,mut h,b,GA_WET)
+                    if lit || c.drag == GA_WET { fill(mut p,b,0x2a2a31,5.0) }
+                    text(mut p,r(b.x+6.0,b.y+3.0,w*0.5,16.0),"Wet",DIM,12.0,1)
+                    text(mut p,r(b.x+w*0.4,b.y+3.0,w*0.6-6.0,16.0),"${std.text.fmt_f32_fixed(c.wet*100.0,0)}%",LILAC,12.0,2,2)
+                    let t = r(b.x+8.0,b.y+24.0,w-16.0,4.0)
+                    fill(mut p,t,0x48484f,2.0)
+                    fill(mut p,r(t.x,t.y,t.w*c.wet,4.0),LILAC,2.0)
+                    fill(mut p,r(t.x+t.w*c.wet-4.0,t.y-3.0,8.0,10.0),WHITE,3.0)
+                }
+                right -= w+gap
+                if a.w >= 910.0 && !judging {
+                    let b = r(right-86.0,y,86.0,32.0)
+                    grid_key(mut p,mut h,b,if c.wet == 0.0 { "Enable FX" } else { "Bypass" },GA_BYPASS,0,0,c.wet == 0.0,LILAC)
+                    right -= 86.0+gap
+                }
+            } else if s.song.proposal == "" {
+                let w: f32 = if tiny { 34.0 } else if small { 62.0 } else { 82.0 }
+                let b = r(right-w,y,w,32.0)
+                let lit = grid_hit(p,mut h,b,GA_DOCK,0,GD_TWIST.to_u64())
+                fill(mut p,b,blend(PANEL,LILAC,if c.dock == GD_TWIST { 0.3 } else if lit { 0.22 } else { 0.12 }),6.0)
+                if small { if tiny { grid_twine(mut p,b.x+17.0,y+16.0,LILAC) } else { text(mut p,b,"Twist",LILAC,13.0,2,1) } }
+                else { grid_twine(mut p,b.x+20.0,y+16.0,LILAC); text(mut p,r(b.x+37.0,y,w-38.0,32.0),"Twist",LILAC,13.0,2) }
+                right -= w+gap
+            }
+        } else if !judging {
+            let w = if tiny { 52.0 } else { minf(tw("Use ${c.graph.name}",13.0)+26.0,180.0) }
+            let b = r(right-w,y,w,32.0)
+            let lit = grid_hit(p,mut h,b,GA_USE)
+            fill(mut p,b,if lit { 0xffae88 } else { PEACH },6.0)
+            text(mut p,b,if tiny { "Use" } else { "Use ${c.graph.name}" },GRID_INK,13.0,2,1)
+            right -= w+gap
+            if s.song.proposal == "" {
+                let w: f32 = if small { 60.0 } else { 116.0 }
+                grid_key(mut p,mut h,r(right-w,y,w,32.0),if small { "Try B" } else { "Try as take B" },GA_TRY)
+                right -= w+gap
+            }
+        }
+    }
+    let i = track_index(s)
+    let owner = if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "" }
+    let label = if c.active { c.graph.name.clone() } else if c.graph.nodes.len() > 0u64 { c.graph.name.clone() } else { "Grid" }
+    let nw = minf(minf(tw(label,14.0)+40.0,220.0),right-x)
+    if nw > 34.0 {
+        let b = r(x,y,nw,32.0)
+        if judging { text(mut p,r(x+4.0,y,nw,32.0),label,JADE,14.0,2) }
+        else {
+            let lit = grid_hit(p,mut h,b,GA_DOCK,0,GD_PRESETS.to_u64())
+            fill(mut p,b,if c.dock == GD_PRESETS { blend(PANEL,JADE,0.2) } else if lit { RULE } else { RAISED },6.0)
+            text(mut p,r(x+11.0,y,nw-35.0,32.0),label,WHITE,14.0,2)
+            icon(mut p,I_CHEVRON,x+nw-15.0,y+16.5,DIM,12.0)
+        }
+        x += nw+gap
+    }
+    if right-x > 90.0 && owner != "" {
+        circle(mut p,x+6.0,y+16.0,3.5,color(s.song.tracks[i].color))
+        text(mut p,r(x+16.0,y,right-x-20.0,32.0),"on ${owner}",DIM,13.0,1)
+    }
+}
+
+fn grid_foot(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, whole: ui.Rect) {
+    let a = whole
+    let c = s.circuit
+    fill(mut p,a,0x1c1c22)
+    fill(mut p,r(a.x,a.y,a.w,1.0),RULE)
+    h.push(GridHit { a, act: GA_BLOCK })
+    let keep = p.clip
+    p.clip = intersect(keep,a)
+    if c.wire.side != GJ_NONE {
+        let aim = if c.tail { GridJack {} } else { c.aim }
+        circle(mut p,a.x+18.0,a.y+a.h*0.5,4.0,WHITE)
+        text(mut p,r(a.x+30.0,a.y,a.w-110.0,a.h),if aim.side != GJ_NONE { "${grid_jack_name(g,c.wire)} to ${grid_jack_name(g,aim)}  ·  Enter connects" } else { "${grid_jack_name(g,c.wire)}  ·  Choose a bright socket" },WHITE,12.5,1)
+        grid_key(mut p,mut h,r(a.x+a.w-78.0,a.y+a.h*0.5-12.0,66.0,24.0),"Cancel",GA_CANCEL)
+        p.clip = keep
+        return
+    }
+    let live = c.active && !grid_judging(s)
+    let x = a.x+14.0
+    let q = grid_plan(s,grid_area(layout(s))).board
+    let m = grid_map(g,q,c.zoom,c.x,c.y)
+    // The way back to the whole circuit sits clear of the cards.
+    if g.nodes.len() > 0u64 && (m.w > q.w+1.0 || m.h > q.h+1.0 || c.zoom != 1.0) {
+        let end = if grid_plan(s,grid_area(layout(s))).narrow && c.dock != GD_BOARD { minf(a.x+a.w,grid_plan(s,grid_area(layout(s))).side.x) } else { a.x+a.w }
+        let k = r(end-66.0,a.y+a.h*0.5-minf(12.0,a.h*0.5-2.0),58.0,minf(24.0,a.h-4.0))
+        grid_key(mut p,mut h,k,if c.zoom != 1.0 { "${(c.zoom*100.0+0.5).to_u64()}%" } else { "Fit all" },GA_FIT)
+        a.w = k.x-a.x-4.0
+    }
+    if live && grid_rhythmic(g) {
+        let y = a.y+a.h*0.5-minf(13.0,a.h*0.5-2.0)
+        let t = minf(26.0,a.h-4.0)
+        if a.w > 650.0 { text(mut p,r(x,a.y,56.0,a.h),"Rhythm",DIM,12.0,2); x += 58.0 }
+        let pick = grid_chosen(s,g)
+        for n in g.nodes {
+            if n.unit.kind != GU_PHASE && n.unit.kind != GU_LANE && n.unit.kind != GU_PULSE && n.unit.kind != GU_CONTROL { continue }
+            let name = if n.unit.kind == GU_PHASE || n.unit.kind == GU_CONTROL { grid_mode_name(n.unit) } else { grid_title(n.unit) }
+            let w = tw(name,12.0)+42.0
+            if x+w > a.x+a.w-6.0 { break }
+            let tone = grid_tint(n.unit.kind)
+            let on = n.id == pick
+            let b = r(x,y,w,t)
+            let lit = grid_hit(p,mut h,b,GA_NODE,n.id)
+            fill(mut p,b,if on { blend(0x1c1c22,tone,0.2) } else if lit { RULE } else { RAISED },5.0)
+            text(mut p,r(x+8.0,y,20.0,t),grid_two(n.id),tone,11.0,2)
+            text(mut p,r(x+28.0,y,w-32.0,t),name,if on { tone } else { WHITE },12.0,1)
+            x += w+5.0
+        }
+        p.clip = keep
+        return
+    }
+    let tip = if grid_judging(s) { if a.w < 600.0 { "Take B  ·  Keep or discard" } else { "Take B  ·  Compare with A, then keep or discard" } }
+        else if !c.active && g.nodes.len() == 0u64 { "Starting points come from your studio library" }
+        else if !c.active { if c.effect { "Preview  ·  Nothing on this track has changed" } else { "Preview  ·  Use ${g.name} to play and edit it" } }
+        else if a.w < 680.0 { "Tap a module to edit  ·  Drag a socket to wire" }
+        else if c.effect { "Track audio  →  Grid FX  →  Inserts  ·  Drag sockets to wire" }
+        else { "Select a module to edit  ·  Drag between sockets to wire" }
+    let more = a.w > 600.0 && g.nodes.len() > 0u64
+    text(mut p,r(x,a.y,a.w-(if more { 200.0 } else { 20.0 }),a.h),tip,DIM,12.5,1)
+    if more { text(mut p,r(a.x+a.w-190.0,a.y,178.0,a.h),"${if c.effect { "Chord" } else { "C4" }} probe  ·  ${g.nodes.len()} modules",MUTED,12.0,1,2) }
+    p.clip = keep
+}
+
+// ---- the whole view ----
+
+/// Paints the Grid and lists its targets. Drawing and hit testing share one layout.
+fn grid_ui(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) -> f32 {
+    let q = grid_plan(s,a)
+    let g = s.circuit.graph.clone()
+    let keep = p.clip
+    p.clip = intersect(keep,a)
+    fill(mut p,a,BG)
+    if g.nodes.len() > 0u64 { grid_board(mut p,mut h,s,g,q.board,s.circuit.active) }
+    else {
+        let note = if s.circuit.strange { "This circuit uses a module this version can’t show. It still plays." } else if grid_judging(s) { if s.circuit.effect { "Take B has no Grid effect on this track" } else { "Take B has no Grid instrument on this track" } } else { "Fetching circuits…" }
+        text(mut p,r(q.board.x+10.0,q.board.y,q.board.w-20.0,q.board.h),note,DIM,14.0,2,1)
+    }
+    if q.bar.h > 0.0 { fill(mut p,q.bar,0x1c1c22); h.push(GridHit { a: q.bar, act: GA_BLOCK }) }
+    grid_foot(mut p,mut h,s,g,q.strip)
+    grid_head(mut p,mut h,s,q.head)
+    let tall: f32 = 0.0
+    if q.open {
+        let m = grid_mark(p)
+        tall = grid_side(mut p,mut h,s,q.side,q.narrow)
+        grid_lift(mut p,m,6)
+    }
+    p.clip = keep
+    tall
+}
+
+pub fn grid_draw(mut p: Paint, s: Studio, a: ui.Rect) {
+    let h: Vec<GridHit> = []
+    let _ = grid_ui(mut p,mut h,s,a)
+}
+
+// ---- input ----
+
+fn grid_targets(s: Studio, a: ui.Rect, x: f32, y: f32) -> (Vec<GridHit>, f32) {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height), mx: x, my: y }
+    let h: Vec<GridHit> = []
+    let tall = grid_ui(mut p,mut h,s,a)
+    (h,tall)
+}
+
+fn grid_find(s: Studio, a: ui.Rect, x: f32, y: f32) -> GridHit {
+    let (h,_) = grid_targets(s,a,x,y)
+    let q = grid_plan(s,a)
+    let head: f32 = if q.side.h < 300.0 { 40.0 } else { 50.0 }
+    // Scrolled controls stop at the panel's title.
+    let under = q.open && inside(q.side,x,y) && y < q.side.y+head
+    let i = h.len()
+    while i > 0u64 {
+        i -= 1
+        if under && (h[i].act >= GA_PARAM || h[i].act == GA_JUMP || h[i].act == GA_OUTPUT || h[i].act == GA_DOCK) { continue }
+        if inside(h[i].a,x,y) { return h[i] }
+    }
+    GridHit {}
+}
+
+fn grid_tip(s: Studio, h: GridHit) -> str {
+    let g = s.circuit.graph.clone()
+    let u = grid_unit_of(g,h.id)
+    match h.act {
+        GA_NODE => "${grid_two(h.id)} ${grid_title(u)}  ·  ${grid_hint(u,s.circuit.effect)}"
+        GA_JACK => {
+            let src = grid_source(g,h.jack)
+            if h.jack.side == GJ_SEND { "${grid_jack_name(g,h.jack)}  ·  Drag to an input, or click both ends" }
+            else if src != 0u64 { "${grid_jack_name(g,h.jack)}  ·  From ${grid_two(src)} ${grid_title(grid_unit_of(g,src))}. Drag to another output, or right-click to unplug" }
+            else { "${grid_jack_name(g,h.jack)}  ·  Open. Drag to any lit output" }
+        }
+        GA_OUTPUT => "Stereo output  ·  Drop a cable on L or R"
+        GA_FIT => "Show every module  ·  0  ·  Ctrl+wheel zooms"
+        GA_BACK => "Back to Sound  ·  Esc"
+        GA_MODE => if h.n == 0u64 { "Design how each note sounds" } else { "Process both channels after the instrument" }
+        GA_DOCK => if h.n == GD_ADD.to_u64() { "Add a module after ${grid_two(grid_chosen(s,g))}" } else if h.n == GD_TWIST.to_u64() { "Build a new route as take B, without replacing your sound" } else { "Choose a circuit" }
+        GA_PLAY => if grid_rhythmic(g) { "Hold to hear the pattern  ·  A to K play notes, Z and X change octave" } else { "Hold to hear middle C  ·  A to K play notes, Z and X change octave" }
+        GA_BYPASS => "Compare the dry track without removing your wiring"
+        GA_WET => "Drag to blend the effect  ·  Double-click for fully wet"
+        GA_TRY => "Compare with the current sound before keeping it"
+        GA_PARAM => "${grid_name(s,h)}  ·  Drag, Shift for fine, double-click to reset"
+        GA_MACRO => "${grid_name(s,h)}  ·  Moves the track control everywhere it is used"
+        GA_STEP => "Step ${h.n+1u64}  ·  Drag across to draw the row, double-click for zero"
+        GA_COUNT => "${grid_name(s,h)}  ·  Drag, or use − and +"
+        GA_ROTATE => "Start on step ${h.n+1u64}  ·  Pattern before Fill"
+        GA_RANGE => "Drawing range only. The sound stays the same"
+        GA_FOLLOW => "Keep these values and cables, and step with the song"
+        GA_RATE => "Set the rate from ${brief(tempo_at(s.song,play_beat(s)))} BPM  ·  Fixed afterwards"
+        GA_LISTEN => "Sends only this module to both sides while you hold"
+        GA_REMOVE => "Its input keeps feeding whatever it fed  ·  Delete"
+        GA_ADD => { let list = grid_palette(1u64,s.circuit.effect); if h.n < list.len() { grid_hint(list[h.n],s.circuit.effect) } else { "" } }
+        GA_NONE => ""
+        _ => GRID_HINT
+    }
+}
+
+fn grid_reveal(mut s: Studio, a: ui.Rect) {
+    let q = grid_plan(s,a)
+    let g = s.circuit.graph.clone()
+    let m = grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y)
+    let id = grid_chosen(s,g)
+    let right = if q.open && q.narrow { q.side.x } else { q.board.x+q.board.w }
+    for k in m.cards {
+        if k.id != id { continue }
+        if k.x < q.board.x+14.0 { s.circuit.x += k.x-q.board.x-14.0 }
+        if k.x+m.cw > right-14.0 { s.circuit.x += k.x+m.cw-right+14.0 }
+        if k.y < q.board.y+18.0 { s.circuit.y += k.y-q.board.y-18.0 }
+        if k.y+m.ch > q.board.y+q.board.h-14.0 { s.circuit.y += k.y+m.ch-q.board.y-q.board.h+14.0 }
+    }
+    s.circuit.x = clamp(s.circuit.x,0.0,maxf(0.0,m.w-q.board.w))
+    s.circuit.y = clamp(s.circuit.y,0.0,maxf(0.0,m.h-q.board.h))
+}
+
+fn grid_zoom(mut s: Studio, b: ui.Rect, x: f32, y: f32, zoom: f32) {
+    let g = s.circuit.graph.clone()
+    let was = grid_map(g,b,s.circuit.zoom,s.circuit.x,s.circuit.y)
+    let next = grid_map(g,b,zoom,0.0,0.0)
+    let fx = (clamp(s.circuit.x,0.0,maxf(0.0,was.w-b.w))+x-b.x)/maxf(1.0,was.w)
+    let fy = (clamp(s.circuit.y,0.0,maxf(0.0,was.h-b.h))+y-b.y)/maxf(1.0,was.h)
+    s.circuit.zoom = zoom
+    s.circuit.x = clamp(fx*next.w-(x-b.x),0.0,maxf(0.0,next.w-b.w))
+    s.circuit.y = clamp(fy*next.h-(y-b.y),0.0,maxf(0.0,next.h-b.h))
+}
+
+fn grid_fit(mut s: Studio, b: ui.Rect) {
+    let m = grid_layout(s.circuit.graph,b.w,b.h)
+    let whole = minf(b.w/m.w,b.h/m.h)
+    let zoom: f32 = 1.0
+    if s.circuit.zoom == 1.0 && whole < 0.999 {
+        // Shrinking the view widens the layout's own room, so settle on a size that truly shows it all.
+        zoom = whole
+        for _ in 0u64..6u64 { let n = grid_layout(s.circuit.graph,b.w/zoom,b.h/zoom); let k = minf(b.w/(n.w*zoom),b.h/(n.h*zoom)); if k > 0.999 { break }; zoom *= k }
+        zoom = clamp(zoom,0.4,1.0)
+    }
+    s.circuit.zoom = zoom
+    s.circuit.x = 0.0
+    s.circuit.y = 0.0
+}
+
+fn grid_dock(mut s: Studio, page: u32) {
+    s.circuit.dock = if s.circuit.dock == page { GD_BOARD } else { page }
+    s.circuit.scroll = 0.0
+    s.circuit.focus = 0
+    s.circuit.wire = GridJack {}
+}
+
+fn grid_pick(mut s: Studio, a: ui.Rect, id: u64) {
+    if s.circuit.selected != id { s.circuit.range = 0; s.circuit.scroll = 0.0 }
+    s.circuit.selected = id
+    s.circuit.cable = GridJack {}
+    s.circuit.wire = GridJack {}
+    s.circuit.focus = 0
+    s.circuit.dock = GD_INSPECT
+    grid_reveal(mut s,a)
+}
+
+fn grid_open_cable(mut s: Studio, j: GridJack) {
+    s.circuit.cable = j
+    s.circuit.dock = GD_CABLE
+    s.circuit.scroll = 0.0
+    s.circuit.focus = 0
+}
+
+/// A click on one end, then on the other, wires the two.
+fn grid_tap(mut s: Studio, j: GridJack) {
+    let was = s.circuit.wire
+    if was == j { s.circuit.wire = GridJack {}; return }
+    if was.side != GJ_NONE { if grid_pair(was,j) is .Some(at) { grid_route(mut s,at.0,at.1); return } }
+    s.circuit.wire = j
+    s.circuit.tail = false
+    s.circuit.aim = GridJack {}
+    s.circuit.dock = GD_BOARD
+    s.circuit.cable = GridJack {}
+}
+
+/// Runs a control that acts once.
+fn grid_do(mut s: Studio, a: ui.Rect, h: GridHit) {
+    let q = grid_plan(s,a)
+    let g = s.circuit.graph.clone()
+    let node = grid_at(g,h.id)
+    match h.act {
+        GA_BACK => { grid_close(mut s); s.tab = 2 }
+        GA_MODE => { if s.circuit.effect != (h.n == 1u64) { grid_quiet(mut s); grid_mode(mut s,h.n == 1u64) } }
+        GA_DOCK => grid_dock(mut s,h.n.to_u32())
+        GA_CLOSE => { s.circuit.dock = GD_BOARD; s.circuit.cable = GridJack {}; s.circuit.scroll = 0.0; s.circuit.focus = 0 }
+        GA_CANCEL => { s.circuit.wire = GridJack {}; s.circuit.tail = false }
+        GA_FIT => grid_fit(mut s,q.board)
+        GA_NODE => grid_pick(mut s,a,h.id)
+        GA_JUMP => grid_pick(mut s,a,h.id)
+        GA_OUTPUT => { s.circuit.cable = GridJack {}; s.circuit.dock = GD_OUTPUT; s.circuit.scroll = 0.0; s.circuit.focus = 0 }
+        GA_BYPASS => {
+            if grid_locked(mut s) { return }
+            let track = s.circuit.track
+            let back: f32 = 1.0
+            for d in s.circuit.dry { if d.0 == track { back = d.1 } }
+            if s.circuit.wet > 0.0 { let was = s.circuit.wet; s.circuit.dry.retain { d => d.0 != track }; s.circuit.dry.push((track,was)); s.circuit.wet = 0.0 } else { s.circuit.wet = back }
+            let part = grid_part(s,GA_WET,0)
+            grid_commit(mut s,if s.circuit.wet == 0.0 { "Bypass Grid FX" } else { "Enable Grid FX" },part)
+        }
+        GA_TRY => grid_try(mut s,g,"Try ${g.name}")
+        GA_USE => { let name = g.name.clone(); grid_put(mut s,g,"Use ${name}"); s.circuit.dock = GD_BOARD; s.circuit.scroll = 0.0 }
+        GA_PRESET => {
+            let list = if s.circuit.effect { s.circuit.effects.clone() } else { s.circuit.library.clone() }
+            if h.n >= list.len() { return }
+            let next = list[h.n].clone()
+            let name = next.name.clone()
+            if !s.circuit.active { s.circuit.preset = h.n; grid_preview_preset(mut s); grid_refresh(mut s); s.circuit.x = 0.0; s.circuit.y = 0.0; s.circuit.zoom = 1.0; if q.narrow { s.circuit.dock = GD_BOARD }; return }
+            if grid_encode(next) == grid_encode(g) { s.circuit.dock = GD_BOARD; return }
+            if s.circuit.effect { grid_try(mut s,next,"Grid FX · ${name}"); return }
+            s.circuit.selected = 0
+            s.circuit.dock = GD_BOARD
+            s.circuit.range = 0
+            grid_put(mut s,next,"Use ${name}")
+        }
+        GA_CLEAR => {
+            if grid_locked(mut s) { return }
+            let effect = s.circuit.effect
+            s.circuit.active = false
+            s.circuit.dock = GD_BOARD
+            s.circuit.selected = 0
+            if effect { s.circuit.wet = 1.0 }
+            grid_preview_preset(mut s)
+            grid_refresh(mut s)
+            grid_commit(mut s,if effect { "Remove Grid effect" } else { "Remove Grid instrument" },if effect { "\"clear_fx_graph\":true,\"fx_wet\":1" } else { "\"clear_graph\":true" })
+        }
+        GA_TWIST => {
+            let names: [str; 3] = ["Tidal sweep","Bell alloy","Skipping stones"]
+            let (next,why) = grid_twist(g,h.n,tempo_at(s.song,play_beat(s)))
+            if why != "" { grid_refuse(mut s,why) } else { grid_try(mut s,next,"Grid · ${names[h.n]}") }
+        }
+        GA_CHOICE => {
+            if node == g.nodes.len() || g.nodes[node].unit.mode == h.n { return }
+            g.nodes[node].unit.mode = h.n
+            let name = grid_mode_name(g.nodes[node].unit)
+            grid_put(mut s,g,"${grid_two(h.id)} ${grid_title(g.nodes[node].unit)} · ${name}")
+        }
+        GA_CYCLE => {
+            let marks: [f32; 5] = [0.5,1.0,2.0,4.0,8.0]
+            if node == g.nodes.len() || g.nodes[node].unit.v[0] == marks[h.n] { return }
+            g.nodes[node].unit.v[0] = marks[h.n]
+            grid_put(mut s,g,"Set Beat cycle")
+        }
+        GA_RATE => {
+            if node == g.nodes.len() { return }
+            let speed: [f32; 3] = [1.0,2.0,4.0]
+            g.nodes[node].unit.v[0] = clamp(speed[h.n]*tempo_at(s.song,play_beat(s))/60.0,0.01,200.0)
+            grid_put(mut s,g,"Match rate to tempo")
+        }
+        GA_COUNT_BY => {
+            if node == g.nodes.len() { return }
+            let k = h.n/2u64
+            let was = g.nodes[node].unit.n[k]
+            let to = if h.n%2u64 == 1u64 { was+1u64 } else if was > 0u64 { was-1u64 } else { 0u64 }
+            grid_set_count(mut g.nodes[node].unit,k,to)
+            if g.nodes[node].unit.n[k] != was { let name = grid_name(s,h); grid_put(mut s,g,"Set ${name}") }
+        }
+        GA_ROTATE => {
+            if node == g.nodes.len() || g.nodes[node].unit.n[2] == h.n { return }
+            grid_set_count(mut g.nodes[node].unit,2,h.n)
+            let name = grid_name(s,h)
+            grid_put(mut s,g,"Set ${name}")
+        }
+        GA_RANGE => s.circuit.range = h.n
+        GA_FOLLOW => { let (next,why) = grid_follow(g,h.id); if why != "" { grid_refuse(mut s,why) } else { s.circuit.range = 0; grid_put(mut s,next,"Sync steps to song") } }
+        GA_PIN => { s.circuit.at = h.jack; s.circuit.dock = GD_SOURCE; s.circuit.scroll = 0.0; s.circuit.focus = 0 }
+        GA_SOURCE => grid_route(mut s,h.jack,h.id)
+        GA_SEND => { s.circuit.wire = GridJack { side: GJ_SEND, node: h.id }; s.circuit.tail = false; s.circuit.aim = GridJack {}; if q.narrow { s.circuit.dock = GD_BOARD } }
+        GA_SET => grid_route(mut s,GridJack { side: if h.n == 0u64 { GJ_LEFT } else { GJ_RIGHT } },h.id)
+        GA_REMOVE => grid_delete(mut s,h.id)
+        GA_ADD => grid_place(mut s,h.n)
+        _ => {}
+    }
+}
+
+fn grid_down(mut s: Studio, a: ui.Rect, e: Input) {
+    grid_flush(mut s)
+    let q = grid_plan(s,a)
+    let h = grid_find(s,a,e.x,e.y)
+    let g = s.circuit.graph.clone()
+    let live = s.circuit.active && !grid_judging(s)
+    s.circuit.px = e.x
+    s.circuit.py = e.y
+    s.circuit.hit = h
+    if e.button == 2u32 || e.button == 0u32 && h.act == GA_BOARD {
+        if !inside(q.board,e.x,e.y) { return }
+        if e.button == 0u32 {
+            if s.circuit.wire.side != GJ_NONE { s.circuit.wire = GridJack {}; return }
+            let near = if live { grid_cable_at(g,grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y),e.x,e.y) } else { GridJack {} }
+            if near.side != GJ_NONE { grid_open_cable(mut s,near); return }
+        }
+        s.circuit.drag = GA_BOARD
+        s.circuit.moved = false
+        s.circuit.from_wet = s.circuit.x
+        s.circuit.t = s.circuit.y
+        return
+    }
+    if e.button == 1u32 {
+        if !live { return }
+        if h.act == GA_JACK && h.jack.side != GJ_SEND { if grid_source(g,h.jack) != 0u64 { grid_route(mut s,h.jack,0) } }
+        else if h.act == GA_NODE { grid_pick(mut s,a,h.id) }
+        else if h.act == GA_BOARD { let near = grid_cable_at(g,grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y),e.x,e.y); if near.side != GJ_NONE { grid_open_cable(mut s,near) } }
+        else if grid_slides(h.act) { grid_touch(mut s); grid_turn(mut s,h,grid_home(s,h)); grid_finish(mut s) }
+        return
+    }
+    if h.act == GA_JACK {
+        if !live { return }
+        s.circuit.drag = GA_JACK
+        s.circuit.moved = false
+        return
+    }
+    if h.act == GA_NODE && s.circuit.wire.side != GJ_NONE && live {
+        // With a cable in the hand, a module takes it on its best socket.
+        let m = grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y)
+        let to = if inside(q.board,e.x,e.y) { grid_nearest(g,m,s.circuit.wire,e.x,e.y,s.circuit.effect) } else { GridJack {} }
+        if to.side != GJ_NONE { let wire = s.circuit.wire; if grid_pair(wire,to) is .Some(at) { grid_route(mut s,at.0,at.1) }; return }
+    }
+    if h.act == GA_OUTPUT && s.circuit.wire.side == GJ_SEND && live && inside(q.board,e.x,e.y) {
+        let m = grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y)
+        let to = grid_nearest(g,m,s.circuit.wire,e.x,e.y,s.circuit.effect)
+        if to.side != GJ_NONE { let from = s.circuit.wire.node; grid_route(mut s,to,from); return }
+    }
+    if h.act == GA_PLAY { s.circuit.drag = GA_PLAY; grid_strike(mut s); return }
+    if h.act == GA_LISTEN {
+        grid_touch(mut s)
+        s.circuit.drag = GA_LISTEN
+        s.circuit.previewed = true
+        let solo = g.clone()
+        solo.left = h.id
+        solo.right = 0
+        let field = "\"${if s.circuit.effect { "fx_graph" } else { "graph" }}\":${grid_encode(solo)}"
+        send(mut s,"{\"action\":\"preview\",\"edits\":[${grid_op(s.circuit.track,field)}]}")
+        grid_strike(mut s)
+        return
+    }
+    if grid_slides(h.act) {
+        if grid_locked(mut s) { return }
+        grid_touch(mut s)
+        s.circuit.range = if h.act == GA_STEP { grid_range(s,grid_unit_of(g,h.id)) } else { s.circuit.range }
+        if e.double { grid_turn(mut s,h,grid_home(s,h)); grid_finish(mut s); return }
+        s.circuit.drag = h.act
+        s.circuit.t = grid_travel_of(s,h)
+        if !e.shift { grid_slide(mut s,e) }
+        return
+    }
+    if h.act >= GA_MODE || h.act == GA_NODE || h.act == GA_OUTPUT || h.act == GA_FIT || h.act == GA_BACK { grid_do(mut s,a,h) }
+}
+
+/// Follows the hand along a control.
+fn grid_slide(mut s: Studio, e: Input) {
+    let h = s.circuit.hit
+    if h.act == GA_STEP {
+        // Moving sideways carries the drawing onto the neighbouring steps.
+        let u = grid_unit_of(s.circuit.graph,h.id)
+        let count = if u.kind == GU_LANE { u.n[0] } else { 8u64 }
+        let cell = h.a.w+4.0
+        let home = h.a.x-h.n.to_f32()*cell
+        let at = clamp((e.x-home)/cell,0.0,count.to_f32()-0.01).to_u64()
+        let t = if e.shift { s.circuit.t-(e.y-s.circuit.py)/(h.a.h-10.0)*0.2 } else { 1.0-(e.y-h.a.y-5.0)/(h.a.h-10.0) }
+        if e.shift { s.circuit.t = t; s.circuit.py = e.y }
+        // Fill any bar a quick stroke jumped over.
+        let last = clamp((s.circuit.px-home)/cell,0.0,count.to_f32()-0.01).to_u64()
+        let lo = minu(at,last)
+        let hi = maxu(at,last)
+        for i in lo..hi+1u64 { if i != last || at == last { grid_turn(mut s,GridHit { n: i, ..h },t) } }
+        s.circuit.px = e.x
+        return
+    }
+    let edge: f32 = if h.act == GA_PARAM || h.act == GA_MACRO { 7.0 } else if h.act == GA_WET { 8.0 } else { 0.0 }
+    let room = maxf(1.0,h.a.w-edge*2.0)
+    if e.shift { s.circuit.t = clamp(s.circuit.t+(e.x-s.circuit.px)/room*0.1,0.0,1.0) } else { s.circuit.t = clamp((e.x-h.a.x-edge)/room,0.0,1.0) }
+    s.circuit.px = e.x
+    let t = s.circuit.t
+    grid_turn(mut s,h,t)
+}
+
+/// Lands a gesture as one edit, or as nothing when it ended where it began.
+fn grid_finish(mut s: Studio) {
+    let h = s.circuit.hit
+    s.circuit.drag = 0
+    if !grid_changed(s,h.act) { if s.circuit.previewed { action(mut s,"preview_end") }; s.circuit.previewed = false; return }
+    let name = grid_name(s,h)
+    let part = grid_part(s,h.act,h.n)
+    grid_commit(mut s,"Set ${name}",part)
+}
+
+fn grid_up(mut s: Studio, a: ui.Rect, e: Input) {
+    let act = s.circuit.drag
+    let h = s.circuit.hit
+    if act == GA_BOARD {
+        s.circuit.drag = 0
+        if !s.circuit.moved && e.button == 0u32 && s.circuit.dock != GD_BOARD { s.circuit.dock = GD_BOARD; s.circuit.cable = GridJack {}; s.circuit.scroll = 0.0; s.circuit.focus = 0 }
+        return
+    }
+    if act == GA_PLAY {
+        s.circuit.drag = 0
+        // A tap still lets the pattern speak. A hold ends with the hand.
+        if s.now-s.circuit.note_on < 320000000u64 { s.circuit.note_off = s.circuit.note_on+(if grid_rhythmic(s.circuit.graph) { 2500000000u64 } else { 700000000u64 }) } else { grid_silence(mut s) }
+        return
+    }
+    if act == GA_LISTEN { grid_drop(mut s); return }
+    if act == GA_JACK {
+        s.circuit.drag = 0
+        if !s.circuit.moved { grid_tap(mut s,h.jack); return }
+        let q = grid_plan(s,a)
+        let g = s.circuit.graph.clone()
+        let m = grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y)
+        let wire = s.circuit.wire
+        let to = grid_nearest(g,m,wire,e.x,e.y,s.circuit.effect)
+        s.circuit.wire = GridJack {}
+        s.circuit.tail = false
+        if to.side != GJ_NONE { if grid_pair(wire,to) is .Some(at) { grid_route(mut s,at.0,at.1) }; return }
+        // Say why a deliberate drop was refused.
+        for k in m.pins {
+            if std.f32.hypot(e.x-k.x,e.y-k.y) > 14.0 || k.jack == wire { continue }
+            if grid_pair(wire,k.jack) is .Some(at) { let (_,why) = grid_connect(g,at.0,at.1,s.circuit.effect); grid_refuse(mut s,why) } else { grid_refuse(mut s,"Connect an output to an input") }
+            return
+        }
+        // Pulling a plug clear of the board's sockets unplugs it.
+        if wire.side != GJ_SEND && grid_source(g,wire) != 0u64 { grid_route(mut s,wire,0) }
+        return
+    }
+    if grid_slides(act) { grid_finish(mut s) }
+}
+
+fn grid_move(mut s: Studio, a: ui.Rect, e: Input) {
+    let act = s.circuit.drag
+    if act == 0u32 {
+        let h = grid_find(s,a,e.x,e.y)
+        s.hint = grid_tip(s,h)
+        if h.act == GA_BOARD { s.hint = GRID_HINT }
+        if h.act == GA_BOARD && s.circuit.active && !grid_judging(s) {
+            let q = grid_plan(s,a)
+            let g = s.circuit.graph.clone()
+            let j = grid_cable_at(g,grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y),e.x,e.y)
+            if j.side != GJ_NONE { let src = grid_source(g,j); s.hint = "${grid_two(src)} ${grid_title(grid_unit_of(g,src))}  →  ${grid_jack_name(g,j)}  ·  Click to insert, reroute or unplug" }
+        }
+        return
+    }
+    if act == GA_BOARD {
+        let q = grid_plan(s,a)
+        let m = grid_map(s.circuit.graph,q.board,s.circuit.zoom,0.0,0.0)
+        if std.f32.hypot(e.x-s.circuit.px,e.y-s.circuit.py) > 3.0 { s.circuit.moved = true }
+        s.circuit.x = clamp(s.circuit.from_wet-(e.x-s.circuit.px),0.0,maxf(0.0,m.w-q.board.w))
+        s.circuit.y = clamp(s.circuit.t-(e.y-s.circuit.py),0.0,maxf(0.0,m.h-q.board.h))
+        return
+    }
+    if act == GA_JACK {
+        if !s.circuit.moved && std.f32.hypot(e.x-s.circuit.px,e.y-s.circuit.py) > 4.0 {
+            s.circuit.moved = true
+            s.circuit.wire = s.circuit.hit.jack
+            s.circuit.tail = true
+            s.circuit.cable = GridJack {}
+            if grid_plan(s,a).narrow { s.circuit.dock = GD_BOARD }
+        }
+        return
+    }
+    if grid_slides(act) {
+        grid_slide(mut s,e)
+        let h = s.circuit.hit
+        if grid_changed(s,act) || s.circuit.previewed { grid_preview(mut s,act,h.n) }
+        let u = grid_unit_of(s.circuit.graph,h.id)
+        let list = grid_params(u.kind)
+        s.hint = if act == GA_PARAM && h.n < list.len() { "${grid_name(s,h)}  ${grid_show(list[h.n],u.v[h.n])}  ·  Esc puts it back" } else { "${grid_name(s,h)}  ·  Esc puts it back" }
+    }
+}
+
+/// Moves the selection to the nearest module in a direction.
+fn grid_step(mut s: Studio, a: ui.Rect, dx: f32, dy: f32) {
+    let g = s.circuit.graph.clone()
+    let m = grid_map(g,grid_plan(s,a).board,s.circuit.zoom,s.circuit.x,s.circuit.y)
+    let id = grid_chosen(s,g)
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for k in m.cards { if k.id == id { x = k.x; y = k.y } }
+    let best: u64 = 0
+    let near: f32 = 1000000.0
+    for k in m.cards {
+        let along = (k.x-x)*dx+(k.y-y)*dy
+        if k.id == id || along < 4.0 { continue }
+        let off = ((k.x-x)*dy).abs()+((k.y-y)*dx).abs()
+        let far = along+off*(if dx != 0.0 { 1.3 } else { 4.0 })
+        if far < near { near = far; best = k.id }
+    }
+    if best != 0u64 { grid_pick(mut s,a,best) }
+}
+
+/// Every socket the held cable may take, left to right.
+fn grid_aims(s: Studio, a: ui.Rect) -> Vec<GridJack> {
+    let g = s.circuit.graph.clone()
+    let out: Vec<GridJack> = []
+    for q in grid_map(g,grid_plan(s,a).board,s.circuit.zoom,s.circuit.x,s.circuit.y).pins { if grid_fits(g,s.circuit.wire,q.jack,s.circuit.effect) { out.push(q.jack) } }
+    out
+}
+
+/// Side-panel targets in reading order.
+fn grid_stops(s: Studio, a: ui.Rect) -> Vec<GridHit> {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height), mx: -100.0, my: -100.0 }
+    let h: Vec<GridHit> = []
+    let q = grid_plan(s,a)
+    let _ = grid_side(mut p,mut h,s,q.side,q.narrow)
+    let out: Vec<GridHit> = []
+    for k in h { if k.act >= GA_PARAM || k.act == GA_JUMP || k.act == GA_OUTPUT || k.act == GA_DOCK { out.push(k) } }
+    out
+}
+
+fn grid_focus(mut s: Studio, a: ui.Rect, way: i64) {
+    let n = grid_stops(s,a).len()
+    if n == 0u64 { return }
+    let to = s.circuit.focus.to_i64()+way
+    s.circuit.focus = if to < 1 { n } else if to > n.to_i64() { 1u64 } else { to.to_u64() }
+    let list = grid_stops(s,a)
+    let f = list[s.circuit.focus-1u64].a
+    let q = grid_plan(s,a)
+    let top = q.side.y+(if q.side.h < 300.0 { 40.0 } else { 50.0 })
+    if f.y < top+6.0 { s.circuit.scroll = maxf(0.0,s.circuit.scroll+f.y-top-6.0) }
+    if f.y+f.h > q.side.y+q.side.h-8.0 { s.circuit.scroll += f.y+f.h-q.side.y-q.side.h+8.0 }
+}
+
+fn grid_nudge(mut s: Studio, h: GridHit, way: f32, big: bool) {
+    if grid_locked(mut s) { return }
+    if s.circuit.nudge == 0u64 { grid_touch(mut s) }
+    s.circuit.hit = h
+    if h.act == GA_STEP { s.circuit.range = grid_range(s,grid_unit_of(s.circuit.graph,h.id)) }
+    let u = grid_unit_of(s.circuit.graph,h.id)
+    let by: f32 = if h.act == GA_STEP { if s.circuit.range == 1u64 { 0.01 } else if s.circuit.range == 2u64 { 1.0/48.0 } else { 1.0/96.0 } } else if h.act == GA_COUNT { let c = grid_counts(u); 1.0/(c[h.n].max-c[h.n].min+1u64).to_f32() } else { 0.005 }
+    let k: f32 = if h.act == GA_STEP && s.circuit.range != 1u64 { if big { 12.0 } else { 1.0 } } else if big { 10.0 } else { 1.0 }
+    let t = grid_travel_of(s,h)
+    grid_turn(mut s,h,t+way*by*k)
+    s.circuit.nudge_name = grid_name(s,h)
+    s.circuit.nudge = s.now+600000000u64
+    grid_preview(mut s,h.act,h.n)
+}
+
+fn grid_typed(mut s: Studio, a: ui.Rect, e: Input) -> bool {
+    let live = s.circuit.active && !grid_judging(s)
+    if e.key == ESC {
+        if s.circuit.nudge != 0u64 { grid_drop(mut s); return true }
+        if s.circuit.wire.side != GJ_NONE { s.circuit.wire = GridJack {}; s.circuit.tail = false; return true }
+        if s.circuit.focus != 0u64 { s.circuit.focus = 0; return true }
+        if s.circuit.dock != GD_BOARD { s.circuit.dock = GD_BOARD; s.circuit.cable = GridJack {}; s.circuit.scroll = 0.0; return true }
+        grid_close(mut s)
+        s.tab = 2
+        return true
+    }
+    // A cable in the hand: arrows walk the sockets it fits.
+    if live && s.circuit.wire.side != GJ_NONE {
+        let list = grid_aims(s,a)
+        if e.key == ENTER {
+            let wire = s.circuit.wire
+            if grid_pair(wire,s.circuit.aim) is .Some(at) { grid_route(mut s,at.0,at.1) }
+            return true
+        }
+        let way: i64 = if e.key == RIGHT || e.key == DOWN_KEY || e.key == TAB && !e.shift { 1 } else if e.key == LEFT || e.key == UP_KEY || e.key == TAB { -1 } else { 0 }
+        if way != 0 {
+            if list.len() == 0u64 { grid_refuse(mut s,"Nothing here can take this cable"); return true }
+            let at: i64 = -1
+            for i in 0u64..list.len() { if list[i] == s.circuit.aim { at = i.to_i64() } }
+            let to = at+way
+            let n = list.len().to_i64()
+            s.circuit.aim = list[(if to < 0 { n-1 } else if to >= n { 0 } else { to }).to_u64()]
+            return true
+        }
+    }
+    if s.circuit.focus != 0u64 {
+        let list = grid_stops(s,a)
+        if s.circuit.focus > list.len() { s.circuit.focus = 0; return true }
+        let h = list[s.circuit.focus-1u64]
+        if e.key == UP_KEY || e.key == TAB && e.shift { grid_flush(mut s); grid_focus(mut s,a,-1); return true }
+        if e.key == DOWN_KEY || e.key == TAB { grid_flush(mut s); grid_focus(mut s,a,1); return true }
+        if (e.key == LEFT || e.key == RIGHT) && grid_slides(h.act) { grid_nudge(mut s,h,if e.key == RIGHT { 1.0 } else { -1.0 },e.shift); return true }
+        if e.key == LEFT || e.key == RIGHT { grid_focus(mut s,a,if e.key == RIGHT { 1 } else { -1 }); return true }
+        if e.key == ENTER { grid_flush(mut s); if !grid_slides(h.act) && h.act != GA_LISTEN { grid_do(mut s,a,h) }; return true }
+        if (e.key == BACK || e.key == DELETE) && grid_slides(h.act) { grid_flush(mut s); s.circuit.hit = h; grid_touch(mut s); grid_turn(mut s,h,grid_home(s,h)); grid_finish(mut s); return true }
+    }
+    if e.key == TAB {
+        let g = s.circuit.graph.clone()
+        let n = g.nodes.len()
+        if n == 0u64 { return true }
+        let at = grid_at(g,grid_chosen(s,g))
+        grid_pick(mut s,a,g.nodes[(at+(if e.shift { n-1u64 } else { 1u64 }))%n].id)
+        return true
+    }
+    if e.key == LEFT { grid_step(mut s,a,-1.0,0.0); return true }
+    if e.key == RIGHT { grid_step(mut s,a,1.0,0.0); return true }
+    if e.key == UP_KEY { grid_step(mut s,a,0.0,-1.0); return true }
+    if e.key == DOWN_KEY { grid_step(mut s,a,0.0,1.0); return true }
+    if e.key == 48u32 && !e.ctrl { grid_fit(mut s,grid_plan(s,a).board); return true }
+    if e.key == ENTER && e.shift && live { let id = grid_chosen(s,s.circuit.graph); s.circuit.wire = GridJack { side: GJ_SEND, node: id }; s.circuit.tail = false; s.circuit.aim = GridJack {}; return true }
+    if e.key == ENTER { if grid_plan(s,a).narrow && s.circuit.dock == GD_BOARD { s.circuit.dock = if s.circuit.active { GD_INSPECT } else { GD_PRESETS } }; grid_focus(mut s,a,1); return true }
+    if (e.key == 61u32 || e.key == 43u32) && live { if s.circuit.dock != GD_ADD { grid_dock(mut s,GD_ADD) }; grid_focus(mut s,a,1); return true }
+    if (e.key == DELETE || e.key == BACK) && live {
+        if s.circuit.cable.side != GJ_NONE { let j = s.circuit.cable; grid_route(mut s,j,0) } else { let id = grid_chosen(s,s.circuit.graph); grid_delete(mut s,id) }
+        return true
+    }
+    s.circuit.active && grid_piano(mut s,e)
+}
+
+pub fn grid_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
+    if e.kind == RESULT { return grid_result(mut s) }
+    if e.kind == SYNC { grid_sync(mut s); return false }
+    if !s.circuit.open { return false }
+    if e.kind == CANCEL { grid_drop(mut s); grid_quiet(mut s); return true }
+    if s.track != s.circuit.track { grid_tick(mut s) }
+    match e.kind {
+        DOWN => { if s.circuit.drag == 0u32 { grid_down(mut s,a,e) }; true }
+        MOVE => { grid_move(mut s,a,e); true }
+        UP => { grid_up(mut s,a,e); true }
+        KEY => { if s.circuit.drag != 0u32 { true } else { grid_typed(mut s,a,e) } }
+        KEY_UP => grid_piano(mut s,e)
+        WHEEL => {
+            let q = grid_plan(s,a)
+            if q.open && inside(q.side,e.x,e.y) {
+                let (_,tall) = grid_targets(s,a,-100.0,-100.0)
+                let room = tall-q.side.h+(if q.side.h < 300.0 { 40.0 } else { 50.0 })
+                s.circuit.scroll = clamp(s.circuit.scroll+e.dy*1.6,0.0,maxf(0.0,room))
+                return true
+            }
+            if !inside(q.board,e.x,e.y) || s.circuit.graph.nodes.len() == 0u64 { return true }
+            if e.ctrl { let z = clamp(s.circuit.zoom*std.f32.pow(1.12,-e.dy/24.0),0.4,1.6); grid_zoom(mut s,q.board,e.x,e.y,if (z-1.0).abs() < 0.04 { 1.0 } else { z }); return true }
+            let m = grid_map(s.circuit.graph,q.board,s.circuit.zoom,0.0,0.0)
+            let wide = m.w-q.board.w
+            let deep = m.h-q.board.h
+            // A board that only overflows sideways still answers a plain wheel.
+            let across = e.dx+(if e.shift || deep <= 1.0 { e.dy } else { 0.0 })
+            let down = if e.shift || deep <= 1.0 { 0.0 } else { e.dy }
+            s.circuit.x = clamp(s.circuit.x+across*1.8,0.0,maxf(0.0,wide))
+            s.circuit.y = clamp(s.circuit.y+down*1.8,0.0,maxf(0.0,deep))
+            true
+        }
+        _ => false
+    }
+}

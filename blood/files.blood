@@ -1,0 +1,835 @@
+/// Projects, imports, saving, exports, agent setup and linked scores.
+///
+/// The shell calls [[files_open]] to show a dialog, [[files_input]] for every event while
+/// `s.modal` is set, [[draw_files]] on the overlay, and [[files_pump]] once per loop turn.
+/// Drawing and input never touch the disk or clipboard: they queue work the pump performs.
+namespace cadence
+
+priv const FILES_F_SEARCH: u64 = 0
+priv const FILES_F_NAME: u64 = 1
+priv const FILES_F_FROM: u64 = 2
+priv const FILES_F_TO: u64 = 3
+
+priv const FILES_Q_NONE: u32 = 0
+priv const FILES_Q_SAVE: u32 = 1
+priv const FILES_Q_REPLACE_SONG: u32 = 3
+priv const FILES_Q_EXPORT: u32 = 4
+priv const FILES_Q_IMPORT: u32 = 5
+priv const FILES_Q_LINK: u32 = 6
+priv const FILES_Q_TAKE: u32 = 7
+priv const FILES_Q_CHECK: u32 = 8
+priv const FILES_Q_RESOLVE: u32 = 9
+priv const FILES_Q_UNLINK: u32 = 10
+
+priv const FILES_ASK_NONE: u32 = 0
+priv const FILES_ASK_REPLACE: u32 = 1
+priv const FILES_ASK_TAKE: u32 = 3
+priv const FILES_ASK_FILE: u32 = 4
+priv const FILES_ASK_CADENCE: u32 = 5
+priv const FILES_ASK_DISCARD: u32 = 6
+priv const FILES_ASK_UNLINK: u32 = 7
+priv const FILES_ASK_LARGE: u32 = 8
+
+pub const FILES_STUDIO: str = "@studio"
+pub const FILES_RECOVERY: str = "@recovery"
+
+pub struct FilesEntry { name: str, path: str, dir: bool = false, size: u64 = 0, modified: i64 = 0 }
+pub struct FilesPlace { label: str, path: str }
+pub struct FilesSong { name: str, bpm: f32, tracks: u64, beats: f32 }
+pub struct FilesSlot { slot: u64, name: str, modified: i64 }
+
+pub struct Files {
+    mode: str = ""
+    dir: str = ""
+    places: Vec<FilesPlace> = []
+    entries: Vec<FilesEntry> = []
+    shown: Vec<u64> = []
+    songs: Vec<FilesSong> = []
+    slots: Vec<FilesSlot> = []
+    songs_known: bool = false
+    cursor: u64 = 0
+    scroll: f32 = 0.0
+    recent: bool = false
+    fields: Vec<FilesField> = []
+    focus: u32 = 0
+    focus_arg: u64 = 0
+    keys: bool = false
+    press: u32 = 0
+    press_arg: u64 = 0
+    format: u64 = 0
+    range: u64 = 0
+    rate: u64 = 1
+    exact: bool = false
+    playhead: bool = true
+    task: u64 = 0
+    copied: u64 = 0
+    ask: u32 = 0
+    ask_generation: u64 = 0
+    target: str = ""
+    target_path: str = ""
+    error: str = ""
+    seq: u64 = 0
+    op: u32 = 0
+    op_id: u64 = 0
+    op_since: u64 = 0
+    songs_id: u64 = 0
+    slots_id: u64 = 0
+    preview_id: u64 = 0
+    preview_due: u64 = 0
+    preview_for: u64 = 0
+    preview_error: str = ""
+    preview: FilesBounce = FilesBounce {}
+    review: FilesReview = FilesReview {}
+    adv: Vec<f32> = []
+    caret_x: f32 = 0.0
+    mark_x: f32 = 0.0
+    unlink_save: bool = false
+    large_ok: u64 = 0
+    large_over: bool = false
+    missing: Vec<str> = []
+    missing_id: u64 = 0
+    now: i64 = 0
+    beat: u64 = 0
+    list_dir: bool = false
+    list_error: str = ""
+    begin: bool = false
+    copy: str = ""
+    paste: bool = false
+    score: Vec<str> = []
+    score_seen: i64 = 0
+    score_due: u64 = 0
+    score_error: str = ""
+    score_line: u64 = 0
+}
+
+pub struct FilesBounce {
+    ready: bool = false
+    from: str = ""
+    to: str = ""
+    seconds: f64 = 0.0
+    frames: u64 = 0
+    ticks: u64 = 0
+    solo: u64 = 0
+    notes: bool = true
+    zip: u64 = 0
+    large: bool = false
+    free: u64 = 0
+    render: f64 = 0.0
+    issue: str = ""
+}
+
+pub fn files_open(mut s: Studio, mode: str) {
+    s.modal = mode.clone()
+    if s.files.op != FILES_Q_NONE {
+        s.files.mode = mode.clone()
+        return
+    }
+    let f = Files {
+        mode: mode.clone(),
+        adv: s.files.adv.clone(),
+        songs: s.files.songs.clone(),
+        songs_known: s.files.songs_known,
+        recent: s.files.recent,
+        seq: s.files.seq,
+        format: s.files.format,
+        rate: s.files.rate,
+        begin: true,
+    }
+    let start = files_stem(s)
+    let name = if mode == "save_as" { "$start.cadence" }
+        else if mode == "export" { "$start.${files_suffix(f.format)}" }
+        else if mode == "link_score" { "$start.score" }
+        else { "" }
+    let field = files_field(name)
+    let dot = name.len() - files_ext(name).len()
+    if name.len() > 0 { field.caret = dot - 1 }
+    f.fields = [files_field(""), move field, files_field("0"), files_field(num(s.song.length))]
+    f.focus = FILES_A_FIELD
+    f.focus_arg = if name.len() > 0 { FILES_F_NAME } else { FILES_F_SEARCH }
+    s.files = move f
+    if mode == "open" {
+        if !s.files.songs_known { s.files.songs_id = files_query(mut s, "{\"op\":\"library\"}") }
+        s.files.slots_id = files_query(mut s, "{\"op\":\"files\"}")
+    }
+    if mode == "import" { s.files.missing_id = files_query(mut s, "{\"op\":\"status\"}") }
+    if mode == "export" { s.files.preview_due = s.now + 1 }
+    if mode == "agent" { files_review_ask(mut s) }
+}
+
+/// A hidden export keeps rendering; the shell's status bar reports how it ended.
+pub fn files_close(mut s: Studio) {
+    if s.files.op == FILES_Q_EXPORT { s.files.op = FILES_Q_NONE; s.files.op_id = 0 }
+    s.modal = ""
+    s.files.ask = FILES_ASK_NONE
+    s.files.error = ""
+    s.files.press = 0
+}
+
+fn files_stem(s: Studio) -> str {
+    let file = files_base(s.song.path)
+    let ext = files_ext(file)
+    let end = file.len() - (if ext.is_empty() { 0 } else { ext.len() + 1 })
+    let raw = if file.is_empty() { s.song.name.clone() } else { file[0..end].clone() }
+    let out: str = ""
+    for c in raw.chars() {
+        if c == 47u32 || c < 32u32 { out.push("-") } else { files_push(mut out, c) }
+    }
+    if out.is_empty() || out.starts_with(".") { "Untitled" } else { out }
+}
+
+pub fn files_suffix(format: u64) -> str {
+    match format { 0 => "wav", 1 => "flac", 2 => "zip", _ => "mid" }
+}
+
+fn files_next_id(mut s: Studio) -> u64 {
+    s.files.seq += 1
+    7600000 + s.files.seq
+}
+
+fn files_query(mut s: Studio, command: str) -> u64 {
+    if !s.connected { return 0 }
+    let id = files_next_id(mut s)
+    send(mut s, "{\"id\":$id,\"action\":\"command\",\"command\":$command}")
+    id
+}
+
+/// Queues one engine operation. The dialog stays open until its reply arrives.
+fn files_run(mut s: Studio, op: u32, action: str, extra: str, generation: u64) {
+    s.files.error = ""
+    if !s.connected {
+        s.files.error = "The Cadence engine is not connected. Nothing was changed."
+        return
+    }
+    let id = files_next_id(mut s)
+    s.files.op = op
+    s.files.op_id = id
+    s.files.op_since = s.now
+    send(mut s, "{\"generation\":$generation,\"id\":$id,\"action\":${quote(action)}$extra}")
+}
+
+pub fn files_is_list(mode: str) -> bool { mode == "open" || mode == "import" || mode == "tool" || mode == "save_as" }
+
+fn files_accepts(mode: str, name: str) -> bool {
+    let ext = files_ext(name)
+    if mode == "import" {
+        return ext == "wav" || ext == "flac" || ext == "mp3" || ext == "ogg" || ext == "aif" || ext == "aiff" || ext == "mid" || ext == "midi"
+    }
+    if mode == "tool" { return ext == "cadenza" }
+    if mode == "save_as" { return ext == "cadence" }
+    ext == "cadence" || ext == "score"
+}
+
+/// Rebuilds the visible rows from the directory, search text and sort order.
+fn files_filter(mut f: Files) {
+    let typed: str = if f.fields.len() > 0 { files_lower(f.fields[FILES_F_SEARCH].text) } else { "" }
+    let path = typed.starts_with("/") || typed.starts_with("~")
+    let needle: str = if f.mode == "save_as" || path { "" } else { typed }
+    let out: Vec<u64> = []
+    let total = if f.dir == FILES_STUDIO { f.songs.len() } else if f.dir == FILES_RECOVERY { f.slots.len() } else { f.entries.len() }
+    for i in 0..total {
+        let name = if f.dir == FILES_STUDIO { f.songs[i].name.clone() } else if f.dir == FILES_RECOVERY { f.slots[i].name.clone() } else { f.entries[i].name.clone() }
+        if needle.is_empty() || files_lower(name).contains(needle) { out.push(i) }
+    }
+    f.shown = move out
+    if f.cursor >= f.shown.len() { f.cursor = 0 }
+}
+
+/// Studio songs matching a search that found nothing in the folder being shown.
+pub fn files_elsewhere(f: Files) -> u64 {
+    if f.mode != "open" || f.shown.len() > 0 || f.dir == FILES_STUDIO || f.fields.len() == 0 { return 0 }
+    let typed = files_lower(f.fields[FILES_F_SEARCH].text)
+    if typed.is_empty() || typed.starts_with("/") || typed.starts_with("~") { return 0 }
+    let n: u64 = 0
+    for one in f.songs { if files_lower(one.name).contains(typed) { n += 1 } }
+    n
+}
+
+fn files_go(mut s: Studio, dir: str) {
+    s.files.dir = dir.clone()
+    // The rows index the list being left; the new folder arrives a moment later.
+    s.files.shown.clear()
+    s.files.cursor = 0
+    s.files.scroll = 0.0
+    s.files.error = ""
+    s.files.list_error = ""
+    if s.files.mode != "save_as" { s.files.fields[FILES_F_SEARCH] = files_field("") }
+    if dir.starts_with("@") { files_filter(mut s.files) } else { s.files.list_dir = true }
+}
+
+/// The absolute path the dialog would write, or "" with `error` explaining why not.
+pub fn files_destination(s: Studio) -> str {
+    let f = s.files
+    if f.fields.len() < 2 { return "" }
+    let typed = f.fields[FILES_F_NAME].text.trim()
+    if typed.is_empty() || typed.ends_with("/") || files_base(typed).starts_with(".") { return "" }
+    let want = if f.mode == "export" { files_suffix(f.format) } else if f.mode == "link_score" { "score" } else { "cadence" }
+    let ext = files_ext(typed)
+    let same = ext == want || f.mode == "export" && f.format == 3 && ext == "midi"
+    let name = if same { typed } else { "$typed.$want" }
+    if name.starts_with("/") { name } else if name.contains("/") || f.dir.is_empty() || f.dir.starts_with("@") { "" } else { files_join(f.dir, name) }
+}
+
+fn files_taken(f: Files, path: str) -> bool {
+    if files_parent(path) != f.dir { return false }
+    for e in f.entries { if e.path == path { return true } }
+    false
+}
+
+/// Beats, or a bar like `#5` or `#5.2` as the transport shows it.
+pub fn files_beat(song: Song, typed: str) -> Option<f32> {
+    let t = typed.trim()
+    if t.starts_with("#") { return parse_stamp(song, t[1..t.len()]) }
+    let v = std.num.parse_f64(t) catch { _ => return .None }
+    if !(v >= 0.0 && v <= 10000000.0) { return .None }
+    .Some(v.to_f32())
+}
+
+fn files_export_options(s: Studio) -> Option<str> {
+    let f = s.files
+    let range = match f.range { 0 => "song", 1 => "loop", 2 => "selection", _ => "custom" }
+    let out = ",\"range\":\"$range\""
+    if f.range == 3 {
+        let .Some(from) = files_beat(s.song, f.fields[FILES_F_FROM].text) else { return .None }
+        let .Some(to) = files_beat(s.song, f.fields[FILES_F_TO].text) else { return .None }
+        if to <= from { return .None }
+        out.push(",\"start\":${num(from)},\"end\":${num(to)}")
+    }
+    if f.format != 3 {
+        let rate = match f.rate { 0 => "44100", 1 => "48000", _ => "96000" }
+        let tail = if f.exact { "exact" } else { "release" }
+        out.push(",\"sample_rate\":$rate,\"tail\":\"$tail\"")
+    }
+    .Some(out)
+}
+
+fn files_ask_preview(mut s: Studio) {
+    s.files.preview_due = 0
+    s.files.preview_for = s.song.generation
+    let .Some(options) = files_export_options(s) else {
+        s.files.preview = FilesBounce {}
+        s.files.preview_error = "Use beats from zero, or bars like #5. The end must come after the start."
+        return
+    }
+    let format = match s.files.format { 0 => "wav", 1 => "flac", 2 => "stems", _ => "midi" }
+    s.files.preview_error = ""
+    s.files.preview_id = files_query(mut s, "{\"op\":\"export\",\"preview\":true,\"format\":\"$format\"$options}")
+}
+
+fn files_changed_export(mut s: Studio) {
+    s.files.error = ""
+    s.files.large_ok = 0
+    if s.files.ask == FILES_ASK_LARGE { s.files.ask = FILES_ASK_NONE }
+    s.files.preview = FilesBounce {}
+    s.files.preview_id = 0
+    s.files.preview_due = s.now + 120000000
+}
+
+/// Opens, starts or recovers a song. An undecided take comes first; the shell asks about unsaved
+/// work before the request leaves, and answers its id with ok:false when the person stays.
+fn files_replace_song(mut s: Studio, kind: str, path: str) {
+    s.files.target = kind.clone()
+    s.files.target_path = path.clone()
+    s.files.ask_generation = s.song.generation
+    if s.live.recording {
+        s.files.error = "Finish recording before opening another song."
+        return
+    }
+    if !s.song.side.is_empty() { s.files.ask = FILES_ASK_TAKE; files_focus_first(mut s); return }
+    files_replace_now(mut s)
+}
+
+pub fn files_linked(s: Studio) -> bool { !s.song.score_path.is_empty() }
+
+/// The engine counts a linked song as saved even though its .cadence file is only written by a normal save.
+fn files_unlink(mut s: Studio, save: bool) {
+    s.files.unlink_save = save
+    let at = s.song.generation
+    files_run(mut s, FILES_Q_UNLINK, "unlink_score", "", at)
+}
+
+fn files_focus_first(mut s: Studio) { s.files.focus = FILES_A_SAFE; s.files.focus_arg = 0 }
+
+fn files_replace_now(mut s: Studio) {
+    let kind = s.files.target.clone()
+    let path = s.files.target_path.clone()
+    let at = s.files.ask_generation
+    s.files.ask = FILES_ASK_NONE
+    if kind == "new" { files_run(mut s, FILES_Q_REPLACE_SONG, "new", "", at) }
+    else if kind == "song" { files_run(mut s, FILES_Q_REPLACE_SONG, "command", ",\"command\":{\"op\":\"song\",\"name\":${quote(path)}}", at) }
+    else if kind == "recover" { files_run(mut s, FILES_Q_REPLACE_SONG, "command", ",\"command\":{\"op\":\"recover\",\"slot\":$path}", at) }
+    else { files_run(mut s, FILES_Q_REPLACE_SONG, "open", ",\"path\":${quote(path)}", at) }
+}
+
+fn files_write(mut s: Studio, overwrite: bool) {
+    let path = files_destination(s)
+    if path.is_empty() {
+        s.files.error = "Type a file name, or a full path starting with /."
+        return
+    }
+    if s.files.mode != "export" && s.live.recording {
+        s.files.error = "Finish recording first."
+        return
+    }
+    if s.files.mode != "export" && !s.song.side.is_empty() {
+        s.files.error = "Keep or discard take B first, so the file holds one clear version."
+        return
+    }
+    if s.files.mode == "export" && !s.files.preview_error.is_empty() { return }
+    if !overwrite && files_taken(s.files, path) {
+        if s.files.mode == "link_score" {
+            s.files.error = "${files_base(path)} already exists. A linked score always starts as a new file. Choose another name, or open that score from Open."
+            return
+        }
+        s.files.target_path = path
+        s.files.ask = FILES_ASK_REPLACE
+        files_focus_first(mut s)
+        return
+    }
+    let large = s.files.mode == "export" && s.files.format == 2 && s.files.preview.large
+    if large && s.files.large_ok != s.files.preview.zip {
+        s.files.large_over = overwrite
+        s.files.ask = FILES_ASK_LARGE
+        files_focus_first(mut s)
+        return
+    }
+    s.files.ask = FILES_ASK_NONE
+    let at = s.song.generation
+    let extra = ",\"path\":${quote(path)}"
+    if large { extra.push(",\"max_zip_bytes\":${s.files.large_ok}") }
+    if overwrite { extra.push(",\"overwrite\":true") }
+    if s.files.mode == "save_as" { files_run(mut s, FILES_Q_SAVE, "save_as", extra, at) }
+    else if s.files.mode == "link_score" { files_run(mut s, FILES_Q_LINK, "link_score", extra, at) }
+    else {
+        let .Some(options) = files_export_options(s) else { return }
+        extra.push(options)
+        files_run(mut s, FILES_Q_EXPORT, "export", extra, at)
+    }
+}
+
+fn files_commit(mut s: Studio) {
+    if s.files.op != FILES_Q_NONE { return }
+    let mode = s.files.mode.clone()
+    if mode == "save_as" {
+        if s.files.focus == FILES_A_ROW && s.files.cursor < s.files.shown.len() { files_pick(mut s); return }
+        files_write(mut s, false)
+        return
+    }
+    if mode == "link_score" && files_linked(s) { return }
+    if mode == "export" || mode == "link_score" { files_write(mut s, false); return }
+    if mode == "agent" { return }
+    if mode == "open" && files_elsewhere(s.files) > 0 { files_do(mut s, r(0.0, 0.0, 0.0, 0.0), FILES_A_FIND, 0); return }
+    let typed = s.files.fields[FILES_F_SEARCH].text.trim()
+    if typed.starts_with("/") {
+        if files_accepts(mode, typed) { files_take(mut s, typed) } else { files_go(mut s, typed) }
+        return
+    }
+    files_pick(mut s)
+}
+
+/// Acts on the highlighted row: enters a folder, opens a song or imports a file.
+fn files_pick(mut s: Studio) {
+    let f = s.files
+    if f.cursor >= f.shown.len() { return }
+    let i = f.shown[f.cursor]
+    if f.dir == FILES_STUDIO { let name = f.songs[i].name.clone(); files_replace_song(mut s, "song", name); return }
+    if f.dir == FILES_RECOVERY { let slot = "${f.slots[i].slot}"; files_replace_song(mut s, "recover", slot); return }
+    let path = f.entries[i].path.clone()
+    if f.entries[i].dir { files_go(mut s, path); return }
+    if f.mode == "save_as" {
+        let name = files_base(path)
+        s.files.fields[FILES_F_NAME] = files_field(name)
+        s.files.focus = FILES_A_FIELD
+        s.files.focus_arg = FILES_F_NAME
+        return
+    }
+    files_take(mut s, path)
+}
+
+fn files_take(mut s: Studio, path: str) {
+    if s.files.mode == "open" { files_replace_song(mut s, "open", path); return }
+    if s.files.mode == "tool" { files_close(mut s); shop_file(mut s, path); return }
+    if s.live.recording || !s.song.side.is_empty() {
+        s.files.error = "Finish recording and keep or discard take B before importing."
+        return
+    }
+    let beat = if s.files.playhead { s.live.beat } else { 0.0 }
+    let at = s.song.generation
+    files_run(mut s, FILES_Q_IMPORT, "import", ",\"path\":${quote(path)},\"beat\":${num(beat)}", at)
+}
+
+fn files_get(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
+fn files_str(v: std.json.Value, key: str) -> str { match files_get(v, key) { .Str { value } => value.clone(), _ => "" } }
+fn files_num(v: std.json.Value, key: str) -> f64 { match files_get(v, key) { .Number { value } => std.num.parse_f64(value.text) ?? 0.0, _ => 0.0 } }
+fn files_flag(v: std.json.Value, key: str) -> bool { match files_get(v, key) { .Bool { value } => value, _ => false } }
+fn files_whole(v: std.json.Value, key: str) -> u64 { let n = files_num(v, key); if n > 0.0 { n.to_u64() } else { 0 } }
+
+fn files_result(mut s: Studio) {
+    let bytes: [u8] = s.result
+    let v = std.json.decode_value_bytes(bytes, 64) ?? std.json.Value.Null
+    let id = files_whole(v, "id")
+    if id == 0 { return }
+    let ok = files_flag(v, "ok")
+    let words = files_str(v, "text")
+    let data = files_get(v, "data")
+    if id == s.files.songs_id {
+        s.files.songs_id = 0
+        if ok {
+            let out: Vec<FilesSong> = []
+            if files_get(data, "songs") is .List { items } {
+                for n in 0..items.len() { let i = items.get(n); out.push(FilesSong { name: files_str(i, "name"), bpm: files_num(i, "bpm").to_f32(), tracks: files_whole(i, "tracks"), beats: files_num(i, "beats").to_f32() }) }
+            }
+            s.files.songs = move out
+            s.files.songs_known = true
+            files_filter(mut s.files)
+        } else { s.files.list_error = words }
+        return
+    }
+    if id == s.files.slots_id {
+        s.files.slots_id = 0
+        let out: Vec<FilesSlot> = []
+        if files_get(data, "recovery_slots") is .List { items } {
+            for n in 0..items.len() {
+                let i = items.get(n)
+                let name = files_str(i, "name")
+                out.push(FilesSlot { slot: files_whole(i, "slot"), name: if name.is_empty() { "Recovered session" } else { name }, modified: files_num(i, "modified").to_i64() * 1000000 })
+            }
+        }
+        if out.len() > 0 && s.files.mode == "open" {
+            let known = false
+            for p in s.files.places { if p.path == FILES_RECOVERY { known = true } }
+            if !known { s.files.places.insert(if s.files.places.len() > 0 { 1 } else { 0 }, FilesPlace { label: "Recovered", path: FILES_RECOVERY }) catch { NotFound {} => () } }
+        }
+        s.files.slots = move out
+        files_filter(mut s.files)
+        return
+    }
+    if id == s.files.review.id { files_review_take(mut s, ok, words, data); return }
+    if id == s.files.missing_id {
+        s.files.missing_id = 0
+        if ok { s.files.missing = files_missing(data) }
+        return
+    }
+    if id == s.files.preview_id {
+        s.files.preview_id = 0
+        let b = files_get(data, "bounce")
+        if !ok { s.files.preview = FilesBounce {}; s.files.preview_error = words; return }
+        s.files.preview_error = files_str(b, "zip_issue")
+        s.files.preview = FilesBounce {
+            ready: true
+            from: files_str(b, "start_position")
+            to: files_str(b, "end_position")
+            seconds: files_num(b, "duration_seconds")
+            frames: files_whole(b, "frames")
+            ticks: files_whole(b, "ticks")
+            solo: files_whole(b, "solo_count")
+            notes: s.files.format != 3 || files_flag(b, "has_notes")
+            zip: files_whole(b, "zip_upper_bytes")
+            large: files_flag(b, "zip_budget_required")
+            free: files_whole(b, "disk_available_bytes")
+            render: files_num(b, "render_seconds_at_1x")
+        }
+        return
+    }
+    if id != s.files.op_id { return }
+    let op = s.files.op
+    s.files.op = FILES_Q_NONE
+    s.files.op_id = 0
+    if !ok {
+        if op == FILES_Q_CHECK { files_close(mut s); return }
+        if op == FILES_Q_REPLACE_SONG && words.is_empty() { return }
+        s.files.error = if words.is_empty() { "Cadence could not finish that. Your song is unchanged." }
+            else if words.contains("No such file or directory") && (op == FILES_Q_SAVE || op == FILES_Q_EXPORT || op == FILES_Q_LINK) { "That folder doesn’t exist. Choose one that does, then try again." }
+            else { words }
+        return
+    }
+    if op == FILES_Q_TAKE {
+        if s.files.mode == "agent" && s.song.side.is_empty() { files_close(mut s); return }
+        files_review_ask(mut s, true)
+        files_after_take(mut s)
+        return
+    }
+    if op == FILES_Q_RESOLVE { s.files.ask = FILES_ASK_NONE; s.files.score_seen = 0; s.files.score_due = 0; return }
+    if op == FILES_Q_LINK { s.files.score_due = 0; s.files.score_seen = 0; return }
+    if op == FILES_Q_UNLINK {
+        s.files.ask = FILES_ASK_NONE
+        if !s.files.unlink_save { files_close(mut s); return }
+        if s.song.path.is_empty() { files_open(mut s, "save_as"); return }
+        let at = s.song.generation
+        files_run(mut s, FILES_Q_SAVE, "save", "", at)
+        return
+    }
+    if op == FILES_Q_CHECK {
+        let missing = files_missing(data)
+        if missing.len() == 0 || s.modal == "" { files_close(mut s); return }
+        files_open(mut s, "import")
+        s.files.missing = move missing
+        return
+    }
+    if s.modal != "" && (op == FILES_Q_REPLACE_SONG && s.files.target != "new" || op == FILES_Q_IMPORT && s.files.missing.len() > 0) {
+        s.files.op = FILES_Q_CHECK
+        s.files.op_id = files_query(mut s, "{\"op\":\"status\"}")
+        return
+    }
+    files_close(mut s)
+}
+
+/// Names of recordings the open song refers to but the engine cannot find.
+fn files_missing(data: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if files_get(data, "missing_media") is .List { items } {
+        for n in 0..items.len() { out.push(files_str(items.get(n), "name")) }
+    }
+    out
+}
+
+fn files_after_take(mut s: Studio) {
+    if s.files.ask != FILES_ASK_TAKE { return }
+    s.files.ask = FILES_ASK_NONE
+    let kind = s.files.target.clone()
+    let path = s.files.target_path.clone()
+    files_replace_song(mut s, kind, path)
+}
+
+fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
+    if act == FILES_A_CLOSE {
+        if s.files.ask != FILES_ASK_NONE && s.files.op == FILES_Q_NONE { s.files.ask = FILES_ASK_NONE; s.files.error = ""; s.files.focus = FILES_A_FIELD; s.files.focus_arg = if s.files.mode == "open" || s.files.mode == "import" || s.files.mode == "tool" { FILES_F_SEARCH } else { FILES_F_NAME } }
+        else {
+            if files_reviewing(s) && s.files.review.looping { let _ = files_query(mut s, "{\"op\":\"cue\",\"enabled\":false}") }
+            files_close(mut s)
+        }
+        return
+    }
+    if act == FILES_A_COPY {
+        s.files.copy = if arg == 4 { files_brief(s) } else if arg == 5 { s.song.score_path.clone() } else if arg == 6 { files_score_brief(s) } else { files_config(s, arg) }
+        s.files.copied = arg + 1
+        return
+    }
+    if act == FILES_A_TASK { s.files.task = arg; s.files.copied = 0; return }
+    if s.files.op != FILES_Q_NONE { return }
+    if act == FILES_A_PLACE { let path = s.files.places[arg].path.clone(); files_go(mut s, path) }
+    else if act == FILES_A_UP { let up = files_parent(s.files.dir); files_go(mut s, up) }
+    else if act == FILES_A_SORT { s.files.recent = !s.files.recent; files_sort(mut s.files); files_filter(mut s.files) }
+    else if act == FILES_A_NEW { files_replace_song(mut s, "new", "") }
+    else if act == FILES_A_MODE { files_open(mut s, match arg { 0 => "open", 1 => "import", 2 => "save_as", 3 => "export", 4 => "link_score", _ => "agent" }) }
+    else if act == FILES_A_COMMIT { files_commit(mut s) }
+    else if act == FILES_A_FORMAT {
+        let old = files_suffix(s.files.format)
+        let name = s.files.fields[FILES_F_NAME].text.clone()
+        s.files.format = arg
+        let stem = if files_ext(name) == old { name[0..name.len() - old.len() - 1].clone() } else { name.clone() }
+        s.files.fields[FILES_F_NAME] = files_field("$stem.${files_suffix(arg)}")
+        files_changed_export(mut s)
+    }
+    else if act == FILES_A_RANGE {
+        if (arg == 0) != (s.files.range == 0) { s.files.exact = arg != 0 }
+        s.files.range = arg
+        if arg == 3 { s.files.focus = FILES_A_FIELD; s.files.focus_arg = FILES_F_FROM }
+        files_changed_export(mut s)
+    }
+    else if act == FILES_A_RATE { s.files.rate = arg; files_changed_export(mut s) }
+    else if act == FILES_A_TAIL { s.files.exact = arg == 1; files_changed_export(mut s) }
+    else if act == FILES_A_BEAT { s.files.playhead = arg == 0 }
+    else if act == FILES_A_FIND {
+        let typed = s.files.fields[FILES_F_SEARCH].clone()
+        files_go(mut s, FILES_STUDIO)
+        s.files.fields[FILES_F_SEARCH] = move typed
+        files_filter(mut s.files)
+    }
+    else if act == FILES_A_CUE {
+        let on = !s.files.review.looping
+        let at = s.song.generation
+        files_run(mut s, FILES_Q_TAKE, "command", ",\"command\":{\"op\":\"cue\",\"enabled\":$on}", at)
+    }
+    else if act == FILES_A_RESOLVE { s.files.error = ""; s.files.ask = if arg == 0 { FILES_ASK_FILE } else { FILES_ASK_CADENCE }; files_focus_first(mut s) }
+    else if act == FILES_A_SAFE {
+        if s.files.ask == FILES_ASK_FILE || s.files.ask == FILES_ASK_CADENCE {
+            let at = s.song.generation
+            let keep = if s.files.ask == FILES_ASK_FILE { "file" } else { "cadence" }
+            files_run(mut s, FILES_Q_RESOLVE, "resolve_score", ",\"keep\":\"$keep\"", at)
+        }
+        else if s.files.ask == FILES_ASK_UNLINK { files_unlink(mut s, s.song.side.is_empty()) }
+        else if s.files.ask == FILES_ASK_LARGE { s.files.large_ok = s.files.preview.zip; let over = s.files.large_over; files_write(mut s, over) }
+        else if s.files.ask == FILES_ASK_DISCARD { s.files.ask = FILES_ASK_NONE }
+        else if s.files.ask == FILES_ASK_REPLACE { s.files.ask = FILES_ASK_NONE; s.files.focus = FILES_A_FIELD; s.files.focus_arg = FILES_F_NAME }
+        else { let at = s.song.generation; files_run(mut s, FILES_Q_TAKE, "keep", "", at) }
+    }
+    else if act == FILES_A_RISK {
+        if s.files.ask == FILES_ASK_REPLACE { files_write(mut s, true) }
+        else if s.files.ask == FILES_ASK_UNLINK { files_unlink(mut s, false) }
+        else { let at = s.song.generation; files_run(mut s, FILES_Q_TAKE, "discard", "", at) }
+    }
+    else if act == FILES_A_SIDE {
+        let at = s.song.generation
+        if arg < 2 {
+            let side = if arg == 0 { "a" } else { "b" }
+            files_run(mut s, FILES_Q_TAKE, "command", ",\"command\":{\"op\":\"compare\",\"side\":\"$side\"}", at)
+        } else if arg == 3 { files_run(mut s, FILES_Q_TAKE, "keep", "", at) }
+        else { s.files.error = ""; s.files.ask = FILES_ASK_DISCARD; files_focus_first(mut s) }
+    }
+    else if act == FILES_A_UNLINK { s.files.error = ""; s.files.ask = FILES_ASK_UNLINK; files_focus_first(mut s) }
+    else if act == FILES_A_RELOAD { let path = s.song.score_path.clone(); files_replace_song(mut s, "open", path) }
+}
+
+fn files_show_cursor(mut s: Studio, a: ui.Rect) {
+    let list = files_list_rect(s, a)
+    let (cols, tall) = files_grid(s, list)
+    let top = (s.files.cursor / cols).to_f32() * tall
+    if top < s.files.scroll { s.files.scroll = top }
+    if top + tall > s.files.scroll + list.h { s.files.scroll = top + tall - list.h }
+}
+
+pub fn files_count(s: Studio, list: ui.Rect) -> u64 {
+    if s.files.mode == "link_score" { s.files.score.len() } else if s.files.mode == "agent" { files_review_rows(s, list.w).len() } else { s.files.shown.len() }
+}
+
+fn files_inset(s: Studio) -> f32 { if s.files.mode == "agent" { 20.0 } else { 0.0 } }
+
+fn files_scroll(mut s: Studio, a: ui.Rect, by: f32) {
+    let list = files_list_rect(s, a)
+    let (cols, tall) = files_grid(s, list)
+    let n = files_count(s, list)
+    let all = ((n + cols - 1) / cols).to_f32() * tall + files_inset(s)
+    s.files.scroll = clamp(s.files.scroll + by, 0.0, maxf(0.0, all - list.h))
+}
+
+fn files_focus_step(mut s: Studio, a: ui.Rect, back: bool) {
+    let stops: Vec<(u32, u64)> = []
+    let at: u64 = 0
+    for i in files_items(s, a) {
+        if i.act == 0 || i.off || i.act == FILES_A_ROW && i.arg != s.files.cursor { continue }
+        if i.act == s.files.focus && (i.arg == s.files.focus_arg || i.act == FILES_A_ROW) { at = stops.len() }
+        stops.push((i.act, i.arg))
+    }
+    if stops.len() == 0 { return }
+    let n = stops.len()
+    let next = stops[if back { (at + n - 1) % n } else { (at + 1) % n }]
+    s.files.focus = next.0
+    s.files.focus_arg = next.1
+}
+
+fn files_edited(mut s: Studio, field: u64) {
+    s.files.error = ""
+    if field == FILES_F_SEARCH { files_filter(mut s.files); s.files.cursor = 0; s.files.scroll = 0.0 }
+    if field == FILES_F_FROM || field == FILES_F_TO { files_changed_export(mut s) }
+}
+
+fn files_key(mut s: Studio, a: ui.Rect, e: Input) {
+    if e.key == TAB || e.key == UP_KEY || e.key == DOWN_KEY { s.files.keys = true }
+    if e.key == ESC { files_do(mut s, a, FILES_A_CLOSE, 0); return }
+    if e.key == TAB { files_focus_step(mut s, a, e.shift); return }
+    let button = (s.files.keys || s.files.ask != FILES_ASK_NONE) && s.files.focus != FILES_A_FIELD && s.files.focus != FILES_A_ROW && s.files.focus != 0
+    if button && (e.key == ENTER || e.ch == 32u32) && !e.repeat {
+        let act = s.files.focus
+        let arg = s.files.focus_arg
+        for i in files_items(s, a) { if i.act == act && i.arg == arg && !i.off { files_do(mut s, a, act, arg); return } }
+        return
+    }
+    if s.files.ask != FILES_ASK_NONE || s.files.op != FILES_Q_NONE { return }
+    if e.key == ENTER { if !e.repeat { files_commit(mut s) }; return }
+    let list = files_is_list(s.files.mode)
+    if list && (e.key == UP_KEY || e.key == DOWN_KEY) {
+        let n = s.files.shown.len()
+        if n == 0 { return }
+        let step = files_grid(s, files_list_rect(s, a)).0
+        s.files.cursor = if e.key == UP_KEY { if s.files.cursor >= step { s.files.cursor - step } else { s.files.cursor } }
+            else if s.files.cursor + step < n { s.files.cursor + step } else { s.files.cursor }
+        s.files.focus = FILES_A_ROW
+        s.files.focus_arg = s.files.cursor
+        files_show_cursor(mut s, a)
+        return
+    }
+    if files_reviewing(s) {
+        if e.key == UP_KEY { files_scroll(mut s, a, -44.0) }
+        if e.key == DOWN_KEY { files_scroll(mut s, a, 44.0) }
+        if !e.ctrl && !e.repeat && (e.key == 97u32 || e.key == 98u32) { files_do(mut s, a, FILES_A_SIDE, (e.key - 97u32).to_u64()) }
+        return
+    }
+    if s.files.mode == "agent" || s.files.fields.len() < 4 { return }
+    if s.files.mode == "link_score" && files_linked(s) {
+        if e.key == UP_KEY { files_scroll(mut s, a, -57.0) }
+        if e.key == DOWN_KEY { files_scroll(mut s, a, 57.0) }
+        return
+    }
+    let field = if s.files.focus == FILES_A_FIELD { s.files.focus_arg } else if s.files.mode == "open" || s.files.mode == "import" || s.files.mode == "tool" { FILES_F_SEARCH } else { FILES_F_NAME }
+    if list && e.key == BACK && (s.files.focus == FILES_A_ROW || field == FILES_F_SEARCH && s.files.fields[FILES_F_SEARCH].text.is_empty()) {
+        if !s.files.dir.starts_with("@") && s.files.dir != "/" { files_do(mut s, a, FILES_A_UP, 0) }
+        return
+    }
+    if s.files.dir == FILES_STUDIO && s.files.fields[FILES_F_SEARCH].text.is_empty() && (e.key == LEFT || e.key == RIGHT) {
+        if e.key == LEFT && s.files.cursor > 0 { s.files.cursor -= 1 }
+        if e.key == RIGHT && s.files.cursor + 1 < s.files.shown.len() { s.files.cursor += 1 }
+        s.files.focus = FILES_A_ROW
+        s.files.focus_arg = s.files.cursor
+        files_show_cursor(mut s, a)
+        return
+    }
+    if e.ctrl && (e.key == 99u32 || e.key == 120u32) {
+        let one = s.files.fields[field].clone()
+        if one.caret != one.mark {
+            s.files.copy = one.text[files_lo(one)..files_hi(one)].clone()
+            if e.key == 120u32 { files_insert(mut s.files.fields[field], ""); files_edited(mut s, field) }
+        }
+        return
+    }
+    if e.ctrl && e.key == 118u32 { s.files.focus = FILES_A_FIELD; s.files.focus_arg = field; s.files.paste = true; return }
+    if files_type(mut s.files.fields[field], e) {
+        s.files.focus = FILES_A_FIELD
+        s.files.focus_arg = field
+        if e.key < 0xf700u32 { files_edited(mut s, field) }
+    }
+}
+
+pub fn files_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
+    if e.kind == RESULT { files_result(mut s); return s.modal != "" }
+    if s.modal == "" { return false }
+    if e.kind == SYNC { files_review_ask(mut s) }
+    if e.kind == SYNC { if s.files.mode == "export" && s.files.preview_for != s.song.generation { files_changed_export(mut s) }; return false }
+    if e.kind == CANCEL { s.files.press = 0; return true }
+    if e.kind == KEY { files_key(mut s, a, e); return true }
+    if e.kind == WHEEL { files_scroll(mut s, a, e.dy * 2.0); return true }
+    if e.kind == MOVE && s.files.press == FILES_A_FIELD {
+        for i in files_items(s, a) {
+            if i.act == FILES_A_FIELD && i.arg == s.files.press_arg {
+                let at = files_at(s.files.adv, s.files.fields[i.arg].text, e.x - i.r.x - FILES_PAD + files_shift(s.files, i.r, i.arg), 14.0)
+                s.files.fields[i.arg].caret = at
+            }
+        }
+        return true
+    }
+    if e.kind != DOWN && e.kind != UP || e.button != 0u32 { return true }
+    let act: u32 = 0
+    let arg: u64 = 0
+    let box = r(0.0, 0.0, 0.0, 0.0)
+    let list = files_list_rect(s, a)
+    for i in files_items(s, a) {
+        if i.act != 0 && !i.off && inside(i.r, e.x, e.y) && (!i.list || inside(list, e.x, e.y)) { act = i.act; arg = i.arg; box = i.r }
+    }
+    if e.kind == DOWN {
+        if act == 0 && !inside(files_panel(s, a), e.x, e.y) && (s.files.mode == "open" || s.files.mode == "agent") && s.files.op == FILES_Q_NONE && s.files.ask == FILES_ASK_NONE {
+            files_do(mut s, a, FILES_A_CLOSE, 0)
+            return true
+        }
+        s.files.keys = false
+        s.files.press = act
+        s.files.press_arg = arg
+        if act == 0 { return true }
+        s.files.focus = act
+        s.files.focus_arg = arg
+        if act == FILES_A_FIELD {
+            let at = files_at(s.files.adv, s.files.fields[arg].text, e.x - box.x - FILES_PAD + files_shift(s.files, box, arg), 14.0)
+            s.files.fields[arg].caret = at
+            if !e.shift { s.files.fields[arg].mark = at }
+            if e.double { s.files.fields[arg].mark = 0; s.files.fields[arg].caret = s.files.fields[arg].text.len() }
+        }
+        if act == FILES_A_ROW && s.files.op == FILES_Q_NONE {
+            s.files.cursor = arg
+            if s.files.mode == "save_as" && !s.files.entries[s.files.shown[arg]].dir { files_pick(mut s) }
+            else if e.double { files_pick(mut s) }
+        }
+        return true
+    }
+    let same = act != 0 && act == s.files.press && arg == s.files.press_arg
+    s.files.press = 0
+    if same && act != FILES_A_FIELD && act != FILES_A_ROW { files_do(mut s, a, act, arg) }
+    true
+}

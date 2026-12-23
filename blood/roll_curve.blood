@@ -1,0 +1,453 @@
+namespace cadence
+
+@derive(Copy)
+pub struct RollCurve { a: ui.Rect, start: f32, span: f32, length: f32, lane: u32, t: u64, c: u64 }
+
+@derive(std.Json)
+struct RollPatch { tone: f32 = 0.5, resonance: f32 = 0.0, morph: f32 = 0.0, motion: f32 = 0.0, width: f32 = 0.0 }
+
+fn roll_lane_curve(s: Studio, v: RollView) -> RollCurve {
+    RollCurve { a: v.lane, start: v.start, span: v.span, length: v.length, lane: s.roll.lane, t: v.t, c: v.c }
+}
+
+fn roll_state(e: Expression, lane: u32) -> f32 {
+    match lane { 1 => e.bend, 2 => e.modulation, 3 => e.expression, 4 => e.brightness, _ => e.pressure }
+}
+
+fn roll_controller(lane: u32) -> str {
+    match lane { 1 => "bend", 2 => "modulation", 3 => "expression", 4 => "brightness", _ => "pressure" }
+}
+
+fn roll_lane_used(s: Studio, v: RollView, lane: u32) -> bool {
+    let rest = roll_state(Expression {},lane)
+    for q in s.song.tracks[v.t].clips[v.c].performance { if roll_state(q.state,lane) != rest { return true } }
+    false
+}
+
+fn roll_curve_base(s: Studio, k: RollCurve) -> f32 {
+    if k.lane > 0u32 { return roll_state(Expression {},k.lane) }
+    if s.param == "gain" { return s.song.tracks[k.t].gain }
+    if s.param == "pan" { return s.song.tracks[k.t].pan }
+    if s.param == "reverb" { return s.song.tracks[k.t].reverb }
+    if s.param == "delay" { return s.song.tracks[k.t].delay }
+    let patch = std.json.decode<RollPatch>(s.song.tracks[k.t].patch) ?? RollPatch {}
+    if s.param == "tone" { patch.tone }
+    else if s.param == "resonance" { patch.resonance }
+    else if s.param == "morph" { patch.morph }
+    else if s.param == "motion" { patch.motion }
+    else { patch.width }
+}
+
+fn roll_curve_points(s: Studio, k: RollCurve) -> Vec<Point> {
+    let out: Vec<Point> = []
+    if k.lane > 0u32 {
+        let last = roll_state(Expression {},k.lane)
+        for q in s.song.tracks[k.t].clips[k.c].performance {
+            let value = roll_state(q.state,k.lane)
+            if value != last { out.push(Point { beat: q.beat, value }); last = value }
+        }
+        return out
+    }
+    for a in s.song.tracks[k.t].automation {
+        if a.param == s.param { for q in a.points { out.push(q) } }
+    }
+    out
+}
+
+fn roll_curve_at(points: Vec<Point>, base: f32, beat: f32, stepped: bool) -> f32 {
+    let lo: u64 = 0
+    let hi = points.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2u64
+        if points[mid].beat <= beat { lo = mid + 1u64 } else { hi = mid }
+    }
+    if points.len() == 0u64 { return base }
+    if lo == 0u64 { return if stepped { base } else { points[0u64].value } }
+    let a = points[lo - 1u64]
+    if stepped || lo == points.len() { return a.value }
+    let b = points[lo]
+    a.value + (b.value - a.value) * (beat - a.beat) / maxf(0.000001,b.beat - a.beat)
+}
+
+fn roll_curve_pos(s: Studio, k: RollCurve, value: f32) -> f32 {
+    if k.lane == 1u32 { return 0.5 + value / 16384.0 }
+    if k.lane > 1u32 { return value / 127.0 }
+    if s.param == "gain" { std.f32.sqrt(maxf(0.0,value) * 0.5) }
+    else if s.param == "pan" { (value + 1.0) * 0.5 }
+    else { value }
+}
+
+fn roll_curve_value(s: Studio, k: RollCurve, pos: f32) -> f32 {
+    let q = clamp(pos,0.0,1.0)
+    if k.lane == 1u32 { return clamp(((q - 0.5) * 16384.0).round(),-8192.0,8191.0) }
+    if k.lane > 1u32 { return (q * 127.0).round() }
+    let raw = if s.param == "gain" { q * q * 2.0 } else if s.param == "pan" { q * 2.0 - 1.0 } else { q }
+    (raw * 10000.0).round() / 10000.0
+}
+
+fn roll_curve_text(s: Studio, k: RollCurve, value: f32) -> str {
+    if k.lane == 1u32 { return "${if value > 0.0 { "+" } else { "" }}${roll_round(value / 4096.0,2u64)} st" }
+    if k.lane > 1u32 { return roll_round(value,0u64) }
+    if s.param == "gain" { return db(value) }
+    if s.param == "pan" {
+        if roll_abs(value) < 0.005 { return "Center" }
+        return "${roll_round(roll_abs(value) * 100.0,0u64)}% ${if value < 0.0 { "left" } else { "right" }}"
+    }
+    "${roll_round(value * 100.0,0u64)}%"
+}
+
+fn roll_curve_x(k: RollCurve, beat: f32) -> f32 { k.a.x + (beat - k.start) / k.span * k.a.w }
+fn roll_curve_y(s: Studio, k: RollCurve, value: f32) -> f32 {
+    k.a.y + 7.0 + (1.0 - roll_curve_pos(s,k,value)) * maxf(1.0,k.a.h - 14.0)
+}
+
+fn roll_curve_tool(s: Studio, k: RollCurve) -> u32 { if k.lane == 0u32 { s.roll.trace } else { s.roll.brush } }
+
+/// The point under the pointer: snapped in time, with gentle stops at the centre values.
+fn roll_curve_cursor(s: Studio, k: RollCurve, x: f32, y: f32, free: bool) -> Point {
+    let beat = k.start + clamp((x - k.a.x) / k.a.w,0.0,1.0) * k.span
+    if !free { beat = (beat / s.grid).round() * s.grid }
+    beat = clamp(beat,k.start,minf(k.start + k.span,k.length))
+    let pos = 1.0 - (y - k.a.y - 7.0) / maxf(1.0,k.a.h - 14.0)
+    if k.lane == 1u32 || (k.lane == 0u32 && (s.param == "pan" || s.param == "gain")) {
+        let stop = if k.lane == 0u32 && s.param == "gain" { 0.70710677 } else { 0.5 }
+        if roll_abs(pos - stop) * k.a.h < 4.0 { pos = stop }
+    }
+    Point { beat, value: roll_curve_value(s,k,pos) }
+}
+
+fn roll_curve_near(s: Studio, k: RollCurve, points: Vec<Point>, x: f32, y: f32) -> u64 {
+    let best = points.len()
+    let score: f32 = 100.0
+    for i in 0u64..points.len() {
+        let dx = roll_curve_x(k,points[i].beat) - x
+        let dy = roll_curve_y(s,k,points[i].value) - y
+        let d = dx * dx + dy * dy
+        if d < score { score = d; best = i }
+    }
+    best
+}
+
+fn roll_curve_down(mut s: Studio, k: RollCurve, e: Input) {
+    let tool = if e.button == 1u32 { 3u32 } else if e.shift { 1u32 } else if e.ctrl { 2u32 } else { roll_curve_tool(s,k) }
+    let free = e.alt || s.roll.free || tool == 0u32
+    let at = roll_curve_cursor(s,k,e.x,e.y,free)
+    s.roll.g.tool = tool
+    s.roll.g.free = free
+    s.roll.g.anchor = at
+    s.roll.g.tip = at
+    if tool >= 2u32 {
+        let points = roll_curve_points(s,k)
+        let i = roll_curve_near(s,k,points,e.x,e.y)
+        if i < points.len() {
+            s.roll.g.hit = true
+            s.roll.g.anchor = points[i]
+            s.roll.g.tip = points[i]
+        }
+    }
+    s.roll.stroke.clear()
+    s.roll.stroke.push(at)
+    if tool == 3u32 {
+        if s.roll.g.hit { roll_curve_adjust(mut s,k,false,Point { beat: 0.0, value: 0.0 }) }
+        return
+    }
+    if tool == 2u32 {
+        if !s.roll.g.hit { roll_curve_adjust(mut s,k,true,at) }
+        return
+    }
+    roll_curve_paint(mut s,k,false)
+}
+
+fn roll_curve_move(mut s: Studio, k: RollCurve, e: Input) {
+    let g = s.roll.g
+    let p = roll_curve_cursor(s,k,e.x,e.y,g.free)
+    if g.tool == 2u32 {
+        if !g.live { return }
+        if g.hit && (g.ctrl || roll_abs(e.x - g.x0) < 3.0) { p.beat = g.anchor.beat }
+        if g.ctrl {
+            let pos = roll_curve_pos(s,k,g.anchor.value) - (e.y - g.y0) * 0.001
+            p.value = roll_curve_value(s,k,pos)
+        }
+        if k.lane > 0u32 {
+            p.beat = minf(p.beat,k.length - ROLL_MIN)
+            if g.hit {
+                let points = roll_curve_points(s,k)
+                for q in points {
+                    if q.beat < g.anchor.beat { p.beat = maxf(p.beat,minf(g.anchor.beat,q.beat + ROLL_MIN)) }
+                    if q.beat > g.anchor.beat { p.beat = minf(p.beat,maxf(g.anchor.beat,q.beat - ROLL_MIN)) }
+                }
+            }
+        }
+        s.roll.g.tip = p
+        roll_curve_adjust(mut s,k,true,p)
+        return
+    }
+    if !g.live && g.tool == 3u32 { return }
+    if g.tool == 0u32 {
+        let lo = minf(p.beat,g.tip.beat)
+        let hi = maxf(p.beat,g.tip.beat)
+        let out: Vec<Point> = []
+        let put = false
+        for q in s.roll.stroke {
+            if !put && q.beat >= p.beat { out.push(p); put = true }
+            if q.beat < lo || q.beat > hi || (q.beat == g.tip.beat && p.beat != g.tip.beat) { out.push(q) }
+        }
+        if !put { out.push(p) }
+        s.roll.stroke = move out
+    } else {
+        s.roll.stroke.clear()
+        let a = g.anchor
+        if g.hit { a = roll_curve_cursor(s,k,g.x0,g.y0,g.free) }
+        if p.beat > a.beat { s.roll.stroke.push(a) }
+        s.roll.stroke.push(p)
+        if p.beat < a.beat { s.roll.stroke.push(a) }
+    }
+    s.roll.g.tip = p
+    roll_curve_paint(mut s,k,g.tool == 3u32)
+}
+
+/// Replaces the drawn span and leaves every point outside it alone.
+fn roll_curve_paint(mut s: Studio, k: RollCurve, erase: bool) {
+    let path = s.roll.stroke.clone()
+    if path.len() == 1u64 {
+        let q = path[0u64]
+        let w = if s.roll.g.free { k.span * 5.0 / k.a.w } else { s.grid }
+        if q.beat + w <= k.length { path.push(Point { beat: q.beat + w, value: q.value }) }
+        else { path.clear(); path.push(Point { beat: maxf(0.0,k.length - w), value: q.value }); path.push(Point { beat: k.length, value: q.value }) }
+    }
+    let points = roll_curve_points(s,k)
+    let base = roll_curve_base(s,k)
+    let from = path[0u64].beat
+    let to = path[path.len() - 1u64].beat
+    if to - from < 0.0001 { return }
+    if k.lane > 0u32 {
+        let steps: Vec<Point> = []
+        if !erase { steps = roll_curve_steps(path,k.lane) }
+        roll_curve_span(mut s,k,points,base,from,to,move steps)
+        return
+    }
+    if erase && points.len() == 0u64 { return }
+    let out: Vec<Point> = []
+    for q in points { if q.beat < from { out.push(q) } }
+    let edge = minf(0.002,(to - from) * 0.1)
+    if from > 0.0 { out.push(Point { beat: from, value: roll_curve_at(points,base,from,false) }) }
+    for i in 0u64..path.len() {
+        let q = path[i]
+        if erase { if i != 0u64 && i != path.len() - 1u64 { continue }; q.value = base }
+        if i == 0u64 && from > 0.0 { q.beat = from + edge }
+        if i == path.len() - 1u64 && to < k.length { q.beat = to - edge }
+        if out.len() == 0u64 || q.beat > out[out.len() - 1u64].beat { out.push(q) }
+    }
+    if to < k.length { out.push(Point { beat: to, value: roll_curve_at(points,base,to,false) }) }
+    for q in points { if q.beat > to { out.push(q) } }
+    s.roll.curve = move out
+    s.roll.g.changed = true
+}
+
+/// Previews one controller range exactly as the engine's performance_range edit will store it.
+fn roll_curve_span(mut s: Studio, k: RollCurve, points: Vec<Point>, base: f32, from: f32, to: f32, move steps: Vec<Point>) {
+    let out: Vec<Point> = []
+    for q in points { if q.beat < from { out.push(q) } }
+    if steps.len() == 0u64 { out.push(Point { beat: from, value: roll_state(Expression {},k.lane) }) }
+    for q in steps { out.push(q) }
+    if to < k.length { out.push(Point { beat: to, value: roll_curve_at(points,base,to,true) }) }
+    for q in points { if q.beat > to { out.push(q) } }
+    s.roll.curve = move out
+    s.roll.path = move steps
+    s.roll.g.from = from
+    s.roll.g.to = to
+    s.roll.g.changed = true
+}
+
+fn roll_curve_steps(path: Vec<Point>, lane: u32) -> Vec<Point> {
+    let out: Vec<Point> = []
+    let end = path[path.len() - 1u64].beat
+    out.push(path[0u64])
+    let unit = if lane == 1u32 { 40.96f32 } else { 1.0f32 }
+    for i in 1u64..path.len() {
+        let a = path[i - 1u64]
+        let b = path[i]
+        let n = minf((roll_abs(b.value - a.value) / unit).ceil(),((b.beat - a.beat) * 96.0).ceil())
+        let j: f32 = 1.0
+        while j <= n {
+            let beat = a.beat + (b.beat - a.beat) * j / n
+            if j == n && i == path.len() - 1u64 { beat -= minf((b.beat - a.beat) / (n + 1.0),0.001) }
+            let value = (a.value + (b.value - a.value) * j / n).round()
+            if beat > out[out.len() - 1u64].beat && beat < end { out.push(Point { beat, value }) }
+            j += 1.0
+        }
+    }
+    out
+}
+
+/// Moves, adds or removes a single point.
+fn roll_curve_adjust(mut s: Studio, k: RollCurve, keep: bool, p: Point) {
+    let g = s.roll.g
+    let points = roll_curve_points(s,k)
+    let base = roll_curve_base(s,k)
+    if k.lane == 0u32 {
+        let out: Vec<Point> = []
+        let put = !keep
+        for q in points {
+            if g.hit && q.beat == g.anchor.beat { continue }
+            if keep && q.beat == p.beat { continue }
+            if !put && q.beat > p.beat { out.push(p); put = true }
+            out.push(q)
+        }
+        if !put { out.push(p) }
+        s.roll.curve = move out
+        s.roll.g.changed = true
+        return
+    }
+    let at = if g.hit { g.anchor.beat } else { p.beat }
+    if at >= k.length { return }
+    let to = k.length
+    let before = base
+    for q in points {
+        if q.beat < at { before = q.value }
+        if q.beat > at && q.beat < to { to = q.beat }
+    }
+    let steps: Vec<Point> = []
+    let from = at
+    if keep {
+        from = minf(at,p.beat)
+        if p.beat > at { steps.push(Point { beat: at, value: before }) }
+        steps.push(p)
+    } else { steps.push(Point { beat: at, value: before }) }
+    if to <= from { return }
+    roll_curve_span(mut s,k,points,base,from,to,move steps)
+}
+
+/// f32 beats lose resolution late in long songs, so sent points are kept strictly increasing.
+fn roll_points_json(points: Vec<Point>, whole: bool) -> str {
+    let out = "["
+    let last: f64 = -1.0
+    for i in 0u64..points.len() {
+        let beat = roll_exact(points[i].beat)
+        if beat <= last { beat = last + 0.0001 }
+        last = beat
+        if i > 0u64 { out.push(",") }
+        let value = if whole { "${points[i].value.round().to_i64()}" } else { num(points[i].value) }
+        out.push("{\"beat\":${roll_num(beat)},\"value\":${value}}")
+    }
+    out.push("]")
+    out
+}
+
+fn roll_curve_name(s: Studio, k: RollCurve) -> str {
+    match k.lane {
+        1 => "Pitch bend"
+        2 => "Modulation"
+        3 => "Expression"
+        4 => "Brightness"
+        5 => "Pressure"
+        _ => roll_param_name(s.param)
+    }
+}
+
+/// The single engine edit that stores the curve now on screen.
+fn roll_curve_op(s: Studio, k: RollCurve) -> str {
+    if k.lane == 0u32 {
+        return "{\"op\":\"automate\",\"track\":${s.track},\"param\":${quote(s.param)},\"points\":${roll_points_json(s.roll.curve,false)}}"
+    }
+    let g = s.roll.g
+    "{\"op\":\"performance_range\",\"clip\":${s.clip},\"controller\":${quote(roll_controller(k.lane))},\"start\":${roll_num(roll_exact(g.from))},\"end\":${roll_num(roll_exact(g.to))},\"points\":${roll_points_json(s.roll.path,true)}}"
+}
+
+fn roll_curve_hear(mut s: Studio, k: RollCurve) {
+    if !s.live.playing || !s.roll.g.changed || s.roll.curve.len() > 4096u64 { return }
+    let op = roll_curve_op(s,k)
+    roll_hear(mut s,op)
+}
+
+fn roll_curve_up(mut s: Studio, k: RollCurve) {
+    if !s.roll.g.changed { roll_unhear(mut s); roll_reset(mut s); return }
+    if k.lane == 0u32 && s.roll.curve.len() > 4096u64 {
+        roll_unhear(mut s)
+        roll_reset(mut s)
+        toast(mut s,"This curve has too many points. Clear part of it first")
+        return
+    }
+    let name = roll_curve_name(s,k)
+    let op = roll_curve_op(s,k)
+    s.roll.heard = 0
+    edit(mut s,if k.lane == 0u32 { "Automate ${name}" } else { "Shape ${name}" },op)
+    roll_hold(mut s,3)
+}
+
+fn roll_curve_clear(mut s: Studio, k: RollCurve) {
+    if roll_curve_points(s,k).len() == 0u64 { toast(mut s,"This lane is already clear"); return }
+    let name = roll_curve_name(s,k)
+    if k.lane == 0u32 { edit(mut s,"Clear ${name}","{\"op\":\"automate\",\"track\":${s.track},\"param\":${quote(s.param)},\"points\":[]}") }
+    else { edit(mut s,"Clear ${name}","{\"op\":\"performance_range\",\"clip\":${s.clip},\"controller\":${quote(roll_controller(k.lane))},\"start\":0.0,\"end\":${roll_num(roll_exact(k.length))},\"points\":[]}") }
+}
+
+fn draw_roll_curve(mut p: Paint, s: Studio, k: RollCurve, tint: u32, axis: ui.Rect) {
+    let old = p.clip
+    if axis.h >= 34.0 {
+        text(mut p,r(axis.x,axis.y,axis.w - 6.0,15.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,11.0,0,2)
+        text(mut p,r(axis.x,axis.y + axis.h - 15.0,axis.w - 6.0,15.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,11.0,0,2)
+    }
+    p.clip = intersect(old,k.a)
+    let offset = if k.lane > 0u32 { s.song.tracks[k.t].clips[k.c].start } else { 0.0 }
+    for q in roll_ticks(s,offset + k.start,offset + k.start + k.span,10.0 * k.span / k.a.w) {
+        fill(mut p,r(roll_curve_x(k,q.beat - offset),k.a.y,1.0,k.a.h),if q.first { 0x3a3a44 } else { 0x26262d })
+    }
+    let base = roll_curve_base(s,k)
+    fill(mut p,r(k.a.x,roll_curve_y(s,k,base),k.a.w,1.0),0x3c3c46)
+    let sent = s.roll.wait == 3u32 && s.now < s.roll.wait_end && s.song.generation == s.roll.wait_generation
+    let drawing = s.roll.g.kind == ROLL_CURVE && s.roll.g.changed
+    let points = if sent || drawing { s.roll.curve.clone() } else { roll_curve_points(s,k) }
+    let c = if points.len() == 0u64 { blend(BG,tint,0.45) } else { tint }
+    let stepped = k.lane > 0u32
+    let x = k.a.x
+    let y = roll_curve_y(s,k,roll_curve_at(points,base,k.start,stepped))
+    let zero = if k.lane == 1u32 { roll_curve_y(s,k,0.0) } else { k.a.y + k.a.h }
+    let count = points.len()
+    for i in 0u64..count + 1u64 {
+        let last = i == count
+        let beat = if last { k.start + k.span } else { points[i].beat }
+        if beat < k.start { continue }
+        let past = beat > k.start + k.span
+        let nx = minf(k.a.x + k.a.w,roll_curve_x(k,beat))
+        let ny = if last { y } else { roll_curve_y(s,k,points[i].value) }
+        if past && !stepped && !last { ny = roll_curve_y(s,k,roll_curve_at(points,base,k.start + k.span,false)) }
+        if stepped {
+            fill(mut p,r(x,minf(y,zero),nx - x,roll_abs(zero - y)),blend(0x1a1a1f,tint,0.14))
+            fill(mut p,r(x,y - 1.0,nx - x + 1.0,2.0),c)
+            if !past { fill(mut p,r(nx - 1.0,minf(y,ny) - 1.0,2.0,roll_abs(ny - y) + 2.0),c) }
+        } else if last || (i == 0u64 && points[0u64].beat >= k.start) {
+            fill(mut p,r(x,y - 1.0,nx - x,2.0),c)
+        } else { line(mut p,x,y,nx,ny,c,2.0) }
+        x = nx
+        y = ny
+        if past { break }
+    }
+    for i in 0u64..count {
+        let q = points[i]
+        if q.beat < k.start || q.beat > k.start + k.span { continue }
+        let at = roll_curve_x(k,q.beat)
+        if i > 0u64 && at - roll_curve_x(k,points[i - 1u64].beat) < 8.0 { continue }
+        if i + 1u64 < count && roll_curve_x(k,points[i + 1u64].beat) - at < 8.0 { continue }
+        circle(mut p,at,roll_curve_y(s,k,q.value),4.5,BG)
+        circle(mut p,at,roll_curve_y(s,k,q.value),3.5,c)
+    }
+    let over = hot(p,k.a)
+    if over && (s.roll.g.kind == 0u32 || s.roll.g.kind == ROLL_CURVE) && s.roll.menu == 0u32 {
+        let tool = if s.roll.g.kind == ROLL_CURVE { s.roll.g.tool } else { roll_curve_tool(s,k) }
+        let at = roll_curve_cursor(s,k,p.mx,p.my,tool == 0u32 || s.roll.free)
+        if s.roll.g.kind == ROLL_CURVE { at = s.roll.g.tip }
+        else {
+            let i = roll_curve_near(s,k,points,p.mx,p.my)
+            if i < points.len() { at = points[i]; outline(mut p,r(roll_curve_x(k,at.beat) - 6.0,roll_curve_y(s,k,at.value) - 6.0,12.0,12.0),WHITE,6.0,1.5) }
+        }
+        let label = "${roll_stamp(s,offset + at.beat)} · ${roll_curve_text(s,k,at.value)}"
+        let tx = clamp(p.mx + 12.0,k.a.x,k.a.x + k.a.w - 146.0)
+        let ty = if p.my - 30.0 < k.a.y { minf(p.my + 14.0,k.a.y + k.a.h - 22.0) } else { p.my - 28.0 }
+        p.overlay = true
+        fill(mut p,r(tx,ty,142.0,21.0),0x34343d,5.0)
+        text(mut p,r(tx + 4.0,ty,134.0,21.0),label,WHITE,12.0,0,1)
+        p.overlay = false
+    }
+    p.clip = old
+}

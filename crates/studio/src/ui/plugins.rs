@@ -1,5 +1,6 @@
 mod browser;
 mod parameters;
+pub(crate) use browser::find_files;
 
 use super::{SoundPage, icons::*, style::*};
 use crate::Studio;

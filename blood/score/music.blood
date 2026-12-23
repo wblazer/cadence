@@ -1,0 +1,325 @@
+namespace notation
+
+priv struct Problem {
+    priv message: str
+}
+
+priv const UNSET: f64 = 1000000.0
+priv const TINY: f64 = 1.0 / 3840.0
+priv const MOST_NOTES: u64 = 65536
+
+priv fn number(text: str) -> f64 fails { Problem } {
+    let x = std.num.parse_f64(text) catch {
+        std.Malformed { .. } => { fail Problem { message: "expected a number, got '$text'" } }
+    }
+    if !x.is_finite() { fail Problem { message: "use a finite number" } }
+    x
+}
+
+priv fn whole(text: str) -> u64 fails { Problem } {
+    std.num.parse_u64(text) catch {
+        std.Malformed { .. } => { fail Problem { message: "expected a whole number, got '$text'" } },
+        std.Overflow { .. } => { fail Problem { message: "number too large" } },
+    }
+}
+
+priv fn time(text: str) -> f64 fails { Problem } {
+    let parts = text.split("/")
+    if parts.len() > 2 { fail Problem { message: "use beats, e.g. 1, 0.5 or 1/3" } }
+    let top = number(parts[0])?
+    let bottom = if parts.len() == 2 { number(parts[1])? } else { 1.0 }
+    if bottom <= 0.0 || top < 0.0 || top / bottom > 16384.0 {
+        fail Problem { message: "expected 0–16384 beats, got '$text'" }
+    }
+    top / bottom
+}
+
+priv fn drum(name: str) -> u64 {
+    match name {
+        "kick" => 36, "rim" => 37, "snare" => 38, "clap" => 39, "tom" => 41, "hat" => 42,
+        "open" => 46, "crash" => 49, "ride" => 51, "shaker" => 70, "perc" => 75,
+        _ => 128,
+    }
+}
+
+priv fn pitch(name: str) -> u64 fails { Problem } {
+    if name.is_empty() { fail Problem { message: "missing pitch" } }
+    let first = name.byte(0)
+    if first >= '0' && first <= '9' {
+        let midi = whole(name)?
+        if midi <= 127 { return midi }
+        fail Problem { message: "MIDI note outside 0–127" }
+    }
+    let hit = drum(name)
+    if hit < 128 { return hit }
+    let key: i64 = match first {
+        'C' | 'c' => 0, 'D' | 'd' => 2, 'E' | 'e' => 4, 'F' | 'f' => 5,
+        'G' | 'g' => 7, 'A' | 'a' => 9, 'B' | 'b' => 11,
+        _ => { fail Problem { message: "bad pitch '$name' — try C4, F#3, Bb2, 60 or kick" } },
+    }
+    let i: u64 = 1
+    if i < name.len() && name.byte(i) == '#' { key += 1; i += 1 }
+    else if i < name.len() && name.byte(i) == 'b' { key -= 1; i += 1 }
+    if i == name.len() { fail Problem { message: "include the octave, e.g. ${name}4" } }
+    let oct = name[i..name.len()]
+    if oct == "-1" && key >= 0 { return key.to_u64() }
+    let n = std.num.parse_u64(oct) catch {
+        std.Malformed { .. } => { fail Problem { message: "bad pitch '$name' — try C4, F#3, Bb2, 60 or kick" } },
+        std.Overflow { .. } => 10,
+    }
+    if n <= 9 {
+        let midi = (n.to_i64() + 1) * 12 + key
+        if midi <= 127 { return midi.to_u64() }
+    }
+    fail Problem { message: "'$name' outside MIDI range C-1–G9" }
+}
+
+@derive(Copy)
+priv struct Part {
+    priv pitch: u64
+    priv nudge: f64 = 0.0
+    priv held: f64 = UNSET
+    priv velocity: f64 = UNSET
+}
+
+priv struct Cell {
+    priv parts: Vec<Part> = []
+    priv step: f64 = UNSET
+}
+
+/// What a phrase uses until a cell says otherwise.
+@derive(Copy)
+priv struct Flow {
+    priv step: f64 = 1.0
+    priv held: f64 = UNSET
+    priv velocity: f64 = 0.8
+}
+
+@derive(Copy)
+priv struct Marks {
+    priv nudge: f64 = UNSET
+    priv held: f64 = UNSET
+    priv velocity: f64 = UNSET
+    priv step: f64 = UNSET
+}
+
+priv fn mark(ch: u8) -> bool {
+    ch == ':' || ch == '~' || ch == '!' || ch == '>' || ch == '<'
+}
+
+priv fn stem(text: str) -> u64 {
+    for i in 0..text.len() {
+        if mark(text.byte(i)) { return i }
+    }
+    text.len()
+}
+
+priv fn marks(text: str, start: u64) -> Marks fails { Problem } {
+    let out = Marks {}
+    let i = start
+    while i < text.len() {
+        let kind = text.byte(i)
+        let end = i + 1
+        while end < text.len() && !mark(text.byte(end)) { end += 1 }
+        let value = text[i + 1..end]
+        let again = if kind == ':' { out.step != UNSET } else if kind == '~' { out.held != UNSET }
+            else if kind == '!' { out.velocity != UNSET } else { out.nudge != UNSET }
+        if again { fail Problem { message: "'$text' sets the same thing twice" } }
+        if kind == '!' {
+            let level = number(value)?
+            if level < 0.0 || level > 1.0 { fail Problem { message: "velocity after ! is 0–1" } }
+            out.velocity = level
+        } else if kind == '>' {
+            out.nudge = time(value)?
+        } else if kind == '<' {
+            out.nudge = 0.0 - time(value)?
+        } else {
+            let beats = time(value)?
+            if beats < TINY { fail Problem { message: "duration must be at least 1/3840 beat" } }
+            if kind == ':' { out.step = beats } else { out.held = beats }
+        }
+        i = end
+    }
+    out
+}
+
+priv fn cell(text: str) -> Cell fails { Problem } {
+    let members = text.split("+")
+    let out = Cell {}
+    for i in 0..members.len() {
+        let member = members[i]
+        let end = stem(member)
+        let m = marks(member, end)?
+        let name = member[0..end]
+        if name == "." {
+            if members.len() > 1 || m.nudge != UNSET || m.held != UNSET || m.velocity != UNSET {
+                fail Problem { message: "a rest is just . or .:beats" }
+            }
+            out.step = m.step
+            return out
+        }
+        if m.step != UNSET && i + 1 < members.len() {
+            fail Problem { message: "put :beats once, after the last chord note" }
+        }
+        out.step = m.step
+        out.parts.push(Part { pitch: pitch(name)?, nudge: m.nudge, held: m.held, velocity: m.velocity })
+    }
+    if out.parts.len() > 128 { fail Problem { message: "split this chord" } }
+    let last = out.parts[out.parts.len() - 1]
+    for part in mut out.parts {
+        if part.nudge == UNSET { part.nudge = if last.nudge == UNSET { 0.0 } else { last.nudge } }
+        if part.held == UNSET { part.held = last.held }
+        if part.velocity == UNSET { part.velocity = last.velocity }
+    }
+    out
+}
+
+priv fn steer(mut flow: Flow, word: str) -> bool fails { Problem } {
+    let ch = word.byte(0)
+    if ch != ':' && ch != '~' && ch != '!' { return false }
+    let m = marks(word, 0)?
+    if m.nudge != UNSET { fail Problem { message: "nudge single notes, e.g. C4>0.02" } }
+    if m.step != UNSET { flow.step = m.step; flow.held = UNSET }
+    if m.held != UNSET { flow.held = m.held }
+    if m.velocity != UNSET { flow.velocity = m.velocity }
+    true
+}
+
+priv fn hold(step: f64, held: f64, flow: Flow) -> f64 {
+    if held != UNSET { held }
+    else if step == UNSET { if flow.held != UNSET { flow.held } else { flow.step } }
+    else { step }
+}
+
+/// One sounding note and the text it came from: row, word in that row, member of that chord, repeat.
+@derive(Copy)
+priv struct Tone {
+    priv row: u64 = 0
+    priv slot: u64 = 0
+    priv part: u64 = 0
+    priv lap: u64 = 0
+    priv start: f64 = 0.0
+    priv length: f64 = 0.0
+    priv pitch: u64 = 0
+    priv velocity: f64 = 0.0
+}
+
+priv struct Phrase {
+    priv length: f64 = 0.0
+    priv notes: Vec<Tone> = []
+}
+
+priv fn phrase(words: Vec<str>) -> Phrase fails { Problem } {
+    if words.len() < 3 { fail Problem { message: "missing notes, e.g. C4 . G4:2" } }
+    let body = Phrase {}
+    let flow = Flow {}
+    for slot in 2..words.len() {
+        if words[slot] == "|" { continue }
+        if steer(mut flow, words[slot])? { continue }
+        let c = cell(words[slot])?
+        for part in 0..c.parts.len() {
+            let p = c.parts[part]
+            if body.notes.len() >= MOST_NOTES { fail Problem { message: "phrase exceeds 65536 notes" } }
+            body.notes.push(Tone {
+                slot, part, start: body.length + p.nudge, length: hold(c.step, p.held, flow),
+                pitch: p.pitch, velocity: if p.velocity == UNSET { flow.velocity } else { p.velocity },
+            })
+        }
+        body.length += if c.step == UNSET { flow.step } else { c.step }
+    }
+    if body.length == 0.0 { fail Problem { message: "empty phrase" } }
+    body
+}
+
+@derive(Copy)
+priv struct Play {
+    priv at: f64
+    priv count: u64 = 1
+    priv shift: i64 = 0
+}
+
+priv fn playing(words: Vec<str>) -> Play fails { Problem } {
+    if words.len() < 3 || words.len() > 5 { fail Problem { message: "play BEAT NAME [xCOUNT] [+SEMITONES]" } }
+    let out = Play { at: time(words[1])? }
+    let next: u64 = 3
+    if words.len() > next && words[next].starts_with("x") {
+        let rep = words[next]
+        out.count = whole(rep[1..rep.len()])?
+        next += 1
+    }
+    if words.len() > next {
+        let part = words[next]
+        if words.len() != next + 1 || (!part.starts_with("+") && !part.starts_with("-")) {
+            fail Problem { message: "play BEAT NAME [xCOUNT] [+SEMITONES]" }
+        }
+        let amount = whole(part[1..part.len()])?
+        if amount > 127 { fail Problem { message: "transpose by at most 127 semitones" } }
+        out.shift = if part.starts_with("-") { 0 - amount.to_i64() } else { amount.to_i64() }
+    }
+    if out.count == 0 || out.count > MOST_NOTES { fail Problem { message: "repeat count must be 1–65536" } }
+    out
+}
+
+priv fn sound(mut notes: Vec<Tone>, row: u64, body: Phrase, play: Play, budget: u64) fails { Problem } {
+    if body.notes.len() * play.count > budget { fail Problem { message: "song exceeds 65536 notes" } }
+    if body.notes.is_empty() { return }
+    for lap in 0..play.count {
+        let base = play.at + body.length * lap.to_f64()
+        for note in body.notes {
+            let key = note.pitch.to_i64() + play.shift
+            if key < 0 || key > 127 { fail Problem { message: "transposed pitch outside C-1–G9" } }
+            notes.push(Tone { row, lap, pitch: key.to_u64(), start: base + note.start, ..note })
+        }
+    }
+}
+
+priv const REACH: f64 = 0.07
+
+/// Finds the note `change` names: the closest one of that pitch, so a humanized hit still answers to its beat.
+priv fn aim(notes: Vec<Tone>, beat: f64, key: u64, beat_text: str, name: str) -> u64 fails { Problem } {
+    let found = notes.len()
+    let gap = REACH
+    let tied = false
+    let near: str = ""
+    for i in 0..notes.len() {
+        let n = notes[i]
+        let away = (n.start - beat).abs()
+        if away > REACH || n.pitch > 127 { continue }
+        if n.pitch != key {
+            if near.len() < 40 { near.push(" "); near.push(key_name(n.pitch)) }
+            continue
+        }
+        if found < notes.len() && (away - gap).abs() < 0.0000001 { tied = true }
+        else if away < gap { found = i; gap = away; tied = false }
+    }
+    if tied { fail Problem { message: "two $name at $beat_text; edit their source line" } }
+    if found == notes.len() {
+        let hint = if near.is_empty() { "nothing starts there" } else { "there is$near" }
+        fail Problem { message: "no $name at $beat_text: $hint. Beats count from 0 inside the clip" }
+    }
+    found
+}
+
+priv fn change(mut notes: Vec<Tone>, row: u64, words: Vec<str>) -> Tone fails { Problem } {
+    if words.len() != 4 && (words.len() != 6 || words[4] != "at" || words[3] == ".") {
+        fail Problem { message: "change BEAT OLD NEW[:length][!velocity] [at BEAT], or change BEAT OLD ." }
+    }
+    let i = aim(notes, time(words[1])?, pitch(words[2])?, words[1], words[2])?
+    let prior = notes[i]
+    let c = cell(words[3])?
+    if c.parts.is_empty() {
+        notes[i] = Tone { row, slot: 0, part: 0, pitch: 128, ..prior }
+        return prior
+    }
+    if c.parts.len() != 1 { fail Problem { message: "change one note at a time" } }
+    let p = c.parts[0]
+    if p.nudge != 0.0 { fail Problem { message: "move a changed note with: at BEAT" } }
+    notes[i] = Tone {
+        row, slot: 0, part: 0, pitch: p.pitch,
+        start: if words.len() == 6 { time(words[5])? } else { prior.start },
+        length: if p.held != UNSET { p.held } else if c.step != UNSET { c.step } else { prior.length },
+        velocity: if p.velocity != UNSET { p.velocity } else { prior.velocity },
+        ..prior
+    }
+    prior
+}

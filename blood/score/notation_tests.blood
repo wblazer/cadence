@@ -1,0 +1,189 @@
+namespace notation
+
+priv fn song(music: str) -> str {
+    "song \"Test\" 16 108\nmeter 0 4/4\ntempo 8 120 ramp\npattern hook C4+E4+G4:2!0.8 . A4\ntrack 1 \"Piano\" \"Felt Piano\"\nclip 2 \"Answer\" 0 16\n$music\nend\n"
+}
+
+test "third answer and layered bass" {
+    let reader = read(song("play 0 hook x4\nline 0 C2:4 G2:4 A2:4 F2:4\nchange 11 A4 B4   # just one"))?
+    assert reader.events == 20
+    let notes = reader.notes[0]
+    assert notes[3].pitch == 69 && notes[7].pitch == 69 && notes[15].pitch == 69
+    assert notes[11].pitch == 71 && notes[11].start == 11.0 && notes[11].row == 8 && notes[11].lap == 2
+    assert notes[17].pitch == 43 && notes[17].start == 4.0 && notes[17].slot == 3
+}
+
+test "accidentals triplets chords and overrides" {
+    let reader = read(song("play 0 hook x2 -12\nchange 3 A3 Bb3:1/3!0.3 at 3.5\nchange 4 E3 .\nline 8 F#4+61:1/3 .:1/3 Db3:1/3"))?
+    let notes = reader.notes[0]
+    assert notes[0].pitch == 48 && notes[5].pitch == 128
+    assert notes[3].pitch == 58 && notes[3].start == 3.5 && notes[3].velocity == 0.3
+    assert notes[8].pitch == 66 && notes[9].pitch == 61 && notes[10].pitch == 49
+    assert near(notes[10].start, 8.0 + 2.0 / 3.0)
+}
+
+test "gates nudges line defaults and drum names" {
+    let reader = read(song("line 0 :1/2~0.4!0.7 kick C4>0.02+E4!0.5 . snare:1~0.25 G4<0.01"))?
+    let notes = reader.notes[0]
+    assert notes[0].pitch == 36 && notes[0].length == 0.4 && notes[0].velocity == 0.7
+    assert notes[1].start == 0.52 && notes[1].velocity == 0.5 && notes[2].start == 0.5 && notes[2].length == 0.4
+    assert notes[3].start == 1.5 && notes[3].length == 0.25 && notes[4].start == 2.49 && notes[4].length == 0.4
+}
+
+test "change answers to the beat even when the hit was played late" {
+    let reader = read(song("line 11 A4>0.018~0.6\nchange 11 A4 B4!0.5"))?
+    assert reader.notes[0][0].pitch == 71 && near(reader.notes[0][0].start, 11.018) && near(reader.notes[0][0].length, 0.6)
+}
+
+test "unsafe or ambiguous inputs fail with a location" {
+    for body in ["line 0 C4:0", "play 0 hook x0", "play 0 hook x9999999", "line 0 C4!NaN", "line 0 \"/tmp\"", "line 0 C4!1.1", "line 0 C4!", "play 1 hook x4", "line 0 C4+60\nchange 0 C4 G4", "line 0 C4\nchange 0 D4 G4", "clip 1 \"Clash\" 0 4", "line 0 G#9", "line 0 C4:1:2", "line 0 C4<0.5", "line 0 .!0.4", "clip 3 \"No\" 0 4 loud", "line 0 C4:1+E4"] {
+        let result = try { let reader = read(song(body))?; reader.ended } catch {
+            Problem { message } => { assert message.starts_with("line "); false }
+        }
+        assert !result
+    }
+}
+
+test "unicode CRLF and quoted names" {
+    let reader = read("song \"夜 #1\" 4 112\r\ntrack 1 \"She said \\\"Hi\\\"\" \"Felt Piano\" # hello\r\nclip 2 \"♩\" 0 4\r\nline 0 C-1 B#3 G9\r\nend\r\n")?
+    let notes = reader.notes[0]
+    assert notes[0].pitch == 0 && notes[1].pitch == 60 && notes[2].pitch == 127
+}
+
+/// Reads a score back as an editor would hold it: every note remembers its text.
+priv fn held(text: str) -> Score fails { Problem } {
+    let score = read(text)?.score
+    for track in mut score.tracks {
+        for clip in mut track.clips {
+            let live: Vec<Note> = []
+            for i in 0..clip.notes.len() { if clip.notes[i].pitch <= 127 { live.push(Note { from: i + 1, ..clip.notes[i] }) } }
+            clip.notes = live
+        }
+    }
+    score
+}
+
+priv const PLAIN: str = "  # the answer\n  play 0 hook x4   # four times\n  line 0 C2:4 G2:4 A2:4 F2:4\n  change 11 A4 B4    # just the third"
+
+test "a studio line is read, kept in place and updated alone" {
+    let text = song(PLAIN)
+    let want = held(text)?
+    want.studio = "4f2a9c01"
+    let marked = weave(text, want)?
+    assert marked == text.replace("16 108\n", "16 108\n${studio_line(want)}\n")
+    assert read(marked)?.score.studio == "4f2a9c01"
+    want.studio = "77770000"
+    assert weave(marked, want)? == marked.replace("4f2a9c01", "77770000")
+}
+
+test "patterns nothing plays are named" {
+    assert read(song(PLAIN))?.score.idle.is_empty()
+    let idle = read(song("line 0 C4"))?.score.idle
+    assert idle.len() == 1 && idle[0].starts_with("line 4: nothing plays pattern 'hook'")
+}
+
+test "a change that may land on another note is caught, and only then" {
+    let four = song("play 0 run x4\nchange 6 D4 D4!0.9").replace("pattern hook", "pattern run C4 D4 D4 E4\npattern hook")
+    for fine in ["run C4 D4 D4 E4", "run C4:1/2 B3:1/2 D4 D4 E4", "run C4 D4 D4 G4", "run C4!0.3 D4 D4 E4 | "] {
+        assert strays(four, four.replace("run C4 D4 D4 E4", fine))?.is_empty()
+    }
+    assert strays(four, four.replace("change 6 D4 D4!0.9", "change 5 D4 D4!0.9"))?.is_empty()
+    let one = song("line 0 C4 D4 D4 E4 G4\nchange 2 D4 D4!0.9")
+    let slid = strays(one, song("line 1 C4 D4 D4 E4 G4\nchange 2 D4 D4!0.9"))?
+    assert slid.len() == 1 && slid[0] == "line 8: change 2 D4 may now alter a different D4. The one it was written for is now at 3"
+    let fewer = strays(four, four.replace("play 0 run x4", "play 1 run x3"))?
+    assert fewer.len() == 1 && fewer[0].ends_with("may be at 7")
+    let three = song("line 0 D4 D4 D4\nchange 1 D4 D4!0.9")
+    let ambiguous = strays(three, song("line 0 D4:1/2 D4:1/2 D4 D4\nchange 1 D4 D4!0.9"))?
+    assert ambiguous.len() == 1 && ambiguous[0].ends_with("can't be told from its neighbours")
+    assert strays(four, four.replace("play 0 run x4", "play 4 run x3"))?.len() == 1
+}
+
+test "nothing changed means not one byte changes" {
+    let text = song(PLAIN)
+    assert weave(text, held(text)?)? == text
+}
+
+test "one note in one repeat adds one line, and moving it again edits that line" {
+    let text = song(PLAIN)
+    let want = held(text)?
+    for n in mut want.tracks[0].clips[0].notes { if n.start == 7.0 && n.pitch == 69 { n.pitch = 72 } }
+    let once = weave(text, want)?
+    assert once == text.replace("just the third\n", "just the third\n  change 7 A4 C5\n")
+    let again = held(once)?
+    for n in mut again.tracks[0].clips[0].notes { if n.start == 7.0 && n.pitch == 72 { n.start = 7.25; n.velocity = 0.5 } }
+    let twice = weave(once, again)?
+    assert twice == once.replace("change 7 A4 C5", "change 7 A4 C5!0.5 at 7.25")
+    let back = held(twice)?
+    for n in mut back.tracks[0].clips[0].notes { if n.start == 7.25 { n.start = 7.0; n.pitch = 69; n.velocity = 0.8 } }
+    assert weave(twice, back)? == text
+}
+
+test "a line keeps its shape around the edited cell" {
+    let text = song(PLAIN)
+    let want = held(text)?
+    for n in mut want.tracks[0].clips[0].notes { if n.pitch == 43 { n.pitch = 46; n.length = 3.5; n.velocity = 0.6 } }
+    assert weave(text, want)? == text.replace("G2:4", "A#2:4~3.5!0.6")
+}
+
+test "transposing and moving a phrase stays one play" {
+    let text = song("  play 0 hook x2\n  change 3 A4 B4")
+    let want = held(text)?
+    for n in mut want.tracks[0].clips[0].notes { n.pitch += 2; n.start += 4.0 }
+    assert weave(text, want)? == text.replace("play 0 hook x2", "play 4 hook x2 +2").replace("change 3 A4 B4", "change 7 B4 C#5")
+}
+
+test "a shortened clip drops whole repeats" {
+    let text = song("  play 0 hook x4")
+    let want = held(text)?
+    want.tracks[0].clips[0].length = 8.0
+    let kept: Vec<Note> = []
+    for n in want.tracks[0].clips[0].notes { if n.start < 8.0 { kept.push(n) } }
+    want.tracks[0].clips[0].notes = kept
+    assert weave(text, want)? == text.replace("0 16\n", "0 8\n").replace("x4", "x2")
+}
+
+test "comments outlive the line they were on" {
+    let text = song(PLAIN)
+    let want = held(text)?
+    let kept: Vec<Note> = []
+    for n in want.tracks[0].clips[0].notes { if n.pitch != 71 { kept.push(n) } }
+    want.tracks[0].clips[0].notes = kept
+    let out = weave(text, want)?
+    assert out.contains("change 11 A4 .    # just the third") && out.contains("  # the answer")
+}
+
+test "a copied clip reads like the original" {
+    let text = song(PLAIN).replace("song \"Test\" 16", "song \"Test\" 32")
+    let want = held(text)?
+    let copy = want.tracks[0].clips[0].clone()
+    copy.id = 40
+    copy.start = 16.0
+    for n in mut copy.notes { n.from = 0 }
+    want.tracks[0].clips.push(copy)
+    let out = weave(text, want)?
+    assert out.contains("clip 40 \"Answer\" 16 16\n  play 0 hook x4\n  line 0 C2:4 G2:4 A2:4 F2:4\n  change 11 A4 B4\n")
+}
+
+test "song and mixer edits touch their own words" {
+    let text = song(PLAIN).replace("\"Felt Piano\"", "\"Felt Piano\"  pan=-0.2  # left")
+    let want = held(text)?
+    want.bpm = 96.5
+    want.tracks[0].pan = 0.0
+    want.tracks[0].gain = 0.9
+    want.tracks[0].muted = true
+    want.meters.push(Meter { beat: 8.0, numerator: 7, denominator: 8 })
+    want.tempos = []
+    want.looping = false
+    let out = weave(text, want)?
+    assert out.contains("song \"Test\" 16 96.5\nmeter 0 4/4\nmeter 8 7/8\nloop 0 16 off\npattern")
+    assert out.contains("\"Felt Piano\"  pan=0 gain=0.9 mute  # left")
+}
+
+test "publishing finds the repeats" {
+    let want = held(song("  play 0 hook x4\n  line 0 C2:4 G2:4 A2:4 F2:4"))?
+    let out = publish(want)
+    assert out.contains("pattern answer C4+E4+G4:2 .") || out.contains("pattern answer ")
+    assert out.contains("play 0 answer x4")
+    assert check(read(out)?.score, want)?.is_empty()
+}

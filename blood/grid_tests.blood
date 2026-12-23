@@ -1,0 +1,96 @@
+namespace cadence
+
+const RAIN: str = "{\"name\": \"Rain Harp\", \"nodes\": [{\"id\": 1, \"unit\": {\"kind\": \"phase\", \"sync\": \"song\", \"cycles\": 1, \"span\": 2, \"offset\": 0.0}}, {\"id\": 2, \"unit\": {\"kind\": \"lane\", \"phase\": 1, \"mode\": \"hold\", \"length\": 8, \"values\": [0.0, 12.0, 7.0, 14.0, 15.0, 7.0, 10.0, 5.0]}}, {\"id\": 3, \"unit\": {\"kind\": \"control\", \"source\": \"wheel\"}}, {\"id\": 4, \"unit\": {\"kind\": \"pulse\", \"phase\": 1, \"fill\": 3, \"steps\": 8, \"hits\": 4, \"rotate\": 0, \"width\": 0.5}}, {\"id\": 5, \"unit\": {\"kind\": \"envelope\", \"attack\": 0.002, \"decay\": 0.235, \"sustain\": 0.28, \"release\": 0.123, \"gate\": 4}}, {\"id\": 10, \"unit\": {\"kind\": \"osc\", \"wave\": \"sine\", \"ratio\": 3.004, \"detune\": -2.1, \"pitch\": 2, \"index\": 0.25, \"width\": 0.5}}, {\"id\": 11, \"unit\": {\"kind\": \"multiply\", \"a\": 10, \"b\": 5}}], \"left\": 11}"
+const SIDE: str = "{\"name\":\"Sidewinder\",\"nodes\":[{\"id\":1,\"unit\":{\"kind\":\"input\",\"channel\":\"left\"}},{\"id\":2,\"unit\":{\"kind\":\"input\",\"channel\":\"right\"}},{\"id\":3,\"unit\":{\"kind\":\"beat\",\"wave\":\"sine\",\"beats\":2,\"offset\":0}},{\"id\":4,\"unit\":{\"kind\":\"scale\",\"input\":3,\"gain\":0.58,\"bias\":0.84}},{\"id\":6,\"unit\":{\"kind\":\"multiply\",\"a\":1,\"b\":4}}],\"left\":6,\"right\":2}"
+
+fn sample_graph(raw: str) -> GridGraph {
+    let w = std.json.decode<GridWireGraph>(raw) ?? GridWireGraph {}
+    grid_decode(w) ?? GridGraph {}
+}
+
+test "a circuit survives the trip through the window" {
+    let g = sample_graph(RAIN)
+    assert g.nodes.len() == 7u64 && g.left == 11u64 && g.right == 0u64
+    let again = sample_graph(grid_encode(g))
+    assert grid_encode(again) == grid_encode(g)
+    assert g.nodes[5].unit.v[1] == -2.1f32
+    assert g.nodes[3].unit.n[1] == 4u64 && g.nodes[3].unit.src[1] == 3u64
+    assert grid_encode(g).contains("\"values\":[0")
+    assert !grid_encode(g).contains("right")
+}
+
+test "an unknown module is never half shown" {
+    let w = std.json.decode<GridWireGraph>("{\"name\":\"x\",\"nodes\":[{\"id\":1,\"unit\":{\"kind\":\"granular\"}}],\"left\":1}") ?? GridWireGraph {}
+    assert grid_decode(w) is .None
+    let m = std.json.decode<GridWireGraph>("{\"name\":\"x\",\"nodes\":[{\"id\":1,\"unit\":{\"kind\":\"osc\",\"wave\":\"super\"}}],\"left\":1}") ?? GridWireGraph {}
+    assert grid_decode(m) is .None
+}
+
+test "cables refuse loops and missing sources" {
+    let g = sample_graph(RAIN)
+    let (_,loops) = grid_connect(g,GridJack { side: GJ_IN, node: 5, port: 0 },11u64,false)
+    assert loops != ""
+    let (_,open) = grid_connect(g,GridJack { side: GJ_IN, node: 11, port: 0 },0u64,false)
+    assert open != ""
+    let (freed,fine) = grid_connect(g,GridJack { side: GJ_IN, node: 10, port: 0 },0u64,false)
+    assert fine == "" && grid_unit_of(freed,10u64).src[0] == 0u64
+    assert grid_fits(g,GridJack { side: GJ_SEND, node: 3 },GridJack { side: GJ_IN, node: 2, port: 1 },false)
+    assert !grid_fits(g,GridJack { side: GJ_SEND, node: 3 },GridJack { side: GJ_SEND, node: 2 },false)
+}
+
+test "a new module slips in and removing it restores the circuit" {
+    let g = sample_graph(RAIN)
+    for u in grid_palette(11u64,false) {
+        let (more,id,why) = grid_add(g,11u64,u,false)
+        assert why == ""
+        let (back,no) = grid_remove(more,id,false)
+        assert no == "" && grid_encode(back) == grid_encode(g)
+    }
+    let (_,why) = grid_remove(g,1u64,false)
+    assert why != ""
+}
+
+test "effect outputs must carry track audio" {
+    let g = sample_graph(SIDE)
+    assert grid_trouble(g,true) == ""
+    let (_,why) = grid_connect(g,GridJack { side: GJ_LEFT },4u64,true)
+    assert why != ""
+    for u in grid_palette(6u64,true) {
+        let (more,id,why) = grid_add(g,6u64,u,true)
+        assert why == ""
+        let (back,no) = grid_remove(more,id,true)
+        assert no == "" && grid_encode(back) == grid_encode(g)
+    }
+}
+
+test "every twist makes a playable circuit" {
+    let g = sample_graph(RAIN)
+    for k in 0u64..3u64 {
+        let (next,why) = grid_twist(g,k,96.0)
+        assert why == "" && next.nodes.len() > g.nodes.len()
+        assert grid_probe(next,false,[0.3,0.15,0.65,0.12,0.35]).len() == next.nodes.len()
+    }
+}
+
+test "knob travel reads back the value it wrote" {
+    for kind in 1u32..23u32 {
+        for p in grid_params(kind) {
+            for i in 0u64..11u64 {
+                let v = grid_from_travel(p,i.to_f32()/10.0)
+                assert v >= p.min && v <= p.max
+                assert (grid_travel(p,v)-i.to_f32()/10.0).abs() < 0.002
+            }
+        }
+    }
+}
+
+test "the probe hears the harp and leaves unwired modules out" {
+    let g = sample_graph(RAIN)
+    let traces = grid_probe(g,false,[0.3,0.15,0.65,0.12,0.35])
+    assert traces.len() == 7u64
+    let peak: f32 = 0.0
+    for t in traces { if t.id == 11u64 { assert t.v.len() == 96u64; for v in t.v { peak = maxf(peak,v.abs()) } } }
+    assert peak > 0.3 && peak <= 1.0
+    let (more,_,_) = grid_add(g,11u64,GridUnit { kind: GU_NOISE },false)
+    assert grid_probe(more,false,[0.3,0.15,0.65,0.12,0.35]).len() == 7u64
+}

@@ -272,7 +272,7 @@ impl Studio {
             || self.stretch.active()
             || (a.author == Author::Agent
                 && (self.ui.editing_dialog() || self.midi_input.performing()))
-            || (a.author == Author::You && self.ui.modal != Some(Modal::Print));
+            || (a.author == Author::You && !self.showing(Modal::Print));
         if stale {
             a.progress.stopped.store(true, Ordering::Relaxed);
         }

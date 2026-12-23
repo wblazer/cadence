@@ -1,0 +1,438 @@
+namespace cadence
+
+/// Musical starting points. Everything here arrives as a take you can hear, keep or discard.
+pub struct Ideas {
+    open: bool = false
+    page: u64 = 0
+    style: u64 = 0
+    seed: u64 = 1
+    last: str = ""
+    again: bool = false
+    mine: str = ""
+    palette: Harmony = Harmony {}
+    degrees: Vec<u64> = []
+    slot: u64 = 0
+    feel: u64 = 0
+    asked: u64 = 0
+    shelf: Shelf = Shelf {}
+    tool: Tool = Tool {}
+    values: Vec<f32> = []
+    scroll: f32 = 0.0
+}
+
+@derive(std.Json)
+pub struct Chord { degree: u64 = 0, name: str = "", mood: str = "", pitches: Vec<u64> = [] }
+@derive(std.Json)
+pub struct Harmony { key: str = "", suggested_key: Option<str> = .None, basis: str = "", beats: f32 = 0.0, chords: Vec<Chord> = [], suggested: Vec<u64> = [] }
+@derive(std.Json)
+struct HarmonyPacket { id: u64 = 0, ok: bool = true, data: Option<Harmony> = .None }
+
+@derive(std.Json)
+pub struct ToolRow { id: str = "", name: str = "", about: str = "", target: str = "", uses_seed: bool = false, builtin: bool = true }
+@derive(std.Json)
+pub struct ToolIssue { file: str = "", error: str = "" }
+@derive(std.Json)
+pub struct Shelf { generation: u64 = 0, folder: str = "", issues: Vec<ToolIssue> = [], extensions: Vec<ToolRow> = [] }
+@derive(std.Json)
+struct ShelfPacket { id: u64 = 0, ok: bool = true, data: Option<Shelf> = .None }
+
+@derive(std.Json)
+pub struct Control { key: str = "", label: str = "", min: f32 = 0.0, max: f32 = 1.0, step: f32 = 0.01, default: f32 = 0.0, unit: str = "", choices: Vec<str> = [] }
+@derive(std.Json)
+pub struct Manifest { id: str = "", name: str = "", about: str = "", controls: Vec<Control> = [] }
+@derive(std.Json)
+pub struct Tool { generation: u64 = 0, source: str = "", uses_seed: bool = false, manifest: Manifest = Manifest {} }
+@derive(std.Json)
+struct ToolPacket { id: u64 = 0, ok: bool = true, data: Option<Tool> = .None }
+
+pub const A_IDEAS: u32 = 100
+pub const A_IDEA_PAGE: u32 = 101
+pub const A_IDEA_STYLE: u32 = 102
+pub const A_IDEA_WRITE: u32 = 103
+pub const A_IDEA_AGAIN: u32 = 104
+pub const A_CHORD: u32 = 105
+pub const A_CHORD_SLOT: u32 = 106
+pub const A_CHORD_FEEL: u32 = 107
+pub const A_CHORD_TRY: u32 = 108
+pub const A_CHORD_KEY: u32 = 109
+pub const A_CHORD_COUNT: u32 = 110
+pub const A_MELODY: u32 = 111
+pub const A_TOOL: u32 = 112
+pub const A_TOOL_BACK: u32 = 113
+pub const A_TOOL_KNOB: u32 = 114
+pub const A_TOOL_RUN: u32 = 115
+pub const A_IDEA_CLOSE: u32 = 116
+
+pub const D_TOOL: u32 = 40
+
+fn command(mut s: Studio, id: u64, body: str) {
+    send(mut s,"{\"action\":\"command\",\"id\":${id},\"command\":${body}}")
+}
+
+pub fn ideas_ask(mut s: Studio) {
+    s.idea.asked = s.clip
+    // Switching between A and B can leave the selection on a clip only the other side has.
+    let here = clip_of(s,s.clip) is .Some(_)
+    if s.idea.page == 1u64 { command(mut s,9103,if !here { "{\"op\":\"chord_palette\"}" } else { "{\"op\":\"chord_palette\",\"clip\":${s.clip}}" }) }
+    if s.idea.page == 3u64 && s.form.at != s.song.generation { form_ask(mut s) }
+    if s.idea.page == 2u64 { command(mut s,9104,"{\"op\":\"extensions\",\"refresh\":false}") }
+}
+
+pub fn ideas_take(mut s: Studio) {
+    let raw = s.result.clone()
+    let id = (std.json.decode<Packet>(raw) ?? Packet {}).id
+    if id == 9102u64 && raw.contains("\"kind\":\"result\"") { s.idea.mine = s.song.proposal.clone() }
+    if id == 9103u64 {
+        let got = std.json.decode<HarmonyPacket>(raw) ?? HarmonyPacket {}
+        if got.data is .Some(d) {
+            s.idea.palette = d.clone()
+            if s.idea.degrees.len() == 0u64 { s.idea.degrees = d.suggested.clone() }
+            if s.idea.slot >= s.idea.degrees.len() { s.idea.slot = 0 }
+        }
+    }
+    if id == 9104u64 {
+        let got = std.json.decode<ShelfPacket>(raw) ?? ShelfPacket {}
+        if got.data is .Some(d) { s.idea.shelf = d.clone(); s.shop.folder = d.folder.clone() }
+    }
+    if id == 9105u64 {
+        let got = std.json.decode<ToolPacket>(raw) ?? ToolPacket {}
+        if got.data is .Some(d) {
+            // Reloading a tool you are using keeps every setting it still has.
+            let v: Vec<f32> = []
+            for c in d.manifest.controls {
+                let now = c.default
+                if s.idea.tool.manifest.id == d.manifest.id {
+                    for i in 0u64..std.num.min(s.idea.values.len(),s.idea.tool.manifest.controls.len()) { if s.idea.tool.manifest.controls[i].key == c.key { now = clamp(s.idea.values[i],c.min,c.max) } }
+                }
+                v.push(now)
+            }
+            s.idea.tool = d.clone()
+            s.idea.values = move v
+        }
+    }
+}
+
+/// A new idea may replace the last untouched idea, never a take that came from somewhere else.
+fn replace_take(mut s: Studio) -> bool {
+    if s.song.proposal == "" { return true }
+    if s.idea.mine != "" && s.idea.mine == s.song.proposal { action(mut s,"discard"); return true }
+    toast(mut s,"Keep or discard “${s.song.proposal}” first")
+    false
+}
+
+fn idea_write(mut s: Studio, kind: u64) {
+    let kinds: [str; 3] = ["start","answer","next"]
+    let styles: [str; 3] = ["pocket","drive","drift"]
+    if kind == 1u64 && s.clip == 0u64 { toast(mut s,"Select the clip you want an answer to"); return }
+    let clip = if kind == 1u64 { ",\"clip\":${s.clip}" } else { "" }
+    s.idea.last = "{\"op\":\"idea\",\"kind\":\"${kinds[kind]}\",\"style\":\"${styles[s.idea.style]}\"${clip},\"seed\":"
+    s.idea.seed += 1
+    if !replace_take(mut s) { return }
+    let body = "${s.idea.last}${s.idea.seed}}"
+    command(mut s,9102,body)
+}
+
+fn tool_run(mut s: Studio) {
+    if s.clip == 0u64 { toast(mut s,"Select a clip for this tool"); return }
+    let params = ""
+    for i in 0u64..s.idea.tool.manifest.controls.len() {
+        if i > 0u64 { params.push(",") }
+        params.push("${quote(s.idea.tool.manifest.controls[i].key)}:${num(s.idea.values[i])}")
+    }
+    let notes = ""
+    for i in 0u64..s.live.notes.len() { if i > 0u64 { notes.push(",") }; notes.push("${s.live.notes[i]}") }
+    if !replace_take(mut s) { return }
+    s.idea.seed += 1
+    let body = "{\"op\":\"run_extension\",\"id\":${quote(s.idea.tool.manifest.id)},\"generation\":${s.idea.tool.generation},\"clip\":${s.clip},\"notes\":[${notes}],\"params\":{${params}},\"seed\":${s.idea.seed}}"
+    command(mut s,9102,body)
+}
+
+fn chords_try(mut s: Studio) {
+    let list = ""
+    for i in 0u64..s.idea.degrees.len() { if i > 0u64 { list.push(",") }; list.push("${s.idea.degrees[i]}") }
+    let feels: [str; 3] = ["hold","pulse","ripple"]
+    let clip = if s.clip != 0u64 { "\"clip\":${s.clip}," } else { "" }
+    if !replace_take(mut s) { return }
+    let body = "{\"op\":\"chords\",${clip}\"key\":${quote(s.idea.palette.key)},\"degrees\":[${list}],\"feel\":\"${feels[s.idea.feel]}\"}"
+    command(mut s,9102,body)
+}
+
+fn chord_hear(mut s: Studio, k: u64) {
+    if k >= s.idea.palette.chords.len() || s.track == 0u64 { return }
+    let list = s.idea.palette.chords[k].pitches.clone()
+    let track = s.track
+    for n in list { command(mut s,0,"{\"op\":\"preview\",\"track\":${track},\"pitch\":${n},\"velocity\":0.7,\"seconds\":0.7}") }
+}
+
+/// Returns true when the action belonged to this panel.
+pub fn ideas_act(mut s: Studio, id: u32, arg: u64) -> bool {
+    if id < A_IDEAS || id > A_IDEA_CLOSE { return false }
+    match id {
+        A_IDEAS => { s.dev.open = false; s.idea.open = !s.idea.open; if s.idea.open { ideas_ask(mut s) } }
+        A_IDEA_CLOSE => s.idea.open = false
+        A_IDEA_PAGE => { s.dev.open = false; s.idea.open = true; s.idea.page = arg; s.idea.scroll = 0.0; ideas_ask(mut s) }
+        A_IDEA_STYLE => s.idea.style = arg
+        A_IDEA_WRITE => idea_write(mut s,arg)
+        A_IDEA_AGAIN => {
+            if s.idea.last != "" {
+                if !replace_take(mut s) { return true }
+                s.idea.seed += 1
+                let body = "${s.idea.last}${s.idea.seed}}"
+                command(mut s,9102,body)
+            }
+        }
+        A_CHORD => {
+            if arg < s.idea.palette.chords.len() && s.idea.degrees.len() > 0u64 {
+                s.idea.degrees[s.idea.slot] = s.idea.palette.chords[arg].degree
+                s.idea.slot = (s.idea.slot+1)%s.idea.degrees.len()
+                chord_hear(mut s,arg)
+            }
+        }
+        A_CHORD_SLOT => s.idea.slot = arg
+        A_CHORD_FEEL => s.idea.feel = arg
+        A_CHORD_TRY => chords_try(mut s)
+        A_CHORD_KEY => {
+            let names: [str; 12] = ["C","Db","D","Eb","E","F","F#","G","Ab","A","Bb","B"]
+            let key = "${names[arg%12u64]} ${if arg >= 12u64 { "minor" } else { "major" }}"
+            let clip = if s.clip != 0u64 { ",\"clip\":${s.clip}" } else { "" }
+            command(mut s,9103,"{\"op\":\"chord_palette\",\"key\":${quote(key)}${clip}}")
+        }
+        A_CHORD_COUNT => {
+            let n = if s.idea.degrees.len() >= 8u64 { 2u64 } else { s.idea.degrees.len()*2u64 }
+            let base = s.idea.degrees.clone()
+            let out: Vec<u64> = []
+            for i in 0u64..n { out.push(base[i%base.len()]) }
+            s.idea.degrees = move out
+            s.idea.slot = 0
+        }
+        A_MELODY => {
+            if s.clip == 0u64 { toast(mut s,"Select a recorded clip first") }
+            else {
+                if !replace_take(mut s) { return true }
+                command(mut s,9102,"{\"op\":\"melody\",\"clip\":${s.clip},\"snap\":${arg == 1u64}}")
+                toast(mut s,"Listening for the melody…")
+            }
+        }
+        A_TOOL => {
+            if arg < s.idea.shelf.extensions.len() {
+                s.idea.tool = Tool {}
+                s.idea.scroll = 0.0
+                command(mut s,9105,"{\"op\":\"extension\",\"id\":${quote(s.idea.shelf.extensions[arg].id)}}")
+            }
+        }
+        A_TOOL_BACK => { s.idea.tool = Tool {}; s.idea.scroll = 0.0 }
+        A_TOOL_RUN => tool_run(mut s)
+        _ => {}
+    }
+    true
+}
+
+pub fn ideas_rect(s: Studio, l: Layout) -> ui.Rect {
+    let w = minf(356.0,s.width-16.0)
+    let h = minf(560.0,s.height-l.top.h-l.status.h-16.0)
+    r(s.width-w-8.0,l.top.h+8.0,w,h)
+}
+
+fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) {
+    fill(mut p,a,0x17171c,7.0)
+    let n = labels.len()
+    let w = a.w/n.to_f32()
+    for i in 0u64..n {
+        let box = r(a.x+i.to_f32()*w+2.0,a.y+2.0,w-4.0,a.h-4.0)
+        if i == on { fill(mut p,box,0x44404c,5.0) } else if hot(p,box) { fill(mut p,box,0x2b2b33,5.0) }
+        text(mut p,box,labels[i],if i == on { WHITE } else { DIM },12.5,if i == on { 2 } else { 1 },1)
+        hit(mut p,box,id,tip,i)
+    }
+}
+
+fn primary(mut p: Paint, a: ui.Rect, label: str, id: u32, tip: str, arg: u64 = 0) {
+    fill(mut p,a,if hot(p,a) { 0xffae88 } else { PEACH },7.0)
+    text(mut p,a,label,0x251a17,13.5,2,1)
+    hit(mut p,a,id,tip,arg)
+}
+
+/// Breaks a sentence at spaces to fit an estimated width.
+pub fn wrapped(label: str, w: f32, size: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    let row = ""
+    for word in label.split_whitespace() {
+        let next = if row == "" { word.clone() } else { "${row} ${word}" }
+        if row != "" && tw(next,size) > w { out.push(row.clone()); row = word.clone() } else { row = move next }
+    }
+    if row != "" { out.push(move row) }
+    out
+}
+
+pub fn tool_value(c: Control, v: f32) -> str {
+    if c.choices.len() > 0u64 {
+        let i = std.f32.round((v-c.min)/maxf(0.0001,c.step)).to_u64()
+        if i < c.choices.len() { return c.choices[i].clone() }
+    }
+    let shown = if c.step >= 1.0 { "${std.f32.round(v).to_i64()}" } else { std.text.fmt_f32_fixed(v,2) }
+    if c.unit == "" { shown } else { "${shown} ${c.unit}" }
+}
+
+pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
+    if !s.idea.open { return }
+    let a = ideas_rect(s,l)
+    let whole = p.clip
+    p.overlay = true
+    card(mut p,a,12.0)
+    hit(mut p,a,A_NOOP,"Ideas arrive as a B take. Your song changes only when you keep one.")
+    let x = a.x+16.0
+    let w = a.w-32.0
+    text(mut p,r(x,a.y+12.0,w,24.0),"Ideas",WHITE,16.0,2)
+    chip(mut p,r(a.x+a.w-40.0,a.y+10.0,28.0,28.0),A_IDEA_CLOSE,I_CLOSE,"Close",DIM,false,12.0)
+    segment(mut p,r(x,a.y+46.0,w,32.0),["Write","Chords","Tools","Form"],s.idea.page,A_IDEA_PAGE,"")
+    let y = a.y+92.0
+    p.clip = intersect(whole,r(a.x,a.y+84.0,a.w,a.h-92.0))
+    match s.idea.page {
+        0 => {
+            segment(mut p,r(x,y,w,32.0),["Pocket","Drive","Drift"],s.idea.style,A_IDEA_STYLE,"Pocket is loose sixteenths, Drive is a straight dance pulse, Drift leaves space")
+            y += 44.0
+            let names: [str; 3] = ["Start a song","Answer this clip","Write the next section"]
+            let help: [str; 3] = ["A four-bar hook, chords, bass and drums","A reply to the selected clip, on a new track","Turns the band’s part here into something new"]
+            let tint: [u32; 3] = [PEACH,LILAC,MINT]
+            for i in 0u64..3u64 {
+                let row = r(x,y,w,64.0)
+                fill(mut p,row,if hot(p,row) { 0x3a3a45 } else { 0x2d2d35 },9.0)
+                circle(mut p,x+22.0,y+32.0,6.0,tint[i])
+                text(mut p,r(x+42.0,y+11.0,w-52.0,22.0),names[i],WHITE,14.0,2)
+                text(mut p,r(x+42.0,y+32.0,w-52.0,20.0),help[i],DIM,12.0,0)
+                hit(mut p,row,A_IDEA_WRITE,help[i],i)
+                y += 72.0
+            }
+            if s.idea.last != "" {
+                button(mut p,r(x,y+4.0,w,34.0),"Try another like the last one",true,LILAC)
+                hit(mut p,r(x,y+4.0,w,34.0),A_IDEA_AGAIN,"Same request, different notes")
+                y += 48.0
+            }
+            y += 8.0
+            if y+60.0 < a.y+a.h {
+                text(mut p,r(x,y,w,20.0),"From a recording",DIM,12.0,1)
+                button(mut p,r(x,y+24.0,w*0.5-4.0,32.0),"Find the melody")
+                hit(mut p,r(x,y+24.0,w*0.5-4.0,32.0),A_MELODY,"Turns a sung or played line in the selected audio clip into notes",0)
+                button(mut p,r(x+w*0.5+4.0,y+24.0,w*0.5-4.0,32.0),"…and snap to key")
+                hit(mut p,r(x+w*0.5+4.0,y+24.0,w*0.5-4.0,32.0),A_MELODY,"The same, moved onto the detected key",1)
+            }
+        }
+        1 => {
+            let h = s.idea.palette
+            text(mut p,r(x,y,w,22.0),if h.key == "" { "Reading the song…" } else { h.key },WHITE,17.0,2)
+            text(mut p,r(x,y,w,22.0),if h.basis == "clip" { "from this clip" } else if h.basis == "song" { "from the song" } else { "" },MUTED,12.0,1,2)
+            y += 30.0
+            let names: [str; 12] = ["C","D♭","D","E♭","E","F","F♯","G","A♭","A","B♭","B"]
+            let kw = w/12.0
+            for m in 0u64..2u64 {
+                for i in 0u64..12u64 {
+                    let box = r(x+i.to_f32()*kw+1.0,y,kw-2.0,24.0)
+                    if hot(p,box) { fill(mut p,box,0x3a3a45,4.0) } else { fill(mut p,box,0x2b2b33,4.0) }
+                    text(mut p,box,if m == 0u64 { names[i].clone() } else { "${names[i]}m" },if m == 0u64 { 0xd4d3db } else { DIM },10.5,2,1)
+                    hit(mut p,box,A_CHORD_KEY,if m == 0u64 { "${names[i]} major" } else { "${names[i]} minor" },m*12u64+i)
+                }
+                y += 27.0
+            }
+            y += 10.0
+            let n = s.idea.degrees.len()
+            if n > 0u64 {
+                let sw = (w-34.0)/n.to_f32()
+                for i in 0u64..n {
+                    let box = r(x+i.to_f32()*sw,y,sw-4.0,46.0)
+                    let on = i == s.idea.slot
+                    fill(mut p,box,if on { blend(PANEL,PEACH,0.28) } else if hot(p,box) { 0x3a3a45 } else { 0x2d2d35 },6.0)
+                    if on { outline(mut p,box,PEACH,6.0) }
+                    let name = ""
+                    for c in h.chords { if c.degree == s.idea.degrees[i] { name = c.name.clone() } }
+                    text(mut p,box,name,WHITE,if n > 4u64 { 11.0 } else { 14.0 },2,1)
+                    hit(mut p,box,A_CHORD_SLOT,"Choose which chord to replace",i)
+                }
+                let more = r(x+w-30.0,y,30.0,46.0)
+                button(mut p,more,"×2")
+                hit(mut p,more,A_CHORD_COUNT,"Two, four or eight chords across the clip")
+                y += 58.0
+            }
+            let cw = w/4.0
+            for i in 0u64..h.chords.len() {
+                let box = r(x+(i%4u64).to_f32()*cw+1.5,y+(i/4u64).to_f32()*56.0,cw-3.0,50.0)
+                fill(mut p,box,if hot(p,box) { 0x3a3a45 } else { 0x2d2d35 },7.0)
+                text(mut p,r(box.x,box.y+6.0,box.w,22.0),h.chords[i].name,WHITE,14.0,2,1)
+                text(mut p,r(box.x+2.0,box.y+27.0,box.w-4.0,16.0),h.chords[i].mood,DIM,10.5,1,1)
+                hit(mut p,box,A_CHORD,"Hear ${h.chords[i].name} and place it",i)
+            }
+            y += 118.0
+            segment(mut p,r(x,y,w,32.0),["Hold","Pulse","Ripple"],s.idea.feel,A_CHORD_FEEL,"How the chords are played")
+            primary(mut p,r(x,y+42.0,w,36.0),"Try these chords",A_CHORD_TRY,"Hear them under your song as a B take")
+        }
+        3 => draw_form(mut p,s,a,y)
+        _ => {
+            y -= s.idea.scroll
+            if s.idea.tool.manifest.id != "" { p.clip = intersect(whole,r(a.x,a.y+84.0,a.w,a.h-84.0-56.0)) }
+            if s.idea.tool.manifest.id == "" {
+                if s.idea.shelf.extensions.len() == 0u64 { text(mut p,r(x,y,w,30.0),"Looking for tools…",DIM,13.0,1) }
+                if s.shop.folder != "" {
+                    let half = (w-8.0)*0.5
+                    button(mut p,r(x,y,half,32.0),"Add a file…")
+                    hit(mut p,r(x,y,half,32.0),A_SHOP_FILE,"Pick a .cadenza file and read it before adding")
+                    button(mut p,r(x+half+8.0,y,half,32.0),"Paste source")
+                    hit(mut p,r(x+half+8.0,y,half,32.0),A_SHOP_PASTE,"Read a tool from the clipboard before adding")
+                    y += 44.0
+                }
+                for q in s.idea.shelf.issues {
+                    let why = wrapped("${q.file} · ${q.error}",w-28.0,12.0)
+                    let k = std.num.min(3u64,why.len())
+                    let row = r(x,y,w,16.0+k.to_f32()*16.0)
+                    fill(mut p,row,blend(PANEL,RED,0.16),8.0)
+                    for i in 0u64..k { text(mut p,r(x+14.0,y+8.0+i.to_f32()*16.0,w-22.0,16.0),why[i],RED,12.0,1) }
+                    hit(mut p,row,A_NOOP,q.error)
+                    y += row.h+6.0
+                }
+                for i in 0u64..s.idea.shelf.extensions.len() {
+                    let t = s.idea.shelf.extensions[i]
+                    let row = r(x,y,w,64.0)
+                    fill(mut p,row,if hot(p,row) { 0x3a3a45 } else { 0x2d2d35 },8.0)
+                    text(mut p,r(x+14.0,y+8.0,w-80.0,22.0),t.name,WHITE,13.5,2)
+                    text(mut p,r(x+14.0,y+8.0,w-26.0,22.0),if t.builtin { "" } else { "Yours" },MINT,11.0,1,2)
+                    let about = wrapped(t.about,w-28.0,12.0)
+                    for k in 0u64..std.num.min(2u64,about.len()) { text(mut p,r(x+14.0,y+27.0+k.to_f32()*15.0,w-22.0,16.0),about[k],DIM,12.0,0) }
+                    hit(mut p,row,A_TOOL,t.about,i)
+                    y += 70.0
+                }
+            } else {
+                let m = s.idea.tool.manifest
+                button(mut p,r(x,y,64.0,26.0),"‹ Tools")
+                hit(mut p,r(x,y,64.0,26.0),A_TOOL_BACK,"All tools")
+                if s.shop.folder != "" { chip(mut p,r(x+w-28.0,y,28.0,26.0),A_SHOP_VIEW,I_ROLL,"Read or copy this tool’s source",DIM,false,13.0) }
+                text(mut p,r(x+76.0,y,w-108.0,26.0),m.name,WHITE,14.5,2)
+                let about = wrapped(m.about,w,12.0)
+                for k in 0u64..about.len() { text(mut p,r(x,y+34.0+k.to_f32()*16.0,w+6.0,16.0),about[k],DIM,12.0,0) }
+                y += 46.0+about.len().to_f32()*16.0
+                for i in 0u64..m.controls.len() {
+                    let c = m.controls[i]
+                    let v = if i < s.idea.values.len() { s.idea.values[i] } else { c.default }
+                    let row = r(x,y,w,40.0)
+                    text(mut p,r(x,y,w,20.0),c.label,0xd4d3db,12.5,1)
+                    text(mut p,r(x,y,w,20.0),tool_value(c,v),WHITE,12.5,2,2)
+                    let t = clamp((v-c.min)/maxf(0.0001,c.max-c.min),0.0,1.0)
+                    fill(mut p,r(x,y+26.0,w,4.0),0x44444e,2.0)
+                    fill(mut p,r(x,y+26.0,w*t,4.0),LILAC,2.0)
+                    circle(mut p,x+w*t,y+28.0,if hot(p,row) { 7.0 } else { 6.0 },WHITE)
+                    hit(mut p,row,A_TOOL_KNOB,"Drag to set ${c.label}",i)
+                    y += 48.0
+                }
+                p.clip = whole
+                primary(mut p,r(x,a.y+a.h-48.0,w,36.0),"Try as B",A_TOOL_RUN,if s.live.notes.len() > 0u64 { "Works on the selected notes" } else { "Works on the selected clip" })
+            }
+        }
+    }
+    p.clip = whole
+    p.overlay = false
+}
+
+pub fn tool_drag(mut s: Studio, l: Layout, i: u64, x: f32) {
+    if i >= s.idea.values.len() || i >= s.idea.tool.manifest.controls.len() { return }
+    let a = ideas_rect(s,l)
+    let c = s.idea.tool.manifest.controls[i].clone()
+    let t = clamp((x-a.x-16.0)/(a.w-32.0),0.0,1.0)
+    let v = c.min+std.f32.round(t*(c.max-c.min)/maxf(0.0001,c.step))*c.step
+    s.idea.values[i] = clamp(v,c.min,c.max)
+}

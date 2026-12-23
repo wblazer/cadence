@@ -1,0 +1,380 @@
+namespace cadence
+
+pub const TAKES_G_PRESS: u32 = 1
+pub const TAKES_G_PAINT: u32 = 2
+pub const TAKES_G_MARK: u32 = 3
+pub const TAKES_G_SEAM: u32 = 4
+pub const TAKES_G_SLIDE: u32 = 5
+pub const TAKES_G_PAN: u32 = 6
+
+/// How far a slide moves its take, in milliseconds.
+pub fn takes_shift(s: Studio) -> f64 {
+    let g = s.takes.g
+    let ms = if g.to >= g.from { takes_seconds(s,g.from,g.to) } else { -takes_seconds(s,g.to,g.from) }
+    (ms*10000.0).round()/10.0
+}
+
+fn takes_set_mark(mut s: Studio, a: f64, b: f64) {
+    let d0 = s.takes.sheet.bounds[0]
+    let d1 = s.takes.sheet.bounds[1]
+    let x = takes_high(a,d0)
+    let y = takes_low(b,d1)
+    if y-x < TAKES_MIN { takes_fail(mut s,"Mark a little more than that"); return }
+    takes_send(mut s,"\"do\":\"set\",\"range\":[${takes_num(x)},${takes_num(y)}]")
+    // A mark outside the zoomed view would be invisible.
+    if x < s.takes.view[0] || y > s.takes.view[1] { s.takes.view = [d0,d1] }
+}
+
+fn takes_pick(mut s: Studio, lane: u64, a: f64, b: f64) {
+    takes_revise(mut s,"\"kind\":\"pick\",\"lane\":${lane},\"start\":${takes_num(a)},\"end\":${takes_num(b)}")
+}
+
+fn takes_zoom(mut s: Studio, at: f64, by: f64) {
+    let v0 = s.takes.view[0]
+    let v1 = s.takes.view[1]
+    let d0 = s.takes.sheet.bounds[0]
+    let d1 = s.takes.sheet.bounds[1]
+    let span = takes_low(takes_high((v1-v0)*by,takes_low(1.0,d1-d0)),d1-d0)
+    let from = at-(at-v0)/(v1-v0)*span
+    from = takes_low(takes_high(from,d0),d1-span)
+    s.takes.view = [from,from+span]
+}
+
+fn takes_pan(mut s: Studio, by: f64) {
+    let span = s.takes.view[1]-s.takes.view[0]
+    let from = takes_low(takes_high(s.takes.view[0]+by,s.takes.sheet.bounds[0]),s.takes.sheet.bounds[1]-span)
+    s.takes.view = [from,from+span]
+}
+
+/// Scrolls the take rows.
+fn takes_rows(mut s: Studio, v: TakesPlan, by: i64) {
+    let count = s.takes.sheet.lane_count
+    let last = if count > v.shown { count-v.shown } else { 0u64 }
+    let to = v.first.to_i64()+by
+    s.takes.first = if to < 0 { 0u64 } else { minu(to.to_u64(),last) }
+}
+
+fn takes_reveal(mut s: Studio, v: TakesPlan, lane: u64) {
+    if lane == 0u64 || v.shown == 0u64 { return }
+    if lane <= v.first { s.takes.first = lane-1u64 }
+    if lane > v.first+v.shown { s.takes.first = lane-v.shown }
+}
+
+fn takes_hear(mut s: Studio, arg: u64) { takes_send(mut s,if arg == 0u64 { "\"do\":\"hear\"" } else { "\"do\":\"hear\",\"lane\":${arg-1u64}" }) }
+
+/// Up and Down move between takes, and keep listening in place when one is playing.
+fn takes_step(mut s: Studio, v: TakesPlan, down: bool) {
+    let at = s.takes.sheet.selected
+    let to = if down { minu(at+1u64,s.takes.sheet.lane_count) } else if at > 0u64 { at-1u64 } else { 0u64 }
+    if to == at { return }
+    takes_reveal(mut s,v,to)
+    if s.live.playing { takes_hear(mut s,to+1u64) } else { takes_send(mut s,"\"do\":\"set\",\"lane\":${to}") }
+}
+
+fn takes_use(mut s: Studio) {
+    let lane = s.takes.sheet.selected
+    if s.takes.sheet.lane_count == 0u64 { return }
+    if takes_span(s,lane) is .Some(span) {
+        let a = takes_high(span.0,s.takes.sheet.range[0])
+        let b = takes_low(span.1,s.takes.sheet.range[1])
+        if b-a >= 0.001 { takes_pick(mut s,lane,a,b); return }
+    }
+    takes_fail(mut s,"That take has nothing recorded inside the mark")
+}
+
+fn takes_nudge(mut s: Studio, ms: f64) {
+    let lane = s.takes.sheet.selected
+    if lane == 0u64 { takes_fail(mut s,"Choose a take first. The lead stays where it is."); return }
+    s.takes.refresh = true
+    takes_revise(mut s,"\"kind\":\"nudge\",\"lane\":${lane},\"ms\":${takes_num(ms)}")
+}
+
+fn takes_blend(mut s: Studio, up: bool) {
+    if s.takes.sheet.lane_count == 0u64 { return }
+    let to = takes_fade(s.takes.sheet.blend_ms,up)
+    if takes_far(to,s.takes.sheet.blend_ms) < 0.25 { return }
+    takes_revise(mut s,"\"kind\":\"blend\",\"ms\":${takes_num(to)}")
+}
+
+fn takes_do(mut s: Studio, v: TakesPlan, id: u32, arg: u64) {
+    let d0 = s.takes.sheet.bounds[0]
+    let d1 = s.takes.sheet.bounds[1]
+    match id {
+        T_CLOSE => takes_close(mut s)
+        T_HEAR => takes_hear(mut s,arg)
+        T_SOLO => { let on = !s.takes.sheet.solo; takes_send(mut s,"\"do\":\"set\",\"solo\":${on}") }
+        T_CONTEXT => { let on = !s.takes.sheet.context; takes_send(mut s,"\"do\":\"set\",\"context\":${on}") }
+        T_ADD => { if s.live.playing { takes_send(mut s,"\"do\":\"quiet\"") }; s.takes.mode = TAKES_ADD; s.takes.scroll = 0.0 }
+        T_PUNCH => {
+            if s.live.playing { takes_send(mut s,"\"do\":\"quiet\"") }
+            s.takes.mode = TAKES_PUNCH
+            device(mut s,"\"list\"")
+        }
+        T_LOOP => { let a = s.song.loop_start.to_f64(); let b = s.song.loop_end.to_f64(); takes_set_mark(mut s,a,b) }
+        T_ALL => takes_set_mark(mut s,d0,d1)
+        T_SNAP => s.takes.snap = !s.takes.snap
+        T_ZOOM => s.takes.view = if takes_zoomed(s) { [d0,d1] } else { s.takes.sheet.range.clone() }
+        T_FADE => { if arg < 2u64 { takes_blend(mut s,arg == 1u64) } }
+        T_NUDGE => takes_nudge(mut s,TAKES_NUDGES[arg%4u64])
+        T_USE => takes_use(mut s)
+        T_UNDO => { s.takes.refresh = true; takes_send(mut s,"\"do\":\"undo\"") }
+        T_PRINT => takes_send(mut s,"\"do\":\"print\"")
+        T_KEEP => takes_send(mut s,"\"do\":\"keep\"")
+        T_BACK => s.takes.mode = if s.takes.mode == TAKES_MIC { TAKES_PUNCH } else { TAKES_DESK }
+        T_STAY => { s.takes.mode = TAKES_DESK; s.takes.leaving = false }
+        T_CYCLE => takes_send(mut s,"\"do\":\"set\",\"cycle\":${arg == 1u64}")
+        T_LEAD => { let names: [str; 3] = ["count","backing","off"]; takes_send(mut s,"\"do\":\"set\",\"lead_in\":\"${names[arg%3u64]}\"") }
+        T_CLICK => { let on = !s.takes.sheet.click; takes_send(mut s,"\"do\":\"set\",\"click\":${on}") }
+        T_START => takes_send(mut s,"\"do\":\"punch\"")
+        T_STOP => takes_send(mut s,"\"do\":\"stop\"")
+        T_ASIDE => takes_send(mut s,"\"do\":\"aside\"")
+        T_DROP => takes_send(mut s,"\"do\":\"close\",\"discard\":true")
+        T_MIC => { s.takes.mode = TAKES_MIC; s.takes.scroll = 0.0; device(mut s,"\"scan\"") }
+        T_SCAN => device(mut s,"\"scan\"")
+        T_SIDE => {
+            let all: [str; 4] = ["\"auto\"","{\"mono\":1}","{\"mono\":2}","{\"stereo\":1}"]
+            let at = if port_at(s.dev.state.inputs,s.dev.state.audio.input.selected) is .Some(i) { ",\"port\":${i}" } else { "" }
+            device(mut s,"\"input\"${at},\"channels\":${all[arg%4u64]}")
+        }
+        T_PORT => {
+            let at = if arg == 0u64 { "" } else { ",\"port\":${arg-1u64}" }
+            let ch = s.dev.state.audio.input.channels.clone()
+            s.takes.mode = TAKES_PUNCH
+            device(mut s,"\"input\"${at},\"channels\":${ch}")
+        }
+        T_ALIGN => s.takes.align = arg == 1u64
+        T_MUTE => s.takes.mute = !s.takes.mute
+        T_PICK => {
+            let donors = takes_donors(s)
+            if arg >= donors.len() { return }
+            let take = s.song.tracks[donors[arg].track].clips[donors[arg].clip].id
+            let at = if s.takes.align { takes_num(s.takes.sheet.range[0]) } else { "null" }
+            let mute = s.takes.mute
+            takes_revise(mut s,"\"kind\":\"add\",\"take\":${take},\"at\":${at},\"mute\":${mute}")
+        }
+        T_PAGE => { let by = if v.first+v.shown >= s.takes.sheet.lane_count { -(s.takes.sheet.lane_count.to_i64()) } else { v.shown.to_i64() }; takes_rows(mut s,v,by) }
+        _ => {}
+    }
+}
+
+/// A beat under the pointer: on an existing cut when it is close, else on the grid unless timing is free.
+fn takes_point(s: Studio, v: TakesPlan, x: f32, free: bool, cuts: bool) -> f64 {
+    let lo = s.takes.view[0]
+    let hi = s.takes.view[1]
+    let raw = takes_low(takes_high(takes_beat(s,v,x),lo),hi)
+    let near = if free { 4.0 } else { 6.0 }
+    if cuts { if takes_seam(s,v,x) is .Some(i) { if (takes_x(s,v,s.takes.sheet.regions[i].start)-x).abs() < near { return s.takes.sheet.regions[i].start } } }
+    if free || !s.takes.snap { return raw }
+    takes_low(takes_high(takes_snap(s,raw),lo),hi)
+}
+
+fn takes_down(mut s: Studio, v: TakesPlan, e: Input) {
+    let parts = takes_comp(s)
+    let base = TakesDrag { kind: TAKES_G_PRESS, x: e.x, y: e.y }
+    s.takes.g = base
+    if e.button == 2u32 && inside(r(v.lanes.x,v.ruler.y,v.lanes.w,v.lanes.y+v.lanes.h-v.ruler.y),e.x,e.y) { s.takes.g = TakesDrag { kind: TAKES_G_PAN, ..base }; return }
+    if e.button != 0u32 { return }
+    for q in v.items {
+        if q.id != 0u32 && !q.off && inside(q.a,e.x,e.y) && (q.look != TAKES_LOOK_CLIP && q.look != TAKES_LOOK_PORT || inside(v.lanes,e.x,e.y)) {
+            let id = q.id
+            let arg = q.arg
+            takes_do(mut s,v,id,arg)
+            return
+        }
+    }
+    if s.takes.mode == TAKES_ADD || s.takes.mode == TAKES_MIC || s.takes.mode == TAKES_ASK || takes_recording(s) { return }
+    let free = e.shift
+    if inside(r(v.ruler.x-4.0,v.ruler.y,v.ruler.w+8.0,v.ruler.h),e.x,e.y) {
+        let m0 = s.takes.sheet.range[0]
+        let m1 = s.takes.sheet.range[1]
+        let d0 = (takes_x(s,v,m0)-e.x).abs()
+        let d1 = (takes_x(s,v,m1)-e.x).abs()
+        if minf(d0,d1) < 7.0 {
+            let from = if d0 < d1 { m1 } else { m0 }
+            s.takes.g = TakesDrag { kind: TAKES_G_MARK, from, to: if d0 < d1 { m0 } else { m1 }, left: 1, ..base }
+        } else { let at = takes_point(s,v,e.x,free,false); s.takes.g = TakesDrag { kind: TAKES_G_MARK, from: at, to: at, ..base } }
+        return
+    }
+    if !inside(v.lanes,e.x,e.y) { return }
+    if takes_at(s,v,e.y) is .Some(arg) {
+        if arg == 0u64 {
+            if takes_cut(s,v,e.x,parts) is .Some(i) {
+                let at = parts[i].start
+                s.takes.g = TakesDrag { kind: TAKES_G_SEAM, from: at, to: at, lo: parts[i-1].start, hi: parts[i].end, left: parts[i-1].lane, right: parts[i].lane, ..base }
+                return
+            }
+            if e.double {
+                let at = takes_beat(s,v,e.x)
+                for q in parts {
+                    if at < q.start || at >= q.end { continue }
+                    let a = q.start
+                    let b = q.end
+                    takes_set_mark(mut s,a,b)
+                    takes_hear(mut s,0)
+                    return
+                }
+            }
+            takes_hear(mut s,0)
+            return
+        }
+        let lane = arg-1u64
+        if e.alt && lane > 0u64 {
+            let at = takes_beat(s,v,e.x)
+            s.takes.g = TakesDrag { kind: TAKES_G_SLIDE, lane, from: at, to: at, ..base }
+            return
+        }
+        let at = takes_point(s,v,e.x,free,true)
+        s.takes.g = TakesDrag { kind: TAKES_G_PAINT, lane, from: at, to: at, ..base }
+    }
+}
+
+fn takes_move(mut s: Studio, v: TakesPlan, e: Input) {
+    let g = s.takes.g
+    if g.kind == 0u32 || g.until != 0u64 { return }
+    if g.kind == TAKES_G_PAN { takes_pan(mut s,takes_beat(s,v,g.x)-takes_beat(s,v,e.x)); s.takes.g.x = e.x; return }
+    if !g.moved && (e.x-g.x).abs() < 3.0 { return }
+    s.takes.g.moved = true
+    if g.kind == TAKES_G_SLIDE { s.takes.g.to = g.from+takes_beat(s,v,e.x)-takes_beat(s,v,g.x); return }
+    if g.kind == TAKES_G_SEAM {
+        let to = takes_point(s,v,e.x,e.shift,false)
+        s.takes.g.to = takes_low(takes_high(to,g.lo),g.hi)
+        return
+    }
+    if g.kind == TAKES_G_PAINT || g.kind == TAKES_G_MARK { s.takes.g.to = takes_point(s,v,e.x,e.shift,g.kind == TAKES_G_PAINT) }
+}
+
+fn takes_up(mut s: Studio, v: TakesPlan, e: Input) {
+    let g = s.takes.g
+    if g.until != 0u64 { return }
+    if !g.moved {
+        s.takes.g = TakesDrag {}
+        if g.kind == TAKES_G_PAINT { takes_hear(mut s,g.lane+1u64) }
+        if g.kind == TAKES_G_MARK && g.left == 0u64 {
+            let b = bar_at(s.song,takes_beat(s,v,g.x).to_f32())
+            let end = next_bar(s.song,b).start
+            takes_set_mark(mut s,b.start.to_f64(),if end > b.start { end.to_f64() } else { b.start.to_f64()+b.width.to_f64() })
+        }
+        return
+    }
+    if g.kind == TAKES_G_MARK {
+        if takes_far(g.from,g.to) < TAKES_MIN { takes_fail(mut s,"Mark a little more than that"); return }
+        s.takes.g.until = s.now+900000000u64
+        takes_set_mark(mut s,takes_low(g.from,g.to),takes_high(g.from,g.to))
+        return
+    }
+    if g.kind == TAKES_G_SLIDE {
+        let ms = takes_shift(s)
+        let lane = g.lane
+        if takes_far(ms,0.0) < 0.1 { s.takes.g = TakesDrag {}; return }
+        s.takes.g.until = s.now+900000000u64
+        s.takes.refresh = true
+        takes_revise(mut s,"\"kind\":\"nudge\",\"lane\":${lane},\"ms\":${takes_num(ms)}")
+        return
+    }
+    if g.kind == TAKES_G_PAINT || g.kind == TAKES_G_SEAM {
+        if takes_phrase(s) is .Some(q) {
+            // A moved cut starts inside the phrase that grows, so rounding can't leave a sliver of the old one.
+            let a = if g.kind == TAKES_G_SEAM && g.to > g.from { (g.lo+g.from)*0.5 } else { q.start }
+            let b = if g.kind == TAKES_G_SEAM && g.to < g.from { (g.from+g.hi)*0.5 } else { q.end }
+            s.takes.g.until = s.now+900000000u64
+            takes_pick(mut s,q.lane,a,b)
+            return
+        }
+        s.takes.g = TakesDrag {}
+        if g.kind == TAKES_G_PAINT { takes_fail(mut s,"That take has nothing recorded there") }
+        return
+    }
+    s.takes.g = TakesDrag {}
+}
+
+fn takes_wheel(mut s: Studio, v: TakesPlan, e: Input) {
+    if s.takes.mode == TAKES_ADD || s.takes.mode == TAKES_MIC {
+        let tall = if s.takes.mode == TAKES_ADD { takes_donors(s).len().to_f32()*46.0 } else { (s.dev.state.inputs.len()+1u64).to_f32()*40.0 }
+        s.takes.scroll = clamp(s.takes.scroll+e.dy*1.6,0.0,maxf(0.0,tall-4.0-v.lanes.h))
+        return
+    }
+    for q in v.items { if q.id == T_FADE && q.arg == 2u64 && inside(q.a,e.x,e.y) { takes_blend(mut s,e.dy < 0.0); return } }
+    if !inside(r(v.head.x,v.ruler.y,v.lanes.x+v.lanes.w-v.head.x,v.lanes.y+v.lanes.h-v.ruler.y),e.x,e.y) { return }
+    let at = takes_beat(s,v,clamp(e.x,v.lanes.x,v.lanes.x+v.lanes.w))
+    if e.ctrl { takes_zoom(mut s,at,std.f32.pow(1.16,e.dy/24.0).to_f64()); return }
+    if !e.shift && e.dx == 0.0 && s.takes.sheet.lane_count > v.shown { takes_rows(mut s,v,if e.dy > 0.0 { 1 } else { -1 }); return }
+    let span = s.takes.view[1]-s.takes.view[0]
+    takes_pan(mut s,(e.dx+e.dy).to_f64()/24.0*span*0.08)
+}
+
+fn takes_key(mut s: Studio, v: TakesPlan, e: Input) {
+    let recording = takes_recording(s)
+    if e.key == ESC {
+        if s.takes.g.kind != 0u32 { s.takes.g = TakesDrag {}; return }
+        if recording { takes_do(mut s,v,T_STOP,0); return }
+        if s.takes.mode != TAKES_DESK { takes_do(mut s,v,if s.takes.mode == TAKES_ASK { T_STAY } else { T_BACK },0); return }
+        takes_close(mut s)
+        return
+    }
+    if e.repeat && e.key != LEFT && e.key != RIGHT && e.key != UP_KEY && e.key != DOWN_KEY { return }
+    if recording { if e.key == 32u32 { takes_do(mut s,v,T_STOP,0) }; return }
+    if s.takes.mode == TAKES_ASK { if e.key == ENTER && e.ctrl { takes_do(mut s,v,T_KEEP,0) }; return }
+    if s.takes.mode == TAKES_PUNCH { if e.key == ENTER { takes_do(mut s,v,T_START,0) }; return }
+    if s.takes.mode == TAKES_ADD || s.takes.mode == TAKES_MIC { return }
+    if e.ctrl {
+        if e.key == 122u32 && !e.shift { if s.takes.sheet.can_undo { takes_do(mut s,v,T_UNDO,0) } else { takes_fail(mut s,"Nothing to undo in these takes") } }
+        if e.key == ENTER && s.takes.sheet.changed { takes_do(mut s,v,T_KEEP,0) }
+        if e.key == 115u32 { takes_fail(mut s,if s.takes.sheet.changed { "Keep or cancel these takes, then save the song" } else { "Close the takes, then save the song" }) }
+        return
+    }
+    if e.key >= 48u32 && e.key <= 57u32 {
+        let lane = (e.key-48u32).to_u64()
+        if lane <= s.takes.sheet.lane_count { takes_reveal(mut s,v,lane); takes_hear(mut s,lane+1u64) }
+        return
+    }
+    match e.key {
+        32 => { if s.live.playing { takes_send(mut s,"\"do\":\"quiet\"") } else { takes_hear(mut s,0) } }
+        ENTER => takes_use(mut s)
+        UP_KEY => takes_step(mut s,v,false)
+        DOWN_KEY => takes_step(mut s,v,true)
+        LEFT => takes_nudge(mut s,if e.shift { -10.0 } else { -1.0 })
+        RIGHT => takes_nudge(mut s,if e.shift { 10.0 } else { 1.0 })
+        97 => takes_do(mut s,v,T_ALL,0)
+        99 => takes_do(mut s,v,T_CONTEXT,0)
+        108 => { if takes_low(s.song.loop_end.to_f64(),s.takes.sheet.bounds[1])-takes_high(s.song.loop_start.to_f64(),s.takes.sheet.bounds[0]) >= TAKES_MIN { takes_do(mut s,v,T_LOOP,0) } }
+        112 => takes_do(mut s,v,T_PUNCH,0)
+        115 => takes_do(mut s,v,T_SOLO,0)
+        122 => takes_do(mut s,v,T_ZOOM,0)
+        _ => {}
+    }
+}
+
+pub fn takes_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
+    if e.kind == RESULT {
+        let head = std.json.decode<Packet>(s.result) ?? Packet {}
+        if head.id != TAKES_ID { return false }
+        if !head.ok && s.modal == "takes" && head.text != "No punch is running" {
+            s.takes.refresh = false
+            let why = head.text.clone()
+            takes_fail(mut s,why)
+        }
+        return true
+    }
+    if s.modal != "takes" { return false }
+    if !s.connected {
+        if e.kind == KEY && e.key == ESC { takes_close(mut s) }
+        if e.kind == DOWN {
+            let v = takes_plan(s,a)
+            for q in v.items { if q.id == T_CLOSE && inside(q.a,e.x,e.y) { takes_close(mut s); break } }
+        }
+        return true
+    }
+    if e.kind == CANCEL { s.takes.g = TakesDrag {}; return true }
+    if s.takes.g.until != 0u64 && s.now > s.takes.g.until { s.takes.g = TakesDrag {} }
+    let v = takes_plan(s,a)
+    match e.kind {
+        DOWN => takes_down(mut s,v,e)
+        MOVE => takes_move(mut s,v,e)
+        UP => takes_up(mut s,v,e)
+        WHEEL => takes_wheel(mut s,v,e)
+        KEY => takes_key(mut s,v,e)
+        _ => {}
+    }
+    if s.modal == "takes" && s.takes.sheet.open && s.connected && (e.kind == KEY || e.kind == WHEEL || e.kind == DOWN) { takes_fetch(mut s) }
+    true
+}

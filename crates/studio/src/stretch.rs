@@ -150,7 +150,7 @@ impl Studio {
             || self.recording.is_some()
             || self.input.take.is_some()
             || (a.author == Author::Agent && self.ui.editing_dialog())
-            || (a.author == Author::You && self.ui.modal != Some(Modal::Stretch));
+            || (a.author == Author::You && !self.showing(Modal::Stretch));
         if stale {
             a.progress.stopped.store(true, Ordering::Relaxed);
         }

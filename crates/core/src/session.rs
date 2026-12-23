@@ -71,6 +71,7 @@ pub struct Variation {
     pub side: Side,
     pub edits: Vec<Edit>,
     pub change: Change,
+    pub(crate) phrase: Option<phrase::Step>,
 }
 
 pub struct Session {
@@ -81,6 +82,7 @@ pub struct Session {
     pending: Option<Variation>,
     revision: u64,
     next_id: u64,
+    pub(crate) phrases: phrase::Phrases,
 }
 
 impl Session {
@@ -99,6 +101,7 @@ impl Session {
             pending: None,
             revision,
             next_id,
+            phrases: Default::default(),
         })
     }
 
@@ -230,9 +233,24 @@ impl Session {
             side: Side::B,
             edits,
             change,
+            phrase: None,
         });
         self.revision += 1;
         Ok(())
+    }
+
+    pub(crate) fn attach(&mut self, step: phrase::Step) {
+        if let Some(take) = &mut self.pending {
+            take.phrase = Some(step);
+        }
+    }
+
+    pub(crate) fn redo_revisions(&self) -> impl Iterator<Item = u64> {
+        self.future.iter().map(|c| c.entry.revision)
+    }
+
+    pub(crate) fn links_changed(&mut self) {
+        self.revision += 1;
     }
 
     pub fn compare(&mut self, side: Side) -> Result<()> {
@@ -252,6 +270,9 @@ impl Session {
     pub fn keep(&mut self) -> Result<()> {
         let take = self.pending.take().context("No take to keep")?;
         self.commit(&take.entry.label, take.entry.author, take.change.project)?;
+        if let Some(step) = take.phrase {
+            self.phrases.advance(step, self.revision);
+        }
         Ok(())
     }
 
@@ -311,6 +332,10 @@ impl Session {
         switches_song: bool,
     ) -> Result<bool> {
         ensure!(
+            author != Author::Agent || self.pending.as_ref().is_none_or(|v| v.phrase.is_none()),
+            "Keep or discard the phrase take first"
+        );
+        ensure!(
             !self.pending.as_ref().is_some_and(|v| v.side == Side::B),
             "Keep or discard take B before editing"
         );
@@ -321,6 +346,14 @@ impl Session {
         let mut entry = Entry::new(&self.document, &document, label, author, self.revision + 1)?;
         entry.switches_song = switches_song;
         self.pending = None;
+        self.phrases
+            .forget(self.future.iter().map(|c| c.entry.revision));
+        if switches_song {
+            self.phrases.clear();
+        } else {
+            self.phrases
+                .detach_reused(&self.document, &document, self.revision + 1);
+        }
         self.future.clear();
         self.next_id = self.next_id.max(document.next_id());
         self.revision += 1;
@@ -384,6 +417,9 @@ impl Session {
         let mut item = self.past.pop_back().context("Nothing to undo")?;
         let label = item.entry.label.clone();
         std::mem::swap(&mut self.document, &mut item.document);
+        if item.entry.switches_song {
+            self.phrases.clear();
+        }
         self.future.push(item);
         self.revision += 1;
         Ok(label)
@@ -397,6 +433,9 @@ impl Session {
         let mut item = self.future.pop().context("Nothing to redo")?;
         let label = item.entry.label.clone();
         std::mem::swap(&mut self.document, &mut item.document);
+        if item.entry.switches_song {
+            self.phrases.clear();
+        }
         self.past.push_back(item);
         self.revision += 1;
         Ok(label)

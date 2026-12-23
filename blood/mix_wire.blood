@@ -1,0 +1,693 @@
+namespace cadence
+
+@derive(std.Json, Copy)
+pub struct MixSend { target: u64, db: f32, pre: bool = false }
+
+@derive(std.Json, Copy)
+pub struct MixDuck {
+    source: u64 = 0
+    pre: bool = true
+    threshold_db: f32 = -30.0
+    ratio: f32 = 6.0
+    depth_db: f32 = 9.0
+    attack_ms: f32 = 3.0
+    release_ms: f32 = 160.0
+}
+
+@derive(std.Json)
+pub struct MixRoute {
+    output: Option<u64> = .None
+    sends: Vec<MixSend> = []
+    duck: Option<MixDuck> = .None
+}
+
+@derive(std.Json)
+pub struct MixFx {
+    kind: str
+    bypass: bool = false
+    mix: f32 = 0.35
+    amount: f32 = 0.4
+    tone: f32 = 0.55
+    time: f32 = 0.5
+}
+
+@derive(std.Json)
+pub struct MixMod { source: str, target: str, amount: f32 }
+
+@derive(std.Json)
+pub struct MixGraph { name: str = "Grid" }
+
+@derive(std.Json)
+pub struct MixSample { name: str = "Sample", seconds: f32 = 0.0, peaks: Vec<f32> = [] }
+
+@derive(std.Json)
+pub struct MixPatch {
+    instrument: str = "keys"
+    graph: Option<MixGraph> = .None
+    fx_graph: Option<MixGraph> = .None
+    fx_wet: f32 = 1.0
+    layer: Option<str> = .None
+    layer_mix: f32 = 0.35
+    layer_semitones: f32 = 0.0
+    wave_a: str = "saw"
+    wave_b: str = "triangle"
+    detune: f32 = 7.0
+    interval: f32 = 0.0
+    morph: f32 = 0.3
+    fm: f32 = 0.08
+    tone: f32 = 0.65
+    resonance: f32 = 0.12
+    motion: f32 = 0.15
+    width: f32 = 0.35
+    attack: f32 = 0.004
+    decay: f32 = 0.35
+    sustain: f32 = 0.6
+    release: f32 = 0.32
+    lfo_rate: f32 = 2.0
+    mods: Vec<MixMod> = []
+    sample_start: f32 = 0.0
+    sample_end: f32 = 1.0
+}
+
+pub fn mix_patch(t: Track) -> MixPatch { std.json.decode<MixPatch>(t.patch) ?? MixPatch {} }
+pub fn mix_sample(t: Track) -> Option<MixSample> { std.json.decode<Option<MixSample>>(t.sample) ?? .None }
+pub fn mix_route(t: Track) -> MixRoute { std.json.decode<MixRoute>(t.routing) ?? MixRoute {} }
+pub fn mix_chain(raw: str) -> Vec<MixFx> { std.json.decode<Vec<MixFx>>(raw) ?? [] }
+
+pub fn mix_find(s: Studio, id: u64) -> u64 {
+    for i in 0u64..s.song.tracks.len() { if s.song.tracks[i].id == id { return i } }
+    s.song.tracks.len()
+}
+
+pub fn mix_effects(s: Studio, track: u64) -> Vec<MixFx> {
+    if track == 0u64 { return mix_chain(s.song.inserts) }
+    let i = mix_find(s,track)
+    if i == s.song.tracks.len() { [] } else { mix_chain(s.song.tracks[i].inserts) }
+}
+
+/// One adjustable value. The track is 0 for the master chain.
+@derive(Copy, std.Eq)
+pub struct MixCtl { kind: u32 = 0, track: u64 = 0, index: u64 = 0, field: u32 = 0 }
+
+pub const MC_NONE: u32 = 0
+pub const MC_MASTER: u32 = 1
+pub const MC_TRACK: u32 = 2
+pub const MC_PATCH: u32 = 3
+pub const MC_MOD: u32 = 4
+pub const MC_FX: u32 = 5
+pub const MC_SEND: u32 = 6
+pub const MC_DUCK: u32 = 7
+pub const MC_PLUG: u32 = 8
+pub const MC_PLUG_END: u32 = 9
+pub const MC_WET: u32 = 10
+
+pub const MP_GAIN: u32 = 0
+pub const MP_PAN: u32 = 1
+pub const MP_TONE: u32 = 2
+pub const MP_RESONANCE: u32 = 3
+pub const MP_MORPH: u32 = 4
+pub const MP_MOTION: u32 = 5
+pub const MP_WIDTH: u32 = 6
+pub const MP_REVERB: u32 = 7
+pub const MP_DELAY: u32 = 8
+
+pub const MF_ATTACK: u32 = 0
+pub const MF_DECAY: u32 = 1
+pub const MF_SUSTAIN: u32 = 2
+pub const MF_RELEASE: u32 = 3
+pub const MF_BLEND: u32 = 4
+pub const MF_LAYER: u32 = 5
+pub const MF_DETUNE: u32 = 6
+pub const MF_INTERVAL: u32 = 7
+pub const MF_FM: u32 = 8
+pub const MF_LFO: u32 = 9
+pub const MF_START: u32 = 10
+pub const MF_END: u32 = 11
+pub const MF_WET: u32 = 12
+
+pub const MX_MIX: u32 = 0
+pub const MX_AMOUNT: u32 = 1
+pub const MX_TONE: u32 = 2
+pub const MX_TIME: u32 = 3
+
+pub const MD_DEPTH: u32 = 0
+pub const MD_THRESHOLD: u32 = 1
+pub const MD_RATIO: u32 = 2
+pub const MD_ATTACK: u32 = 3
+pub const MD_RELEASE: u32 = 4
+
+pub fn mix_param(field: u32) -> str {
+    match field {
+        0 => "gain"
+        1 => "pan"
+        2 => "tone"
+        3 => "resonance"
+        4 => "morph"
+        5 => "motion"
+        6 => "width"
+        7 => "reverb"
+        _ => "delay"
+    }
+}
+
+fn mix_field(field: u32) -> str {
+    match field {
+        0 => "attack"
+        1 => "decay"
+        2 => "sustain"
+        3 => "release"
+        4 => "layer_mix"
+        5 => "layer_semitones"
+        6 => "detune"
+        7 => "interval"
+        8 => "fm"
+        9 => "lfo_rate"
+        10 => "sample_start"
+        11 => "sample_end"
+        _ => "fx_wet"
+    }
+}
+
+pub fn mix_curve(t: Track, field: u32) -> u64 {
+    let name = mix_param(field)
+    for i in 0u64..t.automation.len() {
+        if t.automation[i].param == name && t.automation[i].points.len() > 0u64 { return i }
+    }
+    t.automation.len()
+}
+
+pub fn mix_automated(s: Studio, c: MixCtl) -> bool {
+    if c.kind != MC_TRACK { return false }
+    let i = mix_find(s,c.track)
+    i < s.song.tracks.len() && mix_curve(s.song.tracks[i],c.field) < s.song.tracks[i].automation.len()
+}
+
+/// The value the engine is playing for a track parameter at one beat.
+pub fn mix_at(t: Track, p: MixPatch, field: u32, beat: f32) -> f32 {
+    let c = mix_curve(t,field)
+    if c == t.automation.len() { return mix_base(t,p,field) }
+    let n = t.automation[c].points.len()
+    let i: u64 = 0
+    while i < n && t.automation[c].points[i].beat <= beat { i += 1 }
+    if i == 0u64 { return t.automation[c].points[0].value }
+    let a = t.automation[c].points[i-1]
+    if i == n { return a.value }
+    let b = t.automation[c].points[i]
+    if b.beat <= a.beat { return b.value }
+    a.value + (b.value-a.value)*(beat-a.beat)/(b.beat-a.beat)
+}
+
+fn mix_base(t: Track, p: MixPatch, field: u32) -> f32 {
+    match field {
+        0 => t.gain
+        1 => t.pan
+        2 => p.tone
+        3 => p.resonance
+        4 => p.morph
+        5 => p.motion
+        6 => p.width
+        7 => t.reverb
+        _ => t.delay
+    }
+}
+
+fn mix_patch_value(p: MixPatch, field: u32) -> f32 {
+    match field {
+        0 => p.attack
+        1 => p.decay
+        2 => p.sustain
+        3 => p.release
+        4 => p.layer_mix
+        5 => p.layer_semitones
+        6 => p.detune
+        7 => p.interval
+        8 => p.fm
+        9 => p.lfo_rate
+        10 => p.sample_start
+        11 => p.sample_end
+        _ => p.fx_wet
+    }
+}
+
+fn mix_fx_value(e: MixFx, field: u32) -> f32 {
+    match field { 0 => e.mix, 1 => e.amount, 2 => e.tone, _ => e.time }
+}
+
+fn mix_duck_value(d: MixDuck, field: u32) -> f32 {
+    match field { 0 => d.depth_db, 1 => d.threshold_db, 2 => d.ratio, 3 => d.attack_ms, _ => d.release_ms }
+}
+
+/// The committed value, before any drag in progress.
+pub fn mix_stored(s: Studio, c: MixCtl) -> f32 {
+    if c.kind == MC_MASTER { return s.song.master }
+    if c.kind >= MC_PLUG { return mix_rack_value(s,c) }
+    if c.kind == MC_FX {
+        let chain = mix_effects(s,c.track)
+        return if c.index < chain.len() { mix_fx_value(chain[c.index],c.field) } else { 0.0 }
+    }
+    let i = mix_find(s,c.track)
+    if i == s.song.tracks.len() { return 0.0 }
+    if c.kind == MC_TRACK {
+        return mix_base(s.song.tracks[i],if c.field >= MP_TONE && c.field <= MP_WIDTH { mix_patch(s.song.tracks[i]) } else { MixPatch {} },c.field)
+    }
+    if c.kind == MC_PATCH { return mix_patch_value(mix_patch(s.song.tracks[i]),c.field) }
+    if c.kind == MC_MOD {
+        let p = mix_patch(s.song.tracks[i])
+        return if c.index < p.mods.len() { p.mods[c.index].amount } else { 0.0 }
+    }
+    let route = mix_route(s.song.tracks[i])
+    if c.kind == MC_SEND {
+        for x in 0u64..route.sends.len() { if route.sends[x].target == c.index { return route.sends[x].db } }
+        return -90.0
+    }
+    if route.duck is .Some(d) { mix_duck_value(d,c.field) } else { 0.0 }
+}
+
+/// The value to show, including the control under the pointer.
+pub fn mix_value(s: Studio, c: MixCtl) -> f32 {
+    if s.mix.hold && s.mix.ctl == c { return s.mix.now }
+    if s.mix.hold && s.mix.also == c { return s.mix.other }
+    mix_stored(s,c)
+}
+
+pub fn mix_bounds(c: MixCtl) -> (f32, f32) {
+    match c.kind {
+        1 => (0.0,2.0)
+        2 => if c.field == MP_GAIN { (0.0,2.0) } else if c.field == MP_PAN { (-1.0,1.0) } else { (0.0,1.0) }
+        3 => match c.field {
+            0 => (0.0,10.0)
+            1 => (0.0,12.0)
+            3 => (0.0,12.0)
+            5 => (-24.0,24.0)
+            6 => (-100.0,100.0)
+            7 => (-24.0,24.0)
+            9 => (0.01,30.0)
+            _ => (0.0,1.0)
+        }
+        4 => (-1.0,1.0)
+        6 => (-90.0,12.0)
+        7 => match c.field {
+            0 => (0.0,48.0)
+            1 => (-72.0,0.0)
+            2 => (1.0,40.0)
+            3 => (0.1,200.0)
+            _ => (5.0,3000.0)
+        }
+        _ => (0.0,1.0)
+    }
+}
+
+fn mix_shape(c: MixCtl) -> u32 {
+    if c.kind == MC_MASTER || c.kind == MC_TRACK && c.field == MP_GAIN { return 1 }
+    if c.kind == MC_PATCH && (c.field == MF_ATTACK || c.field == MF_DECAY || c.field == MF_RELEASE || c.field == MF_LFO) { return 1 }
+    if c.kind == MC_DUCK && c.field >= MD_RATIO { return 2 }
+    0
+}
+
+pub fn mix_position(c: MixCtl, v: f32) -> f32 {
+    let (lo,hi) = mix_bounds(c)
+    let shape = mix_shape(c)
+    if shape == 2u32 { return clamp(std.f32.ln(maxf(v,lo)/lo)/std.f32.ln(hi/lo),0.0,1.0) }
+    let t = clamp((v-lo)/(hi-lo),0.0,1.0)
+    if shape == 1u32 { std.f32.sqrt(t) } else { t }
+}
+
+pub fn mix_from(c: MixCtl, at: f32) -> f32 {
+    let (lo,hi) = mix_bounds(c)
+    let t = clamp(at,0.0,1.0)
+    let shape = mix_shape(c)
+    if shape == 2u32 { return clamp(lo*std.f32.exp(t*std.f32.ln(hi/lo)),lo,hi) }
+    let v = lo+(hi-lo)*(if shape == 1u32 { t*t } else { t })
+    if c.kind == MC_PATCH && (c.field == MF_LAYER || c.field == MF_INTERVAL) { std.f32.round(v) } else { v }
+}
+
+pub fn mix_reset(s: Studio, c: MixCtl) -> f32 {
+    if c.kind >= MC_PLUG { return mix_rack_reset(s,c) }
+    match c.kind {
+        1 => 1.0
+        2 => match c.field { 0 => 1.0, 1 => 0.0, 7 => 0.1, 8 => 0.0, _ => mix_base_patch(c.field) }
+        3 => mix_patch_value(MixPatch {},c.field)
+        5 => {
+            let chain = mix_effects(s,c.track)
+            if c.index < chain.len() { mix_fx_value(mix_new_fx(chain[c.index].kind),c.field) } else { 0.5 }
+        }
+        6 => -12.0
+        7 => mix_duck_value(MixDuck {},c.field)
+        _ => 0.0
+    }
+}
+
+fn mix_base_patch(field: u32) -> f32 {
+    let p = MixPatch {}
+    match field { 2 => p.tone, 3 => p.resonance, 4 => p.morph, 5 => p.motion, _ => p.width }
+}
+
+fn mix_fixed(v: f32, places: u64) -> str { std.text.fmt_f32_fixed(v,places) }
+fn mix_signed(v: f32, places: u64) -> str { if v > 0.0 { "+${mix_fixed(v,places)}" } else if v == 0.0 { mix_fixed(0.0,places) } else { "−${mix_fixed(0.0-v,places)}" } }
+fn mix_percent(v: f32) -> str { "${mix_fixed(v*100.0,0)}%" }
+
+pub fn mix_level(v: f32) -> str {
+    if v < 0.0001 { return "−∞ dB" }
+    let d = std.f32.round(200.0*std.f32.log10(v))/10.0
+    "${mix_signed(d,1)} dB"
+}
+
+fn mix_hz(v: f32) -> str {
+    if v >= 1000.0 { "${mix_fixed(v/1000.0,2)} kHz" } else if v >= 10.0 { "${mix_fixed(v,0)} Hz" } else { "${mix_fixed(v,2)} Hz" }
+}
+
+pub fn mix_format(s: Studio, c: MixCtl, v: f32) -> str {
+    if c.kind >= MC_PLUG { return mix_rack_text(s,c,v) }
+    match c.kind {
+        1 => mix_level(v)
+        2 => {
+            if c.field == MP_GAIN { mix_level(v) }
+            else if c.field == MP_PAN {
+                if v.abs() < 0.01 { "Center" } else if v < 0.0 { "L ${mix_fixed(0.0-v*100.0,0)}" } else { "R ${mix_fixed(v*100.0,0)}" }
+            } else { mix_percent(v) }
+        }
+        3 => match c.field {
+            0 => mix_time(v)
+            1 => mix_time(v)
+            3 => mix_time(v)
+            5 => "${mix_signed(v,0)} st"
+            6 => "${mix_signed(v,1)} ct"
+            7 => "${mix_signed(v,0)} st"
+            9 => "${mix_fixed(v,2)} Hz"
+            _ => mix_percent(v)
+        }
+        4 => "${mix_signed(v*100.0,0)}%"
+        5 => {
+            let chain = mix_effects(s,c.track)
+            if c.index < chain.len() { mix_fx_format(chain[c.index].kind,c.field,v) } else { "" }
+        }
+        6 => "${mix_signed(v,1)} dB"
+        7 => match c.field {
+            2 => "${mix_fixed(v,1)} : 1"
+            3 => "${mix_fixed(v,if v < 10.0 { 1 } else { 0 })} ms"
+            4 => "${mix_fixed(v,0)} ms"
+            0 => "${mix_fixed(v,1)} dB"
+            _ => "${mix_signed(v,1)} dB"
+        }
+        _ => ""
+    }
+}
+
+fn mix_time(v: f32) -> str { if v < 1.0 { "${mix_fixed(v*1000.0,0)} ms" } else { "${mix_fixed(v,2)} s" } }
+
+pub fn mix_name(s: Studio, c: MixCtl) -> str {
+    if c.kind >= MC_PLUG { return mix_rack_name(s,c) }
+    match c.kind {
+        1 => "Master"
+        2 => match c.field {
+            0 => "Volume"
+            1 => "Pan"
+            2 => "Tone"
+            3 => "Reso"
+            4 => "Morph"
+            5 => "Motion"
+            6 => "Width"
+            7 => "Space"
+            _ => "Delay"
+        }
+        3 => match c.field {
+            0 => "Attack"
+            1 => "Decay"
+            2 => "Sustain"
+            3 => "Release"
+            4 => "Blend"
+            5 => "Pitch"
+            6 => "Detune"
+            7 => "Interval"
+            8 => "FM"
+            9 => "LFO rate"
+            10 => "Start"
+            11 => "End"
+            _ => "FX blend"
+        }
+        4 => "Amount"
+        5 => {
+            let chain = mix_effects(s,c.track)
+            if c.index < chain.len() { mix_fx_label(chain[c.index].kind,c.field) } else { "" }
+        }
+        6 => "Send"
+        7 => match c.field { 0 => "Depth", 1 => "Threshold", 2 => "Ratio", 3 => "Attack", _ => "Release" }
+        _ => ""
+    }
+}
+
+/// One exact engine edit, rebuilt from the newest session so other changes survive.
+pub fn mix_op(s: Studio, c: MixCtl, v: f32) -> str {
+    let (lo,hi) = mix_bounds(c)
+    let value = clamp(v,lo,hi)
+    if c.kind == MC_MASTER { return "{\"op\":\"master\",\"gain\":${num(value)}}" }
+    if c.kind >= MC_PLUG { return mix_rack_set(s,c,value) }
+    if c.kind == MC_FX {
+        let chain = mix_effects(s,c.track)
+        if c.index >= chain.len() { return "" }
+        match c.field {
+            0 => { chain[c.index].mix = value }
+            1 => { chain[c.index].amount = value }
+            2 => { chain[c.index].tone = value }
+            _ => { chain[c.index].time = value }
+        }
+        return mix_inserts_op(c.track,chain)
+    }
+    let i = mix_find(s,c.track)
+    if i == s.song.tracks.len() { return "" }
+    if c.kind == MC_TRACK {
+        let set = "\"${mix_param(c.field)}\":${num(value)}"
+        if c.field >= MP_TONE && c.field <= MP_WIDTH { return mix_patch_op(c.track,set) }
+        return "{\"op\":\"track\",\"track\":${c.track},${set}}"
+    }
+    if c.kind == MC_PATCH {
+        let p = mix_patch(s.song.tracks[i])
+        if c.field == MF_LAYER || c.field == MF_INTERVAL {
+            return mix_patch_op(c.track,"\"${mix_field(c.field)}\":${std.f32.round(value).to_i64()}")
+        }
+        if c.field == MF_START { value = clamp(value,0.0,p.sample_end-0.001) }
+        if c.field == MF_END { value = clamp(value,p.sample_start+0.001,1.0) }
+        return mix_patch_op(c.track,"\"${mix_field(c.field)}\":${num(value)}")
+    }
+    if c.kind == MC_MOD {
+        let p = mix_patch(s.song.tracks[i])
+        if c.index >= p.mods.len() { return "" }
+        p.mods[c.index].amount = value
+        return mix_mods_op(c.track,p.mods)
+    }
+    let route = mix_route(s.song.tracks[i])
+    if c.kind == MC_SEND {
+        for x in 0u64..route.sends.len() {
+            if route.sends[x].target == c.index { return mix_send_op(c.track,c.index,num(value),route.sends[x].pre) }
+        }
+        return ""
+    }
+    if route.duck is .Some(d) {
+        let next = d
+        match c.field {
+            0 => { next.depth_db = value }
+            1 => { next.threshold_db = value }
+            2 => { next.ratio = value }
+            3 => { next.attack_ms = value }
+            _ => { next.release_ms = value }
+        }
+        return mix_duck_op(c.track,next)
+    }
+    ""
+}
+
+pub fn mix_patch_op(track: u64, fields: str) -> str { "{\"op\":\"patch\",\"track\":${track},\"patch\":{${fields}}}" }
+pub fn mix_mods_op(track: u64, mods: Vec<MixMod>) -> str { mix_patch_op(track,"\"mods\":${std.json.encode<Vec<MixMod>>(mods)}") }
+pub fn mix_inserts_op(track: u64, chain: Vec<MixFx>) -> str {
+    let id = if track == 0u64 { "null" } else { "${track}" }
+    "{\"op\":\"inserts\",\"track\":${id},\"effects\":${std.json.encode<Vec<MixFx>>(chain)}}"
+}
+pub fn mix_send_op(track: u64, target: u64, level: str, pre: bool) -> str {
+    "{\"op\":\"send\",\"track\":${track},\"target\":${target},\"db\":${level},\"pre\":${pre}}"
+}
+pub fn mix_duck_op(track: u64, d: MixDuck) -> str {
+    "{\"op\":\"duck\",\"track\":${track},\"sidechain\":${std.json.encode<MixDuck>(d)}}"
+}
+
+pub fn mix_new_fx(kind: str) -> MixFx {
+    let (mix,amount,tone,time) = match kind {
+        "bell_eq" => (1.0f32,0.5666667f32,0.6666667f32,0.4f32)
+        "low_cut" => (1.0f32,0.25f32,0.2857143f32,1.0f32)
+        "tape" => (1.0f32,0.32f32,0.68f32,0.12f32)
+        "pump" => (1.0f32,0.55f32,0.5f32,0.5f32)
+        "auto_pan" => (1.0f32,0.58f32,0.15f32,0.5f32)
+        "phaser" => (0.5f32,0.45f32,0.55f32,0.45f32)
+        _ => (0.35f32,0.4f32,0.55f32,0.5f32)
+    }
+    MixFx { kind: kind.clone(), mix, amount, tone, time }
+}
+
+pub fn mix_kind(i: u64) -> str {
+    match i {
+        0 => "drive"
+        1 => "filter"
+        2 => "chorus"
+        3 => "delay"
+        4 => "reverb"
+        5 => "compressor"
+        6 => "bell_eq"
+        7 => "low_cut"
+        8 => "tape"
+        9 => "pump"
+        10 => "auto_pan"
+        _ => "phaser"
+    }
+}
+
+pub fn mix_fx_title(kind: str) -> str {
+    match kind {
+        "drive" => "Drive"
+        "filter" => "Filter"
+        "chorus" => "Chorus"
+        "delay" => "Delay"
+        "reverb" => "Reverb"
+        "compressor" => "Compressor"
+        "bell_eq" => "Bell EQ"
+        "low_cut" => "Low cut"
+        "tape" => "Tape"
+        "pump" => "Pump"
+        "auto_pan" => "Auto pan"
+        "phaser" => "Phaser"
+        _ => kind.clone()
+    }
+}
+
+pub fn mix_fx_about(kind: str) -> str {
+    match kind {
+        "drive" => "Add harmonics and asymmetry"
+        "filter" => "Sweep from low to high pass"
+        "chorus" => "Widen with shifting delays"
+        "delay" => "Bounce repeats across the stereo field"
+        "reverb" => "Place the sound in a room"
+        "compressor" => "Even out the dynamics"
+        "bell_eq" => "Lift or cut a band of frequencies"
+        "low_cut" => "Remove rumble and low end"
+        "tape" => "Soften transients and add wow"
+        "pump" => "Duck in time without a sidechain"
+        "auto_pan" => "Move in time from left to right"
+        _ => "Sweep six stages of phase cancellation"
+    }
+}
+
+pub fn mix_fx_color(kind: str) -> u32 {
+    match kind {
+        "drive" => PEACH
+        "tape" => PEACH
+        "filter" => MINT
+        "bell_eq" => MINT
+        "low_cut" => MINT
+        "chorus" => color(6)
+        "reverb" => color(6)
+        "delay" => color(6)
+        "pump" => color(3)
+        "compressor" => color(3)
+        _ => LILAC
+    }
+}
+
+pub fn mix_fx_label(kind: str, field: u32) -> str {
+    if field == MX_MIX { return "Mix" }
+    let (a,b,c) = match kind {
+        "drive" => ("Drive","Roll-off","Symmetry")
+        "filter" => ("Resonance","Cutoff","Mode")
+        "chorus" => ("Depth","Center","Rate")
+        "delay" => ("Feedback","Roll-off","Division")
+        "reverb" => ("Diffusion","Roll-off","Decay")
+        "compressor" => ("Compress","Attack","Release")
+        "bell_eq" => ("Gain","Frequency","Q")
+        "low_cut" => ("Q","Cutoff","Slope")
+        "tape" => ("Drive","Roll-off","Wow")
+        "pump" => ("Duck","Recovery","Cycle")
+        "auto_pan" => ("Depth","Shape","Cycle")
+        _ => ("Feedback","Center","Rate")
+    }
+    if field == MX_AMOUNT { a } else if field == MX_TONE { b } else { c }
+}
+
+fn mix_choice(v: f32, options: str) -> str {
+    let list = std.text.split(options,"|")
+    let i = std.f32.round(clamp(v,0.0,1.0)*(list.len()-1).to_f32()).to_u64()
+    list[i].clone()
+}
+
+pub fn mix_fx_format(kind: str, field: u32, v: f32) -> str {
+    if field == MX_AMOUNT {
+        return match kind {
+            "delay" => "${mix_fixed(v*87.0,0)}%"
+            "bell_eq" => "${mix_signed(v*30.0-15.0,1)} dB"
+            "low_cut" => mix_fixed(0.5*std.f32.exp2(v*2.0),2)
+            "tape" => "${mix_fixed(18.0*v,1)} dB"
+            "pump" => "${mix_fixed(24.0*v,1)} dB"
+            "phaser" => "${mix_fixed(v*80.0,0)}%"
+            _ => mix_percent(v)
+        }
+    }
+    if field == MX_TONE {
+        return match kind {
+            "drive" => mix_hz(540.0*std.f32.exp2(4.66*v))
+            "delay" => mix_hz(540.0*std.f32.exp2(4.66*v))
+            "reverb" => mix_hz(540.0*std.f32.exp2(4.66*v))
+            "filter" => mix_hz(35.0*std.f32.exp2(9.0*v))
+            "chorus" => "${mix_fixed(9.0+14.0*v,1)} ms"
+            "compressor" => "${mix_fixed(0.7+38.0*v*v,1)} ms"
+            "bell_eq" => mix_hz(30.0*std.f32.exp2(9.0*v))
+            "low_cut" => mix_hz(20.0*std.f32.exp2(7.0*v))
+            "tape" => mix_hz(4000.0*std.f32.exp2(2.0*v))
+            "phaser" => mix_hz(100.0*std.f32.exp2(5.0*v))
+            _ => mix_percent(v)
+        }
+    }
+    if field == MX_TIME {
+        return match kind {
+            "drive" => "${mix_signed((v-0.5)*200.0,0)}%"
+            "filter" => mix_choice(v,"Low|Low / BP|Band|BP / High|High")
+            "chorus" => mix_hz(0.075+2.2*v*v)
+            "delay" => mix_choice(v,"⅛ beat|⅙ beat|¼ beat|⅓ beat|½ beat|¾ beat|1 beat|1½ beats|2 beats")
+            "compressor" => "${mix_fixed(33.0+580.0*v*v,0)} ms"
+            "bell_eq" => mix_fixed(0.25*std.f32.exp2(v*5.0),2)
+            "low_cut" => "${mix_fixed(12.0+12.0*v,0)} dB/oct"
+            "tape" => "${mix_fixed(v*3.0,2)} ms"
+            "pump" => mix_choice(v,"¼ beat|½ beat|1 beat|2 beats|4 beats")
+            "auto_pan" => mix_choice(v,"¼ beat|½ beat|1 beat|2 beats|4 beats|8 beats|16 beats")
+            "phaser" => mix_hz(0.05*std.f32.exp2(v*6.0))
+            _ => mix_percent(v)
+        }
+    }
+    mix_percent(v)
+}
+
+pub fn mix_title(raw: str) -> str {
+    match raw {
+        "keys" => "Keys"
+        "kit" => "Kit"
+        "bass" => "Bass"
+        "sub" => "Sub"
+        "pluck" => "Pluck"
+        "pad" => "Pad"
+        "lead" => "Lead"
+        "bell" => "Bell"
+        "synth" => "Synth"
+        "sampler" => "Sampler"
+        "sine" => "Sine"
+        "triangle" => "Triangle"
+        "saw" => "Saw"
+        "pulse" => "Pulse"
+        "noise" => "Noise"
+        "lfo" => "LFO"
+        "velocity" => "Velocity"
+        "envelope" => "Envelope"
+        "key" => "Key"
+        "random" => "Random"
+        "tone" => "Tone"
+        "tune" => "Tune"
+        "pan" => "Pan"
+        "amplitude" => "Amplitude"
+        "morph" => "Morph"
+        _ => raw.clone()
+    }
+}

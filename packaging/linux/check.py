@@ -148,7 +148,7 @@ def wav(data, channels, rate, width):
 def studio():
     skill = Path(APP).parent / "skills/cadence"
     files = {str(p.relative_to(skill)) for p in skill.rglob("*") if p.is_file()}
-    assert files == {"SKILL.md", "START.md", "references/five-past.md", "references/extensions.md", "references/arranging.md"}, files
+    assert files == {"SKILL.md", "START.md", "references/five-past.md", "references/extensions.md", "references/arranging.md", "references/scores.md"}, files
     assert all((skill / f).stat().st_size for f in files)
     print("Bundled Cadence skill, setup and example beside the executable: OK")
     home = Path.home() / ".local/share/cadence-studio"

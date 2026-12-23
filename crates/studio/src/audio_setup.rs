@@ -1,4 +1,4 @@
-use crate::{Studio, storage, ui::Modal};
+use crate::{Studio, capture::Phase, storage, ui::Modal};
 use anyhow::{Context, Result, ensure};
 use cadence_audio::{
     PreparedOutput, Recorder, RecordingStatus,
@@ -255,10 +255,17 @@ impl Studio {
     }
 
     pub fn setup_locked(&self) -> bool {
+        self.input.editor.is_some() || self.input_locked()
+    }
+
+    pub fn input_locked(&self) -> bool {
         self.silent
             || self.engine.is_none()
-            || self.input.take.is_some()
-            || self.input.editor.is_some()
+            || self
+                .input
+                .take
+                .as_ref()
+                .is_some_and(|t| t.phase != Phase::Review || self.input.editor.is_none())
             || self.printing.active()
             || self.recording.is_some()
             || self.launcher.active()
@@ -276,7 +283,7 @@ impl Studio {
     }
 
     pub fn scan_audio(&mut self, input: bool) {
-        if self.setup_locked() || self.audio.scanning() {
+        if self.input_locked() || self.audio.scanning() {
             return;
         }
         self.audio.picker = Some(input);
@@ -310,6 +317,14 @@ impl Studio {
         if settings.output != self.audio.active.output {
             self.open_output(settings, true);
         } else {
+            self.audio.commit(settings);
+        }
+    }
+
+    pub fn choose_input(&mut self, input: Input) {
+        if !self.input_locked() {
+            let mut settings = self.audio.active.clone();
+            settings.input = input;
             self.audio.commit(settings);
         }
     }

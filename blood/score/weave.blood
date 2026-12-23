@@ -1,0 +1,521 @@
+namespace notation
+
+priv fn music(cmd: str) -> bool { cmd == "play" || cmd == "line" || cmd == "change" }
+
+priv fn same(a: Tone, b: Note) -> bool {
+    a.pitch == b.pitch && near(a.start, b.start) && near(a.length, b.length) && level(a.velocity, b.velocity)
+}
+
+priv fn place(mut words: Vec<str>, i: u64, value: f64) {
+    let old = time(words[i]) ?? UNSET
+    if (old - value).abs() > 0.0000005 { words[i] = beat(value) }
+}
+
+priv fn rename(mut words: Vec<str>, i: u64, name: str) {
+    let old = quoted(words[i]) ?? ""
+    if old != name { words[i] = quote(name) }
+}
+
+@derive(Copy)
+priv struct Shift {
+    priv time: f64 = 0.0
+    priv pitch: i64 = 0
+}
+
+priv fn moved(t: Tone, by: Shift) -> Tone {
+    Tone { start: t.start + by.time, pitch: (t.pitch.to_i64() + by.pitch).to_u64(), ..t }
+}
+
+/// How a whole row moved, when every note it still sounds moved alike.
+priv fn drift(tones: Vec<Tone>, fate: Vec<u64>, wanted: Vec<Note>, row: u64) -> Shift {
+    let out = Shift {}
+    let first = true
+    let time = true
+    let pitch = true
+    for i in 0..tones.len() {
+        if tones[i].row != row || fate[i] == 0 { continue }
+        let to = wanted[fate[i] - 1]
+        let by = to.start - tones[i].start
+        let key = to.pitch.to_i64() - tones[i].pitch.to_i64()
+        if first { out = Shift { time: by, pitch: key }; first = false; continue }
+        if !near(by, out.time) { time = false }
+        if key != out.pitch { pitch = false }
+    }
+    if !time || near(out.time, 0.0) { out.time = 0.0 }
+    if !pitch { out.pitch = 0 }
+    out
+}
+
+/// Rewrites the cells of a `line` in place. Notes that no longer sit near their cell go to `loose`.
+priv fn retouch(mut row: Row, index: u64, tones: Vec<Tone>, fate: Vec<u64>, wanted: Vec<Note>, by: Shift, kit: bool, mut loose: Vec<Note>) fails { Problem } {
+    let flow = Flow {}
+    let sounding = false
+    for slot in 2..row.words.len() {
+        let word = row.words[slot].clone()
+        if word == "|" { continue }
+        if steer(mut flow, word)? { continue }
+        let c = cell(word)?
+        if c.parts.is_empty() { continue }
+        let step = if c.step == UNSET { flow.step } else { c.step }
+        let members = word.split("+")
+        let parts: Vec<Part> = []
+        let names: Vec<str> = []
+        let changed = false
+        for j in 0..c.parts.len() {
+            let old = c.parts[j]
+            let member = members[j]
+            let name = member[0..stem(member)].clone()
+            let next = Part {
+                pitch: old.pitch, nudge: old.nudge, held: hold(c.step, old.held, flow),
+                velocity: if old.velocity == UNSET { flow.velocity } else { old.velocity },
+            }
+            let keep = true
+            for i in 0..tones.len() {
+                let t = tones[i]
+                if t.row != index || t.slot != slot || t.part != j { continue }
+                if fate[i] == 0 { keep = false; changed = true; break }
+                let to = wanted[fate[i] - 1]
+                let here = moved(t, Shift { time: by.time, pitch: 0 })
+                if same(here, to) { break }
+                changed = true
+                if !near(to.start, here.start) {
+                    next.nudge = tidy(next.nudge + to.start - here.start)
+                    if next.nudge.abs() > std.num.max(0.0626, step / 2.0) + 0.0000001 {
+                        keep = false
+                        loose.push(Note { from: 0, ..to })
+                        break
+                    }
+                }
+                next.pitch = to.pitch
+                if !near(to.length, here.length) { next.held = tidy(to.length) }
+                if !level(to.velocity, here.velocity) { next.velocity = soft(to.velocity) }
+                break
+            }
+            if keep { parts.push(next); names.push(respell(name, old.pitch, next.pitch, kit)) }
+        }
+        if !parts.is_empty() { sounding = true }
+        if changed { row.now[slot] = write_cell(parts, step, c.step != UNSET, flow, kit, names) }
+    }
+    if !sounding { row.now = [] }
+}
+
+priv fn change_line(from: Tone, name: str, to: Option<Note>, kit: bool) -> Vec<str> {
+    let out: Vec<str> = ["change", beat(from.start), name.clone()]
+    let .Some(note) = to else { out.push("."); return out }
+    let word = respell(name, from.pitch, note.pitch, kit)
+    if !near(note.length, from.length) { word.push(":"); word.push(span(note.length)) }
+    if !level(note.velocity, from.velocity) { word.push("!"); word.push(decimal(note.velocity, 3)) }
+    out.push(word)
+    if !near(note.start, from.start) { out.push("at"); out.push(beat(note.start)) }
+    out
+}
+
+/// The row that first sounded a note, before any `change` lines.
+priv fn root(rows: Vec<Row>, tone: Tone) -> u64 {
+    let at = tone.row
+    let guard: u64 = 0
+    while rows[at].words[0] == "change" && guard < 100000 { at = rows[at].prior.row; guard += 1 }
+    at
+}
+
+/// Fits one clip's text to `clip`, touching only what differs. True when anything changed.
+priv fn weave_clip(mut r: Reader, k: u64, clip: Clip, relay: bool, bar: f64, kit: bool) -> bool fails { Problem } {
+    let tones = r.notes[k].clone()
+    let fate: Vec<u64> = []
+    for t in tones { fate.push(0) }
+    let loose: Vec<Note> = []
+    let settled = !relay
+    for j in 0..clip.notes.len() {
+        let n = clip.notes[j]
+        if n.from == 0 || n.from > tones.len() || fate[n.from - 1] > 0 || tones[n.from - 1].pitch > 127 {
+            loose.push(n)
+            settled = false
+        } else {
+            fate[n.from - 1] = j + 1
+            if !same(tones[n.from - 1], n) { settled = false }
+        }
+    }
+    for i in 0..tones.len() { if fate[i] == 0 && tones[i].pitch <= 127 { settled = false } }
+    if settled { return false }
+
+    let lo = r.heads[k] + 1
+    let hi = lo
+    while hi < r.rows.len() && music(r.rows[hi].words[0]) { hi += 1 }
+    let tail: Vec<str> = []
+    if relay {
+        for i in lo..hi { r.rows[i].now = [] }
+        loose = clip.notes.clone()
+    } else {
+        let roots: Vec<u64> = []
+        for t in tones { roots.push(root(r.rows, t)) }
+        let shifts: Vec<Shift> = []
+        for i in lo..hi {
+            shifts.push(Shift {})
+            let cmd = r.rows[i].words[0].clone()
+            if cmd == "change" { continue }
+            let by = drift(tones, fate, clip.notes, i)
+            let at = time(r.rows[i].words[1])?
+            if at + by.time < 0.0 { by.time = 0.0 }
+            if cmd == "line" { by.pitch = 0 }
+            shifts[i - lo] = by
+            if by.time != 0.0 { r.rows[i].now[1] = beat(at + by.time) }
+            if cmd == "line" {
+                retouch(mut r.rows[i], i, tones, fate, clip.notes, by, kit, mut loose)?
+                continue
+            }
+            let play = playing(r.rows[i].words)?
+            let laps: u64 = 0
+            for t in 0..tones.len() {
+                if roots[t] == i && fate[t] > 0 && tones[t].lap + 1 > laps { laps = tones[t].lap + 1 }
+            }
+            let direct: u64 = 0
+            let odd: Vec<u64> = []
+            for t in 0..tones.len() {
+                if tones[t].row != i || tones[t].lap >= laps { continue }
+                direct += 1
+                if fate[t] == 0 || !same(moved(tones[t], by), clip.notes[fate[t] - 1]) { odd.push(t) }
+            }
+            let unroll = odd.len() > 8 && odd.len() * 2 > direct
+            if laps == 0 || unroll {
+                r.rows[i].now = []
+                for t in 0..tones.len() {
+                    if roots[t] == i && fate[t] > 0 { loose.push(Note { from: 0, ..clip.notes[fate[t] - 1] }) }
+                }
+                for c in lo..hi {
+                    if r.rows[c].words[0] == "change" && root(r.rows, r.rows[c].prior) == i { r.rows[c].now = [] }
+                }
+                continue
+            }
+            if laps < play.count || by.pitch != 0 {
+                let words: Vec<str> = ["play", r.rows[i].now[1].clone(), r.rows[i].now[2].clone()]
+                if laps > 1 { words.push("x$laps") }
+                let shift = play.shift + by.pitch
+                if shift > 0 { words.push("+$shift") }
+                if shift < 0 { words.push("$shift") }
+                r.rows[i].now = words
+                for c in lo..hi {
+                    if r.rows[c].words[0] == "change" && r.rows[c].prior.lap >= laps && root(r.rows, r.rows[c].prior) == i { r.rows[c].now = [] }
+                }
+            }
+            for t in odd {
+                let from = moved(tones[t], by)
+                let to: Option<Note> = if fate[t] == 0 { .None } else { .Some(clip.notes[fate[t] - 1]) }
+                tail.push(std.text.join(change_line(from, spelled(from.pitch, kit), to, kit), " "))
+            }
+        }
+        for i in lo..hi {
+            if r.rows[i].words[0] != "change" || r.rows[i].now.is_empty() { continue }
+            let prior = r.rows[i].prior
+            let by = if r.rows[prior.row].words[0] == "change" { Shift {} } else { shifts[prior.row - lo] }
+            let from = moved(prior, by)
+            if by.time != 0.0 { r.rows[i].now[1] = beat(from.start) }
+            if by.pitch != 0 { r.rows[i].now[2] = respell(r.rows[i].words[2], prior.pitch, from.pitch, kit) }
+            for t in 0..tones.len() {
+                if tones[t].row != i || tones[t].pitch > 127 { continue }
+                let name = r.rows[i].now[2].clone()
+                if fate[t] == 0 { r.rows[i].now = change_line(from, name, .None, kit); break }
+                let to = clip.notes[fate[t] - 1]
+                let here = tones[t]
+                if r.rows[i].words.len() == 4 { here.start += by.time }
+                if same(here, to) { break }
+                if same(from, to) { r.rows[i].now = []; break }
+                let next = change_line(from, name, .Some(to), kit)
+                let old = r.rows[i].words[3]
+                let word = old[0..stem(old)].clone()
+                if here.pitch == to.pitch { next[3] = "$word${next[3][stem(next[3])..next[3].len()]}" }
+                next[1] = r.rows[i].now[1].clone()
+                r.rows[i].now = next
+                break
+            }
+        }
+    }
+    for text in move compose(loose, bar, kit) { tail.push(move text) }
+    let last = hi - 1
+    for text in tail { r.rows[last].after.push("  $text") }
+    true
+}
+
+/// The lines each thing owns: the comments right above a track or clip travel with it.
+@derive(Copy)
+priv struct Block {
+    priv from: u64
+    priv to: u64
+}
+
+priv fn first_line(raw: Vec<str>, marked: Set<u64>, row: Row) -> u64 {
+    let at = row.line - 1
+    while at > 0 && !marked.contains(at - 1) {
+        let above = raw[at - 1]
+        if !above.trim().is_empty() && blank(above.byte(0)) { break }
+        at -= 1
+    }
+    at
+}
+
+priv fn render(mut out: Vec<str>, raw: Vec<str>, r: Reader, block: Block) {
+    let row: u64 = 0
+    let crlf = raw[0].ends_with("\r")
+    for i in block.from..block.to {
+        while row < r.rows.len() && r.rows[row].line - 1 < i { row += 1 }
+        if row >= r.rows.len() || r.rows[row].line - 1 != i { out.push(raw[i].clone()); continue }
+        let it = r.rows[row]
+        let n = it.words.len()
+        let tail = it.cols[n - 1] + it.words[n - 1].len()
+        let rest = raw[i][tail..raw[i].len()]
+        if it.now.is_empty() {
+            if !rest.trim().is_empty() { out.push("${raw[i][0..it.cols[0]]}${rest.trim()}${if crlf { "\r" } else { "" }}") }
+        } else if it.now == it.words {
+            out.push(raw[i].clone())
+        } else {
+            let line = raw[i][0..it.cols[0]].clone()
+            for w in 0..it.now.len() {
+                if w > 0 {
+                    if w < n { line.push(raw[i][it.cols[w - 1] + it.words[w - 1].len()..it.cols[w]]) } else { line.push(" ") }
+                }
+                line.push(it.now[w])
+            }
+            line.push(rest)
+            out.push(line)
+        }
+        for extra in it.after { out.push("$extra${if crlf { "\r" } else { "" }}") }
+    }
+}
+
+priv fn timing(mut r: Reader, target: Score) {
+    let song: u64 = 0
+    rename(mut r.rows[song].now, 1, target.name)
+    place(mut r.rows[song].now, 2, target.length)
+    if (target.bpm - r.score.bpm).abs() > 0.0000005 { r.rows[song].now[3] = exact(target.bpm) }
+    let named = false
+    for i in 0..r.rows.len() {
+        if r.rows[i].words[0] != "studio" { continue }
+        named = true
+        if target.studio.is_empty() { r.rows[i].now = [] } else { r.rows[i].now[1] = target.studio.clone() }
+    }
+    if !named && !target.studio.is_empty() { r.rows[song].after.push(studio_line(target)) }
+    let anchor: u64 = 0
+    let looped = false
+    let mixed = false
+    let met: Set<i64> = Set.new()
+    let paced: Set<i64> = Set.new()
+    for i in 0..r.rows.len() {
+        let cmd = r.rows[i].words[0].clone()
+        if cmd == "track" { break }
+        if cmd == "meter" {
+            anchor = i
+            let old = meter_row(r.rows[i].words) ?? Meter { beat: 0.0, numerator: 4, denominator: 4 }
+            let kept = false
+            for m in target.meters {
+                if !near(m.beat, old.beat) { continue }
+                kept = true
+                met.insert(micros(m.beat))
+                if m.numerator != old.numerator || m.denominator != old.denominator { r.rows[i].now[2] = "${m.numerator}/${m.denominator}" }
+            }
+            if !kept { r.rows[i].now = [] }
+        } else if cmd == "tempo" {
+            anchor = i
+            let old = tempo_row(r.rows[i].words) ?? Tempo { beat: 0.0, bpm: 120.0 }
+            let kept = false
+            for t in target.tempos {
+                if !near(t.beat, old.beat) { continue }
+                kept = true
+                paced.insert(micros(t.beat))
+                if (t.bpm - old.bpm).abs() > 0.0000005 { r.rows[i].now[2] = exact(t.bpm) }
+                if t.ramp && !old.ramp { r.rows[i].now.push("ramp") }
+                if !t.ramp && old.ramp { r.rows[i].now.pop() ?? "" }
+            }
+            if !kept { r.rows[i].now = [] }
+        } else if cmd == "loop" {
+            looped = true
+            place(mut r.rows[i].now, 1, target.loop_start)
+            place(mut r.rows[i].now, 2, target.loop_end)
+            r.rows[i].now[3] = if target.looping { "on" } else { "off" }
+        } else if cmd == "mix" {
+            mixed = true
+            set_mix(mut r.rows[i].now, target)
+            if r.rows[i].now.len() == 1 { r.rows[i].now = [] }
+        }
+    }
+    for m in target.meters { if !met.contains(micros(m.beat)) { r.rows[anchor].after.push(meter_line(m)) } }
+    for t in target.tempos { if !paced.contains(micros(t.beat)) { r.rows[anchor].after.push(tempo_line(t)) } }
+    if !looped && !loops_whole(target) { r.rows[anchor].after.push(loop_line(target)) }
+    if !mixed {
+        let mix: Vec<str> = ["mix"]
+        set_mix(mut mix, target)
+        if mix.len() > 1 { r.rows[anchor].after.push(std.text.join(mix, " ")) }
+    }
+}
+
+priv fn alike(a: Vec<Note>, b: Vec<Note>) -> bool {
+    if a.len() != b.len() { return false }
+    let x = a.clone()
+    let y = b.clone()
+    x.sort_by { m, n => by_start(m, n) }
+    y.sort_by { m, n => by_start(m, n) }
+    for i in 0..x.len() {
+        if x[i].pitch != y[i].pitch || !near(x[i].start, y[i].start) || !near(x[i].length, y[i].length) || !level(x[i].velocity, y[i].velocity) { return false }
+    }
+    true
+}
+
+priv fn by_start(a: Note, b: Note) -> Ordering {
+    let pitch = a.pitch.cmp(b.pitch)
+    if pitch != .Equal { return pitch }
+    micros(a.start).cmp(micros(b.start))
+}
+
+/// Text for a clip that has none yet. A copy of a written clip reads like the one it came from.
+priv fn fresh_clip(mut out: Vec<str>, r: Reader, target: Score, clip: Clip, homes: Map<u64, u64>, kit: bool, end: str) {
+    out.push("${clip_line(clip)}$end")
+    if clip.notes.is_empty() { return }
+    for track in target.tracks {
+        if track.kit != kit { continue }
+        for other in track.clips {
+            if other.id == clip.id || other.notes.len() != clip.notes.len() { continue }
+            let .Some(k) = homes.lookup(other.id) else { continue }
+            if !alike(other.notes, clip.notes) { continue }
+            let i = r.heads[k] + 1
+            for text in r.rows[i - 1].after { out.push("$text$end") }
+            while i < r.rows.len() && music(r.rows[i].words[0]) {
+                if !r.rows[i].now.is_empty() { out.push("  ${std.text.join(r.rows[i].now, " ")}$end") }
+                for text in r.rows[i].after { out.push("$text$end") }
+                i += 1
+            }
+            return
+        }
+    }
+    for text in compose(clip.notes, bar_at(target, clip.start), kit) { out.push("  $text$end") }
+}
+
+priv fn revise(text: str, target: Score, relay: Set<u64>, mut touched: Set<u64>) -> str fails { Problem } {
+    let r = read(text)?
+    let raw: Vec<str> = []
+    for line in text.split("\n") { raw.push(line.clone()) }
+    let end = if raw[0].ends_with("\r") { "\r" } else { "" }
+    timing(mut r, target)
+
+    let marked: Set<u64> = Set.new()
+    for row in r.rows { marked.insert(row.line - 1) }
+    let heads: Map<u64, Block> = Map.new()
+    let bodies: Map<u64, Block> = Map.new()
+    let homes: Map<u64, u64> = Map.new()
+    let parents: Map<u64, u64> = Map.new()
+    let rows: Map<u64, u64> = Map.new()
+    let top: u64 = raw.len()
+    let finish: u64 = raw.len()
+    let open: Option<(bool, u64, u64)> = .None
+    let track: u64 = 0
+    let clips: u64 = 0
+    for i in 0..r.rows.len() {
+        let cmd = r.rows[i].words[0].clone()
+        if cmd != "track" && cmd != "clip" && cmd != "end" { continue }
+        let at = first_line(raw, marked, r.rows[i])
+        if open is .Some(o) {
+            if o.0 { heads.insert(o.1, Block { from: o.2, to: at }) } else { bodies.insert(o.1, Block { from: o.2, to: at }) }
+        } else { top = at }
+        if cmd == "end" { finish = at; break }
+        let id = whole(r.rows[i].words[1])?
+        rows.insert(id, i)
+        if cmd == "track" { track = id; open = .Some((true, id, at)) }
+        else {
+            homes.insert(id, clips)
+            parents.insert(id, track)
+            clips += 1
+            open = .Some((false, id, at))
+        }
+    }
+
+    for t in target.tracks {
+        if heads.contains(t.id) {
+            let i = rows.lookup(t.id) ?? 0
+            rename(mut r.rows[i].now, 2, t.name)
+            let sound: str = if t.sound.is_empty() { "studio" } else { quote(t.sound) }
+            if r.rows[i].now[3] != sound { r.rows[i].now[3] = sound }
+            set_track(mut r.rows[i].now, t)
+        }
+        for c in t.clips {
+            let .Some(k) = homes.lookup(c.id) else { continue }
+            let i = r.heads[k]
+            rename(mut r.rows[i].now, 2, c.name)
+            place(mut r.rows[i].now, 3, c.start)
+            place(mut r.rows[i].now, 4, c.length)
+            flag(mut r.rows[i].now, "mute", c.muted)
+            flag(mut r.rows[i].now, "audio", c.audio)
+            if weave_clip(mut r, k, c, relay.contains(c.id), bar_at(target, c.start), t.kit)? { touched.insert(c.id) }
+        }
+    }
+
+    let out: Vec<str> = []
+    render(mut out, raw, r, Block { from: 0, to: top })
+    for t in target.tracks {
+        if heads.lookup(t.id) is .Some(block) { render(mut out, raw, r, block) }
+        else {
+            if !out.is_empty() && !out[out.len() - 1].trim().is_empty() { out.push(end.clone()) }
+            out.push("${track_line(t)}$end")
+        }
+        let order: Vec<u64> = []
+        for key in bodies.keys_view() {
+            if (parents.lookup(key) ?? 0) != t.id { continue }
+            for i in 0..t.clips.len() { if t.clips[i].id == key { order.push(i) } }
+        }
+        for i in 0..t.clips.len() {
+            if (parents.lookup(t.clips[i].id) ?? 0) == t.id && t.id > 0 { continue }
+            let at = order.len()
+            for j in 0..order.len() { if t.clips[order[j]].start > t.clips[i].start { at = j; break } }
+            order.insert(at, i) ?? ()
+        }
+        for i in order {
+            let c = t.clips[i]
+            if bodies.lookup(c.id) is .Some(block) { render(mut out, raw, r, block) }
+            else { fresh_clip(mut out, r, target, c, homes, t.kit, end) }
+        }
+    }
+    render(mut out, raw, r, Block { from: finish, to: raw.len() })
+    std.text.join(out, "\n")
+}
+
+/// Clips whose notes don't say what was asked, or a problem when something else is off.
+priv fn check(got: Score, want: Score) -> Vec<u64> fails { Problem } {
+    let bad: Vec<u64> = []
+    let off = got.name != want.name || got.studio != want.studio || !near(got.length, want.length) || got.tracks.len() != want.tracks.len()
+        || got.tempos.len() != want.tempos.len() || got.meters.len() != want.meters.len()
+    if off { fail Problem { message: "couldn't write the song settings as a score" } }
+    for i in 0..want.tracks.len() {
+        let a = got.tracks[i]
+        let b = want.tracks[i]
+        if a.id != b.id || a.name != b.name || a.sound != b.sound || a.clips.len() != b.clips.len() {
+            fail Problem { message: "couldn't write track ${b.id} as a score" }
+        }
+        for c in b.clips {
+            let found = false
+            for d in a.clips {
+                if d.id != c.id { continue }
+                found = true
+                let live: Vec<Note> = []
+                for n in d.notes { if n.pitch <= 127 { live.push(n) } }
+                if !alike(live, c.notes) || !near(d.start, c.start) || !near(d.length, c.length) { bad.push(c.id) }
+            }
+            if !found { fail Problem { message: "couldn't write clip ${c.id} as a score" } }
+        }
+    }
+    bad
+}
+
+/// The same text with the fewest edits that make it say `target`. Patterns stay patterns;
+/// a clip is only laid out again when no smaller edit reads back correctly.
+priv fn weave(text: str, target: Score) -> str fails { Problem } {
+    let relay: Set<u64> = Set.new()
+    let touched: Set<u64> = Set.new()
+    let first = revise(text, target, relay, mut touched)?
+    let wrong: Option<Vec<u64>> = try { .Some(check(read(first)?.score, target)?) } catch { Problem { .. } => .None }
+    if wrong is .Some(bad) {
+        if bad.is_empty() { return first }
+        for id in bad { relay.insert(id) }
+    } else {
+        for id in touched.items_view() { relay.insert(id) }
+    }
+    let second = revise(text, target, relay, mut touched)?
+    let bad = check(read(second)?.score, target)?
+    if !bad.is_empty() { fail Problem { message: "couldn't write clip ${bad[0]} as a score" } }
+    second
+}

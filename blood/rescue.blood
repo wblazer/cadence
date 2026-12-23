@@ -1,0 +1,94 @@
+namespace cadence
+
+/// Work the last window never saved, offered once at launch.
+pub struct Rescue { held: bool = false, asked: bool = false, slot: u64 = 0, name: str = "", modified: u64 = 0, checked: bool = false, was: bool = false, settle: u64 = 0 }
+
+@derive(std.Json)
+struct RescueSlot { slot: u64 = 0, name: str = "", modified: u64 = 0 }
+@derive(std.Json)
+struct RescueList { recovery_slots: Vec<RescueSlot> = [] }
+@derive(std.Json)
+struct RescuePacket { id: u64 = 0, ok: bool = true, data: Option<RescueList> = .None }
+
+pub const A_RESCUE: u32 = 91
+pub const A_RESCUE_NO: u32 = 92
+
+/// Work brought back from recovery counts as unsaved until it has a file of its own.
+pub fn unsaved(s: Studio) -> bool { s.song.dirty || s.rescue.held }
+
+fn rescue_sync(mut s: Studio) {
+    if s.song.path != "" { s.rescue.held = false }
+    if s.rescue.slot != 0u64 && (s.song.dirty || s.song.path != "") { s.rescue.slot = 0 }
+    if s.rescue.asked { return }
+    s.rescue.asked = true
+    if s.song.path == "" && !s.song.dirty { command(mut s,9107,"{\"op\":\"files\"}") }
+}
+
+fn rescue_take(mut s: Studio) {
+    if (std.json.decode<Packet>(s.result) ?? Packet {}).id != 9107u64 { return }
+    let got = std.json.decode<RescuePacket>(s.result) ?? RescuePacket {}
+    if got.data is .Some(d) {
+        let newest: u64 = 0
+        for q in d.recovery_slots {
+            if q.modified < newest || q.slot == 0u64 { continue }
+            newest = q.modified
+            s.rescue.slot = q.slot
+            s.rescue.name = q.name.clone()
+            s.rescue.modified = q.modified
+        }
+    }
+}
+
+fn rescue_act(mut s: Studio, id: u32) -> bool {
+    if id != A_RESCUE && id != A_RESCUE_NO { return false }
+    let slot = s.rescue.slot
+    s.rescue.slot = 0
+    if id == A_RESCUE_NO { s.rescue.settle = s.now }
+    if id == A_RESCUE && slot != 0u64 { send(mut s,"{\"action\":\"command\",\"id\":9001,\"command\":{\"op\":\"recover\",\"slot\":${slot}}}") }
+    true
+}
+
+fn draw_rescue(mut p: Paint, s: Studio, l: Layout) {
+    if s.rescue.slot == 0u64 || !s.rescue.checked || s.keys.on || s.song.proposal != "" { return }
+    let left = if s.width-l.header > 460.0 { l.header } else { 0.0 }
+    let w = minf(560.0,s.width-left-20.0)
+    let a = r(left+(s.width-left-w)*0.5,l.over.y-58.0,w,48.0)
+    let old = p.overlay
+    p.overlay = true
+    card(mut p,a,10.0)
+    hit(mut p,a,A_NOOP,"The last window closed before this was saved")
+    circle(mut p,a.x+18.0,a.y+24.0,4.0,PEACH)
+    let name = if s.rescue.name == "" { "Your last session" } else { "“${s.rescue.name}”" }
+    text(mut p,r(a.x+32.0,a.y,w-228.0,48.0),if w > 480.0 { "${name} had unsaved work" } else { name },WHITE,13.0,2)
+    let go = r(a.x+w-186.0,a.y+9.0,90.0,30.0)
+    fill(mut p,go,if hot(p,go) { 0xffae88 } else { PEACH },6.0)
+    text(mut p,go,"Bring back",0x251a17,12.5,2,1)
+    hit(mut p,go,A_RESCUE,"Open the unsaved copy. Your saved files stay as they are.")
+    let no = r(a.x+w-88.0,a.y+9.0,78.0,30.0)
+    button(mut p,no,"Not now")
+    hit(mut p,no,A_RESCUE_NO,"It stays in Open → Recovered")
+    p.overlay = old
+}
+
+/// The engine keeps a rolling backup and never removes it, so a backup alone doesn't mean lost work.
+/// This empty file's own time says when you last had nothing unsaved.
+fn rescue_file(s: Studio) -> str { if s.song.projects.starts_with("/") { files_join(files_parent(s.song.projects),".settled") } else { "" } }
+
+pub fn rescue_settle(s: Studio) needs { std.sys.Fs } {
+    let path = rescue_file(s)
+    if path != "" { let _ = std.sys.Fs.write_atomic(path,"") catch { std.sys.IoError { .. } => return } }
+}
+
+fn rescue_pump(mut s: Studio) -> bool needs { std.sys.Fs } {
+    let now = unsaved(s)
+    // A backup of the last edit can land a little after the save itself.
+    if s.rescue.was && !now { s.rescue.settle = s.now+5000000000u64 }
+    if now { s.rescue.settle = 0 }
+    s.rescue.was = now
+    if s.rescue.settle != 0u64 && s.now >= s.rescue.settle { s.rescue.settle = 0; rescue_settle(s) }
+    if s.rescue.slot == 0u64 || s.rescue.checked { return false }
+    s.rescue.checked = true
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(rescue_file(s))) catch { std.sys.IoError { .. } => return true }
+    if s.rescue.modified <= st.modified.ns.to_u64()/1000000u64 { s.rescue.slot = 0 }
+    true
+}

@@ -67,6 +67,36 @@ pub fn print(root: &Path, p: &Project, id: u64, next: u64) -> Result<(Project, u
     Ok((doc, next + 1))
 }
 
+pub fn regions(p: &Project, clip: &Clip) -> Vec<(usize, [f64; 2])> {
+    let Ok(axis) = TakeAxis::new(p, clip) else {
+        return vec![];
+    };
+    let mut parts = vec![];
+    if let Some(stack) = &clip.takes {
+        for pick in &stack.picks {
+            if let Some(span) = axis.visible(p, [pick.from, pick.to]) {
+                parts.push((pick.lane, span));
+            }
+        }
+    }
+    if axis.scale < 0. {
+        parts.reverse();
+    }
+    let mut cursor = axis.start;
+    let mut regions = Vec::with_capacity(2 * parts.len() + 1);
+    for (i, [a, b]) in parts {
+        if a - cursor > 1e-8 {
+            regions.push((0, [cursor, a]));
+        }
+        regions.push((i, [a, b]));
+        cursor = b;
+    }
+    if axis.end - cursor > 1e-8 {
+        regions.push((0, [cursor, axis.end]));
+    }
+    regions
+}
+
 struct Revision {
     stack: Option<Arc<TakeStack>>,
     mute: Option<(u64, bool)>,
