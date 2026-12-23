@@ -1,0 +1,225 @@
+namespace host
+
+struct ExportsStems {
+    song: ExportsSong = ExportsSong { name: "", bpm: 120.0, length: 0.0, tracks: [] }
+    reasons: Vec<str> = []
+    upper: u64 = 0
+}
+
+priv fn exports_exclusion(track: ExportsTrack, node: ExportsNode) -> str {
+    if track.muted { return "muted" }
+    if track.routing.output is .Some { return "routed_to_bus" }
+    if !node.main { return "not_soloed" }
+    if node.receives || track.patch.fx_graph != "null" { return "" }
+    for plugin in j_items(track.plugins) { if !j_bool(plugin,"bypass") { return "" } }
+    for clip in track.clips {
+        if clip.muted { continue }
+        if clip.audio != "null" { return "" }
+        for note in clip.notes { if note.velocity > 0.0 { return "" } }
+    }
+    "silent"
+}
+
+@derive(std.Json)
+priv struct ExportsEstimate {
+    zip_upper_bytes: u64
+    zip_budget_required: bool
+    fits_zip32: bool
+    candidate_outputs: u64
+    wave_upper_bytes: u64
+    fits_wav: bool
+    disk_available_bytes: Option<u64> = .None
+    file_limit_bytes: Option<u64> = .None
+    render_seconds_at_1x: f64
+    write_seconds_at_100_mib_s: u64
+    fits_zip: bool
+}
+
+fn exports_stem_plan(mut stems: ExportsStems, project: str, plan: str, request: str, preview: bool) -> Reply needs { ExportsIO } {
+    let song = std.json.decode<ExportsSong>(project) catch {
+        std.json.Bad { .. } => return Reply { error: "Cannot read the stem channels" },
+    }
+    let nodes = exports_routes(song.tracks)
+    if nodes.len() != song.tracks.len() { return Reply { error: "Cannot resolve stem routing" } }
+    let count = 0u64
+    for i in 0..nodes.len() {
+        let reason = exports_exclusion(song.tracks[i],nodes[i])
+        if reason == "" { count += 1 }
+        stems.reasons.push(reason)
+    }
+    let frames = j_u64(plan,"frames")
+    let wave = frames*8+68
+    let changes = song.conductor.tempos.len()+song.conductor.meters.len()
+    let upper = frames*(8*(count+2)+6)+131072+changes*160+nodes.len()*2048
+    let needed = upper >= EXPORTS_LIMIT
+    let limit = ExportsIO.limit()
+    let issue = ""
+    if wave >= EXPORTS_LIMIT { issue = "One float WAV would reach 4 GiB. Shorten the range or lower the rate." }
+    else if limit >= 0 && upper > limit.to_u64() { issue = "Stem archive exceeds the file size limit" }
+    let estimate = ExportsEstimate {
+        zip_upper_bytes: upper, zip_budget_required: needed, fits_zip32: !needed && count+5 < 65535,
+        candidate_outputs: count, wave_upper_bytes: wave, fits_wav: wave < EXPORTS_LIMIT,
+        render_seconds_at_1x: (j_u64(plan,"start_frame")+frames).to_f64()/j_f64(plan,"sample_rate"),
+        write_seconds_at_100_mib_s: (upper+104857599)/104857600, fits_zip: issue == "",
+    }
+    if limit >= 0 { estimate.file_limit_bytes = .Some(limit.to_u64()) }
+    let info = j_set(plan,"scope",j_quote("Final outputs and shared FX before mastering; play the master reference separately."))
+    let fields = std.json.encode(estimate)
+    info = "${info[0..info.len()-1]},${fields[1..fields.len()]}"
+    if issue != "" { info = j_set(info,"zip_issue",j_quote(issue)) }
+    let budget = j_get(request,"max_zip_bytes")
+    if budget != "" && budget != "null" {
+        let approved = std.json.decode<u64>(budget) catch {
+            std.json.Bad { .. } => return Reply { error: "Specify max_zip_bytes as a byte count" },
+        }
+        if !preview && upper > approved { return Reply { error: "Stems need up to $upper bytes, above max_zip_bytes=$approved. Preview again." } }
+    } else if !preview && needed {
+        return Reply { error: "Stems may reach 4 GiB. Preview first, then pass the approved max_zip_bytes ($upper bytes)." }
+    }
+    if !preview && issue != "" { return Reply { error: issue } }
+    stems.song = move song
+    stems.upper = upper
+    Reply { data: info }
+}
+
+priv fn exports_path(number: u64, digits: u64, name: str) -> str {
+    let label = ""
+    let gap = false
+    let pos = 0u64
+    while pos < name.len() {
+        let code = std.text.scalar_at(name,pos)
+        let ch = std.text.from_scalar(code)
+        pos += std.text.scalar_len(name.byte(pos))
+        if std.text.is_alphanumeric(std.text.Char(code)) || "-_#&+()♯♭".contains(ch) {
+            if gap && label != "" { label.push(" ") }
+            label.push(ch)
+            if label.len() >= 96 { break }
+            gap = false
+        } else { gap = true }
+    }
+    if label == "" { label = "Track" }
+    let index = "$number"
+    while index.len() < digits { index = "0$index" }
+    "Stems/$index $label.wav"
+}
+
+struct ExportsWave {
+    path: str
+    index: u64 = 0
+    member: u64 = 0
+    data: std.bytes.Bytes = std.bytes.Bytes.new()
+    peak: f32 = 0.0
+    power: f64 = 0.0
+}
+
+priv fn exports_wave_header(rate: u32, frames: u64, reference: bool) -> std.bytes.Bytes {
+    let stride = if reference { 6u32 } else { 8u32 }
+    let bits = (stride*4).to_u16()
+    let bytes = frames.to_u32()*stride
+    let header = std.bytes.Bytes.with_capacity(68)
+    header.push_str("RIFF")
+    header.push_u32_le(bytes+60)
+    header.push_str("WAVEfmt ")
+    header.push_u32_le(40)
+    header.push_u16_le(65534)
+    header.push_u16_le(2)
+    header.push_u32_le(rate)
+    header.push_u32_le(rate*stride)
+    header.push_u16_le(stride.to_u16())
+    header.push_u16_le(bits)
+    header.push_u16_le(22)
+    header.push_u16_le(bits)
+    header.push_u32_le(3)
+    header.push_u32_le(if reference { 1 } else { 3 })
+    header.push_u32_le(0x00100000)
+    header.push_u32_le(0xaa000080)
+    header.push_u32_le(0x719b3800)
+    header.push_str("data")
+    header.push_u32_le(bytes)
+    header
+}
+
+priv fn exports_sample(mut wave: ExportsWave, value: f32, reference: bool) {
+    let sample = value
+    if reference {
+        let quantized = exports_pcm(value)
+        wave.data.push_u24_le(quantized.to_u32() & 0xffffff)
+        sample = quantized.to_f32()/8388608.0
+    } else { wave.data.push_u32_le(value.to_bits()) }
+    wave.peak = wave.peak.max(sample.abs())
+    wave.power += sample.to_f64()*sample.to_f64()
+}
+
+priv fn exports_flush(mut zip: ExportsZip, mut wave: ExportsWave, at: u64, frames: u64, rate: u32, reference: bool) -> bool needs { ExportsIO } {
+    if !wave.power.is_finite() { return false }
+    if wave.member == 0 && (reference || wave.peak > 0.0) {
+        let header = exports_wave_header(rate,frames,reference)
+        let stride = if reference { 6u64 } else { 8u64 }
+        wave.member = exports_reserve(mut zip,wave.path,header.len()+frames*stride)
+        if !exports_append(mut zip,wave.member,header.view_of()) { return false }
+        if at > 0 {
+            let zero = std.bytes.Bytes.zeroed(65536)
+            let left = at*stride
+            while left > 0 {
+                let n = if left > zero.len() { zero.len() } else { left }
+                if !exports_append(mut zip,wave.member,zero.view_range(0,n)) { return false }
+                left -= n
+            }
+        }
+    }
+    if wave.member != 0 && !exports_append(mut zip,wave.member,wave.data.view_of()) { return false }
+    wave.data.clear()
+    true
+}
+
+fn exports_stems(file: u64, render: u64, plan: str, stems: ExportsStems) -> Reply needs { ExportsIO } {
+    let rate = j_u64(plan,"sample_rate").to_u32()
+    let frames = j_u64(plan,"frames")
+    let fade = j_u64(plan,"tail_frames") > 0
+    let n = stems.song.tracks.len()
+    let digits = if n < 10 { 2u64 } else { "$n".len() }
+    let waves: Vec<ExportsWave> = []
+    for i in 0..n {
+        if stems.reasons[i] != "" { continue }
+        waves.push(ExportsWave { path: exports_path(i+1,digits,stems.song.tracks[i].name), index: i })
+    }
+    let outputs = waves.len()
+    waves.push(ExportsWave { path: "Stems/FX 1 Delay.wav" })
+    waves.push(ExportsWave { path: "Stems/FX 2 Reverb.wav" })
+    waves.push(ExportsWave { path: "Reference.wav" })
+    let zip = ExportsZip { file, budget: stems.upper }
+    let channels = std.buf.filled<f32>(n*2,0.0)
+    let wet: [f32; 4] = [0.0;4]
+    let master: [f32; 2] = [0.0;2]
+    let block = 2097152u64/waves.len()
+    if block > 8192 { block = 8192 }
+    let start = 0u64
+    while start < frames {
+        let stop = if start+block < frames { start+block } else { frames }
+        for frame in start..stop {
+            if ExportsIO.render(render,mut master) == 0 { return Reply { error: "Renderer failed during stem export" } }
+            let taps = std.buf.slice_mut<f32>(mut channels,0,n*2)
+            if ExportsIO.taps(render,mut taps,mut wet) == 0 { return Reply { error: "Mixer channels changed during export" } }
+            let gain = if fade { ((frames-frame-1).to_f32()/(rate.to_f32()*0.08)).min(1.0) } else { 1.0f32 }
+            for k in 0..outputs {
+                let at = 2*waves[k].index
+                exports_sample(mut waves[k],channels[at]*gain,false)
+                exports_sample(mut waves[k],channels[at+1]*gain,false)
+            }
+            for ch in 0u64..2u64 {
+                exports_sample(mut waves[outputs],wet[ch]*gain,false)
+                exports_sample(mut waves[outputs+1],wet[ch+2]*gain,false)
+                if !master[ch].is_finite() { return Reply { error: "Invalid master sample" } }
+                exports_sample(mut waves[outputs+2],master[ch],true)
+            }
+        }
+        for k in 0..waves.len() {
+            if !exports_flush(mut zip,mut waves[k],start,frames,rate,k == outputs+2) {
+                return Reply { error: "Cannot write the stem archive. Check free space and audio levels." }
+            }
+        }
+        start = stop
+    }
+    if zip.entries.len() <= 1 { return Reply { error: "No audio in the stems. Check the range, Mute and Solo." } }
+    exports_manifest(mut zip,stems,plan,waves)
+}
