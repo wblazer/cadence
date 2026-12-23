@@ -444,7 +444,8 @@ fn draw_tabs(mut p: Paint, s: Studio, l: Layout) {
         let label = s.song.tracks[t].name.clone()
         let c = clip_index(s)
         if c < s.song.tracks[t].clips.len() && s.clip != 0u64 {
-            label = "${label} · ${s.song.tracks[t].clips[c].name}"
+            let clip = s.song.tracks[t].clips[c].name.clone()
+            if clip != "" && clip != label { label = "${label} · ${clip}" }
         }
         let w = minf(tw(label,12.5)+18.0,end-x-10.0)
         circle(mut p,end-w,a.y+22.0,3.5,color(s.song.tracks[t].color))

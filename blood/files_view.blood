@@ -426,7 +426,8 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let name = if t < s.song.tracks.len() { s.song.tracks[t].name.clone() } else { s.song.name.clone() }
     let place = ""
     if t < s.song.tracks.len() && q < s.song.tracks[t].clips.len() {
-        name = "$name  /  ${s.song.tracks[t].clips[q].name}"
+        let clip = s.song.tracks[t].clips[q].name.clone()
+        if clip != "" && clip != name { name = "$name  /  $clip" }
         place = files_bars(s, s.song.tracks[t].clips[q].start, s.song.tracks[t].clips[q].length)
     }
     files_put(mut o, ix, y + 12.0, iw - 120.0, files_fit(f.adv, name, iw - 124.0, 13.0, 2), WHITE, 13.0, 2)
@@ -440,7 +441,7 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     files_put(mut o, ix + 130.0, at + 10.0, iw - 130.0, files_fit(f.adv, "Ctrl+Z · Undo", iw - 130.0, 12.5, 0), DIM, 12.5)
     let next = y + card + 16.0
     if next + 66.0 < p.y + p.h {
-        files_put(mut o, x, next, w, files_fit(f.adv, "Copy a connection setting", w, 12.5, 0), DIM, 12.5)
+        files_put(mut o, x, next, w, "Connection", DIM, 12.5)
         next += 26.0
     }
     let each = (w - 18.0) / 4.0
