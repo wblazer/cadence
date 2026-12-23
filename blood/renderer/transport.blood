@@ -21,6 +21,10 @@ pub struct Session {
     events: u64 = 0
     active: u64 = 0
     cursor: u64 = 0
+    next_region: u64 = 0
+    ringing: u64 = 0
+    tail_frame: u64 = 0
+    tail_position: f64 = 0.0
     tick: u64 = 0
     beat: f64 = 0.0
     fx_beat: f64 = 0.0
@@ -142,6 +146,9 @@ priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [No
         if notes[mid].start < beat { lo = mid + 1 } else { hi = mid }
     }
     s.cursor = lo
+    s.next_region = 0
+    s.ringing = 0
+    s.tail_frame = 0
     let m = measure(meters, beat)
     s.click_at = (m.beat + ((beat - m.beat).max(0.0) / m.pulse).ceil() * m.pulse).min(m.beat + m.width)
     if s.playing == 0 { return }
@@ -164,6 +171,10 @@ priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note
             if voices[i].live == 0 { voices[i].voice.released = 1 }
         }
         if !looping {
+            if end == s.length {
+                s.tail_position = if tempi.len() == 1 { s.beat } else { s.seconds }
+                s.tail_frame = 1
+            }
             s.playing = 0
             s.beat = end
             s.fx_beat = end
@@ -176,7 +187,7 @@ priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note
         } else {
             let carry = s.seconds - to_seconds(tempi, end)
             s.seconds = to_seconds(tempi, s.loop_start)
-            if carry.abs() <= 0.5 / s.sr.to_f64() { s.seconds += carry }
+            if carry.abs() <= 1.0 / s.sr.to_f64() { s.seconds += carry }
             s.beat = to_beat(tempi, s.seconds)
             s.tempo = tempo_index(tempi, s.beat, false)
             time_step(mut s, tempi)

@@ -5,6 +5,10 @@
 
 typedef struct CadenceRenderer CadenceRenderer;
 
+int cadence_media_load_pcm(const char *media_dir, const char *cache_dir,
+                           const uint8_t *disk_json, size_t disk_len, uint32_t sr,
+                           float *stereo, size_t frames);
+
 CadenceRenderer *cadence_renderer_new(const uint8_t *json, size_t len, const char *media_dir,
                                       uint32_t sample_rate, int offline, char *error, size_t cap);
 CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len, const char *media_dir,

@@ -1,0 +1,157 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct MediaSource {
+    id: u64 = 0
+    start: u64 = 0
+    frames: u64 = 0
+    rate: f64 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MediaHead {
+    lo: u64 = 0
+    length: u64 = 0
+    ratio: f64 = 0.0
+    position: f64 = 0.0
+}
+
+priv fn media_store(sample: std.json.DocNode, dir: [u8], cache: [u8], mut pcm: [f32], mut offset: u64, mut source: MediaSource) -> bool needs { MediaFS } {
+    let rate = unsigned(sample, "sample_rate", 0)
+    let frames = media_frames(sample)
+    if rate < 8000 || rate > 192000 || frames == 0 || (offset + frames) * 2 > pcm.len() { return false }
+    source.start = offset
+    source.frames = frames
+    source.rate = rate.to_f64()
+    let lo = offset * 2
+    offset += frames
+    if sample.get("disk") is .Some(disk) {
+        if !disk.is_null() { return disk_pcm(disk, dir, cache, rate.to_u32(), mut pcm[lo..offset * 2]) }
+    }
+    embedded_pcm(sample, mut pcm[lo..offset * 2])
+}
+
+priv fn media_find(sources: [MediaSource], id: u64) -> MediaSource {
+    let lo = 0u64
+    let hi = sources.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if sources[mid].id < id { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < sources.len() && sources[lo].id == id { sources[lo] } else { MediaSource {} }
+}
+
+priv fn media_bank(root: std.json.DocNode, dir: [u8], cache: [u8], mut sources: [MediaSource], mut pcm: [f32], mut offset: u64) -> bool needs { MediaFS } {
+    let Option.Some(bank) = root.get("media") else { return sources.len() == 0 }
+    let it = bank.elems()
+    let i = 0u64
+    while it.next(bank) is .Some(item) {
+        let Option.Some(sample) = item.get("sample") else { return false }
+        let id = unsigned(item, "id", 0)
+        if id == 0 || i >= sources.len() { return false }
+        sources[i].id = id
+        if !media_store(sample, dir, cache, mut pcm, mut offset, mut sources[i]) { return false }
+        i += 1
+    }
+    std.slice.sort_by(mut sources, |a: MediaSource, b: MediaSource| -> std.Ordering { a.id.cmp(b.id) })
+    for j in 1..sources.len() { if sources[j - 1].id == sources[j].id { return false } }
+    i == sources.len()
+}
+
+priv fn media_sampler(node: std.json.DocNode, dir: [u8], cache: [u8], sources: [MediaSource], mut pcm: [f32], mut offset: u64, mut t: Track) -> bool needs { MediaFS } {
+    let Option.Some(patch) = node.get("patch") else { return true }
+    if patch.get("sample") is .Some(sample) {
+        if !sample.is_null() {
+            if !media_store(sample, dir, cache, mut pcm, mut offset, mut t.sample) { return false }
+        }
+    }
+    if t.instrument != 10 && t.layer != 10 { return true }
+    if t.sample.frames == 0 {
+        let id = unsigned(node, "sample_source", 0)
+        if id == 0 && node.get("clips") is .Some(clips) {
+            let it = clips.elems()
+            while it.next(clips) is .Some(clip) {
+                if clip.get("audio") is .Some(audio) {
+                    id = unsigned(audio, "source", 0)
+                    if id != 0 { break }
+                }
+            }
+        }
+        t.sample = media_find(sources, id)
+    }
+    let start = real(patch, "sample_start", 0.0)
+    let end = real(patch, "sample_end", 1.0)
+    if start < 0.0 || end > 1.0 || start >= end { return false }
+    let lo = (start.to_f64() * t.sample.frames.to_f64()).floor().to_u64()
+    let hi = (end.to_f64() * t.sample.frames.to_f64()).ceil().to_u64()
+    t.sample.start += lo
+    t.sample.frames = hi - lo
+    true
+}
+
+priv fn media_start(sample: MediaSource, key: i32, elapsed: f64, sr: f32) -> MediaHead needs { Dsp } {
+    let ratio = sample.rate / sr.to_f64() * Dsp.exp2((key.to_f64() - 60.0) / 12.0)
+    MediaHead { lo: sample.start, length: sample.frames, position: elapsed * sr.to_f64() * ratio, ratio: ratio }
+}
+
+@inline
+priv fn pcm_pair(pcm: [f32], frame: u64) -> [f32; 2] { [pcm[2 * frame], pcm[2 * frame + 1]] }
+
+priv fn downsample(pcm: [f32], base: u64, len: u64, i: u64, position: f64, stride: f64, fade: f32) -> [f32; 2] {
+    let radius = (stride * 5.0).ceil().max(8.0).min(24.0).to_u64()
+    let cutoff = 0.45 / stride.to_f32()
+    let sum: [f32; 2] = [0.0; 2]
+    let weight = 0.0f32
+    let phase = position.fract().to_f32()
+    let first = if i >= radius { i - radius + 1 } else { 0 }
+    let end = std.num.min(len, i + radius + 1)
+    for j in first..end {
+        let x = (j.to_i64() - i.to_i64()).to_f32() - phase
+        let window = 0.5 + 0.5 * sine(0.25 + x / (2.0 * radius.to_f32()))
+        let sinc = if x.abs() < 0.001 { std.f32.TAU * cutoff } else { sine(x * cutoff) / x }
+        let gain = window * sinc
+        let frame = pcm_pair(pcm, base + j)
+        sum[0] += frame[0] * gain
+        sum[1] += frame[1] * gain
+        weight += gain
+    }
+    for ch in 0..2 { sum[ch] = bounded(sum[ch] / weight.max(1e-6), -2.0, 2.0) * fade }
+    sum
+}
+
+priv fn interpolate(pcm: [f32], base: u64, len: u64, position: f64, stride: f64, fade: f32) -> [f32; 2] {
+    let i = position.to_u64()
+    if i >= len { return [0.0; 2] }
+    if stride > 1.04 { return downsample(pcm, base, len, i, position, stride, fade) }
+    let b = pcm_pair(pcm, base + i)
+    let a = if i == 0 { b } else { pcm_pair(pcm, base + i - 1) }
+    let c = if i + 1 < len { pcm_pair(pcm, base + i + 1) } else { [0.0f32; 2] }
+    let d = if i + 2 < len { pcm_pair(pcm, base + i + 2) } else { c }
+    let u = (position - i.to_f64()).to_f32()
+    let out: [f32; 2] = [0.0; 2]
+    for k in 0..2 {
+        let q = -a[k] + 3.0 * b[k] - 3.0 * c[k] + d[k]
+        let r = 2.0 * a[k] - 5.0 * b[k] + 4.0 * c[k] - d[k]
+        let y = b[k] + 0.5 * u * (c[k] - a[k] + u * (r + u * q))
+        out[k] = bounded(y, -2.0, 2.0) * fade
+    }
+    out
+}
+
+priv fn sampler(mut p: Part, pcm: [f32], pitch: f32, env: f32) -> [f32; 2] {
+    let h = p.head
+    if h.position >= h.length.to_f64() {
+        p.done = 1
+        return [0.0; 2]
+    }
+    let stride = h.ratio * pitch.to_f64()
+    let duration = (48.0 * stride).min(h.length.to_f64() * 0.125).max(1.0)
+    let fade = ((h.length.to_f64() - h.position) / duration).min(1.0).to_f32()
+    let pair = interpolate(pcm, h.lo, h.length, h.position, stride, fade)
+    p.head.position += stride
+    let side = (pair[1] - pair[0]) * 0.32
+    let mid = (pair[0] + pair[1]) * 0.32
+    voice_filter(mut p, [mid - side, mid + side], env)
+}

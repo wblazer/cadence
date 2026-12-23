@@ -11,6 +11,7 @@ pub struct Part {
     a3: f32 = 0.0
     step: f32 = 0.0
     drum: Drum = Drum {}
+    head: MediaHead = MediaHead {}
     done: u8 = 0
     kind: u32 = 0
 }
@@ -106,9 +107,10 @@ priv fn wave(kind: u32, t: f32, dt: f32, n: f32, duty: f32) -> f32 {
     }
 }
 
-priv fn play_part(mut p: Part, mut v: Voice, m: Target) -> [f32; 2] {
+priv fn play_part(mut p: Part, mut v: Voice, m: Target, pcm: [f32]) -> [f32; 2] {
     let n = random_sample(mut v.rng)
     if p.done != 0 { return [0.0; 2] }
+    if p.kind == 10 { return sampler(mut p, pcm, v.pitch, v.env) }
     if p.kind == 9 {
         let signal = drum_tick(mut p.drum, n, m.tone, m.morph, v.pitch)
         p.done = flag(p.drum.amp[0].max(p.drum.amp[1]) < 0.00015)
