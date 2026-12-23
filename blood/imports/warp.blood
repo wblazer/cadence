@@ -1,0 +1,180 @@
+namespace host
+
+@derive(std.Json, Copy)
+struct ImportPin { seconds: f64, beat: f64 }
+
+@derive(std.Json)
+struct ImportStretch {
+    clip: Option<u64> = .None
+    bars: Option<u64> = .None
+    beats: Option<f64> = .None
+    seconds: Option<f64> = .None
+    semitones: f64 = 0.0
+    mode: str = "music"
+    anchors: Vec<ImportPin> = []
+    restore: bool = false
+}
+
+@derive(std.Json, Copy)
+struct ImportTempo { beat: f64, bpm: f64, ramp: bool = false }
+
+@derive(Copy)
+struct ImportSegment {
+    time: f64
+    source: f64
+    speed: f64
+    curve: f64
+}
+
+struct ImportPlan {
+    clip: u64 = 0
+    start: f64 = 0.0
+    before: f64 = 0.0
+    beats: f64 = 0.0
+    seconds: f64 = 0.0
+    input: str = ""
+    duration: f64 = 0.0
+    original: str = ""
+    pitch: f64 = 0.0
+    drums: bool = false
+    restore: bool = false
+    map: Vec<ImportSegment> = []
+}
+
+priv fn imports_ratio(ratio: f64) fails { ImportProblem } {
+    imports_require(ratio >= 0.25-1e-8 && ratio <= 4.0+1e-8,"Use ¼× to 4× duration, including between pins and tempo changes")?
+}
+
+priv fn imports_map(mut p: ImportPlan, clock: str, anchors: Vec<ImportPin>) fails { ImportProblem } {
+    let tempos = std.json.decode<Vec<ImportTempo>>(j_get(j_get(clock,"conductor"),"tempos")) ?? []
+    let previous = ImportTempo { beat: 0.0, bpm: j_f64(clock,"bpm") }
+    let index = 0u64
+    let left = p.start
+    let time: f64 = 0.0
+    let a = ImportPin { beat: 0.0, seconds: 0.0 }
+    let linear = true
+    for i in 0u64..anchors.len()+1 {
+        let b = if i == anchors.len() { ImportPin { beat: p.beats, seconds: p.before } } else { anchors[i] }
+        imports_require(b.beat > a.beat && b.seconds > a.seconds && b.beat <= p.beats && b.seconds <= p.before && p.start+b.beat > left,"Order timing pins inside the clip")?
+        let slope = (b.seconds-a.seconds)/(b.beat-a.beat)
+        while left < p.start+b.beat {
+            while index < tempos.len() && tempos[index].beat <= left { previous = tempos[index]; index += 1 }
+            let right = p.start+b.beat
+            let gradient: f64 = 0.0
+            if index < tempos.len() {
+                let next = tempos[index]
+                right = right.min(next.beat)
+                if next.ramp { gradient = (next.bpm-previous.bpm)/(next.beat-previous.beat) }
+            }
+            let first = previous.bpm+gradient*(left-previous.beat)
+            let last = first+gradient*(right-left)
+            imports_ratio(60.0/(first*slope))?
+            imports_ratio(60.0/(last*slope))?
+            let ratio = gradient*(right-left)/first
+            let elapsed = (right-left)*60.0/first*(if ratio == 0.0 { 1.0 } else { ratio.log1p()/ratio })
+            imports_ratio(elapsed/((right-left)*slope))?
+            if (elapsed/((right-left)*slope)-p.seconds/p.before).abs() >= 1e-9 || (last-first).abs() >= 1e-9 { linear = false }
+            p.map.push(ImportSegment { time, source: a.seconds+(left-p.start-a.beat)*slope, speed: first*slope/60.0, curve: gradient/60.0 })
+            left = right
+            time += elapsed
+        }
+        a = b
+    }
+    if linear { p.map.clear() }
+}
+
+fn imports_position(plan: ImportPlan, fraction: f64) -> f64 {
+    if plan.map.is_empty() || fraction <= 0.0 || fraction >= 1.0 { return fraction }
+    let t = fraction*plan.seconds
+    let lo = 0u64
+    let hi = plan.map.len()
+    while hi > lo+1 {
+        let mid = (lo+hi)/2
+        if plan.map[mid].time <= t { lo = mid } else { hi = mid }
+    }
+    let s = plan.map[lo]
+    let x = (t-s.time)*s.curve
+    let delta = (t-s.time)*s.speed*(if x == 0.0 { 1.0 } else { x.expm1()/x })
+    ((s.source+delta)/plan.before).max(0.0).min(1.0)
+}
+
+fn imports_sample(project: str, input: str) -> str {
+    j_get(j_find(j_get(project,"media"),j_u64(input,"source")),"sample")
+}
+
+fn imports_frames(sample: str) -> u64 {
+    let count = j_u64(j_get(sample,"disk"),"frames")
+    if count == 0 { imports_embedded(sample) } else { count }
+}
+
+fn imports_region(original: str) -> str { j_set(j_set(original,"seconds",""),"linear_pitch","") }
+
+fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem } {
+    let id = ask.clip ?? h.clip
+    let (row,_) = host_index_clip(h.index,id)
+    imports_require(id != 0 && row < h.index.tracks.len(),"Select an audio clip first")?
+    let track = j_find(j_get(h.project,"tracks"),h.index.tracks[row].id)
+    let c = j_find(j_get(track,"clips"),id)
+    imports_require(j_get(c,"takes") == "" || j_get(c,"takes") == "null","Print the comp before stretching or restoring it")?
+    let audio = j_get(c,"audio")
+    imports_require(j_u64(audio,"source") != 0,"Stretch needs an audio clip")?
+    imports_require(ask.mode == "music" || ask.mode == "drums","Choose music or drums mode")?
+    imports_require(ask.semitones.abs() <= 24.0,"Pitch must be within ±24 semitones")?
+    let start = j_f64(c,"start")
+    let offset = model_seconds_at(h.clock,start)
+    let before = model_seconds_at(h.clock,start+j_f64(c,"length"))-offset
+    let original = j_get(audio,"original")
+    let prior = original != "" && original != "null"
+    if !prior {
+        original = j_set(j_set(j_set(audio,"original",""),"seconds",imports_num(before)),"linear_pitch","0")
+        for key in ["fade_in_range","fade_out_range"] {
+            if j_get(original,key) == "" { original = j_set(original,key,"[0.0,1.0]") }
+        }
+    }
+    let p = ImportPlan { clip: id, start, before, beats: j_f64(c,"length"), seconds: before, input: audio.clone(), duration: before,
+        pitch: ask.semitones, drums: ask.mode == "drums", restore: ask.restore }
+    let musical = ask.beats is .Some || ask.bars is .Some
+    imports_require(ask.anchors.len() <= 4096 && (musical || ask.anchors.is_empty()),"Use beats or bars with up to 4096 timing pins")?
+    if ask.restore {
+        imports_require(prior,"This clip has no pre-stretch source")?
+        imports_require(!musical && ask.seconds is .None && !p.drums && p.pitch == 0.0,"Use restore alone")?
+        p.seconds = j_f64(original,"seconds")
+        p.beats = model_beat_at(h.clock,offset+p.seconds)-start
+        p.input = imports_region(original)
+        p.duration = p.seconds
+    } else if musical {
+        imports_require(ask.seconds is .None,"Choose only one length")?
+        if ask.bars is .Some(bars) {
+            imports_require(ask.beats is .None && bars > 0 && bars <= 524288,"Choose a positive bar count without beats")?
+            let index = model_bars_until(h.clock,start)
+            if index != 0 && model_bar_start(h.clock,index) > start { index -= 1 }
+            p.beats = model_bar_start(h.clock,index+bars)-start
+        } else { p.beats = ask.beats ?? 0.0 }
+        p.seconds = model_seconds_at(h.clock,start+p.beats)-offset
+    } else if ask.seconds is .Some(seconds) {
+        p.seconds = seconds
+        p.beats = model_beat_at(h.clock,offset+seconds)-start
+    }
+    imports_require(p.beats >= 1.0/3840.0 && start+p.beats <= 16384.0+1e-8 && p.seconds > 0.0,"Target must fit the song and last at least 1/3840 beat")?
+    if !p.restore {
+        imports_ratio(p.seconds/before)?
+        if musical { imports_map(mut p,h.clock,ask.anchors)? }
+        imports_require(p.pitch != 0.0 || (p.seconds-before).abs() > 1e-9 || !p.map.is_empty(),"Change the length, pitch or a timing pin")?
+        let redraw = false
+        if prior && j_f64(audio,"offset") == 0.0 && !j_bool(audio,"reverse") && j_f64(audio,"speed") == j_f64(original,"speed") {
+            let sample = imports_sample(h.project,audio)
+            let pitch = (std.json.decode<f64>(j_get(original,"linear_pitch")) ?? 100.0)+p.pitch
+            let ratio = p.seconds/j_f64(original,"seconds")
+            let frames = before*j_f64(audio,"speed")*j_u64(sample,"sample_rate").to_f64()
+            if (frames-imports_frames(sample).to_f64()).abs() <= 1.01 && pitch.abs() <= 24.0 && ratio >= 0.25 && ratio <= 4.0 {
+                p.input = imports_region(original)
+                p.duration = j_f64(original,"seconds")
+                p.pitch = pitch
+                redraw = true
+            }
+        }
+        original = j_set(original,"linear_pitch",if p.map.is_empty() && (!prior || redraw) { imports_num(p.pitch) } else { "null" })
+    }
+    p.original = move original
+    p
+}

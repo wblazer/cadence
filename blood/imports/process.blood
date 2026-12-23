@@ -1,0 +1,191 @@
+namespace host
+
+struct ImportInput {
+    fd: i32 = -1
+    stamp: str = ""
+    bytes: Vec<u8> = []
+    first: u64 = 0
+    last: u64 = 0
+    reverse: bool = false
+}
+
+struct ImportRender {
+    name: str = ""
+    source: ImportInput = ImportInput {}
+    target: ImportSink = ImportSink {}
+    length: u64 = 0
+    head: u64 = 0
+    cursor: u64 = 0
+    processor: u64 = 0
+    ahead: u64 = 0
+    delay: u64 = 0
+    relation: i32 = -1
+    ratio: f32 = 0.0
+    drums: ImportDrums = ImportDrums {}
+}
+
+fn imports_free(mut r: ImportRender) needs { HostIO } {
+    if r.processor != 0 { ImportsIO.release(r.processor); r.processor = 0 }
+    if r.source.fd >= 0 { StorageOS.close(r.source.fd); r.source.fd = -1 }
+    imports_clean(mut r.target)
+    r = ImportRender {}
+}
+
+priv fn imports_disk_input(mut source: ImportInput, dir: str, sample: str) -> bool needs { StorageOS } {
+    let id = j_str(j_get(sample,"disk"),"id")
+    if !dir.starts_with("/") || id.len() != 32 { return false }
+    for i in 0u64..id.len() {
+        let c = id.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    let parent = StorageOS.dir(dir,0)
+    if parent < 0 { return false }
+    defer { StorageOS.close(parent) }
+    let file = "$id.wav"
+    let fd = StorageOS.open(parent,file,0)
+    if fd < 0 { return false }
+    let stamp = imports_stamp(fd)
+    if stamp != "" && storage_check_audio("$dir/$file",sample).error == "" && stamp == imports_stamp(fd) {
+        let check = StorageOS.open(parent,file,0)
+        if check >= 0 {
+            defer { StorageOS.close(check) }
+            if imports_stamp(check) == stamp {
+                source.fd = fd
+                source.stamp = move stamp
+                return true
+            }
+        }
+    }
+    StorageOS.close(fd)
+    false
+}
+
+fn imports_prepare(mut r: ImportRender, plan: ImportPlan, project: str, media: str, cache: str) needs { HostIO } fails { ImportProblem } {
+    let sample = imports_sample(project,plan.input)
+    let rate = j_u64(sample,"sample_rate")
+    imports_require(rate >= 8000 && rate <= 192000,"Missing stretch source")?
+    let speed = j_f64(plan.input,"speed")
+    let offset = j_f64(plan.input,"offset")
+    let first = (offset*rate.to_f64()).round().to_u64()
+    let last = ((offset+plan.duration*speed)*rate.to_f64()).round().to_u64()
+    imports_require(first < last && last <= imports_frames(sample),"Trim is outside the recording")?
+    r.length = last-first
+    r.source.first = first
+    r.source.last = last
+    r.source.reverse = j_bool(plan.input,"reverse")
+    r.name = "${imports_title(j_str(sample,"name"),"Audio")} · Stretch"
+    if j_u64(j_get(sample,"disk"),"frames") > 0 {
+        imports_require(imports_disk_input(mut r.source,media,sample) || imports_disk_input(mut r.source,cache,sample),"Missing or changed recording")?
+    } else {
+        r.source.bytes = std.enc.base64_decode_vec(j_str(sample,"pcm_f32le"),.Standard) ?? []
+        imports_require(r.source.bytes.len() >= last*8,"Incomplete embedded recording")?
+    }
+    let frames = (plan.seconds*speed*rate.to_f64()-1e-8).ceil().to_u64()
+    imports_begin(mut r.target,cache,rate,frames,imports_budget(project))?
+    let window = rate*(if plan.drums { 36u64 } else { 120u64 })/1000
+    let hop = rate*(if plan.drums { 5u64 } else { 14u64 })/1000
+    let latency: [i32;2] = [0i32;2]
+    r.processor = ImportsIO.processor(0x434144,window.to_i32(),hop.to_i32(),plan.pitch.to_f32(),mut latency)
+    imports_require(r.processor != 0 && latency[0] > 0 && latency[1] >= 0,"Cannot start the stretch processor")?
+    r.ahead = latency[0].to_u64()
+    r.delay = latency[1].to_u64()
+    if plan.drums { r.drums = imports_drums(rate,plan.pitch) }
+}
+
+priv fn imports_unpack(data: [u8], backward: bool, mut dst: [f32]) fails { ImportProblem } {
+    let count = data.len/8
+    for i in 0u64..count {
+        let j = if backward { count-1-i } else { i }
+        let l = std.f32.from_bits(std.bytes.load_u32_le(data,j*8))
+        let r = std.f32.from_bits(std.bytes.load_u32_le(data,j*8+4))
+        if !(l.abs() <= 4.0 && r.abs() <= 4.0) { fail ImportProblem { message: "Invalid stretch samples" } }
+        dst[i*2] = l
+        dst[i*2+1] = r
+    }
+}
+
+fn imports_read(source: ImportInput, from: u64, count: u64) -> Vec<f32> needs { ImportsIO } fails { ImportProblem } {
+    imports_require(from+count <= source.last-source.first,"Invalid stretch read")?
+    let start = if source.reverse { source.last-from-count } else { source.first+from }
+    let result = Vec.filled<f32>(count*2,0.0)
+    let dst = result.slice_mut(0,count*2)
+    if source.fd >= 0 {
+        let bytes = std.bytes.Bytes.zeroed(count*8)
+        let buf = bytes.slice_mut(0,count*8)
+        imports_pread(source.fd,44+start*8,mut buf)?
+        imports_unpack(bytes.view_of(),source.reverse,mut dst)?
+    } else {
+        let data = source.bytes.view_of()
+        imports_unpack(data[start*8..(start+count)*8],source.reverse,mut dst)?
+    }
+    result
+}
+
+priv fn imports_observe(mut r: ImportRender, data: [f32]) {
+    if r.relation == 2 { return }
+    for i in 0u64..data.len/2 {
+        let l = data[i*2]
+        let right = data[i*2+1]
+        if r.relation < 0 {
+            if l.abs().max(right.abs()) <= 1e-7 { continue }
+            if l.abs() >= right.abs() { r.relation = 0; r.ratio = right/l }
+            else { r.relation = 1; r.ratio = l/right }
+        }
+        let delta = if r.relation == 0 { right-l*r.ratio } else { l-right*r.ratio }
+        if delta.abs() > 1e-7 { r.relation = 2; return }
+    }
+}
+
+priv fn imports_step(mut r: ImportRender, plan: ImportPlan) needs { HostIO } fails { ImportProblem } {
+    let frames = r.target.frames
+    let rate = r.target.rate
+    let count = if r.head == 0 { 0u64 } else { imports_min(rate/125,frames+r.delay-r.cursor) }
+    let end = r.cursor+count
+    let fraction = imports_min(end,frames).to_f64()/frames.to_f64()
+    let position = imports_position(plan,fraction)
+    let head = (position*r.length.to_f64()).round().to_u64()+r.ahead+end-imports_min(end,frames)
+    imports_require(head >= r.head && head-r.head <= 65536,"Stretch map moves too far or backwards")?
+    let valid = imports_min(head,r.length)-imports_min(r.head,r.length)
+    let input: Vec<f32> = []
+    if valid > 0 {
+        input = imports_read(r.source,r.head,valid)?
+        imports_observe(mut r,input.view_of())
+        if plan.drums { imports_scan(mut r.drums,plan,r.head,r.length,frames,rate,input.view_of()) }
+    }
+    while input.len() < (head-r.head)*2 { input.push(0.0) }
+    let output = Vec.filled<f32>(count*2+2,0.0)
+    let dst = output.slice_mut(0,count*2)
+    imports_require(ImportsIO.process(r.processor,input.view_of(),mut dst) == 1,"Stretch processing failed")?
+    let skip = if r.cursor < r.delay { imports_min(r.delay-r.cursor,count) } else { 0u64 }
+    if count > skip {
+        if plan.drums {
+            let audible = output.slice_mut(2*skip,2*count)
+            imports_blend(mut r.drums,r.source,rate,r.target.count,mut audible)?
+        }
+        let block = std.bytes.Bytes.new()
+        for i in skip..count {
+            let l = output[i*2]
+            let right = output[i*2+1]
+            if r.relation == 0 { right = l*r.ratio }
+            else if r.relation == 1 { l = right*r.ratio }
+            block.push_u32_le(l.to_bits())
+            block.push_u32_le(right.to_bits())
+        }
+        imports_append(mut r.target,block.view_of())?
+    }
+    r.head = head
+    r.cursor = end
+}
+
+fn imports_progress(mut r: ImportRender, plan: ImportPlan) -> bool needs { HostIO } fails { ImportProblem } {
+    let until = std.sys.Clock.now()+4000000
+    for _ in 0..64 {
+        imports_step(mut r,plan)?
+        if r.target.count == r.target.frames {
+            if r.source.fd >= 0 { imports_require(imports_stamp(r.source.fd) == r.source.stamp,"Source changed while stretching")? }
+            return true
+        }
+        if std.sys.Clock.now() >= until { break }
+    }
+    false
+}
