@@ -1,5 +1,8 @@
 namespace cadence_sound
 
+priv const BASE_VOICES: u64 = 96
+priv const MAX_VOICES: u64 = 1291
+
 priv extern service Dsp {
     fn exponential(x: f32) -> f32 = "expf"
     fn tangent(x: f32) -> f32 = "tanf"
@@ -47,7 +50,7 @@ pub struct Layout {
     meters: u64 = 1
     points: u64 = 0
     gestures: u64 = 0
-    voices: u64 = 96
+    voices: u64 = BASE_VOICES
     wires: u64 = 0
     effects: u64 = 0
     regions: u64 = 0
@@ -80,7 +83,9 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32) -> u32 {
         n.meters += count(conductor, "meters")
     }
     let tr = tracks.elems()
+    let clips_total = 0u64
     while tr.next(tracks) is Option.Some(track) {
+        clips_total += count(track, "clips")
         n.effects += count(track, "inserts")
         if track.get("patch") is .Some(patch) {
             if patch.get("sample") is .Some(sample) { n.samples += 2 * media_frames(sample) }
@@ -106,8 +111,8 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32) -> u32 {
             }
         }
     }
-    if n.notes > 65536 { return 0 }
-    n.voices = std.num.min(1536u64, std.num.max(n.notes, 96u64))
+    if n.notes > 65536 || clips_total > 4096 || n.sources > 4096 { return 0 }
+    if n.notes > BASE_VOICES { n.voices = std.num.min(MAX_VOICES, n.notes + BASE_VOICES) }
     n.wires = mix_wires(root)
     n.delay = mix_storage(root, sr.to_f32())
     out[0] = n

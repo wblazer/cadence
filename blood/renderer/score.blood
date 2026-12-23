@@ -221,6 +221,20 @@ priv fn score_track(n: std.json.DocNode, idx: u64, swing: f64, mut notes: [Note]
     true
 }
 
+priv fn voice_capacity(events: [Note]) -> u64 {
+    if events.len() <= BASE_VOICES { return BASE_VOICES }
+    let ends = std.buf.filled(events.len(), 0.0f64)
+    for i in 0..events.len() { ends.set(i, events[i].off) }
+    std.slice.sort_f64(mut ends.slice_mut(0, events.len()))
+    let peak = BASE_VOICES
+    let retired = 0u64
+    for i in 0..events.len() {
+        while retired < i && ends.get(retired) <= events[i].start { retired += 1 }
+        peak = std.num.max(peak, i + 1 - retired)
+    }
+    if peak > BASE_VOICES { std.num.min(MAX_VOICES, peak + BASE_VOICES) } else { BASE_VOICES }
+}
+
 priv fn value_at(curve: Curve, points: [Point], beat: f64) -> f32 {
     if curve.count == 0 { return curve.base }
     let lo = curve.first

@@ -32,7 +32,8 @@ pub struct Region {
     picks: u64 = 0
     blend: f64 = 0.0
     joined: u64 = 0
-    tail: u8 = 0
+    tail: u64 = 0
+    tail_slot: u64 = 0
     slot: u64 = 0
     order: u64 = 0
 }
@@ -144,8 +145,10 @@ priv fn media_prepare_regions(rows: std.json.DocNode, s: Session, tempi: [Tempo]
                     if !comp_prepare(mut r, stack, s.sr.to_f64(), sources, mut takes, mut picks, mut ti, mut pi) { return false }
                 }
                 let w = r.audio
-                r.tail = flag(r.picks == 0 && w.printed == w.hi && w.hi < w.source.frames &&
-                    (start + length - s.length).abs() < 1e-8 && w.reverse == 0 && w.speed == 1.0 && w.fade_out == 0.0)
+                if r.picks == 0 && w.printed == w.hi && w.hi < w.source.frames &&
+                    (start + length - s.length).abs() < 1e-8 && w.reverse == 0 && w.speed == 1.0 && w.fade_out == 0.0 {
+                    r.tail = w.lo + 1
+                }
                 if ri >= regions.len() { return false }
                 regions[ri] = r
                 ri += 1
@@ -308,12 +311,11 @@ priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [
 priv fn media_tail(mut s: Session, regions: [Region], pcm: [f32], mut lanes: [MixLane]) {
     let n = s.tail_frame
     s.tail_frame = 0
-    for i in 0..regions.len() {
-        if regions[i].tail == 0 { continue }
-        let r = regions[i]
+    for i in 0..s.endings {
+        let r = regions[regions[i].tail_slot]
         let w = r.audio
         let offset = (s.tail_position - r.start).max(0.0) * r.seconds * w.rate
-        let position = w.lo.to_f64() + offset.round() + (n - 1).to_f64() * w.stride
+        let position = (r.tail - 1).to_f64() + offset.round() + (n - 1).to_f64() * w.stride
         if position >= w.source.frames.to_f64() { continue }
         s.tail_frame = n + 1
         let frame = if w.stride == 1.0 {
