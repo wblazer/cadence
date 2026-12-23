@@ -30,13 +30,17 @@ fn host_entry(before: str, after: str, old: HostIndex, next: HostIndex, label: s
     let rows: Vec<u64> = []
     let old_rows = j_items(j_get(before,"tracks"))
     let new_rows = j_items(j_get(after,"tracks"))
+    let prior: Map<u64,u64> = Map.new()
+    let retained: Set<u64> = Set.new()
+    for i in 0u64..old.tracks.len() { prior.insert(old.tracks[i].id,i) }
     for i in 0u64..next.tracks.len() {
         let id = next.tracks[i].id
-        let k = host_index_track(old,id)
+        retained.insert(id)
+        let k = prior.lookup(id) ?? old_rows.len()
         if k >= old_rows.len() || i >= new_rows.len() || old_rows[k] != new_rows[i] { rows.push(id) }
     }
     for row in old.tracks {
-        if host_index_track(next,row.id) == next.tracks.len() { rows.push(row.id) }
+        if !retained.contains(row.id) { rows.push(row.id) }
     }
     let author = if agent { "agent" } else { "you" }
     "{\"label\":${j_quote(label)},\"revision\":${revision},\"author\":\"${author}\",\"tracks\":${std.json.encode(rows)},\"notes_delta\":${nb-na},\"clips_delta\":${cb-ca}}"

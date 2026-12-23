@@ -93,6 +93,8 @@ python3 -B blood/studio/check/documents.py "$exe" "$sessions"
 python3 -B blood/studio/check/missing.py "$exe" "$sessions"
 python3 -B blood/studio/check/racks.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/studio/check/lossless.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/studio/check/score_mix.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/studio/check/scale.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/jam.py "$exe" "$sessions/Low Tide/Low Tide.cadence" "$sessions/Switchyard Live/Switchyard.cadence"
@@ -126,6 +128,9 @@ the RIFF header.
 - Jam monitors an editable launch arrangement. Enqueuing or extending a
   performance can restart voices or effect tails. Finish and audition
   the result as take B before keeping it.
+- MIDI export writes the audible score at 960 ticks per quarter, including
+  tempo, meter and performance messages. It does not contain audio, effects
+  or instrument sounds. Use WAV or FLAC for the mix.
 - The model and storage modules validate native projects and media.
   Undoing Open, New or Recover restores the prior music as a detached
   document. Use Save As to choose a fresh destination. That history step

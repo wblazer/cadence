@@ -28,6 +28,41 @@ fn host_cue_conductor(h: Host) -> (f64,f64) {
     (model_bar_start(h.clock,if bar > 0 { bar-1 } else { 0u64 }),model_bar_start(h.clock,bar+2))
 }
 
+struct HostCueWindow { start: f64, end: f64 }
+
+fn host_cue_gain(track: str, length: f64) -> Vec<HostCueWindow> {
+    let spans: Vec<HostCueWindow> = []
+    for lane in j_items(j_get(track,"automation")) {
+        if j_str(lane,"param") != "gain" { continue }
+        let points = j_items(j_get(lane,"points"))
+        if points.is_empty() { continue }
+        let start = 0.0f64
+        let open = j_f64(points[0],"value") > 0.0
+        for point in points {
+            let beat = j_f64(point,"beat")
+            if j_f64(point,"value") > 0.0 { open = true; continue }
+            if open { spans.push(HostCueWindow { start, end: beat }) }
+            open = false
+            start = beat
+        }
+        if open { spans.push(HostCueWindow { start, end: length }) }
+        return spans
+    }
+    if j_f64(track,"gain") > 0.0 { spans.push(HostCueWindow { start: 0.0, end: length }) }
+    spans
+}
+
+fn host_cue_onset(gain: Vec<HostCueWindow>, start: f64, end: f64) -> f64 {
+    let lo = 0u64
+    let hi = gain.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if gain[mid].end <= start { lo = mid+1 } else { hi = mid }
+    }
+    if lo < gain.len() && start < end && gain[lo].start < end { return start.max(gain[lo].start) }
+    std.f64.INFINITY
+}
+
 fn host_cue_music(h: Host, length: f64) -> (f64,f64) {
     let a = agent_index(h.other)
     let b = agent_index(h.project)
@@ -72,20 +107,36 @@ fn host_cue_music(h: Host, length: f64) -> (f64,f64) {
     for side in [true,false] {
         let song = if side { h.project.clone() } else { h.other.clone() }
         if j_get(song,"master") != "" && j_f64(song,"master") == 0.0 { continue }
-        for track in j_items(j_get(song,"tracks")) {
+        let tracks = j_items(j_get(song,"tracks"))
+        let score = std.json.decode<ExportsSong>(song) catch {
+            std.json.Bad { .. } => continue,
+        }
+        let nodes = exports_routes(score.tracks)
+        if nodes.len() != tracks.len() { continue }
+        let swing = j_f64(song,"swing")
+        for i in 0u64..tracks.len() {
+            if !nodes[i].audible { continue }
+            let track = tracks[i]
             if !affected.is_empty() && !affected.contains(j_u64(track,"id")) { continue }
-            if j_bool(track,"muted") || (j_get(track,"gain") != "" && j_f64(track,"gain") == 0.0) { continue }
+            let gain = host_cue_gain(track,length)
+            if gain.is_empty() { continue }
             for clip in j_items(j_get(track,"clips")) {
                 let selected = j_u64(clip,"id") == h.clip
                 if j_bool(clip,"muted") || (preferred && !selected) { continue }
                 let start = j_f64(clip,"start")
-                let entrance = if j_get(clip,"audio").starts_with("{") { start } else { length }
+                let end = start+j_f64(clip,"length")
+                let entrance = if j_f64(j_get(clip,"audio"),"gain") > 0.0 { host_cue_onset(gain,start,end) } else { length }
                 for note in j_items(j_get(clip,"notes")) {
-                    if !j_bool(note,"muted") { entrance = entrance.min(start+j_f64(note,"start")) }
+                    if j_f64(note,"velocity") <= 0.0 { continue }
+                    let beat = start+j_f64(note,"start")
+                    let step = (beat*4.0).round()
+                    let swung = step.to_u64()%2 == 1 && (beat*4.0-step).abs() < 0.25
+                    let attack = if swung { beat+swing*0.15 } else { beat }
+                    entrance = entrance.min(host_cue_onset(gain,attack,(attack+j_f64(note,"length")).min(end)))
                 }
                 if entrance < length && ((selected && !preferred) || entrance < first) {
                     first = entrance
-                    last = start+j_f64(clip,"length")
+                    last = end
                     preferred = selected
                 }
             }
