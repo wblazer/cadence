@@ -188,7 +188,7 @@ priv fn storage_backup(mut h: Host) -> str needs { StorageOS } {
 pub fn storage_tick(mut h: Host) needs { HostIO } {
     storage_writers(mut h,false)
     if h.side != "" || h.recording || h.device.phase != "" || h.previewing || h.now < h.hand_until || h.project.is_empty() { return }
-    if !h.score_path.is_empty() { storage_score_tick(mut h) }
+    if !h.score_path.is_empty() && !takes_busy(h) { storage_score_tick(mut h) }
     if !h.dirty || h.storage.backed_up == h.generation { h.storage.due = 0; return }
     if h.storage.due == 0 || h.storage.queued != h.generation {
         h.storage.queued = h.generation

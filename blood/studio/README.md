@@ -90,6 +90,8 @@ python3 -B blood/model/check/editor.py "$exe" "$sessions/Low Tide/Low Tide.caden
 python3 -B blood/studio/check/sessions.py "$exe" "$sessions"
 python3 -B blood/studio/check/documents.py "$exe" "$sessions"
 python3 -B blood/studio/check/missing.py "$exe" "$sessions"
+python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
+python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 ```
 
 `blood/studio/check/bounces.py EXE SESSIONS CATALOG REFERENCE` compares

@@ -202,6 +202,7 @@ pub fn agent_status(h: Host) -> str {
     let dragging = h.now < h.hand_until || (!h.midi.panel && midi_busy(h))
     out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
     out.push(",\"stretch\":${imports_status(h)}")
+    out.push(",\"take_editor\":${takes_status(h)}")
     if h.midi.panel { out.push(",\"editing_dialog\":true") }
     if !h.score_path.is_empty() {
         out.push(",\"score\":{\"path\":${j_quote(h.score_path)},\"status\":${j_quote(h.score_status)},\"trouble\":${h.score_trouble},\"conflict\":${h.score_conflict}}")

@@ -59,6 +59,13 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
 
 fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs { HostIO } {
     if op == "" { return Reply { error: "Expected a command" } }
+    if op == "takes" { return takes_command(mut h,command,agent) }
+    if takes_busy(h) {
+        if host_one_of(op,["play","pause","stop"]) { return takes_transport(mut h,op) }
+        if !agent_lookup(op).read && op != "panic" && op != "note_off" {
+            return Reply { error: "Finish editing takes first" }
+        }
+    }
     let guarded = host_requires_revision(command) || host_one_of(op,["compare","save","save_patch","export"])
     if agent && midi_busy(h) && !agent_lookup(op).read && op != "panic" && op != "note_off" {
         return Reply { error: "A MIDI edit is in progress. Wait for the musician to finish." }
@@ -101,6 +108,10 @@ pub fn host_command(mut h: Host, command: str, agent: bool) -> Reply needs { Hos
 
 fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
     if action == "snapshot" { h.refresh = true; return Reply {} }
+    if takes_busy(h) && !host_one_of(action,["comp","wave","command","play","pause","stop"]) {
+        let input = h.takes.axis.id != 0 && h.device.phase == "" && action == "device" && host_one_of(j_str(request,"do"),["input","channels","scan","audio_scan"])
+        if !input { return Reply { error: "Finish editing takes first" } }
+    }
     if action == "gesture" {
         let active = j_get(request,"active")
         if active == "false" { return host_drop_preview(mut h) }
@@ -113,7 +124,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     if action == "preview_end" { return host_drop_preview(mut h) }
     let command = j_get(request,"command")
     let op = j_str(command,"op")
-    let guarded = host_one_of(action,["open","new","edit","shift_notes","preview","save","save_as","link_score","unlink_score","resolve_score","undo","redo","hear","keep","discard","export","import"])
+    let guarded = host_one_of(action,["open","new","edit","shift_notes","preview","save","save_as","link_score","unlink_score","resolve_score","undo","redo","hear","keep","discard","export","import","comp"])
     if action == "record" { guarded = j_get(request,"enabled") != "false" }
     if action == "take" { guarded = j_str(request,"step") == "start" || j_str(request,"step") == "keep" }
     if action == "command" {
@@ -124,7 +135,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         h.refresh = true
         return Reply { error: "The song changed before that arrived · Nothing was overwritten, try it again" }
     }
-    if guarded && h.device.phase != "" && action != "take" { return Reply { error: "Finish the audio take first" } }
+    if guarded && h.device.phase != "" && action != "take" && action != "comp" { return Reply { error: "Finish the audio take first" } }
     if guarded || action == "record" || (action == "command" && host_one_of(op,["save","save_patch","record"])) {
         let flushed = midi_flush(mut h)
         if flushed.error != "" { return flushed }
@@ -133,6 +144,13 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         if op == "listen" && j_bool(command,"audio") { return Reply { error: "Use a file export for audio" } }
         if op == "phrases" { h.watch_phrases = true; h.refresh = true }
         return host_command(mut h,command,false)
+    }
+    if action == "comp" {
+        let step = j_str(request,"do")
+        if step == "print" && storage_missing(h,h.project) != "[]" { return Reply { error: "Relink the missing audio before printing" } }
+        let reply = takes_action(mut h,action,request)
+        if step == "open" && reply.error == "" { midi_panic(mut h) }
+        return reply
     }
     if action == "preview" {
         let edits = j_get(request,"edits")

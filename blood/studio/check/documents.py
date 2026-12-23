@@ -130,6 +130,24 @@ def main(executable, sessions):
             fresh.send("discard")
             assert fresh.pulse()["beat"] == 0
             print("Comp pick cues its bar, not the entire recording: OK")
+            generation = fresh.generation
+            fresh.send("comp", do="open", clip=153, generation=generation-1, ok=False)
+            fresh.send("comp", do="open", clip=153)
+            assert fresh.command("status")["take_editor"]["clip"] == 153
+            assert fresh.pulse()["comp"]["clip"] == 153
+            fresh.send("device", do="input", channels="auto")
+            fresh.send("device", do="release", ok=False)
+            fresh.send("new", ok=False)
+            fresh.send("edit", edits=[dict(op="tempo", bpm=128)], ok=False)
+            fresh.send("preview", edits=[dict(op="master", gain=0.2)], ok=False)
+            fresh.send("take", step="start", ok=False)
+            fresh.send("command", command=dict(op="undo"), ok=False)
+            fresh.send("play")
+            fresh.send("pause")
+            fresh.command("panic")
+            fresh.send("comp", do="close")
+            assert fresh.generation == generation and not fresh.command("status").get("take_editor")
+            print("Comp lock: private draft, reads and input selection, routed transport, rejected stale open, writes and capture: OK")
         finally:
             fresh.close()
 

@@ -82,6 +82,7 @@ priv fn host_loop(mut h: Host, headless: bool) needs { HostIO, StudioIO } {
     while StudioIO.quit() == 0 {
         h.now = std.sys.Clock.now()/1000000u64
         device_tick(mut h)
+        takes_tick(mut h)
         midi_tick(mut h)
         host_timers(mut h)
         imports_tick(mut h)
@@ -162,6 +163,7 @@ priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
     host_loop(mut h,headless)
     let flushed = midi_flush(mut h)
     if flushed.error != "" { std.sys.Stdio.eprintln(flushed.error) }
+    takes_stop(mut h)
     imports_stop(mut h)
     agent_stop(mut h)
     let finish = host_finish_recording(mut h)

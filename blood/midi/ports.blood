@@ -290,10 +290,11 @@ pub fn midi_tick(mut h: Host) needs { HostIO } {
                 midi_disconnect_input(mut h,"MIDI input interrupted · Reconnect to retry")
                 break
             }
-            if n <= 3 { midi_packet(mut h,msg[0],msg[1],msg[2],n) }
+            if n <= 3 && !takes_busy(h) { midi_packet(mut h,msg[0],msg[1],msg[2],n) }
             h.device_due = 0
         }
     }
+    if takes_busy(h) { return }
     midi_controls_tick(mut h)
     if h.midi.player.track != 0 {
         if h.playing && h.midi.player.playing && h.beat-h.midi.player.last > 0.02 {
