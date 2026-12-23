@@ -1,0 +1,173 @@
+namespace host
+
+priv fn model_lane_bounds(lane: str) -> (f64,f64) {
+    let a = j_f64(lane,"origin")
+    let b = a+j_f64(lane,"seconds")*j_f64(lane,"scale")
+    (a.min(b),a.max(b))
+}
+
+priv fn model_stack_check(samples: Map<u64,ModelSample>, clip: str) fails { ModelError } {
+    let stack = j_get(clip,"takes")
+    let lanes = model_list(stack,"lanes")?
+    model_assert(!lanes.is_empty(),"Add a take first")?
+    model_range(stack,"blend",0.00025,1.0)?
+    let id = j_u64(j_get(clip,"audio"),"source")
+    let lead = match samples.lookup(id) {
+        .Some(s) => s,
+        .None => { fail ModelError { reason: "Choose an audio lead first" } },
+    }
+    let total = lead.frames.to_f64()/lead.rate.to_f64()
+    for lane in lanes {
+        model_name(j_str(lane,"name"))?
+        let scale = model_number(lane,"scale")?.abs()
+        model_assert(scale >= 0.25 && scale <= 4.0,"Invalid take scale")?
+        model_range(lane,"origin",-1000000.0,1000000.0)?
+        let audio = j_get(lane,"audio")
+        model_assert(!model_some(audio,"original") && !model_some(audio,"print_end"),"A take cannot contain a stretch original or print release")?
+        model_audio_check(audio,model_number(lane,"seconds")?,samples)?
+    }
+    let last: f64 = 0.0
+    for pick in model_list(stack,"picks")? {
+        let n = model_integer(pick,"lane")?
+        model_assert(n >= 1 && n <= lanes.len(),"Choose a valid take number")?
+        let (lo,hi) = model_lane_bounds(lanes[n-1])
+        let a = model_number(pick,"from")?
+        let b = model_number(pick,"to")?
+        model_assert(a >= last && b > a && b <= total+1e-8 && a >= lo-1e-8 && b <= hi+1e-8,"Keep phrases ordered, within their takes and non-overlapping")?
+        last = b
+    }
+}
+
+pub fn takes_check(project: str, clip: str) -> str {
+    try {
+        let doc = model_load(project)?
+        model_assert(j_valid(clip),"Invalid clip JSON")?
+        model_stack_check(doc.samples,clip)?
+        ""
+    } catch { ModelError { reason } => reason }
+}
+
+priv fn model_pick_push(mut out: Vec<str>, pick: str, a: f64, b: f64) {
+    let lane = j_u64(pick,"lane")
+    if b-a <= 1e-8 || lane == 0 { return }
+    let start = a
+    if !out.is_empty() {
+        let n = out.len()-1
+        let prev = j_f64(out[n],"to")
+        if (prev-start).abs() < 1e-8 {
+            if j_u64(out[n],"lane") == lane {
+                out[n] = j_set(out[n],"to",model_num(b))
+                return
+            }
+            start = prev
+        }
+    }
+    out.push(j_set(j_set(pick,"from",model_num(start)),"to",model_num(b)))
+}
+
+priv fn model_pick(stack: str, lane: u64, start: f64, end: f64) -> str fails { ModelError } {
+    let a = start.min(end).max(0.0)
+    let b = start.max(end)
+    if lane != 0 {
+        let lanes = model_list(stack,"lanes")?
+        model_assert(lane <= lanes.len(),"Choose a valid take number")?
+        let (lo,hi) = model_lane_bounds(lanes[lane-1])
+        model_assert(a >= lo-1e-8 && b <= hi+1e-8,"Drag inside the recorded part of this take")?
+    }
+    let out: Vec<str> = []
+    let picks = model_list(stack,"picks")?
+    for pick in picks {
+        let from = j_f64(pick,"from")
+        if from >= a { break }
+        model_pick_push(mut out,pick,from,j_f64(pick,"to").min(a))
+    }
+    model_pick_push(mut out,"{\"lane\":$lane}",a,b)
+    for pick in picks {
+        let to = j_f64(pick,"to")
+        if to > b { model_pick_push(mut out,pick,j_f64(pick,"from").max(b),to) }
+    }
+    j_set(stack,"picks",j_array(out))
+}
+
+priv fn model_nudge(stack: str, action: str, origin: f64, scale: f64, seconds: f64) -> str fails { ModelError } {
+    model_keys(action,"kind lane ms")?
+    let lane = model_integer(action,"lane")?
+    let ms = model_number(action,"ms")?
+    model_assert(ms.abs() <= 10000.0,"Nudge within ±10 seconds")?
+    let lanes = model_list(stack,"lanes")?
+    model_assert(lane >= 1 && lane <= lanes.len(),"Choose a valid take number")?
+    let moved = j_f64(lanes[lane-1],"origin")+ms/1000.0*scale
+    lanes[lane-1] = j_set(lanes[lane-1],"origin",model_num(moved))
+    let (lo,hi) = model_lane_bounds(lanes[lane-1])
+    let edge = origin+seconds*scale
+    model_assert(lo < origin.max(edge) && hi > origin.min(edge),"Keep part of the take inside the clip")?
+    let picks = model_list(stack,"picks")?
+    for i in 0..picks.len() {
+        if j_u64(picks[i],"lane") != lane { continue }
+        let from = j_f64(picks[i],"from").max(lo)
+        let to = j_f64(picks[i],"to").min(hi)
+        model_assert(from+1e-8 < to,"Nudge would lose a phrase")?
+        picks[i] = j_set(j_set(picks[i],"from",model_num(from)),"to",model_num(to))
+    }
+    j_set(j_set(stack,"lanes",j_array(lanes)),"picks",j_array(picks))
+}
+
+priv fn model_comp(mut doc: ModelDoc, edit: str) fails { ModelError } {
+    let id = j_u64(edit,"clip")
+    let (i,j) = model_clip_at(doc,id)?
+    let clip = doc.tracks[i].clips[j].clone()
+    model_assert(model_some(clip,"audio"),"Choose an audio lead first")?
+    let audio = j_get(clip,"audio")
+    let start = j_f64(clip,"start")
+    let length = j_f64(clip,"length")
+    let seconds = model_duration(doc.body,start,length)
+    let speed = j_f64(audio,"speed")
+    let scale = if j_bool(audio,"reverse") { -speed } else { speed }
+    let origin = j_f64(audio,"offset")+if scale < 0.0 { seconds*speed } else { 0.0 }
+    let action = j_get(edit,"action")
+    let kind = j_str(action,"kind")
+    let stack = model_or(clip,"takes","")
+    if kind != "add" { model_assert(stack != "","Add a take first")? }
+    if kind == "add" {
+        model_keys(action,"kind take at mute")?
+        let take = model_integer(action,"take")?
+        model_assert(take != id,"Choose a different audio clip")?
+        let (r,c) = model_clip_at(doc,take)?
+        let other = doc.tracks[r].clips[c].clone()
+        model_assert(!model_some(other,"takes") && model_some(other,"audio"),"Choose an audio take without its own comp")?
+        let old_start = j_f64(other,"start")
+        let at = if model_some(action,"at") { model_number(action,"at")? } else { old_start }
+        model_assert(at >= 0.0 && at <= j_f64(doc.body,"length"),"Align inside the song")?
+        let offset = origin+scale*model_duration(doc.body,start,at-start)
+        let duration = model_duration(doc.body,old_start,j_f64(other,"length"))
+        let end = model_beat_at(doc.body,model_seconds_at(doc.body,at)+duration)
+        model_assert(end.min(start+length)-start.max(at) > 1e-8,"Align the take inside the lead")?
+        let segment = j_set(j_set(j_get(other,"audio"),"original",""),"print_end","")
+        let lane = "{\"name\":${j_get(other,"name")},\"origin\":${model_num(offset)},\"scale\":${model_num(scale)},\"seconds\":${model_num(duration)},\"audio\":$segment}"
+        if stack == "" { stack = "{\"lanes\":[],\"picks\":[],\"blend\":${model_num(0.012*speed)}}" }
+        let lanes = model_list(stack,"lanes")?
+        lanes.push(lane)
+        stack = j_set(stack,"lanes",j_array(lanes))
+        if j_get(action,"mute") != "" { model_bool(action,"mute")? }
+        if j_bool(action,"mute") {
+            doc.tracks[r].clips[c] = j_set(other,"muted","true")
+            doc.tracks[r].dirty = true
+        }
+    } else if kind == "blend" {
+        model_keys(action,"kind ms")?
+        model_range(action,"ms",1.0,250.0)?
+        stack = j_set(stack,"blend",model_num(j_f64(action,"ms")/1000.0*speed))
+    } else if kind == "pick" {
+        model_keys(action,"kind lane start end")?
+        let a = model_number(action,"start")?
+        let b = model_number(action,"end")?
+        model_assert(a >= start-1e-8 && b <= start+length+1e-8 && b-a >= MODEL_MIN_BEAT,"Paint a phrase inside the audio lead")?
+        let from = origin+scale*model_duration(doc.body,start,a-start)
+        let to = origin+scale*model_duration(doc.body,start,b-start)
+        stack = model_pick(stack,model_integer(action,"lane")?,from,to)?
+    } else if kind == "nudge" {
+        stack = model_nudge(stack,action,origin,scale,seconds)?
+    } else { fail ModelError { reason: "Unknown comp action" } }
+    doc.tracks[i].clips[j] = j_set(clip,"takes",stack)
+    doc.tracks[i].dirty = true
+}

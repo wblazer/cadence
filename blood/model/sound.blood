@@ -147,7 +147,7 @@ priv fn model_automate(body: str, edit: str) -> str fails { ModelError } {
     j_set(body,"automation",j_array(lanes))
 }
 
-priv fn model_sound(mut doc: ModelDoc, edit: str, op: str) needs { StorageOS, std.sys.Env } fails { ModelError } {
+priv fn model_sound(mut doc: ModelDoc, edit: str, op: str, bank: Vec<str>) fails { ModelError } {
     if op == "inserts" && !model_some(edit,"track") {
         doc.body = j_set(doc.body,"inserts",model_inserts(edit,"effects",true)?)
         return
@@ -157,7 +157,7 @@ priv fn model_sound(mut doc: ModelDoc, edit: str, op: str) needs { StorageOS, st
     if op == "automate" { body = model_automate(body,edit)? }
     else if op == "inserts" { body = j_set(body,"inserts",model_inserts(edit,"effects",true)?) }
     else if op == "preset" {
-        let patch = model_preset(j_str(edit,"name"))
+        let patch = model_patch_lookup(bank,j_str(edit,"name"))
         model_assert(patch.starts_with("{"),"Unknown or unavailable preset")?
         body = model_use_voice(j_set(body,"patch",patch))
     } else {

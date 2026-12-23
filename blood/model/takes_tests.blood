@@ -1,0 +1,49 @@
+namespace host
+
+test "a launcher take repeats MIDI and trims its final cycle, ramps and automation" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let setup = "[{\"op\":\"tempo_point\",\"beat\":8,\"bpm\":160,\"ramp\":true},{\"op\":\"clip\",\"clip\":2,\"length\":2},{\"op\":\"add_notes\",\"clip\":2,\"notes\":[{\"pitch\":60,\"start\":0,\"length\":1.5}]},{\"op\":\"midi_route\",\"track\":1,\"clip\":2},{\"op\":\"automate\",\"track\":1,\"param\":\"gain\",\"points\":[{\"beat\":0,\"value\":0},{\"beat\":10,\"value\":1}]}]"
+        let p = model_edit(model_new("Launch"),3,setup)
+        assert p.error.is_empty()
+        let launch = "{\"op\":\"launch_take\",\"end\":5,\"runs\":[{\"clip\":2,\"start\":0,\"end\":5}]}"
+        let r = takes_edit(p.data,8,launch)
+        assert r.error.is_empty() && j_f64(r.data,"length") == 5.0 && !j_bool(r.data,"looping")
+        let track = j_find(j_get(r.data,"tracks"),1)
+        let clips = j_items(j_get(track,"clips"))
+        assert clips.len() == 3 && j_u64(clips[2],"id") == 12
+        assert j_u64(j_get(r.data,"midi"),"clip") == 8
+        assert j_f64(j_find(j_get(clips[2],"notes"),13),"length") == 1.0
+        assert model_bpm_at(r.data,6.0) == 142.0
+        let lanes = j_items(j_get(track,"automation"))
+        let points = j_items(j_get(lanes[0],"points"))
+        assert j_f64(points[1],"value") == 0.5
+        assert !model_apply(p.data,8,"[$launch,{\"op\":\"master\",\"gain\":0.5}]").error.is_empty()
+    }
+}
+
+test "take picks join adjacent spans and erase only the lead's repainted section" {
+    let stack = "{\"lanes\":[{\"origin\":2,\"scale\":1,\"seconds\":2}],\"picks\":[{\"lane\":1,\"from\":2,\"to\":3}],\"blend\":0.012}"
+    let joined = model_pick(stack,1,3.0,4.0) ?? ""
+    assert j_items(j_get(joined,"picks")).len() == 1
+    let middle = model_pick(joined,0,2.5,3.5) ?? ""
+    let picks = j_items(j_get(middle,"picks"))
+    assert picks.len() == 2 && j_f64(picks[0],"to") == 2.5 && j_f64(picks[1],"from") == 3.5
+    assert (model_pick(joined,2,3.0,4.0) ?? "") == ""
+    assert (model_pick(joined,1,0.0,1.0) ?? "") == ""
+}
+
+test "rack validation rejects paths, repeated IDs and duplicate instruments" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        let slot = "{\"id\":\"$key\",\"kind\":\"instrument\",\"name\":\"Keys\",\"params\":[{\"id\":1,\"value\":0.4}]}"
+        assert plugin_rack_check("[$slot]") == ""
+        assert plugin_rack_check("[$slot,$slot]") != ""
+        assert plugin_rack_check("[${j_set(slot,"id",j_quote("a/path"))}]") != ""
+        let dup = j_set(slot,"params","[{\"id\":1,\"value\":0},{\"id\":1,\"value\":0.5}]")
+        assert plugin_rack_check("[$dup]") != ""
+        let r = model_edit(model_new("Rack"),3,"[{\"op\":\"plugin_rack\",\"track\":1,\"plugins\":[$slot]},{\"op\":\"patch\",\"track\":1,\"patch\":{\"instrument\":\"bell\"}}]")
+        assert r.error.is_empty()
+        let plugins = j_items(j_get(j_find(j_get(r.data,"tracks"),1),"plugins"))
+        assert plugins.len() == 1 && j_bool(plugins[0],"bypass") && j_get(plugins[0],"params") == j_get(slot,"params")
+    }
+}

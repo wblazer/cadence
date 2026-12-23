@@ -1,0 +1,51 @@
+namespace host
+
+priv fn model_rack(raw: str, fill: bool) -> Vec<str> fails { ModelError } {
+    model_assert(raw.starts_with("["),"Expected a plug-in rack")?
+    let plugins = j_items(raw)
+    model_assert(plugins.len() <= 64,"Use up to 64 plug-ins per track")?
+    let result: Vec<str> = []
+    for i in 0..plugins.len() {
+        let plugin = plugins[i]
+        if fill { model_keys(plugin,"id kind name bypass wet params")? }
+        let id = j_str(plugin,"id")
+        model_assert(id.len() == 64,"Use a plug-in identity from the approved shelf, not a path")?
+        for j in 0..id.len() {
+            let b = id.byte(j)
+            model_assert((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f'),"Invalid plug-in identity")?
+        }
+        let kind = j_str(plugin,"kind")
+        model_assert(kind == "effect" || (i == 0 && kind == "instrument"),"Only the first plug-in may be an instrument")?
+        model_name(j_str(plugin,"name"))?
+        if j_get(plugin,"bypass") != "" { model_bool(plugin,"bypass")? }
+        if j_get(plugin,"wet") != "" { model_range(plugin,"wet",0.0,1.0)? }
+        if j_get(plugin,"params") != "" {
+            let params = model_list(plugin,"params")?
+            model_assert(params.len() <= 16384,"Too many plug-in parameters")?
+            let seen: Set<u64> = Set.new()
+            for param in params {
+                if fill { model_keys(param,"id value motion")? }
+                let key = model_integer(param,"id")?
+                model_assert(key < 4294967295 && seen.insert(key),"Invalid or repeated plug-in parameter ID")?
+                let _ = model_number(param,"value")?
+                if model_some(param,"motion") { let _ = model_number(param,"motion")? }
+            }
+        }
+        if fill {
+            let slot = plugin.clone()
+            if j_get(plugin,"bypass") == "" { slot = j_set(slot,"bypass","false") }
+            if j_get(plugin,"wet") == "" { slot = j_set(slot,"wet","1.0") }
+            if j_get(plugin,"params") == "" { slot = j_set(slot,"params","[]") }
+            result.push(slot)
+        }
+    }
+    result
+}
+
+pub fn plugin_rack_check(plugins: str) -> str {
+    try {
+        model_assert(j_valid(plugins),"Invalid plug-in JSON")?
+        let _ = model_rack(plugins,false)?
+        ""
+    } catch { ModelError { reason } => reason }
+}
