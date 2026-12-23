@@ -1,6 +1,6 @@
 namespace host
 
-pub layer HostIO = { DeviceIO, StorageOS, AgentIO, ImportsIO, MidiIO, TakesIO, PluginsIO, ExportsIO, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer HostIO = { DeviceIO, StorageOS, AgentIO, ImportsIO, MidiIO, TakesIO, PluginsIO, ExportsIO, ToolsIO, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
 
 pub struct Reply {
     error: str = ""
@@ -72,6 +72,7 @@ pub struct Host {
     midi: MidiState = MidiState {}
     takes: TakesState = TakesState {}
     plugins: PluginsState = PluginsState {}
+    tools: ToolsState = ToolsState {}
     previous: Vec<HostStep> = []
     future: Vec<HostStep> = []
     document: u64 = 0

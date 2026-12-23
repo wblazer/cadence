@@ -21,20 +21,22 @@ fn host_export(h: Host, request: str, chosen: bool) -> Reply needs { HostIO } {
             if target.ends_with(".wav") { format = "wav" }
             if target.ends_with(".flac") { format = "flac" }
             if target.ends_with(".mid") || target.ends_with(".midi") { format = "midi" }
+            if target.ends_with(".zip") { format = "stems" }
         }
     } else {
         if j_get(request,"path") != "" { return Reply { error: "Choose a name in Exports, not a path" } }
     }
-    if !host_one_of(format,["wav","flac","midi"]) { return Reply { error: "Choose WAV, FLAC or MIDI for this export" } }
+    if !host_one_of(format,["wav","flac","midi","stems"]) { return Reply { error: "Choose WAV, FLAC, MIDI or stems for this export" } }
     if !chosen && !preview {
         let name = j_str(request,"name")
         if name == "" { name = j_str(h.project,"name") }
-        let suffix = if format == "midi" { ".mid" } else { ".$format" }
+        let suffix = match format { "midi" => ".mid", "stems" => ".zip", _ => ".$format" }
         let filename = host_export_name(name,suffix)
         if filename == "" { return Reply { error: "Use a simple export name, not a path" } }
         target = "${h.storage.root}/exports/${filename}"
     }
     let overwrite = j_bool(request,"overwrite")
-    if format == "wav" { return device_bounce(h,request,target,overwrite) }
-    exports_run(h,request,format,target,overwrite)
+    let result = if format == "wav" { device_bounce(h,request,target,overwrite) } else { exports_run(h,request,format,target,overwrite) }
+    if result.error == "" && !preview { result.data = j_set(result.data,"rendered_revision","${h.generation}") }
+    result
 }

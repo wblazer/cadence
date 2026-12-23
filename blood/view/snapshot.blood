@@ -258,8 +258,5 @@ fn view_phrase_frame(h: Host, data: str) -> str {
 }
 
 pub fn view_phrases(h: Host) -> str {
-    if h.links != "" || (!h.side.is_empty() && h.generation == h.agent.staged && h.agent.pending_links != "") {
-        return view_problem(h,"Linked repeats view unavailable")
-    }
-    view_phrase_frame(h,"{\"phrases\":[]}")
+    view_phrase_frame(h,phrase_view(h))
 }

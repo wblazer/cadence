@@ -66,6 +66,7 @@ def check(desk, root, song, started):
     desk.send("redo")
     desk.send("redo")
     desk.send("save_as", path=str(b))
+    assert not desk.snapshot["dirty"] and desk.snapshot["path"] == str(b)
     edited = json.loads(b.read_bytes())
     moved = song["tracks"].pop()
     moved.update(gain=0.25, name="Quiet")

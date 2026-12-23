@@ -72,6 +72,10 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
         return plugins_command(mut h,command,agent)
     }
     if op == "edit" { return host_edit(mut h,command,false) }
+    if host_one_of(op,["extensions","extension","check_extension","run_extension"]) {
+        return tools_command(mut h,command,agent)
+    }
+    if host_one_of(op,["chord_palette","chords","idea"]) { return ideas_command(mut h,command,agent) }
     if op == "history" { return Reply { data: host_history(h) } }
     if op == "library" { return host_library(mut h) }
     if op == "undo" || op == "redo" { return host_travel(mut h,op=="undo") }
@@ -154,6 +158,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         return reply
     }
     if action == "plugin" { return plugins_action(mut h,action,request) }
+    if action == "tool" { return tools_action(mut h,action,request) }
     if action == "preview" {
         let edits = j_get(request,"edits")
         let blocked = plugins_check(h,edits,false)
@@ -185,13 +190,14 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         }
         if action == "take" && j_str(request,"step") == "keep" {
             let beat = std.json.encode(h.device.take_beat)
-            let saved = device_action(mut h,action,request)
+            let saved = takes_capture(mut h,request)
             if saved.error != "" { return saved }
             let path = j_quote(saved.message)
             let kept = imports_run(mut h,"{\"action\":\"import\",\"path\":${path},\"beat\":${beat}}",true,false)
             if kept.error != "" { kept.error.push(" · Audio saved at ${saved.message}") }
             return kept
         }
+        if action == "take" { return takes_capture(mut h,request) }
         return device_action(mut h,action,request)
     }
     Reply { error: "Unsupported studio action: ${action}" }
@@ -218,5 +224,8 @@ fn host_request(mut h: Host, request: str) needs { HostIO } {
     } else if host_one_of(action,["command","wave","tool","plugin"]) {
         host_send(mut h,"{\"kind\":\"result\",\"id\":${id},\"generation\":${h.generation},\"ok\":true,\"data\":${result.data}}")
         host_report(mut h,result)
-    } else if id != 0 || result.message != "" { host_notice(mut h,id,true,false,result.message) }
+    } else if id != 0 || result.message != "" {
+        if h.refresh && (action == "save" || action == "save_as") { host_snapshot(mut h) }
+        host_notice(mut h,id,true,false,result.message)
+    }
 }

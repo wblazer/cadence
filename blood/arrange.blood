@@ -240,7 +240,10 @@ fn draw_corner(mut p: Paint, s: Studio, l: Layout) {
     if l.header > 200.0 && s.song.tracks.len() > 0u64 {
         let from = (s.sh.scroll/s.sh.row).to_u64()+1u64
         let to = std.num.min(s.song.tracks.len(),((s.sh.scroll+l.rows.h)/s.sh.row+0.4).to_u64())
-        text(mut p,r(112.0,a.y,94.0,a.h),"${from}–${to} / ${s.song.tracks.len()}",MUTED,11.0,1,2)
+        let range = "${from}–${to} / ${s.song.tracks.len()}"
+        if tw(range,11.0) > 94.0 { range = "${from}–${to}/${s.song.tracks.len()}" }
+        let size = minf(11.0,11.0*98.0/tw(range,11.0))
+        text(mut p,r(104.0,a.y,102.0,a.h),range,MUTED,size,1,2)
     }
     fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),0x33333c)
 }

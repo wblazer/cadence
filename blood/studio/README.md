@@ -8,11 +8,39 @@ Do not edit the same song in two desktops at once.
 
 ## Run on Linux
 
-Use an x86-64-v3 machine with Vulkan, ALSA, libsndfile 1.2+ with MP3 support,
-OpenSSL 3 (`libcrypto.so.3`), Fontconfig, X11 and Wayland client libraries. The kit's `Start Here.txt`
-lists required glibc and libstdc++ symbol versions. Extract the whole `Cadence-Native/` folder,
-then run these commands there. With Nix and flakes enabled, the same commands
-work at the source root, with a build on first use.
+Use an x86-64-v3 machine with Vulkan and ALSA. Start in a fresh folder
+containing one downloaded archive. Choose one of these paths.
+
+**NixOS / Nix with flakes:** use the source archive. The launcher runs
+the pinned native flake; allow time and network access for the first build.
+No system Blood compiler is required.
+
+```sh
+tar -xzf Cadence-Native-*-source.tar.gz
+cd Cadence
+./cadence-native
+```
+
+**Linux binary kit:** use a system with libsndfile 1.2+ with MP3 support,
+OpenSSL 3 (`libcrypto.so.3`), Fontconfig, X11 and Wayland client libraries.
+`Start Here.txt` lists required glibc and libstdc++ symbol versions.
+Keep the entire extracted folder together.
+
+```sh
+tar -xzf Cadence-Native-*-linux-x86_64.tar.gz
+cd Cadence-Native
+./cadence-native
+```
+
+**Full history:** use the self-contained bundle with Git and Nix:
+
+```sh
+git clone Cadence-Native-*-full.bundle Cadence
+cd Cadence
+./cadence-native
+```
+
+From any of these directories:
 
 ```sh
 ./cadence-native
@@ -41,8 +69,16 @@ for the client and server. A second terminal can run:
 `mcp` is a stdio bridge; the studio owns the document and local socket.
 For a private session without a window use `./cadence-native --serve
 --silent --blank`. `--silent` releases audio devices. It does not prevent
-an explicit offline export. Check `ctl describe` for supported commands;
-the shared window may expose actions the standalone engine cannot run yet.
+an explicit offline export. Check `ctl describe` for supported commands.
+Read the current revision with `ctl inspect` before changing the project.
+Use a proposal to try a change, then compare A (your song) to B (the
+proposal). Keep B creates one undo step. Discard leaves the music alone;
+trying the same idea again may assign different IDs to the same notes.
+
+Linked repeats apply note changes to related passages while preserving
+local variations. The music is saved, but links last only for this session.
+Review installed Cadenza tools in the window. An agent can inspect or
+check source and propose a run, not install a tool.
 
 ## Build
 
@@ -97,7 +133,13 @@ python3 -B blood/studio/check/score_mix.py "$exe" "$sessions/Low Tide/Low Tide.c
 python3 -B blood/studio/check/scale.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
+python3 -B blood/takes/check/recovery.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/jam.py "$exe" "$sessions/Low Tide/Low Tide.cadence" "$sessions/Switchyard Live/Switchyard.cadence"
+python3 -B blood/exports/check.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/phrases/check.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/phrases/sessions.py "$exe" "$sessions"
+python3 -B blood/tools/check.py "$exe" "$CADENCE_CATALOG"
+python3 -B blood/ideas/check.py "$exe" "$sessions"
 ```
 
 The FLAC comparison uses FFmpeg only as an independent test decoder.
@@ -128,14 +170,22 @@ the RIFF header.
 - Jam monitors an editable launch arrangement. Enqueuing or extending a
   performance can restart voices or effect tails. Finish and audition
   the result as take B before keeping it.
+- Ordinary and punch recordings checkpoint a WAV under Imports. After
+  an interruption, import the partial recording into a copy of your song.
+  Audio since the last checkpoint may be lost; there is no power-loss
+  guarantee. MIDI timing follows the control loop, not a hardware clock.
 - MIDI export writes the audible score at 960 ticks per quarter, including
   tempo, meter and performance messages. It does not contain audio, effects
   or instrument sounds. Use WAV or FLAC for the mix.
+- A stems ZIP contains the non-silent final mixer outputs, wet returns and
+  a mastered reference. Bus members are not separate stems. Preview the
+  size first. Each WAV must fit below 4 GiB.
 - The model and storage modules validate native projects and media.
   Undoing Open, New or Recover restores the prior music as a detached
   document. Use Save As to choose a fresh destination. That history step
   does not reconnect a previous score or grant permission to overwrite it.
   Agent imports use simple managed names, not arbitrary filesystem paths.
-  Export and file operations are not real-time tasks. WAV and FLAC exports can
-  occupy the control loop. No physical driver, latency or hardware
+  History is bounded by memory and step count; large documents may show
+  only part of the note data in the window. File operations, exports and
+  Cadenza runs can occupy the control loop. No physical driver, latency or hardware
   compatibility guarantee is implied by the virtual-device checks.

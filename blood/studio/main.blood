@@ -51,19 +51,21 @@ priv fn host_flush(mut wire: HostWire, mut h: Host) -> bool needs { StudioIO } {
     true
 }
 
+fn host_snapshot(mut h: Host) needs { HostIO } {
+    let frame = view_snapshot(h)
+    h.partial = j_str(frame,"partial") == "notes" || j_str(frame,"kind") == "notice"
+    host_send(mut h,frame)
+    if h.watch_phrases {
+        let phrases = view_phrases(h)
+        host_send(mut h,phrases)
+    }
+    h.refresh = false
+    h.pulse_due = 0
+}
+
 priv fn host_feed(mut h: Host) needs { HostIO } {
     if h.replies.len() > 1 { return }
-    if h.refresh {
-        let frame = view_snapshot(h)
-        h.partial = j_str(frame,"partial") == "notes" || j_str(frame,"kind") == "notice"
-        host_send(mut h,frame)
-        if h.watch_phrases {
-            let phrases = view_phrases(h)
-            host_send(mut h,phrases)
-        }
-        h.refresh = false
-        h.pulse_due = 0
-    }
+    if h.refresh { host_snapshot(mut h) }
     if h.watch_devices && h.now >= h.device_due {
         let devices = midi_devices(h,device_status(h))
         if devices != h.device_frame { h.device_frame = devices.clone(); host_send(mut h,devices) }

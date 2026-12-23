@@ -31,7 +31,7 @@ fn imports_free(mut r: ImportRender) needs { HostIO } {
     r = ImportRender {}
 }
 
-priv fn imports_disk_input(mut source: ImportInput, dir: str, sample: str) -> bool needs { StorageOS } {
+fn imports_disk_input(mut source: ImportInput, dir: str, sample: str) -> bool needs { StorageOS } {
     let id = j_str(j_get(sample,"disk"),"id")
     if !dir.starts_with("/") || id.len() != 32 { return false }
     for i in 0u64..id.len() {

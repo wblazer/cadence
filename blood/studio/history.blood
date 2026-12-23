@@ -109,7 +109,7 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
 
 fn host_reset_song(mut h: Host) needs { HostIO } {
     if h.online { midi_stop(mut h) }
-    h.links = ""
+    phrase_reset(mut h)
     h.score_path = ""
     h.score_status = ""
     h.score_trouble = false
@@ -202,6 +202,7 @@ fn host_change(mut h: Host, project: str, label: str, controller: bool, previous
     let path = h.path.clone()
     let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
+    phrase_detach(mut h,old)
     step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)
     let answer = "{\"changed\":true,\"undo\":${step.entry}}"
     if join { let _ = h.previous.pop() ?? HostStep {} }
@@ -316,6 +317,7 @@ pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
     let step = HostStep { project: h.other.clone(), label: h.take_label.clone(), links: h.links.clone(), document: h.document, entry }
     host_push(mut h,step)
     host_end_take(mut h)
+    phrase_detach(mut h,old)
     agent_kept(mut h)
     Reply { data: "{\"kept\":${j_quote(step.label)},\"undo\":${step.entry}}", message: "Kept · ${step.label}" }
 }
