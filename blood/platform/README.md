@@ -11,6 +11,7 @@ native libraries are pinned by URL and SHA-256 in `pins.json`.
 blood/platform/dev setup                                  # about 240 MiB, once
 blood/platform/dev build --dev cadence.main -o "$PWD/desk"
 blood/platform/dev cargo build --release -p cadence
+CADENCE_BLOOD_ONLY=score blood/platform/dev build --release notation.main -o "$PWD/target/release/cadence-notation"
 CADENCE_ENGINE="$PWD/target/release/cadence" blood/platform/dev exec ./desk
 ```
 
@@ -44,7 +45,8 @@ window without rebuilding the engine:
 nix build ./blood/platform#engine -o engine
 nix develop ./blood/platform
 blood/platform/dev build --dev cadence.main -o "$PWD/desk"
-CADENCE_ENGINE="$PWD/engine/bin/cadence-studio" ./desk
+CADENCE_BLOOD_ONLY=score blood/platform/dev build --release notation.main -o "$PWD/cadence-notation"
+CADENCE_NOTATION="$PWD/cadence-notation" CADENCE_ENGINE="$PWD/engine/bin/cadence-studio" ./desk
 ```
 
 The engine's Rust tests run in the root flake's `cadence-studio` check, not here.

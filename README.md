@@ -7,10 +7,15 @@ takes at the same beat and undo a change without leaving the studio.
 
 ## Choose a desktop
 
-**Blood** is the experimental desktop on this branch. It draws the window,
-handles input and runs the editors. The existing Rust engine still runs the
-session, audio, files, plug-ins and agent connection. Both desktops use the
-same `.cadence` projects. Close one before editing the same song in the other.
+**To launch Blood**, extract the Linux download and run `./cadence-blood`
+inside `Cadence-Blood/`. Keep the folder together. The window starts its
+own engine. You need Linux x86-64 with AVX2, Vulkan and glibc 2.39 or newer.
+
+Blood runs the native desktop, editors and score notation. In the experimental
+download, Blood also processes Grid instruments and effects. The Rust engine
+still runs the session, transport, mixer, other instruments, files, plug-ins
+and agent connection. Both desktops use the same `.cadence` projects.
+Close one before editing the same song in the other.
 
 | Starting from | Blood desktop with the experimental Grid kernel | Original Rust desktop and Grid |
 | --- | --- | --- |
@@ -24,7 +29,9 @@ source launcher still builds the Rust version. On Ubuntu, see
 [build instructions](blood/platform/README.md) for the Blood toolchain.
 
 **New to Blood?** Press **Space** to listen, **Ctrl+P** to find a command,
-track or bar, **F1** for gestures. See the [Blood desktop guide](blood/README.md).
+track or bar, **F1** for gestures. Search for **Sketch a phrase** to try a
+new part as take B without preparing a score or changing the original.
+See the [Blood desktop guide](blood/README.md).
 The shortcuts in the rest of this document describe the Rust desktop.
 
 ## Press Space

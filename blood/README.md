@@ -16,7 +16,8 @@ divider to give one side more space.
 Scroll over clips to move in time or over names to move through tracks.
 **Middle-drag** pans both ways. **Ctrl+scroll** zooms at the pointer;
 **Ctrl+Shift+scroll** changes track height. Select a clip and press **Z**
-to zoom to it. **0** fits the whole song or returns to your previous view.
+to zoom to it. With the arrangement focused, **0** fits the whole song or
+returns to your previous view. In the piano roll or Grid it fits that editor.
 
 ## Make a change
 
