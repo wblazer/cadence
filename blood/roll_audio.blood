@@ -18,7 +18,7 @@ struct RollRegion {
 @derive(std.Json)
 struct RollDisk { online: bool = true }
 @derive(std.Json)
-struct RollMedia { name: str = "", disk: Option<RollDisk> = .None }
+struct RollMedia { id: u64 = 0, name: str = "", disk: Option<RollDisk> = .None }
 @derive(std.Json)
 struct RollLane { name: str = "" }
 @derive(std.Json)
@@ -246,9 +246,19 @@ fn roll_file_take(mut s: Studio) {
         s.roll.file.takes = 0
         if d.takes is .Some(k) { s.roll.file.takes = k.lanes.len() }
         if d.media is .Some(m) {
+            if m.id != 0 && m.id != s.roll.file.wanted { return }
+            let prior = s.roll.file.online
             s.roll.file.name = m.name.clone()
             s.roll.file.online = true
             if m.disk is .Some(k) { s.roll.file.online = k.online }
+            if !s.roll.file.online {
+                s.roll.file.source = s.roll.file.wanted
+                s.roll.file.seconds = 0.0
+                s.roll.file.bins.clear()
+                s.roll.file.near.clear()
+            } else if !prior {
+                s.roll.file.wanted = 0
+            }
         }
     }
 }
@@ -257,6 +267,7 @@ fn roll_file_take(mut s: Studio) {
 fn roll_peaks_ask(mut s: Studio, source: u64, from: f64, to: f64) {
     if s.roll.file.wanted != source {
         s.roll.file.wanted = source
+        s.roll.file.online = true
         s.roll.file.near.clear()
         s.roll.file.near_from = -1.0
         send(mut s,"{\"action\":\"wave\",\"id\":6504,\"clip\":${s.clip},\"bins\":4096}")

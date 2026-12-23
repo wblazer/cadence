@@ -1,0 +1,15 @@
+namespace cadence
+
+test "a missing clip reports offline without peaks and requests the waveform on relink" {
+    let s = roll_tape(1.0,false)
+    s.roll.file = RollFile { wanted: 9 }
+    s.result = "{\"kind\":\"result\",\"id\":6501,\"data\":{\"id\":${s.clip},\"media\":{\"id\":9,\"name\":\"Room\",\"disk\":{\"online\":false}}}}"
+    roll_file_take(mut s)
+    assert s.roll.file.source == 9 && !s.roll.file.online
+    assert s.roll.file.bins.is_empty() && s.roll.file.seconds == 0.0
+    s.result = "{\"kind\":\"result\",\"id\":6501,\"data\":{\"id\":${s.clip},\"media\":{\"id\":9,\"name\":\"Room\",\"disk\":{\"online\":true}}}}"
+    roll_file_take(mut s)
+    assert s.roll.file.online && s.roll.file.wanted == 0
+    roll_peaks_ask(mut s,9,0.0,1.0)
+    assert s.outbox[s.outbox.len()-1].contains("\"action\":\"wave\"")
+}
