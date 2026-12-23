@@ -35,6 +35,10 @@ pub struct DeviceState {
     take_beat: f64 = 0.0
     seconds: f64 = 0.0
     peak: f32 = 0.0
+    input_left: f32 = 0.0
+    input_right: f32 = 0.0
+    capture_aligned: bool = false
+    capture_offset: f64 = 0.0
     hearing: bool = false
     interrupted: bool = false
 }
@@ -95,7 +99,7 @@ pub fn device_expression(track: u64, bend: i32, modulation: u8, expression: u8, 
 
 pub fn device_tick(mut h: Host) needs { DeviceIO } {
     let n = DeviceIO.tracks()
-    let info: [f64; 9] = [0.0; 9]
+    let info: [f64; 13] = [0.0; 13]
     let meters = std.buf.filled<f32>(2+2*n,0.0)
     let dst = std.buf.slice_mut<f32>(mut meters,0,2+2*n)
     DeviceIO.snapshot(mut info,mut dst)
@@ -110,6 +114,10 @@ pub fn device_tick(mut h: Host) needs { DeviceIO } {
     }
     h.device.seconds = info[4]
     h.device.peak = info[5].to_f32()
+    h.device.input_left = info[9].to_f32()
+    h.device.input_right = info[10].to_f32()
+    h.device.capture_offset = info[11]
+    h.device.capture_aligned = info[12] != 0.0
     h.device.hearing = info[6] != 0.0
     h.device.interrupted = info[7] != 0.0
     h.device.left = meters[0]

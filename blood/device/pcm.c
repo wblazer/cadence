@@ -18,6 +18,7 @@ typedef struct {
     uint8_t key, modulation, expression, brightness, pressure;
 } Command;
 typedef struct { double beat; int playing; unsigned consumed; int media; } Cursor;
+typedef struct { float left, right; } InputPeaks;
 typedef struct {
     CadenceRenderer *renderer;
     size_t tracks;
@@ -39,7 +40,10 @@ static unsigned hz, block, channel;
 static int running, recording;
 static atomic_int quitting, finishing, failed, lost, exited;
 static atomic_ulong xruns, recorded;
-static _Atomic float level;
+static _Atomic(InputPeaks) levels_in;
+static uint64_t play_serial, requested_play, pending_play;
+static atomic_uint_fast64_t marked_play;
+static atomic_int_fast64_t capture_start, playback_start;
 static FILE *take, *dest;
 static _Atomic(float *) review;
 static atomic_int reading;
@@ -133,7 +137,11 @@ uint64_t cadence_device_begin(Command *commands, size_t cap) {
         s->resume = 0;
     }
     unsigned end = head;
-    for (unsigned i = tail; i != end; ++i) commands[dispatched++] = queue[i % 256];
+    for (unsigned i = tail; i != end; ++i) {
+        Command cmd = queue[i % 256];
+        if (cmd.op == 0) pending_play = cmd.track;
+        commands[dispatched++] = cmd;
+    }
     tail = end;
     return (uintptr_t)s->renderer;
 }
@@ -188,11 +196,30 @@ static void pace(size_t frames) {
     clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL);
 }
 
+static int64_t first_frame(snd_pcm_t *pcm, snd_pcm_sframes_t frames, int capture) {
+    snd_pcm_sframes_t shift = 0;
+    if (snd_pcm_type(pcm) != SND_PCM_TYPE_NULL && snd_pcm_type(pcm) != SND_PCM_TYPE_FILE) {
+        snd_pcm_sframes_t delay;
+        if (snd_pcm_delay(pcm, &delay) < 0 || delay < 0 || delay > 2*(snd_pcm_sframes_t)hz) return 0;
+        shift = capture ? -(delay + frames) : (delay > frames ? delay - frames : 0);
+    }
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return 0;
+    return now.tv_sec*1000000000L + now.tv_nsec + shift*1000000000L/hz;
+}
+
 int32_t cadence_device_submit(const float *samples, size_t n) {
     size_t offset = 0;
     while (sink && !lost && !quitting && offset < n) {
         snd_pcm_sframes_t rc = snd_pcm_writei(sink, samples+offset, (n-offset)/2);
-        if (rc > 0) offset += 2*rc;
+        if (rc > 0) {
+            if (pending_play) {
+                playback_start = first_frame(sink,rc,0);
+                marked_play = pending_play;
+                pending_play = 0;
+            }
+            offset += 2*rc;
+        }
         else if (!recover(sink, rc ? (int)rc : -EAGAIN)) lost = 1;
     }
     if (!quitting && (!sink || lost || snd_pcm_type(sink) == SND_PCM_TYPE_NULL ||
@@ -214,6 +241,7 @@ static void close_output(void) {
     quitting = 1;
     if (running) pthread_join(output, NULL);
     running = 0;
+    pending_play = 0;
     if (sink) { snd_pcm_drop(sink); snd_pcm_close(sink); sink = NULL; }
 }
 
@@ -299,6 +327,13 @@ static void enqueue(Command cmd) {
 }
 
 void cadence_device_control(int32_t op, double value, uint64_t track, uint8_t key) {
+    if (op == 0) {
+        track = 0;
+        if (recording && value != 0) {
+            requested_play = ++play_serial;
+            track = requested_play;
+        }
+    }
     enqueue((Command){.value = value, .track = track, .op = op, .key = key});
 }
 
@@ -329,15 +364,27 @@ void cadence_device_snapshot(double *info, size_t count, float *meters, size_t n
     info[2] = xruns;
     info[3] = lost;
     info[4] = hz ? (double)recorded/hz : 0;
-    info[5] = level;
+    InputPeaks peaks = levels_in;
+    info[5] = peaks.left > peaks.right ? peaks.left : peaks.right;
     info[6] = position < length;
     info[7] = failed;
+    if (count >= 11) {
+        info[9] = peaks.left;
+        info[10] = peaks.right;
+    }
+    if (count >= 13) {
+        int64_t in = capture_start;
+        int64_t out = requested_play && marked_play == requested_play ? playback_start : 0;
+        info[11] = in && out ? (out-in)/1e9 : 0;
+        info[12] = in && out;
+    }
 }
 
 int32_t cadence_device_read(float *samples, size_t n) {
     while (!finishing) {
         snd_pcm_sframes_t rc = snd_pcm_readi(source, samples, n/2);
         if (rc > 0) {
+            if (!recorded) capture_start = first_frame(source,rc,1);
             if (snd_pcm_type(source) == SND_PCM_TYPE_NULL || snd_pcm_type(source) == SND_PCM_TYPE_FILE) pace(rc);
             return (int32_t)rc;
         }
@@ -346,10 +393,10 @@ int32_t cadence_device_read(float *samples, size_t n) {
     return 0;
 }
 
-int32_t cadence_device_store(const float *samples, size_t n, float peak) {
+int32_t cadence_device_store(const float *samples, size_t n, float left, float right) {
     if (recorded+n/2 > 715827876 || fwrite(samples, sizeof(float), n, take) != n) return 0;
     recorded += n/2;
-    level = peak;
+    levels_in = (InputPeaks){left,right};
     return 1;
 }
 
@@ -377,7 +424,18 @@ static void discard(void) {
     if (take) fclose(take);
     take = NULL;
     recorded = failed = 0;
-    level = 0;
+    levels_in = (InputPeaks){0};
+    capture_start = 0;
+    requested_play = 0;
+}
+
+int32_t cadence_device_capture_fd(void) {
+    if (!recording || !take) return -1;
+    int fd = fileno_unlocked(take);
+    if (fd < 0) return -1;
+    char path[64];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    return open(path, O_RDONLY | O_CLOEXEC);
 }
 
 int32_t cadence_device_take(int32_t op, const uint8_t *name, size_t n, uint32_t side) {

@@ -21,7 +21,7 @@ priv extern service Audio {
     fn preview(mut samples: [f32]) -> u64 = "cadence_device_preview"
     fn submit(samples: [f32]) -> i32 = "cadence_device_submit"
     fn read(mut samples: [f32]) -> i32 = "cadence_device_read"
-    fn store(samples: [f32], peak: f32) -> i32 = "cadence_device_store"
+    fn store(samples: [f32], left: f32, right: f32) -> i32 = "cadence_device_store"
     fn copy(mut samples: [f32]) -> i32 = "cadence_device_copy"
     fn write(bytes: [u8]) -> i32 = "cadence_device_write"
     fn play(handle: u64, playing: i32) = "cadence_renderer_play"
@@ -73,18 +73,17 @@ pub fn input_loop(channel: u32) -> i32 needs { Audio } {
     while true {
         let count = Audio.read(mut block)
         if count <= 0 { return count }
-        let peak: f32 = 0.0
+        let left = 0.0f32
+        let right = 0.0f32
         for i in 0u64..count.to_u64() {
             let l = limit(block[2*i])
             let r = limit(block[2*i+1])
             block[2*i] = if channel == 2 { r } else { l }
             block[2*i+1] = if channel == 1 { l } else { r }
-            for j in 0u64..2u64 {
-                let x = block[2*i+j].abs()
-                if x > peak { peak = x }
-            }
+            left = left.max(block[2*i].abs())
+            right = right.max(block[2*i+1].abs())
         }
-        if Audio.store(block[0..2*count.to_u64()], peak) == 0 { return -1 }
+        if Audio.store(block[0..2*count.to_u64()],left,right) == 0 { return -1 }
     }
     0
 }

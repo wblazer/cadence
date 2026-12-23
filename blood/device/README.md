@@ -35,6 +35,29 @@ inserted to disguise a dropout. Keep creates a private WAV for the host to
 import at `device.take_beat`. Temporary capture storage and exports need
 local disk space. Files use ordinary RIFF stereo PCM24 (not RF64).
 
+For punch, `device_tick` exposes `input_left`, `input_right` (selected
+channel peaks; mono duplicated), `capture_offset` (seconds) and
+`capture_aligned`. The corresponding optional snapshot indices are 9–12.
+Index 5 remains the larger peak. When aligned, the signed offset is the
+first output frame of the latest explicit play command during the take
+minus the first captured frame. Add backing pre-roll separately. A second
+play command, e.g. after count-in, requires a new snapshot and anchor.
+Both clocks are monotonic estimates corrected by the ALSA queue depths
+where available. File/null ports use software time. Missing timestamps
+leave alignment false. This is not a measurement of acoustic or total
+hardware latency, later interruptions or clock drift.
+
+Only the internal recording checkpoint owner may call
+`int32_t cadence_device_capture_fd(void)` on the serialized control thread
+during recording. It opens the pinned temporary capture read-only and
+close-on-exec through Linux `/proc/self/fd`, returning −1 on failure.
+Keep it private, use `pread`, and close it after checkpointing. This file
+has no header: stereo IEEE f32 little-endian L,R at the output rate, 8
+bytes/frame, selected mono duplicated. Only the first `fstat` size rounded
+down to a multiple of 8 is readable. Capture seconds may also count a
+buffered suffix. Stop joins and flushes; the existing descriptor then sees
+the complete prefix. Never pass a descriptor or a file path to UI or agents.
+
 `python3 blood/device/check/run.py OUT PROJECT.cadence` tests a **built**
 renderer and driver on a self-contained song with audible content. It uses
 only a private ALSA file/null configuration. Supply any extra libraries
