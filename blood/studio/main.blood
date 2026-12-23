@@ -86,6 +86,7 @@ priv fn host_loop(mut h: Host, headless: bool) needs { HostIO, StudioIO } {
         midi_tick(mut h)
         host_timers(mut h)
         imports_tick(mut h)
+        plugins_tick(mut h)
         if headless {
             agent_tick(mut h)
             storage_tick(mut h)
@@ -144,6 +145,10 @@ priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
     let storage = storage_start(mut h)
     if storage.error != "" { std.sys.Stdio.eprintln(storage.error); return 1 }
     defer { storage_stop(mut h) }
+    let plugins = plugins_start(mut h)
+    if plugins.error != "" { std.sys.Stdio.eprintln(plugins.error); return 1 }
+    defer { plugins_stop(mut h) }
+    host_report(mut h,plugins)
     let presets = storage_resource("presets.json")
     if presets.error == "" && presets.data.trim().starts_with("[") && j_valid(presets.data) { h.presets = move presets.data }
     let fresh = host_replace(mut h,model_new("Untitled"),"",false)

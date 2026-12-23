@@ -11,17 +11,6 @@ pub fn host_requires_revision(command: str) -> bool {
     host_one_of(op,["new","phrase","sketch","song","open","recover","import","print_plugins","print_track","cancel_print","return_to_source","recall_patch","edit","propose","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","cue","keep","discard","undo","redo","record"])
 }
 
-fn host_rack_error(edits: str) -> str {
-    for edit in j_items(edits) {
-        if j_str(edit,"op") != "plugin_rack" { continue }
-        let plugins = j_get(edit,"plugins")
-        if !plugins.starts_with("[") || !j_items(plugins).is_empty() {
-            return "Choose an approved plug-in shelf entry first"
-        }
-    }
-    ""
-}
-
 fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
     let pending = host_pending(h)
     if pending != "" { return Reply { error: pending } }
@@ -37,7 +26,7 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
         next = move changed.data
     } else {
         let edits = j_get(request,"edits")
-        let blocked = host_rack_error(edits)
+        let blocked = plugins_check(h,edits,h.by_agent)
         if blocked != "" { return Reply { error: blocked } }
         if h.by_agent {
             for edit in j_items(edits) {
@@ -72,6 +61,11 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     }
     if guarded && h.device.phase != "" { return Reply { error: "Finish the audio take first" } }
     if guarded && h.recording && op != "record" { return Reply { error: "Finish recording first" } }
+    if h.plugins.print.active && (op == "stretch" || op == "launch") { return Reply { error: "Finish or cancel the track print first" } }
+    if h.imports.active && (op == "print_track" || op == "print_plugins") { return Reply { error: "Finish or cancel the stretch first" } }
+    if host_one_of(op,["plugins","print_plugins","print_track","cancel_print","return_to_source"]) {
+        return plugins_command(mut h,command,agent)
+    }
     if op == "edit" { return host_edit(mut h,command,false) }
     if op == "history" { return Reply { data: host_history(h) } }
     if op == "library" { return host_library(mut h) }
@@ -126,6 +120,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     let op = j_str(command,"op")
     let guarded = host_one_of(action,["open","new","edit","shift_notes","preview","save","save_as","link_score","unlink_score","resolve_score","undo","redo","hear","keep","discard","export","import","comp"])
     if action == "record" { guarded = j_get(request,"enabled") != "false" }
+    if action == "plugin" { guarded = host_one_of(j_str(request,"do"),["trust","forget"]) }
     if action == "take" { guarded = j_str(request,"step") == "start" || j_str(request,"step") == "keep" }
     if action == "command" {
         guarded = host_requires_revision(command) || op == "compare" || op == "export"
@@ -147,14 +142,16 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     }
     if action == "comp" {
         let step = j_str(request,"do")
+        if h.plugins.print.active { return Reply { error: "Finish or cancel the track print first" } }
         if step == "print" && storage_missing(h,h.project) != "[]" { return Reply { error: "Relink the missing audio before printing" } }
         let reply = takes_action(mut h,action,request)
         if step == "open" && reply.error == "" { midi_panic(mut h) }
         return reply
     }
+    if action == "plugin" { return plugins_action(mut h,action,request) }
     if action == "preview" {
         let edits = j_get(request,"edits")
-        let blocked = host_rack_error(edits)
+        let blocked = plugins_check(h,edits,false)
         if blocked != "" { return Reply { error: blocked } }
         return host_preview(mut h,edits)
     }

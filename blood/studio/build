@@ -15,7 +15,7 @@ blood = here.parent
 platform = blood / "platform"
 sdk = runpy.run_path(str(platform / "dev"))
 work = sdk["work"]
-modules = ("studio", "model", "view", "agent", "storage", "device", "catalog", "imports", "midi", "takes")
+modules = ("studio", "model", "view", "agent", "storage", "device", "catalog", "imports", "midi", "takes", "plugins")
 
 
 def stage(out, tests):
@@ -58,7 +58,7 @@ def stage(out, tests):
                     blood / "imports/spectra.cpp", "-o", dest / "spectra.o"], check=True)
     subprocess.run(["ar", "rcs", dest / "libcadence_imports.a", dest / "spectra.o"], check=True)
     libraries = ["cadence_device", "cadence_renderer", "cadence_imports", "asound", "sndfile",
-                 "stdc++", "m", "pthread", "dl"]
+                 "crypto", "stdc++", "m", "pthread", "dl"]
     (dest / "package.blood").write_text(f"""Package {{
     name: "host"
     entry: "host.main"

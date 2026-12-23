@@ -74,7 +74,7 @@ def audit(stage):
         if path.name == "cadence-window":
             need = {"wayland-client", "xkbcommon", "xcb", "xcb-randr", "wgpu_native", "harfbuzz", "fontconfig", "freetype"}
         if path.name == "cadence-studio":
-            need = {"asound", "sndfile"}
+            need = {"asound", "sndfile", "crypto"}
         if path.name == "cadence-plugin-worker":
             need = {"crypto"}
             libraries = subprocess.check_output([path], env={"LD_TRACE_LOADED_OBJECTS": "1"}, text=True)
