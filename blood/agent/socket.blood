@@ -14,6 +14,15 @@ pub extern service AgentIO {
     fn send(fd: i32, data: [u8]) -> i32 = "cadence_agent_send"
     fn write(fd: i32, data: [u8]) -> i32 = "cadence_agent_write"
     fn tty() -> i32 = "cadence_agent_tty"
+    fn renderer(project: [u8], media: [u8], cache: [u8], rate: u32, mut err: [u8]) -> u64 = "cadence_agent_renderer"
+    fn release(handle: u64) = "cadence_agent_free"
+    fn tracks(handle: u64) -> u64 = "cadence_agent_tracks"
+    fn seek(handle: u64, beat: f64) = "cadence_agent_seek"
+    fn play(handle: u64) = "cadence_agent_play"
+    fn seconds(handle: u64, beat: f64) -> f64 = "cadence_agent_seconds"
+    fn beat(handle: u64, seconds: f64) -> f64 = "cadence_agent_beat"
+    fn render(handle: u64, mut stereo: [f32]) = "cadence_agent_render"
+    fn last(handle: u64, mut stereo: [f32], mut duck: [f32]) -> f32 = "cadence_agent_last"
 }
 
 const AGENT_INPUT: u64 = 1048576

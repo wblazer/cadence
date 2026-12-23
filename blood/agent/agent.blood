@@ -3,6 +3,7 @@ namespace host
 pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
     let op = j_str(command,"op")
     if op == "variation" { return agent_variation(h,command) }
+    if op == "listen" { return agent_listen(h,command) }
     if op == "propose" { return agent_propose(mut h,j_str(command,"label"),j_get(command,"edits"),agent) }
     if op == "sketch" {
         if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }

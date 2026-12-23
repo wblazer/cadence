@@ -1,0 +1,239 @@
+namespace host
+
+@derive(Copy)
+priv struct AgentLevels {
+    left: f64 = 0.0
+    right: f64 = 0.0
+    peak: f32 = 0.0
+    gain: f32 = 1.0
+}
+
+@derive(Copy)
+priv struct AgentBand {
+    a: f32
+    b: f32
+    c: f32
+    first: f32 = 0.0
+    second: f32 = 0.0
+}
+
+priv struct AgentPower {
+    low: f64 = 0.0
+    mid: f64 = 0.0
+    high: f64 = 0.0
+}
+
+priv fn agent_filter(hz: f32) -> AgentBand {
+    let g = (3.141592653589793f32*(hz/48000.0f32)).tan()
+    let a = 1.0f32/(1.0f32+g*(g+1.4142135623730951f32))
+    AgentBand { a, b: a*g, c: a*g*g }
+}
+
+priv fn agent_split(mut f: AgentBand, x: f32) -> (f32,f32) {
+    let diff = x-f.second
+    let bp = f.a*f.first+f.b*diff
+    let lp = f.second+f.b*f.first+f.c*diff
+    f.first = 2.0f32*bp-f.first
+    f.second = 2.0f32*lp-f.second
+    if f.first.abs() <= 1e-17f32 { f.first = 0.0 }
+    if f.second.abs() <= 1e-17f32 { f.second = 0.0 }
+    (lp,x-1.4142135623730951f32*bp-lp)
+}
+
+priv fn agent_bands(mut power: AgentPower, mut lo: AgentBand, mut hi: AgentBand, input: f32) {
+    let (bass,rest) = agent_split(mut lo,input)
+    let (mid,air) = agent_split(mut hi,rest)
+    power.low += bass.to_f64()*bass.to_f64()
+    power.mid += mid.to_f64()*mid.to_f64()
+    power.high += air.to_f64()*air.to_f64()
+}
+
+priv fn agent_meter(mut level: AgentLevels, left: f32, right: f32, duck: f32) {
+    level.left += left.to_f64()*left.to_f64()
+    level.right += right.to_f64()*right.to_f64()
+    level.peak = level.peak.max(left.abs()).max(right.abs())
+    level.gain = level.gain.min(duck)
+}
+
+priv fn agent_db(x: f64) -> f64 { (200.0*x.max(0.000001).log10()).round()/10.0 }
+
+priv fn agent_levels(level: AgentLevels, samples: f64) -> str {
+    let rms = ((level.left+level.right)/(2.0*samples)).sqrt()
+    "\"peak_dbfs\":${agent_number(agent_db(level.peak.to_f64()))},\"rms_dbfs\":${agent_number(agent_db(rms))}"
+}
+
+priv fn agent_balance(p: AgentPower) -> str {
+    let total = (p.low+p.mid+p.high).max(1e-18)
+    let lo = (p.low*1000.0/total).round()/10.0
+    let mid = (p.mid*1000.0/total).round()/10.0
+    let hi = (p.high*1000.0/total).round()/10.0
+    "{\"split_hz\":[180,2500],\"low_pct\":${agent_number(lo)},\"mid_pct\":${agent_number(mid)},\"high_pct\":${agent_number(hi)}}"
+}
+
+priv fn agent_stereo(level: AgentLevels, cross: f64, count: f64) -> str {
+    let denom = (level.left*level.right).sqrt()
+    let corr = if denom <= 1e-15 { "null" } else { agent_number(((cross/denom).min(1.0).max(-1.0)*1000.0).round()/1000.0) }
+    let total = level.left+level.right
+    let side = (50000.0*(total-2.0*cross).max(0.0)/total.max(1e-18)).round()/1000.0
+    let left = agent_db((level.left/count).sqrt())
+    let right = agent_db((level.right/count).sqrt())
+    "{\"left_rms_dbfs\":${agent_number(left)},\"right_rms_dbfs\":${agent_number(right)},\"correlation\":$corr,\"side_pct\":${agent_number(side)}}"
+}
+
+priv fn agent_wav(mono: [f32]) -> std.bytes.Bytes {
+    let taps: [f64; 65] = [0.0; 65]
+    let sum: f64 = 0.0
+    let pi: f64 = 3.141592653589793
+    for i in 0u64..65u64 {
+        let x = i.to_f64()-32.0
+        let sinc = if x == 0.0 { 0.45 } else { (pi*0.45*x).sin()/(pi*x) }
+        taps[i] = sinc*(0.42+0.5*(pi*x/32.0).cos()+0.08*(pi*x/16.0).cos())
+        sum += taps[i]
+    }
+    let scale = 32767.0/sum
+    let size = ((mono.len+1)/2*2).to_u32()
+    let wav = std.bytes.Bytes.with_capacity(size.to_u64()+44)
+    wav.push_str("RIFF")
+    wav.push_u32_le(size+36)
+    wav.push_str("WAVEfmt ")
+    wav.push_u32_le(16)
+    wav.push_u16_le(1)
+    wav.push_u16_le(1)
+    wav.push_u32_le(24000)
+    wav.push_u32_le(48000)
+    wav.push_u16_le(2)
+    wav.push_u16_le(16)
+    wav.push_str("data")
+    wav.push_u32_le(size)
+    let i: u64 = 0
+    while i < mono.len {
+        let value: f64 = 0.0
+        for j in 0u64..65u64 {
+            if i+j >= 32 && i+j-32 < mono.len { value += mono[i+j-32].to_f64()*taps[j] }
+        }
+        let fade = (i.to_f64().min((mono.len-i-1).to_f64())/144.0).min(1.0)
+        let pcm = (value*scale*fade).round().max(-32768.0).min(32767.0).to_i32()
+        wav.push_u16_le(if pcm < 0 { (65536+pcm).to_u16() } else { pcm.to_u16() })
+        i += 2
+    }
+    wav
+}
+
+priv fn agent_render_range(handle: u64, tracks: Vec<str>, start: f64, beats: f64, length: f64, audio: bool) -> Reply needs { AgentIO } {
+    let seconds = AgentIO.seconds(handle,start)
+    let from = (seconds*48000.0).round().to_u64()
+    let bound = if audio { 6.0f64 } else { 12.0f64 }
+    let end = (start+beats).min(length).min(AgentIO.beat(handle,seconds+bound))
+    let until = (AgentIO.seconds(handle,end)*48000.0).round().to_u64()
+    if until <= from { return Reply { error: "Listen range must include at least one frame" } }
+    let maximum = (bound*48000.0).to_u64()
+    let count = if until-from > maximum { maximum } else { until-from }
+    let warm = if from > 576000 { 576000u64 } else { from }
+    if from > warm { AgentIO.seek(handle,AgentIO.beat(handle,(from-warm).to_f64()/48000.0)) }
+    AgentIO.play(handle)
+    let scratch: [f32; 512] = [0.0; 512]
+    let remaining = warm
+    while remaining > 0 {
+        let frames = if remaining > 256 { 256u64 } else { remaining }
+        AgentIO.render(handle,mut scratch[0..frames*2])
+        remaining -= frames
+    }
+    let n = tracks.len()
+    if n != AgentIO.tracks(handle) { return Reply { error: "Unexpected renderer channel count" } }
+    let channels = std.buf.filled<f32>(n*2,0.0)
+    let gains = std.buf.filled<f32>(n,1.0)
+    let levels = std.buf.filled<AgentLevels>(n,AgentLevels {})
+    let mono = std.buf.filled<f32>(if audio { count } else { 0u64 },0.0)
+    let master = AgentLevels {}
+    let low_l = agent_filter(180.0)
+    let low_r = agent_filter(180.0)
+    let high_l = agent_filter(2500.0)
+    let high_r = agent_filter(2500.0)
+    let power = AgentPower {}
+    let frame: [f32; 2] = [0.0; 2]
+    let clipped: u64 = 0
+    let hot: u64 = 0
+    let before: f32 = 0.0
+    let cross: f64 = 0.0
+    for i in 0u64..count {
+        AgentIO.render(handle,mut frame)
+        let out = std.buf.slice_mut<f32>(mut channels,0,n*2)
+        let duck = std.buf.slice_mut<f32>(mut gains,0,n)
+        let peak = AgentIO.last(handle,mut out,mut duck)
+        if peak > 1.0 { hot += 1 }
+        before = before.max(peak)
+        agent_meter(mut master,frame[0],frame[1],1.0)
+        agent_bands(mut power,mut low_l,mut high_l,frame[0])
+        agent_bands(mut power,mut low_r,mut high_r,frame[1])
+        if frame[0].abs() >= 1.0 { clipped += 1 }
+        if frame[1].abs() >= 1.0 { clipped += 1 }
+        cross += frame[0].to_f64()*frame[1].to_f64()
+        for k in 0u64..n {
+            let level = std.buf.get<AgentLevels>(levels,k)
+            agent_meter(mut level,out[k*2],out[k*2+1],duck[k])
+            std.buf.set<AgentLevels>(mut levels,k,level)
+        }
+        if audio { std.buf.set<f32>(mut mono,i,(frame[0]+frame[1])*0.5f32) }
+    }
+    let rows: Vec<str> = []
+    for i in 0u64..n {
+        let source = j_get(j_get(j_get(tracks[i],"routing"),"duck"),"source")
+        let level = std.buf.get<AgentLevels>(levels,i)
+        let detail = if source.is_empty() { "" } else { ",\"duck_source\":$source,\"max_reduction_db\":${agent_number((-agent_db(level.gain.to_f64())).max(0.0))}" }
+        rows.push("{\"id\":${j_u64(tracks[i],"id")},\"name\":${j_quote(j_str(tracks[i],"name"))},${agent_levels(level,count.to_f64())}$detail}")
+    }
+    let preview = "null"
+    let block = ""
+    if audio {
+        let wav = agent_wav(std.buf.slice<f32>(mono,0,count))
+        preview = "{\"mime_type\":\"audio/wav\",\"sample_rate\":24000,\"channels\":1,\"bits_per_sample\":16,\"bytes\":${wav.len()}}"
+        block = ",\"wav_base64\":\"${std.enc.base64_str(wav.view_of(),.Standard)}\""
+    }
+    let analysis = "{\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"beats\":${agent_number(end-start)},\"start_frame\":$from,\"end_frame\":${from+count},\"duration_seconds\":${agent_number(count.to_f64()/48000.0)},\"frames\":$count,\"sample_rate\":48000,\"truncated\":${start+beats > end},\"preroll_seconds\":${agent_number(warm.to_f64()/48000.0)}"
+    analysis.push(",${agent_levels(master,count.to_f64())},\"silent\":${master.peak < 0.00001},\"clipped_samples\":$clipped,\"pre_limiter_peak_dbfs\":${agent_number(agent_db(before.to_f64()))},\"overload_frames\":$hot,\"stereo\":${agent_stereo(master,cross,count.to_f64())},\"balance\":${agent_balance(power)},\"tracks\":${j_array(rows)},\"preview\":$preview}")
+    Reply { data: "{\"analysis\":$analysis$block}" }
+}
+
+fn agent_listen(h: Host, cmd: str) -> Reply needs { AgentIO } {
+    let side = j_str(cmd,"side")
+    if !side.is_empty() && h.side.is_empty() { return Reply { error: "No A/B take to listen to" } }
+    let project = if side.is_empty() { h.project.clone() } else { host_side(h,side) }
+    let length = j_f64(project,"length")
+    let variation = "null"
+    if !h.side.is_empty() {
+        let other_length = j_f64(host_original(h),"length").max(j_f64(host_alternative(h),"length"))
+        if other_length > length {
+            length = other_length
+            project = j_set(project,"length",agent_number(length))
+        }
+        variation = "{\"side\":${j_quote(if side.is_empty() { h.side.clone() } else { side.clone() })},\"label\":${j_quote(h.take_label)}}"
+    }
+    let start = j_f64(cmd,"start")
+    if j_get(cmd,"start").is_empty() {
+        let cue = j_get(host_transport(h),"comparison")
+        if !side.is_empty() && cue.starts_with("{") { start = j_f64(cue,"start") }
+        else {
+            for t in j_items(j_get(h.project,"tracks")) {
+                let clip = j_find(j_get(t,"clips"),h.clip)
+                if !clip.is_empty() { start = j_f64(clip,"start"); break }
+            }
+        }
+    }
+    let beats = if j_get(cmd,"beats").is_empty() { 8.0f64 } else { j_f64(cmd,"beats") }
+    if !(start >= 0.0 && start < length && beats > 0.0 && std.f64.is_finite(beats)) {
+        return Reply { error: "Use a start inside the song and a positive beat span" }
+    }
+    let error: [u8; 1024] = [0u8; 1024]
+    let cache = if h.storage.root.is_empty() { "" } else { "${h.storage.root}/media" }
+    let handle = AgentIO.renderer(project,h.storage.media,cache,48000,mut error)
+    if handle == 0 {
+        let end = std.bytes.find_byte(error,0,1024,0u8)
+        let issue = std.text.from_utf8_slice(error[0..end]) ?? ""
+        return Reply { error: "Offline renderer: $issue" }
+    }
+    defer { AgentIO.release(handle) }
+    let result = agent_render_range(handle,j_items(j_get(project,"tracks")),start,beats,length,j_bool(cmd,"audio"))
+    if !result.error.is_empty() { return result }
+    result.data = j_set(j_set(result.data,"variation",variation),"revision","${h.generation}")
+    result
+}
