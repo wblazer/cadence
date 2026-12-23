@@ -73,10 +73,28 @@ def discovery(mcp):
     assert tools["cadence_inspect"]["annotations"]["readOnlyHint"]
     assert not tools["cadence_keep"]["annotations"]["readOnlyHint"]
     assert "if_revision" in tools["cadence_propose"]["inputSchema"]["required"]
+    imports = tools["cadence_import"]["inputSchema"]
+    assert {"if_revision", "name"} <= set(imports["required"])
+    assert imports["properties"]["alongside"]["items"]["type"] == "string"
     mcp.rpc("tools/call", {"name": "cadence_approve_plugin"}, error=-32602)
     assert mcp.call("describe") == ctl("describe")
     assert mcp.call("describe", operation="track")["kind"] == "edit"
     assert mcp.call("describe", operation="cadence_track")["kind"] == "command"
+    index = mcp.call("describe")
+    for op in index["edits"]:
+        detail = mcp.call("describe", operation=op)
+        assert detail["example"]["op"] == op
+        assert set(detail["schema"]["required"]) <= detail["example"].keys()
+        assert detail["example"].keys() <= detail["schema"]["properties"].keys()
+    graph = mcp.call("describe", operation="graph")
+    kinds = graph["schema"]["properties"]["nodes"]["items"]["properties"]["unit"]["properties"]["kind"]["enum"]
+    assert len(kinds) == 22
+    for kind in kinds:
+        unit = mcp.call("describe", operation=f"graph.{kind}")["schema"]
+        assert unit["properties"]["kind"]["const"] == kind
+    effects = mcp.call("describe", operation="effects")["processors"]
+    assert len(effects) == 12 and all(len(p["controls"]) == 3 for p in effects)
+    print(f"Reference: {len(index['edits'])} edit examples, {len(kinds)} Grid unit schemas, {len(effects)} effect defaults")
     assert "Launch Cadence" in mcp.call("inspect", False)["error"]
     assert "if_revision" in mcp.call("keep", False)["error"]
     mcp.proc.stdin.write(b"x" * 1048577 + b"\n{\n")
@@ -259,6 +277,12 @@ def review(mcp):
     initial = mcp.call("project")
     revision = initial["revision"]
     original = initial["data"]
+    recipes = mcp.call("describe", operation="recipes")["recipes"]
+    for recipe in recipes:
+        proposal = mcp.call("propose", **recipe, if_revision=revision)
+        revision = mcp.call("discard", if_revision=proposal["revision"])["revision"]
+    assert mcp.call("project")["data"] == original
+    print(f"Staged {len(recipes)} documented recipes and restored A")
     initial_focus = mcp.call("inspect")["data"]["selection"]
     notes = [{k: v for k, v in note.items() if k != "id"} for note in original["tracks"][0]["clips"][0]["notes"]]
     rewrite = dict(op="replace_notes", clip=2, notes=notes)
@@ -316,6 +340,50 @@ def review(mcp):
     mcp.call("discard", if_revision=staged["revision"])
     assert mcp.call("project")["data"] == original
     print("Review: rewritten notes, split, exact copy, pagination, A/B selection, launch_take and empty-only rack boundary: OK")
+
+
+def managed_imports(mcp):
+    folder = Path(env["CADENCE_HOME"], "imports")
+    name = "one.wav"
+    with wave.open(str(folder / name), "wb") as out:
+        out.setparams((1, 2, 8000, 0, "NONE", ""))
+        out.writeframes(b"\x00\x20\x00\xe0" * 400)
+    shutil.copyfile(folder / name, folder / "two.wav")
+    (folder / "note.mid").write_bytes(bytes.fromhex(
+        "4d546864 00000006 0000 0001 01e0 4d54726b 0000000d 00 903c64 8360 803c00 00 ff2f00"))
+    (folder / "link.wav").symlink_to(folder / name)
+    assert {name, "two.wav", "note.mid"} <= set(mcp.call("files")["data"]["imports"])
+    base = mcp.call("project")
+    rev = base["revision"]
+    mcp.call("import", False, name=name)
+    mcp.call("import", False, name=name, if_revision=rev-1)
+    for args in [dict(name="../one.wav"), dict(name="link.wav"), dict(name=str(folder / name)),
+                 dict(name=name, path=str(folder / name)), dict(name=name, sampler=True, track=1)]:
+        mcp.call("import", False, if_revision=rev, **args)
+    for alongside in [["../two.wav"], ["two.wav", 3], "two.wav", ["missing.wav"], ["note.mid"]]:
+        mcp.call("import", False, name=name, alongside=alongside, if_revision=rev)
+    assert mcp.call("project") == base
+    p = mcp.call("propose", label="Pending", edits=[dict(op="tempo", bpm=97)], if_revision=rev)
+    mcp.call("import", False, name=name, if_revision=p["revision"])
+    rev = mcp.call("discard", if_revision=p["revision"])["revision"]
+    for args in [dict(name=name, alongside=["two.wav"]), dict(name=name, sampler=True), dict(name="note.mid")]:
+        receipt = mcp.call("import", **args, beat=2, if_revision=rev)
+        created = receipt["data"]["created"]
+        assert len(created["tracks"]) == (2 if "alongside" in args else 1)
+        project = mcp.call("project")["data"]
+        assert "pcm_f32le" not in json.dumps(project)
+        track = project["tracks"][-1]
+        assert track["id"] == created["tracks"][-1]
+        if "sampler" in args:
+            assert track["patch"]["sample"]["frame_count"] == 800
+        elif "alongside" in args:
+            assert all(t["clips"][0]["start"] == 2 for t in project["tracks"][-2:])
+        else:
+            assert track["clips"][0]["notes"][0]["pitch"] == 60
+        assert mcp.call("inspect")["data"]["undo"]["author"] == "agent"
+        rev = mcp.call("undo", if_revision=receipt["revision"])["revision"]
+        assert mcp.call("project")["data"] == base["data"]
+    print("Managed MIDI, stems and sampler, private PCM, one Undo each; path, type, symlink, partial-stack, stale and pending guards: OK")
 
 
 def comp(mcp, source):
@@ -391,6 +459,36 @@ def simultaneous(mcp, desk, revision):
     print(f"Two live renders; third refused, one cancelled. Window discarded and MCP inspected in {elapsed:.3f}s; 12 s of B returned in {time.monotonic()-before:.3f}s with its original revision.")
 
 
+def score(mcp, desk):
+    path = Path(root, "Example.score")
+    shutil.copyfile(Path(__file__).resolve().parent.parent / "score/Example.score", path)
+    original = path.read_text()
+    desk.send("open", path=str(path))
+    desk.wait(lambda m: m["kind"] == "snapshot" and m.get("score_path") == str(path))
+    state = mcp.call("inspect")
+    assert not state["data"]["score"]["trouble"] and state["data"]["bpm"] == 100
+    rev = state["revision"]
+    proposal = mcp.call("propose", label="Slower", edits=[dict(op="tempo", bpm=94)], if_revision=rev)
+    desk.wait(lambda m: m["kind"] == "snapshot" and m["side"] == "b")
+    time.sleep(.55)
+    assert path.read_text() == original
+    desk.send("keep")
+    desk.wait(lambda m: m["kind"] == "snapshot" and m["bpm"] == 94 and path.read_text() != original)
+    rev = mcp.call("inspect")["revision"]
+    assert rev > proposal["revision"]
+    mcp.call("undo", if_revision=rev)
+    desk.wait(lambda m: m["kind"] == "snapshot" and m["bpm"] == 100 and path.read_text() == original)
+    stale = desk.generation
+    changed = original.replace("D5 B4 G4", "D5 A4 G4")
+    path.write_text(changed)
+    desk.wait(lambda m: m["kind"] == "snapshot" and m["generation"] > stale)
+    assert "stale" in mcp.call("undo", False, if_revision=stale)["error"].lower()
+    page = mcp.call("inspect", clip=2)["data"]
+    assert sum(row[3] == 69 for row in page["notes"]) == 8
+    assert not mcp.call("inspect")["data"]["score"]["conflict"]
+    print("Score: proposal stayed out of shared text, editor Keep wrote, MCP Undo restored exact bytes, outside edit changed all eight repeats and invalidated old revision: OK")
+
+
 def editor(mcp, source, sdk):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "studio/check"))
     from control import Feed
@@ -437,6 +535,8 @@ def editor(mcp, source, sdk):
         take = mcp.call("propose", **request)
         desk.wait(lambda m: m["kind"] == "snapshot" and m["side"] == "b" and m["generation"] == take["revision"])
         simultaneous(mcp, desk, take["revision"])
+        if env.get("CADENCE_CATALOG"):
+            score(mcp, desk)
     finally:
         desk.close()
 
@@ -473,6 +573,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                 listen(mcp)
                 studio_tools(mcp)
                 review(mcp)
+                managed_imports(mcp)
                 if env.get("CADENCE_CATALOG"):
                     catalog(mcp)
                 if len(sys.argv) > 4:

@@ -16,7 +16,7 @@ priv fn agent_spec(name: str, fields: str, help: str, read: bool) -> AgentSpec {
 fn agent_catalog() -> Vec<AgentSpec> {
     [
         agent_spec("inspect", "track:u clip:u offset:u limit:limit", "Start here: revision, selection, transport and pending take. Pass one track for its sound and clip index, or one clip for paged note rows. Default 48 rows. Use next_offset and performance_next_offset independently.", true),
-        agent_spec("describe", "operation:s", "Offline command and edit index. Pass an edit name or cadence_<command> for fields.", true),
+        agent_spec("describe", "operation:s", "Offline command and edit index. Pass an edit name, cadence_<command>, graph, graph.<unit>, effects or recipes for examples and fields.", true),
         agent_spec("status", "", "Current song, transport, IDs and selection, including up to 16 clips per track plus the selected clip.", true),
         agent_spec("tracks", "offset:u limit:limit", "Page channels, IDs, routing and levels. Continue from next_offset, pinning if_revision.", true),
         agent_spec("project", "", "Full readable document without sample data. Prefer inspect for large projects.", true),
@@ -34,7 +34,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("save_patch", "!name:s !track:u overwrite:b", "Save a track sound under a managed name. Overwrite only with approval and if_revision.", false),
         agent_spec("recall_patch", "!name:s !track:u propose:b", "Apply a saved sound; pass propose:true for an editable B comparison.", false),
         agent_spec("recover", "!slot:u", "Open a recovery slot after confirming with the musician.", false),
-        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:list", "Import audio or MIDI by managed Imports name, never a path. Use sampler:true for an instrument or alongside for a stack of audio files. Ask before changing the song.", false),
+        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Ask first. Use a managed name from cadence_files.imports, never a path. Import audio or MIDI at beat (default 0); set sampler:true for a playable audio source or alongside:[other audio names] for stems as one undo.", false),
         agent_spec("stretch", "clip:u seconds:n beats:n bars:u semitones:n mode:s anchors:list restore:b", "Stage a time or pitch change to an audio clip, or restore:true alone for the original source window. Check status.stretch for progress.", false),
         agent_spec("cancel_stretch", "!job:u", "Cancel a pending stretch by the job ID in status.stretch.", false),
         agent_spec("export", "name:s format:wav sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV to the managed Exports folder. Use preview:true to calculate size without writing. Selection means clip bounds, not solo. Ask before writing or replacing. Pin if_revision and if_side.", false),
@@ -85,6 +85,7 @@ priv fn agent_schema_field(kind: str) -> str {
         return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":1024,\"items\":{\"type\":\"object\",\"required\":[\"op\"],\"properties\":{\"op\":{\"type\":\"string\",\"enum\":$names}}},\"description\":\"Use cadence_describe with an edit name for fields.\"}"
     }
     if kind == "ids" { return "{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0}}" }
+    if kind == "names" { return "{\"type\":\"array\",\"items\":{\"type\":\"string\"}}" }
     if kind == "list" { return "{\"type\":\"array\"}" }
     if kind == "empty" { return "{\"type\":\"array\",\"maxItems\":0}" }
     if kind == "obj" { return "{\"type\":\"object\"}" }
@@ -139,8 +140,11 @@ fn agent_describe(operation: str, schema: bool) -> Reply {
             return Reply { data: "{\"type\":\"object\",\"required\":[\"command\"],\"properties\":{\"if_revision\":{\"type\":\"integer\",\"minimum\":0},\"command\":{\"oneOf\":$list}},\"additionalProperties\":false}" }
         }
         let edits = std.json.encode<Vec<str>>(agent_edit_names())
-        return Reply { data: "{\"workflow\":${j_quote(AGENT_WELCOME)},\"shortcuts\":[\"inspect\",\"describe\"],\"commands\":$list,\"edits\":$edits}" }
+        return Reply { data: "{\"workflow\":${j_quote(AGENT_WELCOME)},\"shortcuts\":[\"inspect\",\"describe\"],\"commands\":$list,\"edits\":$edits,\"reference\":\"Use cadence_<command> for commands, edit names for batch fields, graph or graph.<kind> for Grid, effects for insert controls, recipes for examples.\"}" }
     }
+    if operation == "graph" || operation.starts_with("graph.") { return agent_graph(operation,schema) }
+    if !schema && operation == "effects" { return agent_effects() }
+    if !schema && operation == "recipes" { return agent_recipes() }
     if agent_edit_names().contains(operation) { return agent_describe_edit(operation, schema) }
     let op = if operation.starts_with("cadence_") { operation[8..].clone() } else { operation.clone() }
     let spec = agent_lookup(op)
@@ -167,6 +171,7 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
     if kind == "obj" { return raw.starts_with("{") }
     if kind == "edits" || kind == "list" { return raw.starts_with("[") }
     if kind == "empty" { return raw.starts_with("[") && j_items(raw).is_empty() }
+    if kind == "names" { return raw.starts_with("[") }
     if kind == "ids" {
         if !raw.starts_with("[") { return false }
         for id in j_items(raw) { if !agent_type_ok(id,"u") { return false } }
