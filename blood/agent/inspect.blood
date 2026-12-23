@@ -211,6 +211,7 @@ pub fn agent_status(h: Host) -> str {
     out.push(",\"stretch\":${imports_status(h)}")
     out.push(",\"take_editor\":${takes_status(h)}")
     out.push(",\"print\":${plugins_status(h)}")
+    out.push(",\"melody_busy\":false")
     if h.midi.panel { out.push(",\"editing_dialog\":true") }
     if !missing.is_empty() {
         out.push(",\"missing_media\":${j_array(missing)},\"relink\":\"Import the matching original audio or collected WAV for each missing source, then save under a new name.\"")
