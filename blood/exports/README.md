@@ -4,7 +4,9 @@
 absolute destination and overwrite permission. The caller gates revision, missing
 media, plug-in trust and access to the destination. Never pass agent-provided
 paths. Preview uses `target=""`, does not open a renderer or touch the filesystem,
-and uses the same selection and frame plan as the WAV path.
+and uses the same pure `device_plan` timing calculation as the WAV path.
+The RIFF size guard belongs to `device_bounce`, not MIDI or FLAC. Stem preview
+separately reports the larger float WAV size and its own per-member limit.
 
 Stage these files alongside `device`, `model` and `studio`, add `ExportsIO` to
 `HostIO` and allow `cadence_exports_*`. `exports.c` only bridges Linux file
@@ -39,7 +41,8 @@ zeros at first signal, and bounds interleaved block storage to 16 MiB of audio.
 Every WAV must fit below 4 GiB. At an estimated archive size of 4 GiB or more
 the caller must pass an approved `max_zip_bytes`. Preview does not have a
 filesystem location: `disk_available_bytes` is null. After opening the private
-file the actual destination filesystem's free space is checked before render.
+file the actual destination filesystem's free space is checked before render
+and every 64 MiB of payload for large transfers.
 
 With the integrated host and the existing Studio Sessions, run:
 

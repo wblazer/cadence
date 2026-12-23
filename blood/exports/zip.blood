@@ -14,6 +14,7 @@ struct ExportsZip {
     file: u64
     budget: u64
     offset: u64 = 0
+    written: u64 = 0
     entries: Vec<ExportsEntry> = []
 }
 
@@ -27,10 +28,16 @@ fn exports_append(mut zip: ExportsZip, member: u64, bytes: [u8]) -> bool needs {
     let i = member-1
     let after = zip.entries[i].written+bytes.len
     if zip.offset > zip.budget || after > zip.entries[i].size { return false }
+    let written = zip.written+bytes.len
+    if zip.budget >= EXPORTS_LIMIT && written/67108864 != zip.written/67108864 {
+        let available = ExportsIO.available(zip.file)
+        if available < 0 || available.to_u64() < zip.budget-zip.written { return false }
+    }
     let pos = zip.entries[i].offset+30+zip.entries[i].name.len()+zip.entries[i].written
     if ExportsIO.write(zip.file,pos,bytes) == 0 { return false }
     zip.entries[i].crc = std.hash.crc32_from(zip.entries[i].crc,bytes)
     zip.entries[i].written = after
+    zip.written = written
     true
 }
 
