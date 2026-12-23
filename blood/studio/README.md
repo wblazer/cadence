@@ -2,14 +2,15 @@
 
 `./cadence-native` runs the Blood editor, studio and renderer. It is a
 separate development build, not an engine switch inside `./cadence-blood`.
-The previous hybrid launcher and the original `./cadence` remain available.
+The previous hybrid launcher and the original `./cadence` remain available
+in the full Git checkout, not in the separate Native source archive.
 Do not edit the same song in two desktops at once.
 
 ## Run on Linux
 
 Use an x86-64-v3 machine with Vulkan, ALSA, libsndfile 1.2+ with MP3 support,
 Fontconfig, X11 and Wayland client libraries. The kit's `Start Here.txt`
-gives its minimum glibc version. Extract the whole `Cadence-Native/` folder,
+lists required glibc and libstdc++ symbol versions. Extract the whole `Cadence-Native/` folder,
 then run these commands there. With Nix and flakes enabled, the same commands
 work at the source root, with a build on first use.
 

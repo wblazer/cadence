@@ -8,17 +8,21 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      hybrid = builtins.pathExists (../.. + "/Cargo.toml");
+      sdk = pkgs.callPackage ./package.nix { sdkOnly = true; };
+      native = pkgs.callPackage ../studio/native.nix { inherit sdk; };
       cadence = pkgs.callPackage ./package.nix { };
     in
     {
       packages.${system} = {
-        default = cadence;
-        native = pkgs.callPackage ../studio/native.nix { sdk = cadence; };
-        inherit (cadence) engine desk blood;
+        default = if hybrid then cadence else native;
+        inherit native;
+        inherit (sdk) desk blood;
       }
-      // pkgs.lib.optionalAttrs (cadence ? bloodSound) { blood-sound = cadence.bloodSound; };
-      devShells.${system}.default = cadence.shell;
-      checks.${system}.desktop = pkgs.callPackage ./check/nixos.nix (
+      // pkgs.lib.optionalAttrs hybrid { inherit (cadence) engine; }
+      // pkgs.lib.optionalAttrs (hybrid && cadence ? bloodSound) { blood-sound = cadence.bloodSound; };
+      devShells.${system}.default = sdk.shell;
+      checks.${system}.desktop = if !hybrid then native else pkgs.callPackage ./check/nixos.nix (
         if cadence ? bloodSound then
           {
             cadence = cadence.bloodSound;
@@ -32,8 +36,8 @@
       );
       apps.${system}.default = {
         type = "app";
-        program = pkgs.lib.getExe cadence;
-        meta.description = cadence.meta.description;
+        program = pkgs.lib.getExe (if hybrid then cadence else native);
+        meta.description = if hybrid then cadence.meta.description else native.meta.description;
       };
     };
 }

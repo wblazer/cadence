@@ -19,6 +19,7 @@
   libxkbcommon,
   libxcb,
   vulkan-loader,
+  sdkOnly ? false,
 }:
 let
   pins = lib.importJSON ./pins.json;
@@ -251,4 +252,7 @@ let
         EOF
       '';
 in
-package "cadence-blood" engine
+if sdkOnly then
+  { inherit blood desk fonts licenses shell source compiler; }
+else
+  package "cadence-blood" engine

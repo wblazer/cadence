@@ -58,7 +58,7 @@ def shared(stage):
 
 def audit(stage):
     bundled = {p.name for p in (stage / "lib").iterdir()}
-    glibc = (0,)
+    floors = {}
     lines = []
     for path in sorted([*stage.glob("cadence-*"), *(stage / "lib").iterdir()]):
         deps = re.findall(r"NEEDED.*\[(.*?)\]", output("readelf", "-dW", path))
@@ -66,8 +66,8 @@ def audit(stage):
         for name in deps:
             if name not in bundled and not system.fullmatch(name):
                 raise ValueError(f"{path.name}: unexpected dependency {name}")
-        for version in re.findall(r"GLIBC_([0-9.]+)", output("readelf", "-VW", path)):
-            glibc = max(glibc, tuple(map(int, version.split("."))))
+        for abi, version in re.findall(r"\b(GLIBC|GLIBCXX|CXXABI)_([0-9.]+)", output("readelf", "-VW", path)):
+            floors[abi] = max(floors.get(abi, ()), tuple(map(int, version.split("."))))
         need = set()
         if path.name == "cadence-window":
             need = {"wayland-client", "xkbcommon", "xcb", "xcb-randr", "wgpu_native", "harfbuzz", "fontconfig", "freetype"}
@@ -77,7 +77,7 @@ def audit(stage):
         if missing:
             raise ValueError(f"{path.name}: incomplete build; missing {missing}")
     (stage / "Dependencies.txt").write_text("\n".join(lines) + "\n")
-    return ".".join(map(str, glibc))
+    return ", ".join(f"{abi}_{'.'.join(map(str, v))}" for abi, v in sorted(floors.items()))
 
 
 def pack(tmp, out, label):
@@ -103,7 +103,7 @@ def pack(tmp, out, label):
         shutil.copytree(catalog, stage / "catalog")
     else:
         (stage / "catalog").mkdir()
-    info = (f"Cadence Native · {label} · x86-64-v3 Linux · glibc {floor} or newer\n"
+    info = (f"Cadence Native · {label} · x86-64-v3 Linux\nMinimum runtime symbols: {floor}\n"
             f"{output(dev, 'exec', 'blood', '--version')}\nBundled: {', '.join(versions)}\n")
     (stage / "Start Here.txt").write_text(info + "\n" + (studio / "start.txt").read_text())
     run("chmod", "-R", "u+rwX,go+rX,go-w", stage)
