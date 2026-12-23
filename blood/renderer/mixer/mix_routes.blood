@@ -1,0 +1,233 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct MixWire {
+    to: u64 = 0
+    next: u64 = 0
+    pre: u8 = 0
+    key: u8 = 0
+    active: u8 = 0
+    gain: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixStrip {
+    id: u64 = 0
+    slots: [u64; 2] = [0; 2]
+    degree: u64 = 0
+    order: u64 = 0
+    seen: u64 = 0
+    head: u64 = 0
+    tail: u64 = 0
+    begin: u64 = 0
+    end: u64 = 0
+    muted: u8 = 0
+    upstream: u8 = 0
+    shared: u8 = 0
+    detector: u8 = 0
+    local: u8 = 0
+    main: u8 = 0
+    heard: u8 = 0
+    enabled: u8 = 0
+    routed: [f32; 2] = [0.0; 2]
+    level: [f32; 2] = [0.0; 2]
+    delay: f32 = 0.0
+    reverb: f32 = 0.0
+    key: f32 = 0.0
+    threshold: f32 = 0.0
+    exponent: f32 = 0.0
+    floor: f32 = 0.0
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    envelope: f64 = 1.0
+    duck_gain: f32 = 1.0
+}
+
+priv fn mix_number(node: std.json.DocNode, name: str, fallback: f32) -> f32 {
+    if node.get(name) is .Some(value) {
+        if value.as_f64() is .Some(x) { return x.to_f32() }
+        if !value.is_null() { return -1e30 }
+    }
+    fallback
+}
+
+priv fn mix_flag(node: std.json.DocNode, name: str, fallback: bool) -> u8 {
+    if node.get(name) is .Some(value) {
+        if value.as_bool() is .Some(b) { return flag(b) }
+        return 2
+    }
+    flag(fallback)
+}
+
+fn mix_wires(root: std.json.DocNode) -> u64 {
+    let n = 0u64
+    if root.get("tracks") is .Some(tracks) {
+        let it = tracks.elems()
+        while it.next(tracks) is .Some(track) {
+            if track.get("routing") is .Some(r) {
+                if r.get("output") is .Some(out) { if !out.is_null() { n += 1 } }
+                if r.get("duck") is .Some(duck) { if !duck.is_null() { n += 1 } }
+                if r.get("sends") is .Some(sends) { n += sends.len() }
+            }
+        }
+    }
+    n
+}
+
+priv fn mix_slot(strips: [MixStrip], id: u64) -> u64 {
+    let capacity = strips.len() * 2
+    let slot = id % capacity
+    while true {
+        let hit = strips[slot / 2].slots[slot % 2]
+        if hit == 0 || strips[hit - 1].id == id { return slot }
+        slot = (slot + 1) % capacity
+    }
+    0
+}
+
+priv fn mix_index(strips: [MixStrip], node: std.json.DocNode) -> u64 {
+    if node.as_u64() is .Some(id) {
+        let slot = mix_slot(strips, id)
+        let hit = strips[slot / 2].slots[slot % 2]
+        if hit != 0 { return hit - 1 }
+    }
+    strips.len()
+}
+
+priv fn mix_connect(mut strips: [MixStrip], mut wires: [MixWire], n: u64, src: u64, dst: u64, key: bool, pre: u8, gain: f32) -> bool {
+    if src >= strips.len() || dst >= strips.len() || src == dst || pre > 1 || n >= wires.len() { return false }
+    if !key {
+        if strips[dst].seen == src + 1 { return false }
+        strips[dst].seen = src + 1
+    }
+    let last = strips[src].tail
+    if last == 0 { strips[src].head = n + 1 } else { wires[last - 1].next = n + 1 }
+    strips[src].tail = n + 1
+    strips[dst].degree += 1
+    wires[n] = MixWire { to: dst, key: flag(key), pre: pre, gain: gain }
+    true
+}
+
+priv fn mix_ducker(mut strip: MixStrip, duck: std.json.DocNode, sr: f32) -> bool needs { MixMath } {
+    let db = mix_number(duck, "threshold_db", -30.0)
+    let ratio = mix_number(duck, "ratio", 6.0)
+    let depth = mix_number(duck, "depth_db", 9.0)
+    let attack = mix_number(duck, "attack_ms", 3.0)
+    let release = mix_number(duck, "release_ms", 160.0)
+    if db < -72.0 || db > 0.0 || ratio < 1.0 || ratio > 40.0 || depth < 0.0 || depth > 48.0 { return false }
+    if attack < 0.1 || attack > 200.0 || release < 5.0 || release > 3000.0 { return false }
+    strip.threshold = MixMath.pow(10.0, db * 0.05)
+    strip.exponent = 1.0 / ratio - 1.0
+    strip.floor = MixMath.pow(10.0, -depth * 0.05)
+    strip.attack = -MixMath.expm1(-1000.0 / (attack.to_f64() * sr.to_f64()))
+    strip.release = -MixMath.expm1(-1000.0 / (release.to_f64() * sr.to_f64()))
+    true
+}
+
+priv fn mix_connections(tracks: std.json.DocNode, mut strips: [MixStrip], mut wires: [MixWire], sr: f32) -> bool needs { MixMath } {
+    let it = tracks.elems()
+    let i = 0u64
+    let n = 0u64
+    while it.next(tracks) is .Some(track) {
+        strips[i].main = 1
+        if track.get("routing") is .Some(r) {
+            if !r.is_object() { return false }
+            if r.get("output") is .Some(out) {
+                if !out.is_null() {
+                    let dst = mix_index(strips, out)
+                    if !mix_connect(mut strips, mut wires, n, i, dst, false, 0, 1.0) { return false }
+                    strips[i].main = 0
+                    n += 1
+                }
+            }
+            if r.get("sends") is .Some(sends) {
+                if !sends.is_array() { return false }
+                let list = sends.elems()
+                while list.next(sends) is .Some(send) {
+                    let target = match send.get("target") { .Some(v) => v, .None => { return false } }
+                    let dst = mix_index(strips, target)
+                    let db = mix_number(send, "db", -100.0)
+                    if db < -90.0 || db > 12.0 { return false }
+                    let gain = MixMath.pow(10.0, db * 0.05)
+                    if !mix_connect(mut strips, mut wires, n, i, dst, false, mix_flag(send, "pre", false), gain) { return false }
+                    n += 1
+                }
+            }
+            if r.get("duck") is .Some(duck) {
+                if !duck.is_null() {
+                    let source = match duck.get("source") { .Some(v) => v, .None => { return false } }
+                    let src = mix_index(strips, source)
+                    if !mix_ducker(mut strips[i], duck, sr) { return false }
+                    if !mix_connect(mut strips, mut wires, n, src, i, true, mix_flag(duck, "pre", true), 1.0) { return false }
+                    n += 1
+                }
+            }
+        }
+        i += 1
+    }
+    n == wires.len()
+}
+
+priv fn mix_rank(mut strips: [MixStrip], mut wires: [MixWire], solo: bool) -> bool {
+    let n = strips.len()
+    let queued = 0u64
+    for i in 0..n {
+        if !solo { strips[i].upstream = 1 }
+        strips[i].shared = strips[i].upstream
+        if strips[i].degree == 0 {
+            strips[queued].order = i
+            queued += 1
+        }
+    }
+    for rank in 0..n {
+        if rank >= queued { return false }
+        let i = strips[rank].order
+        let link = strips[i].head
+        while link != 0 {
+            let w = wires[link - 1]
+            let dst = w.to
+            if strips[i].shared != 0 && strips[i].muted == 0 && w.key == 0 { strips[dst].shared = 1 }
+            strips[dst].degree -= 1
+            if strips[dst].degree == 0 {
+                strips[queued].order = dst
+                queued += 1
+            }
+            link = w.next
+        }
+    }
+    for rank in 0..n {
+        let i = strips[n - rank - 1].order
+        let link = strips[i].head
+        while link != 0 {
+            let w = wires[link - 1]
+            let dst = w.to
+            if strips[i].muted == 0 && strips[dst].muted == 0 {
+                let up = strips[dst].upstream != 0
+                let down = strips[dst].shared != 0
+                let detector = strips[dst].detector != 0
+                if w.key != 0 {
+                    let needed = flag(up || down || detector)
+                    wires[link - 1].active = needed
+                    strips[i].detector |= needed
+                } else {
+                    strips[i].upstream |= flag(up)
+                    strips[i].detector |= flag(detector && !down)
+                    wires[link - 1].active = flag(strips[i].shared != 0 || up || (detector && !down))
+                }
+                strips[i].enabled |= wires[link - 1].active
+            }
+            link = w.next
+        }
+        let open = strips[i].muted == 0
+        let upstream = strips[i].upstream != 0
+        let shared = open && strips[i].shared != 0
+        strips[i].local = flag(open && (upstream || (strips[i].detector != 0 && !shared)))
+        strips[i].shared = flag(shared)
+        strips[i].main &= flag(shared)
+        strips[i].heard = flag(shared || (open && upstream))
+        strips[i].enabled |= strips[i].heard | strips[i].local
+    }
+    true
+}

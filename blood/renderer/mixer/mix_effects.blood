@@ -1,0 +1,239 @@
+namespace cadence_sound
+
+priv extern service MixMath {
+    fn exp(x: f32) -> f32 = "expf";
+    fn tan(x: f32) -> f32 = "tanf";
+    fn pow(x: f32, y: f32) -> f32 = "powf";
+    fn expm1(x: f64) -> f64 = "expm1";
+}
+
+priv const MIX_DRIVE: u8 = 1
+priv const MIX_FILTER: u8 = 2
+priv const MIX_COMP: u8 = 3
+priv const MIX_CHORUS: u8 = 4
+priv const MIX_DELAY: u8 = 5
+priv const MIX_SPACE: u8 = 6
+priv const MIX_BELL: u8 = 7
+priv const MIX_CUT: u8 = 8
+priv const MIX_TAPE: u8 = 9
+priv const MIX_PUMP: u8 = 10
+priv const MIX_PAN: u8 = 11
+priv const MIX_PHASER: u8 = 12
+
+@repr(C)
+@derive(Copy)
+pub struct MixLine {
+    base: u64 = 0
+    size: u64 = 0
+    cursor: u64 = 0
+    valid: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixFilter {
+    ic1: f32 = 0.0
+    ic2: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixCoeffs {
+    a1: f32 = 0.0
+    a2: f32 = 0.0
+    a3: f32 = 0.0
+    k: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixHistory {
+    low: [f32; 2] = [0.0; 2]
+    high: [f32; 2] = [0.0; 2]
+    dc: [f32; 2] = [0.0; 2]
+    damped: [f32; 8] = [0.0; 8]
+    filters: [MixFilter; 4] = [MixFilter {}; 4]
+    stages: [f32; 12] = [0.0; 12]
+    poles: [f32; 12] = [0.0; 12]
+    phase: f64 = 0.0
+    lfo: f32 = 0.0
+    env: f32 = 0.0
+    count: u8 = 0
+    started: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixEffect {
+    kind: u8 = 0
+    wet: f32 = 0.0
+    amount: f32 = 0.0
+    tone: f32 = 0.0
+    time: f32 = 0.0
+    low: f32 = 0.0
+    attack: f32 = 0.0
+    release: f32 = 0.0
+    gain: f32 = 0.0
+    makeup: f32 = 0.0
+    cycle: f64 = 0.0
+    division: u64 = 0
+    delay: f32 = 0.0
+    target: f32 = 0.0
+    first: MixCoeffs = MixCoeffs {}
+    second: MixCoeffs = MixCoeffs {}
+    lines: [MixLine; 12] = [MixLine {}; 12]
+    h: MixHistory = MixHistory {}
+}
+
+priv fn mix_coeff(seconds: f32, sr: f32) -> f32 needs { MixMath } {
+    1.0 - MixMath.exp(-1.0 / (seconds * sr))
+}
+
+priv fn mix_filter_coeff(hz: f32, k: f32, sr: f32) -> MixCoeffs needs { MixMath } {
+    let g = MixMath.tan(std.f32.PI * clamp(hz / sr, 0.0001, 0.455))
+    let a = 1.0 / (1.0 + g * (g + k))
+    MixCoeffs { a1: a, a2: g * a, a3: g * a * g, k: k }
+}
+
+priv fn mix_filter(mut f: MixFilter, x: f32, c: MixCoeffs) -> [f32; 3] {
+    let d = x - f.ic2
+    let bp = c.a1 * f.ic1 + c.a2 * d
+    let lp = f.ic2 + c.a2 * f.ic1 + c.a3 * d
+    f.ic1 = flush(2.0 * bp - f.ic1)
+    f.ic2 = flush(2.0 * lp - f.ic2)
+    [lp, bp, x - c.k * bp - lp]
+}
+
+priv fn mix_peak(x: [f32; 2]) -> f32 {
+    x[0].abs().max(x[1].abs())
+}
+
+priv fn mix_length(kind: u8, i: u64, sr: f32) -> u64 {
+    if kind == MIX_SPACE {
+        let delays: [f32; 12] = [1399.0, 1601.0, 1867.0, 1999.0, 2311.0, 2539.0, 2851.0, 3191.0, 173.0, 317.0, 109.0, 269.0]
+        let n = delays[i] * sr / 48000.0
+        if i < 8 { (n.round().to_u64() | 1) + 2 } else { n.to_u64() + 2 }
+    } else if i >= 2 {
+        0
+    } else {
+        match kind {
+            MIX_DELAY => (sr * 2.0).to_u64() + 2,
+            MIX_TAPE => (sr * 0.003).ceil().to_u64() + 4,
+            MIX_CHORUS => (sr * 0.05).to_u64() + 2,
+            _ => 0,
+        }
+    }
+}
+
+priv fn mix_init(mut e: MixEffect, kind: u8, p: [f32; 4], sr: f32, start: u64) -> u64 needs { Math, MixMath } {
+    let a = p[1]
+    let t = p[2]
+    let d = p[3]
+    e.kind = kind
+    e.wet = p[0]
+    e.amount = a
+    e.tone = t
+    e.time = d
+    e.low = 1.0 - MixMath.exp(-std.f32.TAU * (540.0 * Math.exp2(t * 4.66)) / sr)
+    match kind {
+        MIX_FILTER => {
+            e.first = mix_filter_coeff(35.0 * Math.exp2(t * 9.0), 1.6 - 1.38 * a, sr)
+        },
+        MIX_COMP => {
+            e.attack = mix_coeff(0.0007 + 0.038 * t * t, sr)
+            e.release = mix_coeff(0.033 + 0.58 * d * d, sr)
+        },
+        MIX_DELAY => { e.division = (d * 8.0).round().to_u64() },
+        MIX_BELL => {
+            let gain = MixMath.pow(10.0, (30.0 * a - 15.0) / 20.0)
+            let k = 1.0 / (0.25 * Math.exp2(5.0 * d) * gain.sqrt())
+            e.first = mix_filter_coeff(30.0 * Math.exp2(9.0 * t), k, sr)
+            e.gain = k * (gain - 1.0)
+        },
+        MIX_CUT => {
+            let hz = 20.0 * Math.exp2(7.0 * t)
+            let q = 0.5 * Math.exp2(2.0 * a)
+            e.first = mix_filter_coeff(hz, lerp(1.0, 1.306563, d) / q, sr)
+            e.second = mix_filter_coeff(hz, 0.5411961 / q, sr)
+        },
+        MIX_TAPE => {
+            e.first = mix_filter_coeff(86.0, 0.86, sr)
+            e.second = mix_filter_coeff(4000.0 * Math.exp2(t * 2.0), 1.41421356, sr)
+            e.attack = mix_coeff(1.0 / (18.0 * std.f32.PI), sr)
+            e.gain = MixMath.pow(10.0, 0.9 * a)
+            e.makeup = MixMath.pow(e.gain, -0.75)
+            e.cycle = 0.31 / sr.to_f64()
+        },
+        MIX_PUMP | MIX_PAN => {
+            let scale = if kind == MIX_PUMP { 4.0f32 } else { 6.0f32 }
+            e.cycle = Math.exp2((scale * d).round() - 2.0).to_f64()
+            e.gain = MixMath.pow(10.0, -1.2 * a)
+            e.attack = mix_coeff(0.0006, sr)
+        },
+        MIX_PHASER => { e.cycle = 0.05 * Math.exp2(6.0 * d).to_f64() / sr.to_f64() },
+        _ => {},
+    }
+    let end = start
+    for i in 0u64..12u64 {
+        let size = mix_length(kind, i, sr)
+        e.lines[i] = MixLine { base: end, size: size }
+        end += size
+    }
+    end
+}
+
+priv fn mix_clear(mut e: MixEffect) {
+    e.h = MixHistory {}
+    e.delay = e.target
+    for i in 0u64..12u64 {
+        e.lines[i].cursor = 0
+        e.lines[i].valid = 0
+    }
+}
+
+@inline
+priv fn mix_write(mut line: MixLine, mut mem: [f32], value: f32) {
+    mem[line.base + line.cursor] = flush(value)
+    line.cursor += 1
+    if line.cursor == line.size { line.cursor = 0 }
+    if line.valid < line.size { line.valid += 1 }
+}
+
+@inline
+priv fn mix_tap(line: MixLine, mem: [f32], n: u64) -> f32 {
+    if n > line.valid { return 0.0 }
+    let i = if n <= line.cursor { line.cursor - n } else { line.cursor + line.size - n }
+    mem[line.base + i]
+}
+
+priv fn mix_read(line: MixLine, mem: [f32], delay: f32) -> f32 {
+    let n = delay.max(1.0).to_u64()
+    lerp(mix_tap(line, mem, n), mix_tap(line, mem, n + 1), delay - n.to_f32())
+}
+
+priv fn mix_space(mut e: MixEffect, mut mem: [f32], input: [f32; 2]) -> [f32; 2] {
+    let x = input
+    let g = 0.38 + 0.33 * e.amount
+    for i in 8u64..12u64 {
+        let j = (i - 8) / 2
+        let v = mix_tap(e.lines[i], mem, e.lines[i].size - 2)
+        mix_write(mut e.lines[i], mut mem, x[j] + g * v)
+        x[j] = v * (1.0 - g * g) - g * x[j]
+    }
+    let sum = 0.0f32
+    for i in 0u64..8u64 {
+        let v = mix_tap(e.lines[i], mem, e.lines[i].size - 2)
+        e.h.damped[i] = flush(lerp(e.h.damped[i], v, e.low))
+        sum += e.h.damped[i]
+    }
+    let y = e.h.damped
+    let l = x[0] * 0.44
+    let r = x[1] * 0.44
+    let send = [l, r, -r, -l, r, -l, l, -r]
+    let feedback = 0.43 + 0.519 * e.time
+    for i in 0u64..8u64 {
+        mix_write(mut e.lines[i], mut mem, send[i] + feedback * (sum * 0.25 - y[(i + 3) & 7]))
+    }
+    let gain = 0.29 + 0.21 * e.amount
+    [(y[0] + y[2] - y[4] + y[5]) * gain, (y[1] + y[3] - y[6] + y[7]) * gain]
+}
