@@ -1,5 +1,29 @@
 namespace host
 
+fn agent_command_examples(op: str) -> str {
+    if op == "phrases" { return "[{\"op\":\"phrases\"},{\"op\":\"phrases\",\"phrase\":1},{\"op\":\"phrases\",\"clip\":2,\"start\":0,\"beats\":4}]" }
+    if op == "phrase" {
+        return j_array([
+            "{\"op\":\"phrase\",\"action\":{\"kind\":\"link\",\"clip\":2,\"start\":0,\"beats\":4}}",
+            "{\"op\":\"phrase\",\"action\":{\"kind\":\"link\",\"clip\":2,\"clips\":[5,8]}}",
+            "{\"op\":\"phrase\",\"action\":{\"kind\":\"copy\",\"clip\":2,\"copies\":2}}",
+            "{\"op\":\"phrase\",\"action\":{\"kind\":\"pitch\",\"phrase\":1,\"note\":5,\"pitch\":71}}",
+            "{\"op\":\"phrase\",\"action\":{\"kind\":\"carry\",\"phrase\":1,\"repeat\":1,\"only\":[{\"note\":5,\"field\":\"pitch\"}]}}",
+            "{\"op\":\"phrase\",\"action\":{\"kind\":\"unlink\",\"phrase\":1}}"
+        ])
+    }
+    if op == "launch" {
+        return j_array([
+            "{\"op\":\"launch\",\"generation\":0,\"action\":{\"kind\":\"open\"}}",
+            "{\"op\":\"launch\",\"generation\":1,\"action\":{\"kind\":\"fire\",\"clips\":[2],\"grid\":\"bar\"}}",
+            "{\"op\":\"launch\",\"generation\":2,\"action\":{\"kind\":\"scene\",\"scene\":2,\"once\":true}}",
+            "{\"op\":\"launch\",\"generation\":3,\"action\":{\"kind\":\"finish\",\"grid\":\"now\"}}",
+            "{\"op\":\"launch\",\"generation\":4,\"action\":{\"kind\":\"take\"}}"
+        ])
+    }
+    ""
+}
+
 fn agent_example(op: str) -> str {
     match op {
         "tempo" => "{\"bpm\":108}",

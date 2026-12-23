@@ -37,8 +37,10 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Ask first. Use a managed name from cadence_files.imports, never a path. Import audio or MIDI at beat (default 0); set sampler:true for a playable audio source or alongside:[other audio names] for stems as one undo. With missing_media, use matching original audio to relink only.", false),
         agent_spec("stretch", "clip:positive_id bars:positive_id beats:duration seconds:duration semitones:shift mode:stretch_mode anchors:pins restore:b", "Stage the selected audio clip as B without playing. Choose bars or beats to follow tempo, seconds for fixed time, or semitones alone. Use restore:true alone for the original window. Check inspect.stretch for job state, then read the new revision before comparing.", false),
         agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running stretch by job ID from inspect.stretch. This never discards a ready B.", false),
-        agent_spec("export", "name:s format:export_format sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV, FLAC or MIDI to the managed Exports folder. Preview timing with preview:true. Selection means clip bounds, not solo. MIDI carries notes, performance and conductor, not sounds or tails. Ask before writing or replacing. Pin if_revision and if_side.", false),
+        agent_spec("export", "name:s format:export_format sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b max_zip_bytes:u", "Export WAV, FLAC, stems ZIP or MIDI to managed Exports. Selection means clip bounds, not solo. MIDI carries notes, performance and conductor, not sounds or tails. For stems use preview:true, check bounce.fits_zip and report time and size before setting max_zip_bytes to the approved zip_upper_bytes. Ask before writing or replacing. Pin if_revision and if_side.", false),
         agent_spec("variation", "clip:u offset:u limit:limit", "Compare A and B by stable IDs regardless of the selected side. Pass clip and offset to page changed rows.", true),
+        agent_spec("phrases", "phrase:u clip:u start:n beats:n clips:ids", "Read session-only linked repeats and exceptions. Pass phrase for each repeat's note IDs in shared order (0 = missing). Or pass clip with optional clip-relative start and beats to find repeats before linking.", true),
+        agent_spec("phrase", "!action:obj", "With permission link or unlink repeats for this session, or stage B with copy, pitch or carry. Use pitch for a new shared pitch, carry to extend an existing edit. Check repeats, kept and lines before Keep. See describe phrase for actions.", false),
         agent_spec("takes", "!clip:u offset:u limit:limit", "Page the heard audio clip's take lanes and comp picks, not an editor draft. Use propose with a comp edit to audition a change. No microphone access.", true),
         agent_spec("launcher", "offset:u limit:limit", "Read clip pads, scenes, queued changes, ownership and generation without starting playback. Use this generation and the current document revision for launch.", true),
         agent_spec("launch", "!generation:u !action:obj", "With permission, open a jam, fire clips or a scene, finish, then take to stage an editable B. Pass action:{\"kind\":\"open\"} to begin. Use the latest generation at each step. Never interrupt a musician's jam.", false),
@@ -85,7 +87,7 @@ priv fn agent_schema_field(kind: str) -> str {
     if kind == "repeats" { return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":8,\"default\":1}" }
     if kind == "side" { return "{\"type\":\"string\",\"enum\":[\"a\",\"b\"]}" }
     if kind == "panel" { return "{\"type\":\"string\",\"enum\":[\"notes\",\"sound\",\"mix\",\"automation\",\"history\",\"grid\"]}" }
-    if kind == "export_format" { return "{\"type\":\"string\",\"enum\":[\"wav\",\"flac\",\"midi\"],\"default\":\"wav\"}" }
+    if kind == "export_format" { return "{\"type\":\"string\",\"enum\":[\"wav\",\"flac\",\"midi\",\"stems\"],\"default\":\"wav\"}" }
     if kind == "range" { return "{\"type\":\"string\",\"enum\":[\"song\",\"selection\",\"custom\",\"loop\"]}" }
     if kind == "tail" { return "{\"type\":\"string\",\"enum\":[\"release\",\"exact\"]}" }
     if kind == "edits" {
@@ -173,7 +175,10 @@ fn agent_describe(operation: str, schema: bool) -> Reply {
     let shape = agent_fields_schema(spec.fields, op, raw)
     if schema { return Reply { data: shape } }
     let kind = if raw { "command" } else { "shortcut" }
-    Reply { data: "{\"kind\":\"$kind\",\"description\":${j_quote(spec.help)},\"requires_revision\":${agent_needs_guard(op)},\"schema\":$shape}" }
+    let data = "{\"kind\":\"$kind\",\"description\":${j_quote(spec.help)},\"requires_revision\":${agent_needs_guard(op)},\"schema\":$shape}"
+    let examples = agent_command_examples(op)
+    if !examples.is_empty() { data = j_set(data,"examples",examples) }
+    Reply { data }
 }
 
 fn agent_type_ok(raw: str, kind: str) -> bool {

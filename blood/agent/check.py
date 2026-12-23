@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import wave
+import zipfile
 
 EXE = str(Path(sys.argv[1]).resolve())
 
@@ -88,9 +89,15 @@ def discovery(mcp):
     assert tools["cadence_takes"]["annotations"]["readOnlyHint"]
     assert not any(key in name for name in tools for key in ("punch", "microphone", "start_capture"))
     assert tools["cadence_launcher"]["annotations"]["readOnlyHint"]
+    assert tools["cadence_phrases"]["annotations"]["readOnlyHint"]
+    assert set(tools["cadence_phrase"]["inputSchema"]["required"]) == {"action", "if_revision"}
+    actions = mcp.call("describe", operation="phrase")["examples"]
+    assert {e["action"]["kind"] for e in actions} == {"link", "unlink", "pitch", "carry", "copy"}
     assert set(tools["cadence_launch"]["inputSchema"]["required"]) == {"generation", "action", "if_revision"}
     assert tools["cadence_plugins"]["annotations"]["readOnlyHint"]
-    assert "midi" in tools["cadence_export"]["inputSchema"]["properties"]["format"]["enum"]
+    export = tools["cadence_export"]["inputSchema"]["properties"]
+    assert set(export["format"]["enum"]) == {"wav", "flac", "midi", "stems"}
+    assert export["max_zip_bytes"] == {"type": "integer", "minimum": 0}
     for name in ("print_track", "cancel_print", "return_to_source", "print_plugins"):
         assert "if_revision" in tools[f"cadence_{name}"]["inputSchema"]["required"]
     assert not any(key in name for name in tools for key in ("trust", "approve", "install", "forget"))
@@ -299,9 +306,81 @@ def studio_tools(mcp):
     assert smf.count(b"\xff\x51\x03") >= 2 and b"\xff\x58\x04" in smf
     mcp.call("export", False, **midi)
     print("MCP MIDI: B-pinned preview, 960 PPQ type-1 score, conductor, exact path, release and overwrite refused: OK")
+    stems = dict(**opts, name="Mix", format="stems")
+    plan = mcp.call("export", preview=True, **stems)["data"]["bounce"]
+    budget = plan["zip_upper_bytes"]
+    assert plan["fits_zip"] and plan["side"] == "b"
+    for invalid in [-1, 1.5, "1", budget-1]:
+        mcp.call("export", False, max_zip_bytes=invalid, **stems)
+    assert not list(target.parent.glob("*.zip"))
+    result = mcp.call("export", max_zip_bytes=budget, **stems)["data"]
+    assert result["rendered_revision"] == rev and result["bounce"] == plan
+    path = Path(result["path"])
+    assert path == target.with_suffix(".zip") and path.stat().st_size == result["bytes"] <= budget
+    with zipfile.ZipFile(path) as archive:
+        assert archive.testzip() is None
+        manifest = json.loads(archive.read("manifest.json"))
+        assert result["manifest"] == manifest and str(root) not in json.dumps(manifest)
+        assert manifest["tracks"] and manifest["stem_encoding"] == "float32"
+        assert archive.read("Reference.wav")[-plan["frames"]*6:] == data[-plan["frames"]*6:]
+    mcp.call("export", False, max_zip_bytes=budget, **stems)
+    print("MCP stems: ZIP budget, B-pinned preview, receipt, manifest, CRC, reference PCM identical to standalone WAV and no-clobber: OK")
     mcp.call("discard", if_revision=rev)
     assert mcp.call("project")["data"] == initial["data"]
     print("Preview, panic, note on/off, agent recording and Undo, automation, patch, bus, side-pinned WAV export and no-clobber: OK")
+
+
+def phrases(mcp, clip, revision):
+    original = mcp.call("project")["data"]
+    region = dict(clip=clip, start=0, beats=4)
+    assert mcp.call("phrases", **region)["data"]["found"]["repeats"] == 2
+    link = dict(kind="link", **region)
+    mcp.call("phrase", False, action=link)
+    mcp.call("phrase", False, action=dict(link, bad=True), if_revision=revision)
+
+    def commit(op, **fields):
+        nonlocal revision
+        result = mcp.call(op, if_revision=revision, **fields)
+        revision = result["revision"]
+        return result["data"]
+
+    prior = revision
+    linked = commit("phrase", action=link)
+    row, = linked["phrases"]
+    key = row["phrase"]
+    assert row["author"] == "agent" and revision > prior
+    unlink = dict(kind="unlink", phrase=key)
+    mcp.call("phrase", False, action=unlink, if_revision=prior)
+    note, twin = [r["notes"][0] for r in row["repeats"]]
+    pitch = dict(kind="pitch", phrase=key, note=note, pitch=66)
+    take = commit("phrase", action=pitch)
+    assert take["staged"] and take["repeats"] == 2
+    assert mcp.call("phrases", phrase=key)["data"]["pending"]
+    mcp.call("phrase", False, action=unlink, if_revision=revision)
+    mcp.call("compare", side="a")
+    assert mcp.call("project")["data"] == original
+    commit("keep")
+    assert mcp.call("phrases", phrase=key)["data"]["phrases"][0]["shared"][0]["pitch"] == 66
+    commit("undo")
+    assert mcp.call("phrases", phrase=key)["data"] == linked
+    assert mcp.call("project")["data"] == original
+    commit("edit", edits=[dict(op="note", clip=clip, note=note, pitch=65)])
+    take = commit("phrase", action=dict(kind="carry", phrase=key, repeat=1, only=[dict(note=note, field="pitch")]))
+    assert take["staged"] and take["repeats"] == 1
+    notes = {n["id"]: n for n in mcp.call("clip", clip=clip)["data"]["notes"]}
+    assert notes[note]["pitch"] == notes[twin]["pitch"] == 65
+    commit("discard")
+    commit("undo")
+    assert commit("phrase", action=unlink)["unlinked"] == key
+    assert not mcp.call("phrases")["data"]["phrases"]
+    assert commit("phrase", action=dict(kind="copy", clip=clip, copies=1))["staged"]
+    commit("keep")
+    assert len(mcp.call("phrases")["data"]["phrases"][0]["repeats"]) == 2
+    commit("undo")
+    assert not mcp.call("phrases")["data"]["phrases"]
+    assert mcp.call("project")["data"] == original
+    print("MCP linked Sketch: find, link, stale and pending guards, pitch both, Keep on A, Undo, selective carry, Discard, unlink, copy and exact Undo: OK")
+    return revision
 
 
 def catalog(mcp):
@@ -319,7 +398,8 @@ def catalog(mcp):
     assert mcp.call("inspect", clip=clip)["data"]["total"] == 10
     kept = mcp.call("keep", if_revision=sketch["revision"])
     assert mcp.call("inspect", clip=clip)["data"]["total"] == 10
-    mcp.call("undo", if_revision=kept["revision"])
+    revision = phrases(mcp, clip, kept["revision"])
+    mcp.call("undo", if_revision=revision)
     assert mcp.call("project")["data"] == project
     print("Factory Moth Atlas, two-pass Linen Tines Sketch, ten editable notes, Keep and exact Undo: OK")
 
