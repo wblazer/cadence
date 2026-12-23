@@ -60,11 +60,8 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
 fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs { HostIO } {
     if op == "" { return Reply { error: "Expected a command" } }
     let guarded = host_requires_revision(command) || host_one_of(op,["compare","save","save_patch","export"])
-    if agent && !agent_lookup(op).read {
-        if h.hand_until > h.now && op != "panic" && op != "note_off" { return Reply { error: "Finish the hand edit first" } }
-        if h.recording && !h.take.author && host_one_of(op,["play","pause","stop","record","note_on","note_off","preview","select","select_clips","view"]) {
-            return Reply { error: "A musician is recording. Wait for the take to finish." }
-        }
+    if agent && midi_busy(h) && !agent_lookup(op).read && op != "panic" && op != "note_off" {
+        return Reply { error: "A MIDI edit is in progress. Wait for the musician to finish." }
     }
     if guarded && h.device.phase != "" { return Reply { error: "Finish the audio take first" } }
     if guarded && h.recording && op != "record" { return Reply { error: "Finish recording first" } }
@@ -107,6 +104,8 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         let active = j_get(request,"active")
         if active == "false" { return host_drop_preview(mut h) }
         if active != "true" { return Reply { error: "Invalid gesture" } }
+        let flushed = midi_flush(mut h)
+        if flushed.error != "" { return flushed }
         h.hand_until = h.now+20000
         return Reply {}
     }
@@ -125,6 +124,10 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         return Reply { error: "The song changed before that arrived · Nothing was overwritten, try it again" }
     }
     if guarded && h.device.phase != "" && action != "take" { return Reply { error: "Finish the audio take first" } }
+    if guarded || action == "record" || (action == "command" && host_one_of(op,["save","save_patch","record"])) {
+        let flushed = midi_flush(mut h)
+        if flushed.error != "" { return flushed }
+    }
     if action == "command" {
         if op == "listen" && j_bool(command,"audio") { return Reply { error: "Use a file export for audio" } }
         if op == "phrases" { h.watch_phrases = true; h.refresh = true }
@@ -155,6 +158,9 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     if action == "device" || action == "take" {
         h.watch_devices = true
         h.device_due = 0
+        if action == "device" && host_one_of(j_str(request,"do"),["midi_panel","midi_scan","midi_input","midi_output","midi_channel","midi_thru","learn"]) {
+            return midi_action(mut h,action,request)
+        }
         if action == "take" && j_str(request,"step") == "keep" {
             let beat = std.json.encode(h.device.take_beat)
             let saved = device_action(mut h,action,request)

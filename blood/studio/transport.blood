@@ -27,7 +27,7 @@ pub fn host_transport(h: Host) -> str {
     let meters = "\"master_peak\":[${std.json.encode(h.device.left)},${std.json.encode(h.device.right)}],\"track_peaks\":${std.json.encode(h.device.peaks)}"
     let clock = "\"position\":${j_quote(agent_stamp(h.clock,h.beat))},\"measure\":${agent_measure(h.clock,h.beat)}"
     let audio = "\"audio_io\":${j_get(device_status(h),"audio")},\"audio_take\":${j_get(pulse,"take")}"
-    "{${status},${meters},${clock},${audio},\"comparison\":${host_cue_status(h)},${device_pulse(h)}}"
+    "{${status},${meters},${clock},${audio},\"midi\":${midi_status(h)},\"comparison\":${host_cue_status(h)},${device_pulse(h)}}"
 }
 
 fn host_pulse(h: Host) -> str {
@@ -100,6 +100,7 @@ fn host_capture_note(mut h: Host, held: HostHeld) {
 fn host_release(mut h: Host, index: u64) needs { HostIO } {
     let held = h.held.remove(index) catch { std.NotFound { .. } => { return } }
     device_note(held.track,held.pitch,0.0)
+    midi_live(mut h,held.track,held.pitch,0.0)
     host_capture_note(mut h,held)
 }
 
@@ -108,6 +109,7 @@ fn host_release_all(mut h: Host) needs { HostIO } {
         let last = h.held.len()-1
         host_release(mut h,last)
     }
+    midi_panic(mut h)
 }
 
 pub fn host_key(mut h: Host, track: u64, pitch: u64, velocity: f64, duration: u64) -> Reply needs { HostIO } {
@@ -121,6 +123,7 @@ pub fn host_key(mut h: Host, track: u64, pitch: u64, velocity: f64, duration: u6
         let until = if duration > 0 { h.now+duration } else { 0u64 }
         h.held.push(HostHeld { track, pitch: key, velocity: velocity.to_f32(), beat: h.beat, down: h.now, until })
         device_note(track,key,velocity.to_f32())
+        midi_live(mut h,track,key,velocity.to_f32())
     }
     Reply {}
 }

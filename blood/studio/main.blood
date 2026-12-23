@@ -65,7 +65,7 @@ priv fn host_feed(mut h: Host) needs { HostIO } {
         h.pulse_due = 0
     }
     if h.watch_devices && h.now >= h.device_due {
-        let devices = device_status(h)
+        let devices = midi_devices(h,device_status(h))
         if devices != h.device_frame { h.device_frame = devices.clone(); host_send(mut h,devices) }
         h.device_due = h.now+200
     }
@@ -82,6 +82,7 @@ priv fn host_loop(mut h: Host, headless: bool) needs { HostIO, StudioIO } {
     while StudioIO.quit() == 0 {
         h.now = std.sys.Clock.now()/1000000u64
         device_tick(mut h)
+        midi_tick(mut h)
         host_timers(mut h)
         imports_tick(mut h)
         if headless {
@@ -152,10 +153,15 @@ priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
     h.online = true
     host_report(mut h,start)
     host_open(mut h,blank)
+    let midi = midi_start(mut h)
+    host_report(mut h,midi)
+    defer { midi_stop(mut h) }
     let server = agent_start(mut h)
     if headless && server.error != "" { std.sys.Stdio.eprintln(server.error); return 1 }
     host_report(mut h,server)
     host_loop(mut h,headless)
+    let flushed = midi_flush(mut h)
+    if flushed.error != "" { std.sys.Stdio.eprintln(flushed.error) }
     imports_stop(mut h)
     agent_stop(mut h)
     let finish = host_finish_recording(mut h)

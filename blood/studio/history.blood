@@ -94,6 +94,7 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
     if pending != "" { return Reply { error: pending } }
     let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
+    if h.online { midi_stop(mut h) }
     h.generation += 1
     h.document = h.generation
     h.checkpoint = if dirty { 0u64 } else { h.document }
