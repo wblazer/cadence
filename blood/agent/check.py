@@ -90,6 +90,7 @@ def discovery(mcp):
     assert tools["cadence_launcher"]["annotations"]["readOnlyHint"]
     assert set(tools["cadence_launch"]["inputSchema"]["required"]) == {"generation", "action", "if_revision"}
     assert tools["cadence_plugins"]["annotations"]["readOnlyHint"]
+    assert "midi" in tools["cadence_export"]["inputSchema"]["properties"]["format"]["enum"]
     for name in ("print_track", "cancel_print", "return_to_source", "print_plugins"):
         assert "if_revision" in tools[f"cadence_{name}"]["inputSchema"]["required"]
     assert not any(key in name for name in tools for key in ("trust", "approve", "install", "forget"))
@@ -245,6 +246,7 @@ def studio_tools(mcp):
     rev = mcp.call("undo", if_revision=recorded["revision"])["revision"]
     assert mcp.call("project")["data"] == initial["data"]
     changes = [{"op": "automate", "track": 1, "param": "pan", "points": [{"beat": 1, "value": -.75}]},
+               {"op": "tempo_point", "beat": .25, "bpm": 120},
                {"op": "patch", "track": 1, "patch": {"attack": .021}},
                {"op": "add_bus", "name": "Return", "tracks": [1], "return_fx": "tape"}]
     take = mcp.call("propose", label="Space", edits=changes, if_revision=rev)
@@ -282,6 +284,21 @@ def studio_tools(mcp):
             return sp.check_output(["ffmpeg", "-v", "error", "-i", path, "-f", "s24le", "-"])
         assert decode(target) == decode(encoded)
         print("MCP FLAC and WAV decoded to identical stereo PCM24:", plan["frames"], "frames")
+    midi = dict(format="midi", name="Mix", range="custom", start=0, end=.5, if_revision=rev, if_side="b")
+    plan = mcp.call("export", preview=True, **midi)["data"]["bounce"]
+    assert plan["ppq"] == 960 and plan["ticks"] == 480 and plan["has_notes"]
+    assert "sample_rate" not in plan and not list(target.parent.glob("*.mid"))
+    mcp.call("export", False, tail="release", **midi)
+    result = mcp.call("export", **midi)["data"]
+    assert result["bounce"] == plan and result["rendered_revision"] == rev
+    score = Path(result["path"])
+    assert score == target.with_suffix(".mid") and score.name in mcp.call("files")["data"]["exports"]
+    smf = score.read_bytes()
+    assert smf[:10] == b"MThd\x00\x00\x00\x06\x00\x01" and smf[12:14] == b"\x03\xc0"
+    assert len(smf) == result["bytes"] and b"CadenceTime" in smf
+    assert smf.count(b"\xff\x51\x03") >= 2 and b"\xff\x58\x04" in smf
+    mcp.call("export", False, **midi)
+    print("MCP MIDI: B-pinned preview, 960 PPQ type-1 score, conductor, exact path, release and overwrite refused: OK")
     mcp.call("discard", if_revision=rev)
     assert mcp.call("project")["data"] == initial["data"]
     print("Preview, panic, note on/off, agent recording and Undo, automation, patch, bus, side-pinned WAV export and no-clobber: OK")
@@ -675,13 +692,18 @@ def unavailable(mcp, source):
         assert original["data"]["tracks"][0]["plugins"] == [slot]
         health = mcp.call("plugins")["data"]
         assert not health["devices"] and health["tracks"][0]["status"] == "unavailable"
+        assert mcp.call("inspect")["data"]["plugin_health"] == health["tracks"]
         mcp.call("listen", False, beats=1)
         mcp.call("export", False, name="Incomplete", if_revision=rev)
         assert not list(Path(root, "library", "exports").glob("Incomplete*"))
         for op in ["print_track", "print_plugins"]:
             mcp.call(op, False, track=track["id"], if_revision=rev)
         assert mcp.call("project") == original
-        rack = dict(op="plugin_rack", track=track["id"], plugins=[dict(slot, bypass=True)])
+        bypassed = dict(slot, bypass=True, params=[dict(value=.75, id=3)])
+        rack = dict(op="plugin_rack", track=track["id"], plugins=[bypassed])
+        for rejected in [[bypassed, bypassed], [dict(bypassed, name="Changed")], [dict(bypassed, params=[dict(id=3, value=.9)])]]:
+            mcp.call("propose", False, label="Changed", edits=[dict(rack, plugins=rejected)], if_revision=rev)
+        assert mcp.call("project") == original
         staged = mcp.call("propose", label="Bypass", edits=[rack], if_revision=rev)
         assert mcp.call("plugins")["data"]["tracks"][0]["status"] == "inactive"
         mcp.call("listen", beats=1)

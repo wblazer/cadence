@@ -2,6 +2,14 @@ namespace host
 
 pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
     let op = j_str(command,"op")
+    if op == "status" {
+        let state = agent_status(h)
+        let shelf = plugins_command(mut h,"{\"op\":\"plugins\",\"limit\":1}",agent)
+        if shelf.error != "" { return shelf }
+        let health = j_get(shelf.data,"tracks")
+        if health != "[]" { state = j_set(state,"plugin_health",health) }
+        return Reply { data: state }
+    }
     if op == "variation" { return agent_variation(h,command) }
     if op == "listen" { return agent_listen(mut h,command) }
     if op == "propose" { return agent_propose(mut h,j_str(command,"label"),j_get(command,"edits"),agent) }
