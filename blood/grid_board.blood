@@ -311,7 +311,7 @@ fn grid_tag(mut p: Paint, right: f32, y: f32, label: str, c: u32) {
     text(mut p,a,label,c,10.5,2,1)
 }
 
-fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m: GridMap, card: GridCard, on: bool, live: bool, badge: str) {
+fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m: GridMap, card: GridCard, on: bool, live: bool) {
     let node = g.nodes[grid_at(g,card.id)]
     let c = grid_tint(node.unit.kind)
     let a = r(card.x,card.y,m.cw,m.ch)
@@ -320,7 +320,7 @@ fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m:
     let over = live && hot(p,a)
     let back = if on { 0x303037 } else if over { 0x2a2a31 } else { GRID_CARD }
     fill(mut p,a,back,8.0*z)
-    outline(mut p,a,if badge != "" { LILAC } else if on || over { c } else { 0x46464f },8.0*z,if on || badge != "" { 1.6 } else { 1.0 })
+    outline(mut p,a,if on || over { c } else { 0x46464f },8.0*z,if on { 1.6 } else { 1.0 })
     if live { h.push(GridHit { a: intersect(a,p.clip), act: GA_NODE, id: node.id }) }
     let pad = (if mini { 9.0 } else { 12.0 })*z
     let wired = false
@@ -328,17 +328,11 @@ fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m:
     let size = (if mini { 11.5 } else { 13.0 })*z
     if size >= 6.0 { text(mut p,r(a.x+pad,a.y+6.0*z,a.w-pad*1.4,16.0*z),grid_title(node.unit),WHITE,size,2) }
     if !mini { text(mut p,r(a.x+pad,a.y+6.0*z,a.w-pad*2.0,16.0*z),grid_two(node.id),c,11.0*z,1,2) }
-    else if z >= 0.7 && badge == "" { text(mut p,r(a.x+2.0,a.y-13.0*z,40.0,12.0*z),grid_two(node.id),blend(BG,c,0.8),10.0*z,1) }
+    else if z >= 0.7 { text(mut p,r(a.x+2.0,a.y-13.0*z,40.0,12.0*z),grid_two(node.id),blend(BG,c,0.8),10.0*z,1) }
     let wave = clamp(m.ch-46.0*z,14.0*z,39.0*z)
     grid_picture(mut p,s,g,node,r(a.x+pad,a.y+(m.ch-wave)*0.5+1.0*z,a.w-pad*2.0,wave),back)
     let sub = (if mini { 11.0 } else { 12.0 })*z
     if sub >= 6.0 { text(mut p,r(a.x+pad,a.y+a.h-22.0*z,a.w-pad*1.4,16.0*z),if wired { grid_detail(node.unit) } else { "Unwired" },if wired { DIM } else { PEACH },sub,1) }
-    if badge != "" {
-        let w = tw(badge,10.5*z)+13.0*z
-        let tag = r(a.x+8.0*z,a.y-15.0*z,w,17.0*z)
-        fill(mut p,tag,LILAC,4.0*z)
-        text(mut p,tag,badge,GRID_INK,10.5*z,2,1)
-    }
 }
 
 pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b: ui.Rect, active: bool) {
@@ -346,7 +340,7 @@ pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b:
     p.clip = intersect(keep,b)
     fill(mut p,b,BG)
     let c = s.circuit
-    let live = active && !grid_judging(s)
+    let live = active
     let m = grid_map(g,b,c.zoom,c.x,c.y)
     h.push(GridHit { a: b, act: GA_BOARD })
     let step = 22.0*m.z
@@ -381,8 +375,7 @@ pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b:
     grid_lift(mut p,shelf,1)
     let cards = grid_mark(p)
     for k in m.cards {
-        let badge = if active && c.compare { grid_delta(c.before,g.nodes[grid_at(g,k.id)]) } else { "" }
-        grid_draw_card(mut p,mut h,s,g,m,k,active && k.id == pick && c.cable.side == GJ_NONE && c.dock != GD_OUTPUT,active,badge)
+        grid_draw_card(mut p,mut h,s,g,m,k,active && k.id == pick && c.cable.side == GJ_NONE && c.dock != GD_OUTPUT,active)
     }
     let o = m.out
     let spot = live && hot(p,o)

@@ -66,7 +66,7 @@ pub fn keys_input(mut s: Studio, e: Input) -> bool {
 }
 
 /// A take on offer needs the same spot, so the drawn keyboard steps aside while you still play.
-fn keys_shown(s: Studio) -> bool { s.keys.on && !(s.live.take is .Some(_)) && s.song.proposal == "" && s.sh.menu.len() == 0u64 }
+fn keys_shown(s: Studio) -> bool { s.keys.on && !(s.live.take is .Some(_)) && s.sh.menu.len() == 0u64 }
 
 fn keys_rect(s: Studio, l: Layout) -> ui.Rect {
     let w = minf(520.0,s.width-20.0)

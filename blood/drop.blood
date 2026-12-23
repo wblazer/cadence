@@ -47,7 +47,6 @@ fn drop_issue(s: Studio, entries: Vec<FilesEntry>) -> str {
         let mode = drop_mode(entry.path)
         if mode == "" { return "Drop a song, score, audio, MIDI or Cadenza file." }
         if entries.len() > 1 && mode != "import" { return "Drop one song, score or tool at a time." }
-        if mode == "import" && s.song.side != "" { return "Keep or discard take B before importing." }
     }
     if entries.len() > 1 && s.modal == "import" && s.files.missing.len() > 0 { return "Drop one recording at a time to reconnect it." }
     ""

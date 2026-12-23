@@ -121,9 +121,9 @@ test "a drag the shell has dropped never edits" {
     assert roll_edits(s) == ""
 }
 
-test "a proposal or a recording blocks note edits with a reason" {
+test "recording blocks note edits with a reason" {
     let s = roll_case()
-    s.song.side = "b"
+    s.live.recording = true
     let v = roll_view(s,roll_area())
     roll_act(mut s,DOWN,roll_x(v,2.4),roll_y(v,62) + 2.0)
     roll_act(mut s,UP,roll_x(v,2.4),roll_y(v,62) + 2.0)

@@ -49,7 +49,7 @@ fn rescue_act(mut s: Studio, id: u32) -> bool {
 }
 
 fn draw_rescue(mut p: Paint, s: Studio, l: Layout) {
-    if s.rescue.slot == 0u64 || !s.rescue.checked || s.keys.on || s.song.proposal != "" { return }
+    if s.rescue.slot == 0u64 || !s.rescue.checked || s.keys.on { return }
     let left = if s.width-l.header > 460.0 { l.header } else { 0.0 }
     let w = minf(560.0,s.width-left-20.0)
     let a = r(left+(s.width-left-w)*0.5,l.over.y-58.0,w,48.0)

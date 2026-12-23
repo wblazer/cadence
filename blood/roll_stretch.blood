@@ -1,7 +1,7 @@
 namespace cadence
 
 /// Whether the stretch controls are aiming for bars or beats, which is when timing pins apply.
-fn roll_deck_musical(s: Studio) -> bool { (s.roll.unit == 1u32 || s.roll.unit == 2u32) && s.live.task != "stretch" && s.song.side == "" && s.roll.file.takes == 0u64 }
+fn roll_deck_musical(s: Studio) -> bool { (s.roll.unit == 1u32 || s.roll.unit == 2u32) && s.live.task != "stretch" && s.roll.file.takes == 0u64 }
 
 /// Target length in beats and seconds.
 fn roll_deck_target(s: Studio, v: RollWave) -> (f64, f64) {
@@ -50,7 +50,7 @@ fn roll_deck_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
         out.push(RollButton { id: 139, a: r(v.deck.x + v.deck.w - 82.0,v.deck.y + 4.0,74.0,26.0), label: "Cancel" })
         return out
     }
-    if s.song.side != "" || s.roll.file.takes > 0u64 { return out }
+    if s.roll.file.takes > 0u64 { return out }
     let one = v.deck.h < 50.0
     let x = v.deck.x + 8.0
     let y = v.deck.y + 4.0
@@ -130,11 +130,11 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     fill(mut p,r(v.deck.x,v.deck.y,v.deck.w,1.0),RULE)
     let line = r(v.deck.x + 14.0,v.deck.y,v.deck.w - 110.0,34.0)
     if s.live.task == "stretch" {
-        text(mut p,line,"Rendering the stretch · ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
+        text(mut p,line,"Stretching · ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
         let track = r(v.deck.x + 220.0,v.deck.y + 15.0,maxf(0.0,v.deck.w - 320.0),5.0)
         fill(mut p,track,BG,2.5)
         fill(mut p,r(track.x,track.y,track.w * clamp(s.live.percent / 100.0,0.0,1.0),5.0),MINT,2.5)
-    } else if s.song.side != "" { text(mut p,line,"Compare A and B, then keep or discard the proposal",DIM,12.5) }
+    }
     else if s.roll.file.takes > 0u64 { text(mut p,line,"This clip combines ${s.roll.file.takes + 1u64} takes. Print the comp before stretching it",DIM,12.5) }
     let list = roll_deck_buttons(s,v)
     let left = v.deck.x + 8.0
@@ -158,7 +158,7 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
         if b.id == 126u32 || b.id == 128u32 { tip = "One semitone · Shift for an octave" }
         if b.id == 129u32 { tip = "Smooth, for chords and voices" }
         if b.id == 130u32 { tip = "Keeps attacks sharp" }
-        if b.id == 131u32 { tip = if problem != "" { problem.clone() } else { "Renders as take B to compare" } }
+        if b.id == 131u32 { tip = if problem != "" { problem.clone() } else { "Stretch the clip on the timeline" } }
         if b.id == 132u32 { tip = "Go back to before any stretch" }
     }
     text(mut p,r(left + 10.0,row,right - left - 20.0,34.0),tip,DIM,12.0,0,2)
@@ -249,7 +249,7 @@ fn draw_roll_pins(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
         fill(mut p,r(b - 4.5,low.y + low.h - 9.0,9.0,9.0),c,2.0)
     }
     if s.roll.pins.len() == 0u64 {
-        let tip = "Press on a hit above and drag it to the beat where it should land"
+        let tip = "Drag a hit to its target beat"
         let w = minf(low.w - 16.0,tw(tip,12.0) + 24.0)
         let back = r(low.x + (low.w - w) * 0.5,low.y + low.h * 0.5 - 11.0,w,22.0)
         fill(mut p,back,0x2b2b33,5.0)

@@ -75,7 +75,10 @@ pub struct Shell {
     snap_clips: bool = true
     pulse_ns: u64 = 0
     song_name: str = ""
-    history: Vec<Entry> = []
+    history: History = History {}
+    history_id: u64 = 930000
+    history_filter: u64 = 0
+    history_rows: Vec<u64> = []
     history_gen: u64 = 0
     history_scroll: f32 = 0.0
     quit: bool = false
@@ -90,7 +93,6 @@ pub struct Shell {
     wish: str = ""
     guard_save: bool = false
     leave: bool = false
-    drop: u64 = 0
     view_serial: u64 = 0
     told_start: f32 = -1.0
     told_zoom: f32 = 0.0
@@ -185,9 +187,6 @@ pub const A_LOOP_A: u32 = 36
 pub const A_LOOP_B: u32 = 37
 pub const A_LOOP_BODY: u32 = 38
 pub const A_OVER: u32 = 39
-pub const A_KEEP: u32 = 40
-pub const A_DISCARD: u32 = 41
-pub const A_HEAR: u32 = 42
 pub const A_NEW: u32 = 43
 pub const A_OPEN: u32 = 44
 pub const A_SAVE_AS: u32 = 45
@@ -227,15 +226,11 @@ pub const A_ROW_DOWN: u32 = 78
 pub const A_TEMPO_HERE: u32 = 79
 pub const A_LENGTH: u32 = 80
 pub const A_LOOP_ALL: u32 = 81
-pub const A_HEAR_A: u32 = 82
-pub const A_HEAR_B: u32 = 83
 pub const A_MARK: u32 = 84
 pub const A_GUARD_SAVE: u32 = 85
 pub const A_GUARD_DROP: u32 = 86
 pub const A_GUARD_STAY: u32 = 87
 pub const A_CLOSE: u32 = 88
-pub const A_REVIEW: u32 = 89
-pub const A_DROP_NO: u32 = 90
 pub const A_GRID: u32 = 93
 pub const A_CUT_CLIP: u32 = 94
 pub const A_TIME_ISOLATE: u32 = 95
@@ -401,7 +396,7 @@ fn draw_top(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         if hot(p,box) { fill(mut p,box,RAISED,6.0) }
         icon(mut p,I_AGENT,box.x+14.0,cy,LILAC,14.0)
         text(mut p,r(box.x+27.0,b,50.0,32.0),"Agent",LILAC,13.0,2)
-        hit(mut p,box,A_AGENT,"Connect an agent to this song over MCP · Ctrl+Shift+A")
+        hit(mut p,box,A_AGENT,"Agent setup · Ctrl+Shift+A")
     }
 }
 
@@ -460,7 +455,7 @@ fn draw_tabs(mut p: Paint, s: Studio, l: Layout) {
         fill(mut p,box,if s.jam.open { blend(PANEL,MINT,0.32) } else if hot(p,box) { blend(PANEL,MINT,0.24) } else { blend(PANEL,MINT,0.12) },7.0)
         for i in 0u64..4u64 { fill(mut p,r(box.x+11.0+(i%2u64).to_f32()*7.0,box.y+8.5+(i/2u64).to_f32()*7.0,5.5,5.5),MINT,1.5) }
         text(mut p,r(box.x+31.0,box.y,36.0,29.0),"Jam",MINT,13.0,2)
-        hit(mut p,box,A_JAM,"Launch clips and scenes, then keep the performance as a take · J")
+        hit(mut p,box,A_JAM,"Launch clips and scenes, then finish on the timeline · J")
     }
     if a.w >= 360.0 {
         let box = r(a.w-(if a.w >= 560.0 { 118.0 } else { 78.0 }),a.y+7.0,if a.w >= 560.0 { 74.0 } else { 34.0 },29.0)
@@ -493,7 +488,8 @@ fn draw_status(mut p: Paint, s: Studio, l: Layout) {
         i -= 1
         if inside(p.hits[i].a,p.mx,p.my) { tip = p.hits[i].tip.clone(); break }
     }
-    let label = if note { s.notice.clone() } else if tip != "" { tip.clone() } else if s.hint != "" { s.hint.clone() } else if mix_modal(s) || s.shop.open || s.modal != "" { "" } else { "Click to select · Drag to move · Shift-drag to select many · Double-click an empty lane for a clip · Space to play" }
+    let last = if s.song.last_edit == "" { "" } else if s.song.last_author == "agent" { "Agent · ${s.song.last_edit}" } else { s.song.last_edit.clone() }
+    let label = if note { s.notice.clone() } else if tip != "" { tip.clone() } else if s.hint != "" { s.hint.clone() } else if mix_modal(s) || s.shop.open || s.modal != "" { "" } else { last }
     let linked = s.song.score_path != ""
     let right: f32 = if a.w >= 860.0 { if linked { 366.0 } else { 220.0 } } else if linked && a.w >= 380.0 { 224.0 } else if a.w >= 520.0 { 120.0 } else { 0.0 }
     let c = if note { if s.error { RED } else { MINT } } else { DIM }
@@ -523,58 +519,6 @@ fn draw_status(mut p: Paint, s: Studio, l: Layout) {
         text(mut p,r(x-w+18.0,a.y,w-16.0,a.h),state,c,12.0,1)
         hit(mut p,r(x-w,a.y,w,a.h),A_SCORE,if s.song.score_trouble { "${s.song.score_status} · click to sort it out" } else { s.song.score_path.clone() })
     }
-}
-
-/// The second step before a take is gone for good. Cancel sits where Discard was, so a double-click is harmless.
-pub fn draw_drop(mut p: Paint, a: ui.Rect, id: u32) {
-    let y = a.y+(a.h-28.0)*0.5
-    text(mut p,r(a.x+28.0,a.y,a.w-210.0,a.h),if a.w > 440.0 { "Throw this take away? Undo can’t bring it back." } else { "Throw it away?" },WHITE,13.0,2)
-    let stay = r(a.x+a.w-84.0,y,76.0,28.0)
-    let gone = r(stay.x-84.0,y,76.0,28.0)
-    button(mut p,gone,"Discard",true,RED)
-    hit(mut p,gone,id,"Discard for good",1)
-    button(mut p,stay,"Cancel")
-    hit(mut p,stay,A_DROP_NO,"Keep the take open")
-}
-
-fn draw_proposal(mut p: Paint, s: Studio, l: Layout) {
-    if s.song.proposal == "" { return }
-    // Beside the ideas card when there is room, below it when there is not.
-    let ideas = s.idea.open && !grid_shown(s)
-    let side = ideas_rect(s,l)
-    let right = if ideas && side.x-l.header > 340.0 { side.x } else { s.width }
-    let left = if right-l.header > 340.0 { l.header } else { 0.0 }
-    let w = minf(660.0,right-left-24.0)
-    let y = if ideas && right == s.width { minf(side.y+side.h+8.0,s.height-l.status.h-50.0) } else { l.over.y-54.0 }
-    let a = r(left+(right-left-w)*0.5,y,w,44.0)
-    if grid_shown(s) { let b = grid_bar(s); let bw = minf(660.0,b.w-16.0); a = r(b.x+(b.w-bw)*0.5,b.y+6.0,bw,44.0) }
-    let old = p.overlay
-    p.overlay = true
-    card(mut p,a,10.0)
-    hit(mut p,a,A_NOOP,"An agent proposed this take. Nothing changes until you keep it.")
-    circle(mut p,a.x+16.0,a.y+22.0,4.0,LILAC)
-    if s.sh.drop > s.now { draw_drop(mut p,a,A_DISCARD); p.overlay = old; return }
-    let narrow = a.w < 420.0
-    let look = if narrow { 0.0 } else { 78.0 }
-    let bx = a.x+a.w-(if narrow { 220.0 } else { 306.0 })
-    if !narrow {
-        let box = r(bx-look-4.0,a.y+8.0,look,28.0)
-        button(mut p,box,"Changes")
-        hit(mut p,box,A_REVIEW,"Read exactly what this take changes")
-    }
-    text(mut p,r(a.x+28.0,a.y,bx-look-a.x-38.0,44.0),s.song.proposal,WHITE,13.0,2)
-    button(mut p,r(bx,a.y+8.0,36.0,28.0),"A",s.song.side == "a",LILAC)
-    hit(mut p,r(bx,a.y+8.0,36.0,28.0),A_HEAR_A,"Hear your version")
-    button(mut p,r(bx+40.0,a.y+8.0,36.0,28.0),"B",s.song.side == "b",LILAC)
-    hit(mut p,r(bx+40.0,a.y+8.0,36.0,28.0),A_HEAR_B,"Hear the proposal")
-    let k = r(bx+86.0,a.y+8.0,if narrow { 56.0 } else { 92.0 },28.0)
-    fill(mut p,k,if hot(p,k) { 0xffae88 } else { PEACH },5.0)
-    text(mut p,k,if narrow { "Keep" } else { "Keep B" },0x251a17,12.5,2,1)
-    hit(mut p,k,A_KEEP,"Keep the proposal as one undoable edit")
-    let d = r(k.x+k.w+8.0,k.y,a.x+a.w-k.x-k.w-16.0,28.0)
-    button(mut p,d,"Discard")
-    hit(mut p,d,A_DISCARD,"Throw the proposal away and restore your version")
-    p.overlay = old
 }
 
 fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
@@ -617,7 +561,7 @@ fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let menu_only = s.sh.menu.len() > 0u64 && s.modal == "" && s.sh.guard == "" && intersect(menu_rect(s),ideas_rect(s,l)).w*intersect(menu_rect(s),ideas_rect(s,l)).h <= 0.0
     if (!covered || menu_only) && !grid { draw_ideas(mut p,s,l) }
     if !covered && s.sh.menu.len() == 0u64 { draw_devices(mut p,s,l) }
-    if !covered && !s.dev.midi.open && !draw_mic(mut p,s,l) { draw_proposal(mut p,s,l); draw_rescue(mut p,s,l) }
+    if !covered && !s.dev.midi.open && !draw_mic(mut p,s,l) { draw_rescue(mut p,s,l) }
     p.mx = s.mx
     p.my = s.my
     if !covered && !s.dev.midi.open && keys_shown(s) { draw_keys(mut p,s,l) }

@@ -19,11 +19,9 @@ pub const FILES_A_SAFE: u32 = 15
 pub const FILES_A_RISK: u32 = 16
 pub const FILES_A_TASK: u32 = 17
 pub const FILES_A_COPY: u32 = 18
-pub const FILES_A_SIDE: u32 = 19
 pub const FILES_A_RELOAD: u32 = 20
 pub const FILES_A_UNLINK: u32 = 21
 pub const FILES_A_FIND: u32 = 22
-pub const FILES_A_CUE: u32 = 23
 pub const FILES_A_RESOLVE: u32 = 24
 pub const FILES_PAD: f32 = 12.0
 
@@ -77,7 +75,7 @@ pub fn files_panel(s: Studio, a: ui.Rect) -> ui.Rect {
     let f = s.files
     let (w, h): (f32, f32) = if f.ask != 0 { (500.0, 214.0) }
         else if f.mode == "export" { (620.0, if f.range == 3 { 494.0 } else { 450.0 }) }
-        else if f.mode == "agent" { (640.0, if s.song.side.is_empty() { 468.0 } else { 600.0 }) }
+        else if f.mode == "agent" { (640.0, 468.0) }
         else if f.mode == "link_score" { (720.0, if !files_linked(s) { 430.0 } else { 620.0 }) }
         else { (880.0, 620.0) }
     let pw = minf(w, a.w - 24.0)
@@ -90,7 +88,6 @@ fn files_narrow(s: Studio, a: ui.Rect) -> bool { files_panel(s, a).w < 640.0 }
 /// The scrolling rows, or the score listing.
 pub fn files_list_rect(s: Studio, a: ui.Rect) -> ui.Rect {
     let p = files_panel(s, a)
-    if s.files.mode == "agent" { return files_review_list(s, p) }
     if s.files.mode == "link_score" {
         let top: f32 = if files_conflict(s) { 236.0 } else { 194.0 }
         return r(p.x + 24.0, p.y + top, p.w - 48.0, maxf(40.0, p.h - top - 78.0))
@@ -159,12 +156,11 @@ pub fn files_items(s: Studio, a: ui.Rect) -> Vec<FilesItem> {
     let f = s.files
     let p = files_panel(s, a)
     if f.ask != 0 { files_ask_view(s, p, mut o); return o }
-    files_put(mut o, p.x + 24.0, p.y + 18.0, p.w - 100.0, if files_reviewing(s) { "Compare A and B" } else { files_title(f.mode) }, WHITE, 20.0, 2)
+    files_put(mut o, p.x + 24.0, p.y + 18.0, p.w - 100.0, files_title(f.mode), WHITE, 20.0, 2)
     o.push(FilesItem { kind: FILES_K_CROSS, r: r(p.x + p.w - 52.0, p.y + 16.0, 34.0, 34.0), act: FILES_A_CLOSE })
     if files_is_list(f.mode) { files_browser(s, a, p, mut o) }
     else if f.mode == "export" { files_export_view(s, p, mut o) }
     else if f.mode == "link_score" { files_score_view(s, a, p, mut o) }
-    else if files_reviewing(s) { files_review_view(s, p, mut o) }
     else { files_agent_view(s, p, mut o) }
     o
 }
@@ -259,7 +255,7 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     if f.shown.len() == 0 {
         let typed = f.fields.len() > 0 && !f.fields[0].text.is_empty() && !saving
         let title = if !f.list_error.is_empty() { "Can’t show this folder" }
-            else if f.dir == FILES_STUDIO && !f.songs_known { if s.connected { "Loading the studio songs…" } else { "The engine is not connected" } }
+            else if f.dir == FILES_STUDIO && !f.songs_known { if s.connected { "Loading the studio songs…" } else { "Engine disconnected" } }
             else if typed { if f.fields[0].text.starts_with("/") { "Press Enter to go to this path" } else { "No matches" } }
             else if f.mode == "import" { "No audio or MIDI here" }
             else if f.mode == "tool" { "No Cadenza tools here" }
@@ -319,8 +315,7 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let w = p.w - 48.0
     let busy = f.op != 0
     let y = p.y + 58.0
-    let side = if s.song.side == "b" { "Take B · ${s.song.proposal}" } else if s.song.side == "a" { "A · Original song" } else { s.song.name.clone() }
-    files_put(mut o, x, y, w, files_fit(f.adv, side, w, 13.0, 2), if s.song.side == "b" { LILAC } else { DIM }, 13.0, 2)
+    files_put(mut o, x, y, w, files_fit(f.adv, s.song.name, w, 13.0, 2), DIM, 13.0, 2)
     y += 28.0
     o.push(FilesItem { kind: FILES_K_FIELD, r: r(x, y, w, 40.0), act: FILES_A_FIELD, arg: 1, note: "File name", off: busy })
     y += 44.0
@@ -377,33 +372,31 @@ fn files_ask_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let x = p.x + 24.0
     let w = p.w - 48.0
     let busy = f.op != 0
-    let title = if f.ask == 1 { "Replace this file?" } else if f.ask == 4 { "Take the file’s version?" } else if f.ask == 5 { "Keep Cadence’s version?" } else if f.ask == 6 { "Discard B?" } else if f.ask == 7 { "Stop following this score?" } else if f.ask == 8 { "Write a very large ZIP?" } else { "Decide on take B first" }
+    let title = if f.ask == 1 { "Replace this file?" } else if f.ask == 4 { "Take the file’s version?" } else if f.ask == 5 { "Keep Cadence’s version?" } else if f.ask == 7 { "Stop following this score?" } else { "Write a very large ZIP?" }
     files_put(mut o, x, p.y + 20.0, w, title, WHITE, 18.0, 2)
     let words = if f.ask == 1 { "${files_base(f.target_path)} already exists. Replacing it cannot be undone." }
-        else if f.ask == 4 { "Where the two disagree, your song will follow ${files_base(s.song.score_path)}. Your other edits stay. Undo brings your version back." }
-        else if f.ask == 5 { "Where the two disagree, ${files_base(s.song.score_path)} will be rewritten to match your song. The file’s text as it is now is first saved in a new copy beside it." }
-        else if f.ask == 6 { "“${s.song.proposal}” will be removed. Undo can’t bring it back. Your song stays as it was before the proposal." }
+        else if f.ask == 4 { "Use ${files_base(s.song.score_path)} for conflicts. Other edits stay. Ctrl+Z to undo." }
+        else if f.ask == 5 { "Back up ${files_base(s.song.score_path)} beside the original, then overwrite conflicts with your edits." }
         else if f.ask == 7 { files_unlink_words(s) }
-        else if f.ask == 8 { "These stems can take up to ${files_size(f.preview.zip)}; ${files_size(f.preview.free)} is free. They cover ${files_clock(f.preview.render)} of sound, so this may take a while. You can hide this window and keep playing." }
-        else { "“${s.song.proposal}” is still being compared. Keep it in the song or discard it before moving on." }
+        else { "These stems can take up to ${files_size(f.preview.zip)}; ${files_size(f.preview.free)} is free. They cover ${files_clock(f.preview.render)} of sound, so this may take a while. You can hide this window and keep playing." }
     let y = files_para(mut o, f.adv, x, p.y + 58.0, w, words, DIM, 13.5)
     files_status(s, mut o, x, y + 6.0, w, 2)
     let foot = p.y + p.h - 56.0
     let right = p.x + p.w - 24.0
-    if f.ask != 1 && f.ask != 6 { files_press(mut o, r(x, foot, 84.0, 36.0), FILES_A_CLOSE, 0, "Cancel", FILES_K_BUTTON, false, busy) }
+    if f.ask != 1 { files_press(mut o, r(x, foot, 84.0, 36.0), FILES_A_CLOSE, 0, "Cancel", FILES_K_BUTTON, false, busy) }
     if f.ask == 4 || f.ask == 5 {
         files_press(mut o, r(right - 160.0, foot, 160.0, 36.0), FILES_A_SAFE, 0, if f.ask == 4 { "Take the file’s" } else { "Keep Cadence’s" }, FILES_K_MAIN, false, busy)
         return
     }
     if f.ask == 7 {
-        let save = if !s.song.side.is_empty() { "Unlink" } else if s.song.path.is_empty() { "Unlink and save as…" } else { "Unlink and save" }
+        let save = if s.song.path.is_empty() { "Unlink and save as…" } else { "Unlink and save" }
         files_press(mut o, r(right - 172.0, foot, 172.0, 36.0), FILES_A_SAFE, 0, save, FILES_K_MAIN, false, busy)
-        if s.song.side.is_empty() { files_press(mut o, r(right - 296.0, foot, 116.0, 36.0), FILES_A_RISK, 0, "Only unlink", FILES_K_BUTTON, false, busy) }
+        files_press(mut o, r(right - 296.0, foot, 116.0, 36.0), FILES_A_RISK, 0, "Only unlink", FILES_K_BUTTON, false, busy)
         return
     }
     if f.ask == 8 { files_press(mut o, r(right - 160.0, foot, 160.0, 36.0), FILES_A_SAFE, 0, "Export anyway", FILES_K_MAIN, false, busy); return }
-    let safe = if f.ask == 1 || f.ask == 6 { "Go back" } else { "Keep B" }
-    let risk = if f.ask == 1 { "Replace" } else { "Discard B" }
+    let safe = "Go back"
+    let risk = "Replace"
     files_press(mut o, r(right - 112.0, foot, 112.0, 36.0), FILES_A_SAFE, 0, safe, FILES_K_MAIN, false, busy)
     files_press(mut o, r(right - 232.0, foot, 112.0, 36.0), FILES_A_RISK, 0, risk, FILES_K_BUTTON, false, busy, RED)
 }
@@ -421,8 +414,8 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let busy = f.op != 0
     let c = if ready { MINT } else { RED }
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, p.y + 66.0, 8.0, 8.0), c, size: 4.0 })
-    files_put(mut o, x + 16.0, p.y + 60.0, w - 16.0, if ready { "Ready for a client on this computer" } else if s.connected { "Agent control is off for this window" } else { "The engine is not connected" }, c, 13.0, 2)
-    let y = files_para(mut o, f.adv, x, p.y + 86.0, w, if ready { "Cadence has no built-in model, and copying sends nothing. A client you connect can read, play and edit this song, and may use its own online services." } else { "Another Cadence window may already own the local connection. Close it, then reopen this one." }, DIM, 12.5) + 12.0
+    files_put(mut o, x + 16.0, p.y + 60.0, w - 16.0, if ready { "MCP ready" } else if s.connected { "MCP off in this window" } else { "Engine disconnected" }, c, 13.0, 2)
+    let y = files_para(mut o, f.adv, x, p.y + 86.0, w, if ready { "Connected agents can play and edit this song and may send data online." } else { "If another Cadence window is connected, close it and reopen this one." }, DIM, 12.5) + 12.0
     let words = files_wrap(f.adv, files_intent(s), w - 32.0, 14.0, 2)
     let card: f32 = 40.0 + 44.0 + words.len().to_f32() * 20.0 + 58.0
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, y, w, card), c: BG, size: 9.0 })
@@ -444,10 +437,10 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     for row in words { files_put(mut o, ix, at, iw, row, WHITE, 14.0, 2); at += 20.0 }
     at += 8.0
     files_copy(s, mut o, r(ix, at, 116.0, 36.0), 4, "Copy task", FILES_K_MAIN, !ready)
-    files_put(mut o, ix + 130.0, at + 10.0, iw - 130.0, files_fit(f.adv, "One proposal. You choose A or B.", iw - 130.0, 12.5, 0), DIM, 12.5)
+    files_put(mut o, ix + 130.0, at + 10.0, iw - 130.0, files_fit(f.adv, "Ctrl+Z · Undo", iw - 130.0, 12.5, 0), DIM, 12.5)
     let next = y + card + 16.0
     if next + 66.0 < p.y + p.h {
-        files_put(mut o, x, next, w, files_fit(f.adv, "Connect once: paste one of these into your client’s settings.", w, 12.5, 0), DIM, 12.5)
+        files_put(mut o, x, next, w, files_fit(f.adv, "Copy a connection setting", w, 12.5, 0), DIM, 12.5)
         next += 26.0
     }
     let each = (w - 18.0) / 4.0
@@ -457,7 +450,7 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     files_copy(s, mut o, r(x + (each + 6.0) * 2.0, next, each, 36.0), 2, "Command", FILES_K_BUTTON, !ready)
     files_copy(s, mut o, r(x + (each + 6.0) * 3.0, next, each, 36.0), 3, if small { "Test" } else { "Test command" }, FILES_K_BUTTON, !ready)
     if next + 84.0 < p.y + p.h {
-        files_press(mut o, r(x, next + 48.0, 168.0, 32.0), FILES_A_MODE, 4, if files_linked(s) { "Live score…" } else { "Edit as a live score…" }, FILES_K_BUTTON, false, busy)
+        files_press(mut o, r(x, next + 48.0, 168.0, 32.0), FILES_A_MODE, 4, if files_linked(s) { "Live score…" } else { "Link a score…" }, FILES_K_BUTTON, false, busy)
         files_status(s, mut o, x + 180.0, next + 50.0, w - 180.0, 2)
     }
 }
@@ -488,7 +481,6 @@ pub fn files_conflict(s: Studio) -> bool { files_linked(s) && s.song.score_confl
 fn files_unlink_words(s: Studio) -> str {
     let file = files_base(s.song.score_path)
     let song = files_base(s.song.path)
-    if !s.song.side.is_empty() { return "$file stays on disk as it is, and Cadence stops following it. The proposal you are comparing stays open." }
     if song.is_empty() { return "$file stays on disk as it is, and Cadence stops following it. This song has no .cadence file yet, so save one to keep it as an ordinary song." }
     let state = if s.song.dirty { "Save the song too to keep your latest edits in it." } else { "Your song is already saved." }
     "$file stays on disk. Automatic updates go to the score, not to $song. $state"
@@ -512,17 +504,9 @@ pub fn files_live(s: Studio) -> FilesLive {
         return FilesLive { head: "Line${rest[at + 4..rest.len()]}", more: "The last good version keeps playing. Fix the line and save; edits you make here wait until then.", c: RED }
     }
     if s.song.score_trouble { return FilesLive { head: "The link has stopped", more: said.clone(), c: RED } }
-    if !s.song.side.is_empty() {
-        let waits = said.contains("waiting for")
-        return FilesLive {
-            head: if waits { "The file changed. That waits for your choice of A or B" } else { "Live, with proposal B still open" }
-            more: "B is not in $file. It is written there only if you keep it."
-            c: LILAC
-        }
-    }
-    if s.song.dirty { return FilesLive { head: "Saving your edit to the file…", more: "Edits here are written to $file by themselves.", c: PEACH } }
+    if s.song.dirty { return FilesLive { head: "Saving your edit to the file…", more: "Edits sync to $file.", c: PEACH } }
     let song = files_base(s.song.path)
-    let more = if song.is_empty() { "Edits here are written to $file by themselves." } else { "Edits here go to $file by themselves. $song changes only when you press Ctrl+S." }
+    let more = if song.is_empty() { "Edits sync to $file." } else { "Edits sync to $file. Ctrl+S saves $song." }
     FilesLive { head: if said.is_empty() { "Live" } else { said.clone() }, more, c: MINT }
 }
 
@@ -537,8 +521,8 @@ fn files_score_view(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     files_put(mut o, tag, p.y + 25.0, 200.0, "Experimental", PEACH, 12.5, 2)
     if !files_linked(s) {
         let y = files_para(mut o, f.adv, x, p.y + 62.0, w, "A live score is a plain text copy of this song’s notes, tempo and parts. While it is linked, saving the file in any editor updates the song here, and edits you make here are written back to the file.", DIM, 13.5) + 8.0
-        y = files_para(mut o, f.adv, x, y, w, "What text can’t hold, such as effects and recordings, goes in a .score.cadence file beside it. Keep the two together.", DIM, 13.5) + 8.0
-        y = files_para(mut o, f.adv, x, y, w, "This is new, and you never need it to use Cadence. Try it on a copy of a song you care about.", PEACH, 13.5) + 16.0
+        y = files_para(mut o, f.adv, x, y, w, "Keep the .score.cadence file alongside the score. It holds effects and recordings.", DIM, 13.5) + 8.0
+        y = files_para(mut o, f.adv, x, y, w, "Use a project copy while testing.", PEACH, 13.5) + 16.0
         files_put(mut o, x, y, w, "New score file", WHITE, 13.0, 2)
         o.push(FilesItem { kind: FILES_K_FIELD, r: r(x, y + 24.0, w, 40.0), act: FILES_A_FIELD, arg: 1, note: "Score name", off: busy })
         let path = files_destination(s)
@@ -563,12 +547,10 @@ fn files_score_view(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     }
     let small = w < 500.0
     let reopen = s.song.score_trouble && !s.song.score_conflict && wrong == 0 && f.score_error.is_empty()
-    let waits = !reopen && !s.song.side.is_empty()
-    let each = (w - (if reopen || waits { 18.0 } else { 12.0 })) / (if reopen || waits { 4.0 } else { 3.0 })
+    let each = (w - (if reopen { 18.0 } else { 12.0 })) / (if reopen { 4.0 } else { 3.0 })
     files_copy(s, mut o, r(x, p.y + 144.0, each, 36.0), 5, "Copy path", FILES_K_BUTTON, false)
     files_copy(s, mut o, r(x + each + 6.0, p.y + 144.0, each, 36.0), 6, if small { "Agent brief" } else { "Copy agent brief" }, FILES_K_BUTTON, false)
     if reopen { files_press(mut o, r(x + (each + 6.0) * 2.0, p.y + 144.0, each, 36.0), FILES_A_RELOAD, 0, "Reopen", FILES_K_BUTTON, false, busy) }
-    if waits { files_press(mut o, r(x + (each + 6.0) * 2.0, p.y + 144.0, each, 36.0), FILES_A_MODE, 5, if small { "A or B" } else { "Compare A and B" }, FILES_K_CHOICE, true, busy, LILAC) }
     files_press(mut o, r(right - each, p.y + 144.0, each, 36.0), FILES_A_UNLINK, 0, "Unlink…", FILES_K_BUTTON, false, busy)
     if files_conflict(s) {
         let wide = (w - 6.0) * 0.5
@@ -705,7 +687,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         }
         if focus && i.kind != FILES_K_ROW && i.kind != FILES_K_CARD { outline(mut p, r(i.r.x - 2.0, i.r.y - 2.0, i.r.w + 4.0, i.r.h + 4.0), MINT, 9.0, 1.5) }
     }
-    if f.ask == 0 && (files_is_list(f.mode) || f.mode == "link_score" && files_linked(s) || files_reviewing(s)) {
+    if f.ask == 0 && (files_is_list(f.mode) || f.mode == "link_score" && files_linked(s)) {
         let (cols, tall) = files_grid(s, list)
         let n = files_count(s, list)
         let all = ((n + cols - 1) / cols).to_f32() * tall + files_inset(s)

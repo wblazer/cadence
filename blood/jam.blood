@@ -109,7 +109,6 @@ fn jam_enter(mut s: Studio) {
     s.jam.scene = 0
     s.jam.row = track_index(s)
     s.jam.shape = 0
-    if s.song.proposal != "" { toast(mut s,"Keep or discard the take first"); s.jam.open = false; return }
     launch(mut s,"{\"kind\":\"open\"}")
 }
 
@@ -356,7 +355,7 @@ pub fn draw_jam_bar(mut p: Paint, s: Studio, l: Layout) {
         small(mut p,r(x,y,62.0,h),"Pin mix",false,A_JAM_PIN,"Keep what is playing as a new scene · P")
         x += 70.0
     }
-    let status = if phase == "performing" { "Live" } else if phase == "finishing" { "Ending on the grid" } else if phase == "review" { "Hear it on the timeline as a take" } else { "Launch a pad or a scene" }
+    let status = if phase == "performing" { "Live" } else if phase == "finishing" { "Ending on the grid" } else if phase == "review" { "Performance ready" } else { "Launch a pad or a scene" }
     let agent = (s.jam.state.owner ?? "") == "agent"
     let shown = if agent { "Agent · ${status}" } else { status }
     let right: f32 = if phase == "review" { 190.0 } else if phase == "performing" || phase == "finishing" { 92.0 } else { 0.0 }
@@ -365,10 +364,10 @@ pub fn draw_jam_bar(mut p: Paint, s: Studio, l: Layout) {
         text(mut p,r(x+18.0,y,a.w-right-x-24.0,h),shown,DIM,12.0,1)
     }
     if phase == "performing" || phase == "finishing" {
-        small(mut p,r(a.w-90.0,y,82.0,h),if phase == "finishing" { "End now" } else { "Finish" },true,A_JAM_FINISH,"End on the grid, then turn it into a take · Space")
+        small(mut p,r(a.w-90.0,y,82.0,h),if phase == "finishing" { "End now" } else { "Finish" },true,A_JAM_FINISH,"End on the grid and write to the timeline · Space")
     }
     if phase == "review" {
         small(mut p,r(a.w-188.0,y,72.0,h),"Again",false,A_JAM_AGAIN,"Clear this performance and start over")
-        small(mut p,r(a.w-110.0,y,102.0,h),"Make take B",true,A_JAM_TAKE,"Write the jam onto the timeline as a take you can keep or discard · Space")
+        small(mut p,r(a.w-110.0,y,102.0,h),"Add to song",true,A_JAM_TAKE,"Write the jam to the timeline · Space")
     }
 }

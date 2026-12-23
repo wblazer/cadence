@@ -15,7 +15,6 @@ pub struct Sketch {
 }
 
 fn sketch_open(mut s: Studio) {
-    if s.song.proposal != "" { toast(mut s,"Keep or discard the current take first"); return }
     s.idea.open = false
     s.dev.open = false
     grid_close(mut s)
@@ -63,7 +62,7 @@ fn sketch_result(mut s: Studio) {
     dismiss(mut s)
     s.sh.marked.clear()
     tab_open(mut s,0)
-    if reply.generation == s.song.generation && s.song.side == "b" {
+    if reply.generation == s.song.generation {
         let l = layout(s)
         let start = s.sketch.start
         s.sh.scroll = s.song.tracks.len().to_f32()*s.sh.row
@@ -141,6 +140,6 @@ fn draw_sketch(mut p: Paint, s: Studio) needs { ui.WindowHost } {
         let lines = wrapped(error,w,12.5)
         for i in 0u64..minu(2,lines.len()) { text(mut p,r(x,y+178.0+i.to_f32()*16.0,w,16.0),lines[i],RED,12.5,1) }
     }
-    text(mut p,r(x,y+212.0,w-130.0,32.0),if w < 370.0 { "A stays intact" } else { "A stays intact until you keep B" },DIM,12.5,1)
-    primary(mut p,r(x+w-126.0,y+210.0,126.0,36.0),if s.sketch.pending { "Reading…" } else { "Try as B  ↵" },A_SKETCH,"Stage a new clip without starting playback · Enter")
+    text(mut p,r(x,y+212.0,w-130.0,32.0),"New track",DIM,12.5,1)
+    primary(mut p,r(x+w-126.0,y+210.0,126.0,36.0),if s.sketch.pending { "Reading…" } else { "Add clip  ↵" },A_SKETCH,"Add a clip on a new track · Enter")
 }

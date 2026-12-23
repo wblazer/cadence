@@ -26,9 +26,8 @@ test "Sketch freezes the destination and revision; paste never stages a partial 
     assert s.outbox.len() == 1 && s.sketch.error.starts_with("Song changed")
 }
 
-test "Sketch never replaces an idea, even one the studio proposed" {
-    let s = Studio { connected: true, song: Song { proposal: "Last idea" } }
-    s.idea.mine = "Last idea"
+test "Sketch opens after an idea without replacing it" {
+    let s = Studio { connected: true, song: Song { undo: "Last idea", generation: 29 } }
     sketch_open(mut s)
-    assert s.outbox.is_empty() && s.sh.field.kind == F_NONE
+    assert s.outbox.is_empty() && s.sh.field.kind == F_SKETCH && s.sh.field.id == 29 && s.song.undo == "Last idea"
 }

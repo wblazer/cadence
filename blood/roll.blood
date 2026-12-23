@@ -560,7 +560,6 @@ fn roll_prune(mut s: Studio) {
 
 fn roll_locked(mut s: Studio) -> bool {
     if s.live.recording { toast(mut s,"Finish recording before editing notes"); return true }
-    if s.song.side != "" { toast(mut s,"Keep or discard the proposal before editing notes"); return true }
     if roll_missing(s) > 0u64 { toast(mut s,"This clip's notes are still loading"); return true }
     false
 }

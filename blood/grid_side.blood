@@ -253,51 +253,8 @@ fn grid_inspect(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g:
     } else if g.nodes.len() > 1u64 { grid_para(mut p,mut n,"${stuck}.") }
 }
 
-fn grid_row(mut p: Paint, mut n: GridPen, name: str, old: str, now: str, c: u32) {
-    text(mut p,r(n.x,n.y,n.w*0.5,20.0),name,DIM,12.5,1)
-    let changed = old != "" && old != now
-    let w = tw(now,12.5)+6.0
-    text(mut p,r(n.x+n.w*0.3,n.y,n.w*0.7,20.0),now,if changed { c } else { WHITE },12.5,2,2)
-    if changed { text(mut p,r(n.x+n.w*0.2,n.y,n.w*0.8-w-4.0,20.0),"${old} →",MUTED,12.0,1,2) }
-    n.y += 23.0
-}
-
-/// Take B, read only: each setting beside what side A had.
-fn grid_verdict(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g: GridGraph, node: GridNode) {
-    let u = node.unit
-    let c = grid_tint(u.kind)
-    let was = if s.circuit.compare { grid_unit_of(s.circuit.before,node.id) } else { GridUnit {} }
-    let same = was.kind == u.kind
-    let word = if !s.circuit.compare { "Take B" } else { let d = grid_delta(s.circuit.before,node); if d == "" { "Take B  ·  Same as A" } else { "Take B  ·  ${d}" } }
-    text(mut p,r(n.x,n.y,n.w,20.0),word,LILAC,13.0,2)
-    n.y += 27.0
-    grid_para(mut p,mut n,grid_hint(u,s.circuit.effect))
-    grid_section(mut p,mut n,"Settings")
-    if grid_modes(u.kind).len() > 0u64 { grid_row(mut p,mut n,"Mode",if same { grid_mode_name(was) } else { "" },grid_mode_name(u),c) }
-    let counts = grid_counts(u)
-    for i in 0u64..counts.len() { grid_row(mut p,mut n,counts[i].name,if same { "${was.n[i]}" } else { "" },"${u.n[i]}",c) }
-    let params = grid_params(u.kind)
-    for i in 0u64..params.len() { if grid_used(u,i) { grid_row(mut p,mut n,params[i].name,if same { grid_show(params[i],was.v[i]) } else { "" },grid_show(params[i],u.v[i]),c) } }
-    if u.kind == GU_LANE || u.kind == GU_STEPS {
-        let count = if u.kind == GU_LANE { u.n[0] } else { 8u64 }
-        for i in 0u64..count { grid_row(mut p,mut n,"Step ${i+1u64}",if same { std.text.fmt_f32_fixed(was.row[i],2) } else { "" },std.text.fmt_f32_fixed(u.row[i],2),c) }
-    }
-    let ports = grid_ports(u.kind)
-    if ports.len() > 0u64 {
-        n.y += 6.0
-        grid_section(mut p,mut n,"Inputs")
-        for i in 0u64..ports.len() {
-            let now = if u.src[i] == 0u64 { "None" } else { "${grid_two(u.src[i])} ${grid_title(grid_unit_of(g,u.src[i]))}" }
-            grid_row(mut p,mut n,grid_port_name(ports[i].key),if !same { "" } else if was.src[i] == 0u64 { "None" } else if was.src[i] == u.src[i] { now } else { grid_two(was.src[i]) },now,c)
-        }
-    }
-    n.y += 6.0
-    grid_section(mut p,mut n,"Output")
-    grid_outputs(mut p,mut h,mut n,g,node.id)
-}
-
 fn grid_sources(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g: GridGraph, j: GridJack) {
-    grid_para(mut p,mut n,"Pick what feeds this socket. Sources that would loop back are left out.")
+    grid_para(mut p,mut n,"Sources · no feedback loops")
     let src = grid_source(g,j)
     let (_,no) = grid_connect(g,j,0u64,s.circuit.effect)
     if src != 0u64 && no == "" {
@@ -375,7 +332,7 @@ fn grid_about(name: str) -> str {
 fn grid_presets(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio) {
     let effect = s.circuit.effect
     let active = s.circuit.active
-    grid_para(mut p,mut n,if effect { if active { "Try a different effect as take B. Your instrument stays in place." } else { "Shape this track’s stereo audio before its inserts. Your instrument stays in place." } } else if active { "Swap in another circuit. Your notes stay, and one Undo brings this one back." } else { "Pick a circuit to look inside. Your notes and effects stay in place." })
+    grid_para(mut p,mut n,if effect { if active { "Replace the Grid effect." } else { "Stereo effect before inserts." } } else if active { "Replace the Grid instrument." } else { "Choose an instrument circuit." })
     let list = if effect { s.circuit.effects.clone() } else { s.circuit.library.clone() }
     if list.len() == 0u64 { grid_para(mut p,mut n,if s.connected { "Fetching circuits…" } else { "No session connection" }); return }
     let order: Vec<u64> = []
@@ -404,7 +361,7 @@ fn grid_presets(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio) {
 }
 
 fn grid_twists(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen) {
-    grid_para(mut p,mut n,"Try a new route as take B. Keep it to edit the added modules, or discard it to go back.")
+    grid_para(mut p,mut n,"Add a route to this circuit.")
     let names: [str; 3] = ["Tidal sweep","Bell alloy","Skipping stones"]
     let words: [str; 3] = ["An LFO moves twin filters in opposite directions.","Blend in a ring modulator tuned just above a fifth.","A softened eight-step pulse at this song’s tempo."]
     let tones: [u32; 3] = [JADE,PEACH,LILAC]
@@ -439,7 +396,7 @@ fn grid_cable_page(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio,
     n.y += 37.0
     let (_,no) = grid_connect(g,j,0u64,s.circuit.effect)
     if no == "" { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),if j.side == GJ_RIGHT { "Disconnect · follow left" } else { "Disconnect" },GA_SOURCE,0,0,false,RED,j); n.y += 42.0 }
-    else { grid_para(mut p,mut n,"This socket always needs a cable, so it can be replaced but not left open.") }
+    else { grid_para(mut p,mut n,"Required input · replace the cable to change it.") }
     if j.side == GJ_IN { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Go to ${grid_two(j.node)} ${grid_title(grid_unit_of(g,j.node))}",GA_JUMP,j.node); n.y += 37.0 }
     grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Go to ${grid_two(src)} ${grid_title(u)}",GA_JUMP,src)
     n.y += 37.0
@@ -447,8 +404,8 @@ fn grid_cable_page(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio,
 
 /// Which page the side panel is on right now.
 pub fn grid_page(s: Studio) -> u32 {
-    if !s.circuit.active { return if grid_judging(s) { GD_INSPECT } else { GD_PRESETS } }
-    if grid_judging(s) || s.circuit.dock == GD_BOARD { GD_INSPECT } else { s.circuit.dock }
+    if !s.circuit.active { return GD_PRESETS }
+    if s.circuit.dock == GD_BOARD { GD_INSPECT } else { s.circuit.dock }
 }
 
 /// Draws the side panel and returns how tall its contents are.
@@ -495,8 +452,7 @@ pub fn grid_side(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect, narro
             grid_pin_row(mut p,mut h,mut n,g,GridJack { side: GJ_RIGHT },"Right")
         }
         _ => {
-            if g.nodes.len() == 0u64 { grid_para(mut p,mut n,"Take B has no Grid here.") }
-            else if grid_judging(s) { grid_verdict(mut p,mut h,mut n,s,g,node) }
+            if g.nodes.len() == 0u64 { grid_para(mut p,mut n,"No modules.") }
             else { grid_inspect(mut p,mut h,mut n,s,g,node) }
         }
     }

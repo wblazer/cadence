@@ -94,7 +94,7 @@ pub fn shop_take(mut s: Studio) {
             s.idea.scroll = 0.0
             command(mut s,9104,"{\"op\":\"extensions\",\"refresh\":false}")
             command(mut s,9105,"{\"op\":\"extension\",\"id\":${quote(d.id)}}")
-            toast(mut s,"Added. Edit ${files_base(d.file)} in any editor and it reloads here.")
+            toast(mut s,"Added · ${files_base(d.file)} reloads on save")
         } else { s.shop.check.error = got.text.clone() }
     }
 }
@@ -238,7 +238,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
     } else if !s.shop.busy { title = "This tool needs a fix" }
     text(mut p,r(x,a.y+14.0,w-50.0,26.0),title,WHITE,18.0,2)
     text(mut p,r(x,a.y+42.0,w-20.0,20.0),facts,LILAC,12.0,1)
-    let say = if s.shop.confirm { "This replaces the version you have. That one is kept, and Previous brings it back." } else if bad { c.error.clone() } else { about }
+    let say = if s.shop.confirm { "Update this tool? Previous restores the old version." } else if bad { c.error.clone() } else { about }
     let rows = wrapped(say,w-8.0,12.5)
     for i in 0u64..std.num.min(2u64,rows.len()) { text(mut p,r(x,a.y+66.0+i.to_f32()*18.0,w+4.0,18.0),rows[i],if bad { RED } else if s.shop.confirm { PEACH } else { 0xd4d3db },12.5,1) }
     let code = shop_code(s)
@@ -255,7 +255,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
     let tall = s.shop.lines.len().to_f32()*SHOP_ROW+20.0
     if tall > code.h { fill(mut p,r(code.x+code.w-6.0,code.y+4.0+(code.h-8.0)*s.shop.scroll/tall,3.0,maxf(20.0,(code.h-8.0)*code.h/tall)),0x5a5a64,1.5) }
     p.clip = whole
-    text(mut p,r(x,a.y+a.h-86.0,w,20.0),"Adding a tool never runs it. Connected agents can read and use the tools you add.",MUTED,12.0,0)
+    text(mut p,r(x,a.y+a.h-86.0,w,20.0),"Connected agents can read and run installed tools.",MUTED,12.0,0)
     let y = a.y+a.h-54.0
     let known = c.manifest is .Some(_)
     let same = false
@@ -266,7 +266,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
     if known && !s.shop.confirm {
         let box = r(bx,y,112.0,36.0)
         button(mut p,box,"Make a copy",false,LILAC)
-        hit(mut p,box,A_SHOP_FORK,"A new tool of your own, starting from this one and your settings")
+        hit(mut p,box,A_SHOP_FORK,"Copy this tool with your settings")
         bx += 120.0
         if older {
             let was = r(bx,y,90.0,36.0)

@@ -1,0 +1,66 @@
+namespace cadence
+
+test "History follows every page and can restore a sibling in one guarded edit" {
+    let s = Studio { connected: true, song: Song { generation: 740 } }
+    history_ask(mut s)
+    assert passes(s.outbox[0]) && s.outbox[0].contains("\"op\":\"versions\"")
+    s.result = "{\"id\":${s.sh.history_id},\"generation\":740,\"data\":{\"current\":412,\"return_version\":409,\"next_offset\":1,\"versions\":[{\"version\":412,\"parent\":1,\"label\":\"Warm pad\",\"author\":\"agent\"}]}}"
+    history_take(mut s)
+    assert s.outbox.len() == 2 && s.outbox[1].contains("\"offset\":1")
+    s.result = "{\"id\":${s.sh.history_id},\"generation\":740,\"data\":{\"offset\":1,\"current\":412,\"versions\":[{\"version\":409,\"parent\":1,\"checkpoint\":\"Dry piano\"},{\"version\":1,\"children\":[409,412],\"preferred\":412}]}}"
+    history_take(mut s)
+    assert s.sh.history_rows.len() == 3 && s.sh.history.versions[0].author == "agent"
+    assert history_reference(s.sh.history,s.sh.history.return_version) == "Dry piano"
+    act(mut s,layout(s),A_HISTORY_ROW,409,0.0,0.0)
+    assert s.outbox.len() == 3 && !passes(s.outbox[2])
+    assert s.outbox[2].starts_with("{\"generation\":740,")
+    assert s.outbox[2].contains("\"op\":\"restore\",\"version\":409")
+}
+
+test "History rejects pages for another song or a superseded read" {
+    let s = Studio { connected: true, song: Song { generation: 14 } }
+    history_ask(mut s)
+    s.result = "{\"id\":${s.sh.history_id},\"generation\":14,\"data\":{\"current\":1,\"versions\":[{\"version\":1}]}}"
+    history_ask(mut s)
+    history_take(mut s)
+    assert s.sh.history.current == 0
+    s.result = "{\"id\":${s.sh.history_id},\"generation\":13,\"data\":{\"current\":1,\"versions\":[{\"version\":1}]}}"
+    history_take(mut s)
+    assert s.sh.history.current == 0
+}
+
+test "History filters keep named ancestors, branch points and tips reachable" {
+    let s = Studio {}
+    s.sh.history.versions = [Version { version: 8 },Version { version: 5 },Version { version: 4, children: [8,5] },Version { version: 1, children: [4], checkpoint: "Intro" }]
+    act(mut s,layout(s),A_HISTORY_FILTER,1,0.0,0.0)
+    assert s.sh.history_rows.len() == 3 && s.sh.history_rows[2] == 2
+    act(mut s,layout(s),A_HISTORY_FILTER,2,0.0,0.0)
+    assert s.sh.history_rows.len() == 1 && s.sh.history_rows[0] == 3
+}
+
+test "Checkpoint name targets the generation shown when editing began" {
+    let s = Studio { connected: true, song: Song { generation: 56 } }
+    s.sh.history_gen = 56
+    act(mut s,layout(s),A_CHECKPOINT,0,0.0,0.0)
+    field_insert(mut s.sh.field,"Blue \"room\"")
+    field_commit(mut s)
+    assert s.outbox.len() == 1 && !passes(s.outbox[0])
+    assert s.outbox[0].contains("\"op\":\"checkpoint\",\"name\":\"Blue \\\"room\\\"\"")
+    act(mut s,layout(s),A_CHECKPOINT,0,0.0,0.0)
+    field_insert(mut s.sh.field,"Late")
+    s.song.generation = 57
+    field_commit(mut s)
+    assert s.outbox.len() == 1 && s.notice.contains("Song changed")
+}
+
+test "Microphone stop places a clip only after the archive succeeded" {
+    let s = Studio { connected: true }
+    assert devices_act(mut s,A_MIC_STOP,0)
+    assert s.outbox.len() == 1 && s.outbox[0].contains("\"step\":\"stop\"")
+    let failed: [u8] = "{\"kind\":\"notice\",\"ok\":false,\"id\":${MIC_FINISH}}"
+    let _ = incoming(mut s,failed)
+    assert s.outbox.len() == 1
+    let ok: [u8] = "{\"kind\":\"notice\",\"ok\":true,\"generation\":37,\"id\":${MIC_FINISH}}"
+    let _ = incoming(mut s,ok)
+    assert s.outbox.len() == 2 && s.outbox[1].contains("\"step\":\"keep\"") && s.outbox[1].starts_with("{\"generation\":37,")
+}

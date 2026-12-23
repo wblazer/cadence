@@ -15,12 +15,9 @@ pub struct PhraseRepeat {
 @derive(std.Json)
 pub struct PhraseLink { phrase: u64, name: str, beats: f32, repeats: Vec<PhraseRepeat> }
 @derive(std.Json)
-pub struct PhraseTake { label: str, lines: Vec<str> = [] }
-@derive(std.Json)
 pub struct PhrasePacket {
     generation: u64 = 0
     phrases: Vec<PhraseLink> = []
-    pending: Option<PhraseTake> = .None
 }
 pub struct Phrase {
     open: bool = false
@@ -29,7 +26,6 @@ pub struct Phrase {
     pick: u64 = 0
     link: u64 = 0
     change: u64 = 0
-    page: u64 = 0
     view: PhrasePacket = PhrasePacket {}
 }
 
@@ -42,11 +38,9 @@ const A_PH_PICK: u32 = 195
 const A_PH_CHANGE: u32 = 196
 const A_PH_TRY: u32 = 197
 const A_PH_UNLINK: u32 = 198
-const A_PH_LINE: u32 = 199
 
 pub fn phrase_packet(mut s: Studio, bytes: [u8]) {
     s.phrase.view = std.json.decode_bytes<PhrasePacket>(bytes) ?? PhrasePacket {}
-    s.phrase.page = 0
     s.phrase.change = 0
 }
 
@@ -84,7 +78,7 @@ fn phrase_request(mut s: Studio, body: str) {
 }
 
 pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
-    if id < A_PHRASE || id > A_PH_LINE { return false }
+    if id < A_PHRASE || id > A_PH_UNLINK { return false }
     if id == A_PHRASE {
         if arg == 1u64 { tab_open(mut s,0) }
         let room = editor_area(s,layout(s))
@@ -96,8 +90,6 @@ pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
         if s.phrase.open { command(mut s,9190,"{\"op\":\"phrases\"}") }
         return true
     }
-    if id == A_PH_LINE { s.phrase.page += 1; return true }
-    if s.song.side != "" { toast(mut s,"Keep or discard the take first"); return true }
     if s.phrase.view.generation != s.song.generation || roll_drafting(s) {
         toast(mut s,"Waiting for the latest notes")
         return true
@@ -153,6 +145,6 @@ fn phrase_tab(mut p: Paint, s: Studio, a: ui.Rect, x: f32, end: f32) -> f32 {
     if room.w < 640.0 || room.h < 188.0 { return x }
     let box = r(x+4.0,a.y+7.0,80.0,29.0)
     button(mut p,box,"Repeats",s.phrase.open,MINT)
-    hit(mut p,box,A_PHRASE,"Link a phrase for this session · Preview a change across its repeats")
+    hit(mut p,box,A_PHRASE,"Link a phrase for this session · Edit across repeats")
     x+90.0
 }

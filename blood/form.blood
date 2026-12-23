@@ -100,7 +100,7 @@ pub fn form_act(mut s: Studio, id: u32, arg: u64) -> bool {
         A_FORM_BARS => { let list: [u64; 3] = [4,8,16]; form_ask(mut s,list[arg%3u64]) }
         A_FORM_HEAR => { if arg < s.form.slots.len() { let b = s.form.slots[arg].start; send(mut s,"{\"action\":\"seek\",\"beat\":${num(b)}}"); if !s.live.playing { action(mut s,"play") } } }
         A_FORM_TRY => {
-            if s.form.slots.len() == 0u64 || !replace_take(mut s) { return true }
+            if s.form.slots.len() == 0u64 { return true }
             let list = ""
             for i in 0u64..s.form.slots.len() {
                 let q = s.form.slots[i]
@@ -176,7 +176,7 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         }
     }
     p.clip = whole
-    primary(mut p,r(x,a.y+a.h-46.0,w,34.0),"Try this form · ${time_words(at)}",A_FORM_TRY,"Hear the whole song in this order as a B take")
+    primary(mut p,r(x,a.y+a.h-46.0,w,34.0),"Apply form · ${time_words(at)}",A_FORM_TRY,"Arrange the song in this order")
 }
 
 fn track_at(s: Studio, id: u64) -> Option<u64> {

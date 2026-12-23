@@ -25,7 +25,8 @@ fn popup_open(s: Studio) -> bool { s.sh.menu.len() > 0u64 || s.sh.tempo || s.sh.
 fn track_edit(mut s: Studio, i: u64, label: str, body: str) {
     if i >= s.song.tracks.len() { return }
     let id = s.song.tracks[i].id
-    edit(mut s,label,"{\"op\":\"track\",\"track\":${id},${body}}")
+    let name = s.song.tracks[i].name.clone()
+    edit(mut s,"${label} · ${name}","{\"op\":\"track\",\"track\":${id},${body}}")
 }
 
 pub fn clips_edit(mut s: Studio, label: str, what: str) {
@@ -93,6 +94,7 @@ fn field_commit(mut s: Studio) {
     let f = s.sh.field.clone()
     let v = f.text.trim()
     match f.kind {
+        F_CHECKPOINT => history_name(mut s,f.id,v)
         F_SONG => { if v != "" && v != s.song.name { edit(mut s,"Rename song","{\"op\":\"rename\",\"name\":${quote(v)}}") } }
         F_TRACK => { if v != "" { edit(mut s,"Rename track","{\"op\":\"track\",\"track\":${f.id},\"name\":${quote(v)}}") } }
         F_CLIP => { if v != "" { edit(mut s,"Rename clip","{\"op\":\"clip\",\"clip\":${f.id},\"name\":${quote(v)}}") } }
@@ -229,7 +231,6 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         A_METRO => { let on = !s.song.metronome; edit(mut s,if on { "Metronome on" } else { "Metronome off" },"{\"op\":\"metronome\",\"enabled\":${on}}") }
         A_TEMPO => { s.sh.tempo = true; s.sh.tempo_beat = at; s.sh.menu_x = if x > 0.0 { x } else { s.width*0.5 } }
         A_AGENT => files_open(mut s,"agent")
-        A_REVIEW => files_open(mut s,"agent")
         A_TAKES => takes_open(mut s)
         A_SAVE => { if s.song.path == "" { files_open(mut s,"save_as") } else { action(mut s,"save") } }
         A_SAVE_AS => files_open(mut s,"save_as")
@@ -299,11 +300,6 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         A_ROW_UP => { s.sh.row = if s.sh.row < 44.0 { 48.0 } else if s.sh.row < 60.0 { 72.0 } else if s.sh.row < 90.0 { 108.0 } else { 34.0 }; clamp_view(mut s,l) }
         A_MUTE => { if arg < s.song.tracks.len() { let on = !s.song.tracks[arg].muted; track_edit(mut s,arg,if on { "Mute" } else { "Unmute" },"\"muted\":${on}") } }
         A_SOLO => { if arg < s.song.tracks.len() { let on = !s.song.tracks[arg].solo; track_edit(mut s,arg,if on { "Solo" } else { "Clear solo" },"\"solo\":${on}") } }
-        A_KEEP => action(mut s,"keep")
-        A_DISCARD => { if arg == 1u64 { s.sh.drop = 0; action(mut s,"discard") } else { s.sh.drop = s.now+6000000000u64 } }
-        A_DROP_NO => s.sh.drop = 0
-        A_HEAR_A => { if s.song.side != "a" { action(mut s,"hear") } }
-        A_HEAR_B => { if s.song.side != "b" { action(mut s,"hear") } }
         A_RENAME_SONG => { let v = s.song.name.clone(); field_open(mut s,F_SONG,0,v) }
         A_RENAME_TRACK => {
             let i = if arg > 0u64 && y > 0.0 { arg } else { track_index(s) }
@@ -423,7 +419,13 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         }
         A_HELP => s.sh.help = true
         A_MARK => { s.sh.tempo = true; s.sh.tempo_beat = arg.to_f32()/1000.0; s.sh.menu_x = x }
-        A_HISTORY_ROW => { for _ in 0u64..std.num.min(arg,100u64) { action(mut s,"undo") } }
+        A_HISTORY_ROW => history_restore(mut s,arg)
+        A_HISTORY_FILTER => { s.sh.history_filter = arg; history_filter(mut s) }
+        A_CHECKPOINT => {
+            let generation = s.sh.history_gen
+            let name = history_checkpoint(s)
+            field_open(mut s,F_CHECKPOINT,generation,name)
+        }
         _ => {}
     }
 }
@@ -638,7 +640,7 @@ fn ruler_menu(mut s: Studio, l: Layout, e: Input, beat: f32) {
     s.sh.tempo_beat = v
 }
 
-/// Plays the loop range twice, or closes the song up over it. Arrives as a take, like any new form.
+/// Plays the loop range twice, or closes the song up over it.
 fn time_ripple(mut s: Studio, again: bool) {
     let a = s.song.loop_start
     let b = s.song.loop_end
@@ -652,7 +654,6 @@ fn time_ripple(mut s: Studio, again: bool) {
         list.push("{\"start\":${num(q.0)},\"beats\":${num(q.1-q.0)}}")
     }
     if list == "" { toast(mut s,"The loop covers the whole song"); return }
-    if !replace_take(mut s) { return }
     command(mut s,9102,"{\"op\":\"form\",\"order\":[${list}]}")
 }
 
@@ -867,7 +868,7 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
         return
     }
     if inside(l.panel,e.x,e.y) {
-        if s.tab == 4u32 { s.sh.history_scroll = clamp(s.sh.history_scroll+e.dy*1.5,0.0,maxf(0.0,s.sh.history.len().to_f32()*36.0-l.panel.h+30.0)) }
+        if s.tab == 4u32 { s.sh.history_scroll = clamp(s.sh.history_scroll+e.dy*1.5,0.0,maxf(0.0,s.sh.history_rows.len().to_f32()*38.0-l.panel.h+history_header(l.panel)+10.0)) }
         else if inside(edit_rect(s,l),e.x,e.y) { let _ = panel_input(mut s,l,e) }
         return
     }
@@ -1058,7 +1059,7 @@ fn agent_view(mut s: Studio, l: Layout) {
         s.sh.follow = v.follow
         clamp_view(mut s,l)
         told(mut s)
-        toast(mut s,"An agent is pointing at ${stamp(s.song,v.start)}")
+        toast(mut s,"Agent · ${stamp(s.song,v.start)}")
     }
 }
 fn told(mut s: Studio) { s.sh.told_start = s.sh.start; s.sh.told_zoom = s.sh.zoom; s.sh.told_row = (s.sh.scroll/s.sh.row).to_u64() }
@@ -1102,7 +1103,7 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
             if s.sh.fit { fit(mut s,l) }
             clamp_view(mut s,l)
             if s.sh.reveal { reveal_track(mut s,l); s.sh.reveal = false }
-            if s.tab == 4u32 && s.sh.panel_open && s.sh.history_gen != s.song.generation { history_ask(mut s) }
+            if s.tab == 4u32 && (s.sh.history_gen != s.song.generation || !s.song.dirty && s.sh.history.saved != s.sh.history.current) { history_ask(mut s) }
         }
         if e.kind == SYNC { rescue_sync(mut s) }
         if e.kind == SYNC && s.sh.guard_save && !unsaved(s) { guard_go(mut s) }

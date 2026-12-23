@@ -31,17 +31,16 @@ fn files_blank(s: Studio) -> bool {
 }
 
 pub fn files_intent(s: Studio) -> str {
-    if !s.song.side.is_empty() { return "Compare A and B offline over the changed bars. Tell me what changed, how the levels compare and what to listen for." }
-    if s.files.task == 2 { return "Help this part sit in the mix. Adjust its balance or effects in context, keeping every note and recording intact." }
-    if s.files.task == 1 { return "Try a chord progression that supports this phrase. Add it as editable notes on a new track and leave my part alone." }
+    if s.files.task == 2 { return "Balance this part with levels or effects. Keep the notes and recordings." }
+    if s.files.task == 1 { return "Add chords under this phrase as notes on a new track." }
     let t = track_index(s)
     let c = clip_index(s)
     if t < s.song.tracks.len() && c < s.song.tracks[t].clips.len() && s.song.tracks[t].clips[c].audio {
-        return "Listen to the recording and add a quiet musical reply on a new track. Keep the source and its edits untouched."
+        return "Answer this recording softly on a new track. Keep the recording intact."
     }
-    if files_blank(s) { return "Write a playful four-bar groove with a memorable hook. Give me separate, editable parts." }
-    if files_kit(s) { return "Answer this beat with a sparse percussion part on a new track. Keep my drums unchanged." }
-    "Write a quiet answer in the rests of this phrase on a new track. Don’t change my original part."
+    if files_blank(s) { return "Write a four-bar groove and hook on separate tracks." }
+    if files_kit(s) { return "Add a sparse percussion reply on a new track." }
+    "Add a quiet reply in the rests on a new track."
 }
 
 pub fn files_bars(s: Studio, start: f32, length: f32) -> str {
@@ -64,12 +63,7 @@ pub fn files_brief(s: Studio) -> str {
         }
         if s.live.notes.len() > 0 { target.push(", ${s.live.notes.len()} selected notes (read the live selection)") }
     }
-    let act = if !s.song.side.is_empty() {
-        "Read cadence_variation. Use cadence_listen with side=a and side=b over the same range. Do not edit, propose or switch sides."
-    } else {
-        "Listen offline first. Stage one named B proposal with if_revision, then use cadence_listen with side=a and side=b on the same bars. Summarize the musical change and measured peaks briefly."
-    }
-    "In Cadence: ${files_intent(s)}\nTarget: $target. Re-read cadence_inspect; verify this selection and revision ${s.song.generation}. If either changed, stop and ask me. $act Don’t start playback, move my transport, save, Keep or Discard. Leave the A/B choice to me."
+    "In Cadence: ${files_intent(s)}\nTarget: $target. Check cadence_inspect for this selection and revision ${s.song.generation}. Listen before and after with cadence_listen. Apply one named edit with if_revision. Leave playback and the playhead alone."
 }
 
 pub fn files_score_brief(s: Studio) -> str {
