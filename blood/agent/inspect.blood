@@ -73,7 +73,7 @@ fn agent_conductor(h: Host, cmd: str) -> Reply {
     Reply { data }
 }
 
-priv fn agent_sample(raw: str) -> str {
+priv fn agent_sample(h: Host, raw: str) -> str {
     if !raw.starts_with("{") { return "null" }
     let rate = j_u64(raw,"sample_rate")
     let disk = j_get(raw,"disk")
@@ -82,7 +82,7 @@ priv fn agent_sample(raw: str) -> str {
     if disk.starts_with("{") {
         let file = "${j_str(disk,"id")}.wav"
         if frames <= 2305843009213693945u64 {
-            extra = ",\"disk\":{\"file\":${j_quote(file)},\"bytes\":${44+frames*8}}"
+            extra = ",\"disk\":{\"file\":${j_quote(file)},\"bytes\":${44+frames*8},\"online\":${!storage_offline(h,raw)}}"
         }
     } else {
         let encoded = j_str(raw,"pcm_f32le")
@@ -95,10 +95,10 @@ priv fn agent_sample(raw: str) -> str {
     "{\"name\":${j_quote(j_str(raw,"name"))},\"sample_rate\":$rate,\"frame_count\":$frames,\"seconds\":$seconds$extra}"
 }
 
-priv fn agent_media(project: str) -> str {
+priv fn agent_media(h: Host) -> str {
     let items: Vec<str> = []
-    for row in j_items(j_get(project,"media")) {
-        items.push("{\"id\":${j_u64(row,"id")},\"sample\":${agent_sample(j_get(row,"sample"))}}")
+    for row in j_items(j_get(h.project,"media")) {
+        items.push("{\"id\":${j_u64(row,"id")},\"sample\":${agent_sample(h,j_get(row,"sample"))}}")
     }
     j_array(items)
 }
@@ -110,10 +110,10 @@ priv fn agent_media_id(media: str, id: u64) -> str {
     j_set(j_get(item,"sample"),"id","$id")
 }
 
-priv fn agent_read_track(track: str, media: str) -> str {
+priv fn agent_read_track(h: Host, track: str, media: str) -> str {
     let patch = j_get(track,"patch")
     let sample = j_get(patch,"sample")
-    if sample.starts_with("{") { patch = j_set(patch,"sample",agent_sample(sample)) }
+    if sample.starts_with("{") { patch = j_set(patch,"sample",agent_sample(h,sample)) }
     else {
         let id = j_u64(track,"sample_source")
         if id == 0 && media != "[]" {
@@ -134,10 +134,10 @@ priv fn agent_slice(obj: str, field: str, offset: u64, size: u64, prefix: str) -
     j_set(out,"${prefix}next_offset",agent_next(rows.len(),offset,size))
 }
 
-priv fn agent_read_clip(project: str, track: u64, clip: str, cmd: str) -> Reply {
+priv fn agent_read_clip(h: Host, track: u64, clip: str, cmd: str) -> Reply {
     let out = j_set(clip,"track","$track")
     let source = j_u64(j_get(clip,"audio"),"source")
-    if source != 0 { out = j_set(out,"media",agent_media_id(agent_media(project),source)) }
+    if source != 0 { out = j_set(out,"media",agent_media_id(agent_media(h),source)) }
     if !j_get(cmd,"offset").is_empty() || !j_get(cmd,"limit").is_empty() {
         let offset = j_u64(cmd,"offset")
         let size = agent_limit(cmd,48)
@@ -177,7 +177,14 @@ pub fn agent_status(h: Host) -> str {
     let map = j_get(head,"conductor")
     let length = j_f64(head,"length")
     let rows: Vec<str> = []
+    let missing: Vec<str> = []
+    for item in j_items(j_get(h.project,"media")) {
+        let sample = j_get(item,"sample")
+        if storage_offline(h,sample) { missing.push(agent_sample(h,sample)) }
+    }
     for t in j_items(j_get(h.project,"tracks")) {
+        let sample = j_get(j_get(t,"patch"),"sample")
+        if storage_offline(h,sample) { missing.push(agent_sample(h,sample)) }
         let clips = j_items(j_get(t,"clips"))
         let items: Vec<str> = []
         for c in clips {
@@ -203,6 +210,9 @@ pub fn agent_status(h: Host) -> str {
     out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
     out.push(",\"stretch\":${imports_status(h)}")
     if h.midi.panel { out.push(",\"editing_dialog\":true") }
+    if !missing.is_empty() {
+        out.push(",\"missing_media\":${j_array(missing)},\"relink\":\"Import the matching original audio or collected WAV for each missing source, then save under a new name.\"")
+    }
     if !h.score_path.is_empty() {
         out.push(",\"score\":{\"path\":${j_quote(h.score_path)},\"status\":${j_quote(h.score_status)},\"trouble\":${h.score_trouble},\"conflict\":${h.score_conflict}}")
     }
@@ -217,21 +227,21 @@ fn agent_inspect(h: Host, command: str, op: str) -> Reply {
     if op == "track" {
         let track = j_find(tracks,j_u64(command,"track"))
         if track.is_empty() { return Reply { error: "No such track" } }
-        return Reply { data: agent_read_track(track,agent_media(h.project)) }
+        return Reply { data: agent_read_track(h,track,agent_media(h)) }
     }
     if op == "clip" {
         for t in j_items(tracks) {
             let c = j_find(j_get(t,"clips"),j_u64(command,"clip"))
-            if !c.is_empty() { return agent_read_clip(h.project,j_u64(t,"id"),c,command) }
+            if !c.is_empty() { return agent_read_clip(h,j_u64(t,"id"),c,command) }
         }
         return Reply { error: "No such clip" }
     }
     if op == "project" {
-        let media = agent_media(h.project)
+        let media = agent_media(h)
         let out = agent_head(h.project)
         if media != "[]" { out = j_set(out,"media",media) }
         let parts: Vec<str> = []
-        for t in j_items(tracks) { parts.push(agent_read_track(t,media)) }
+        for t in j_items(tracks) { parts.push(agent_read_track(h,t,media)) }
         return Reply { data: j_set(out,"tracks",j_array(parts)) }
     }
     if op != "tracks" { return Reply { error: "Unknown read command" } }

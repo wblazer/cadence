@@ -22,6 +22,7 @@ pub extern service AgentIO {
     fn seconds(handle: u64, beat: f64) -> f64 = "cadence_agent_seconds"
     fn beat(handle: u64, seconds: f64) -> f64 = "cadence_agent_beat"
     fn render(handle: u64, mut stereo: [f32]) = "cadence_agent_render"
+    fn failed(handle: u64) -> i32 = "cadence_agent_failed"
     fn last(handle: u64, mut stereo: [f32], mut duck: [f32]) -> f32 = "cadence_agent_last"
     fn spawn(handle: u64, payload: [u8], cap: u32) -> u64 = "cadence_agent_spawn"
     fn ready(worker: u64) -> i32 = "cadence_agent_ready"

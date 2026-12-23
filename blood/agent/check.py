@@ -67,6 +67,11 @@ def discovery(mcp):
     modern = {"_meta": {key: "2026-07-28"}}
     assert mcp.rpc("server/discover", modern)["resultType"] == "complete"
     mcp.rpc("ping", {"_meta": {key: "bad"}}, error=-32022)
+    assert mcp.rpc("tools/call", dict(modern, name="cadence_describe"))["resultType"] == "complete"
+    mcp.rpc("tools/list", error=-32600)
+    assert mcp.rpc("initialize", {"protocolVersion": "2024-11-05"})["protocolVersion"] == "2024-11-05"
+    assert "Omit audio" in mcp.call("listen", False, audio=True)["error"]
+    assert mcp.rpc("initialize", {"protocolVersion": "2099-01-01"})["protocolVersion"] == "2025-11-25"
     assert mcp.rpc("initialize", {"protocolVersion": "2025-06-18"})["protocolVersion"] == "2025-06-18"
     mcp.send("notifications/initialized", notify=True)
     tools = {t["name"]: t for t in mcp.rpc("tools/list")["tools"]}
@@ -425,6 +430,76 @@ def comp(mcp, source):
     print(f"Salt Glass: bounded PCM metadata, paged lanes, pick on B, distinct {len(a)}-byte WAVs, exact Undo incl all audio: OK")
 
 
+def relink(mcp):
+    profile = Path(env["CADENCE_HOME"])
+    rev = mcp.call("save", name="Before media check")["revision"]
+    rev = mcp.call("new", if_revision=rev)["revision"]
+    audio = profile / "imports" / "Region.wav"
+    with wave.open(str(audio), "wb") as out:
+        out.setparams((1, 2, 8000, 0, "NONE", ""))
+        out.writeframes((b"\x00\x28" * 16 + b"\x00\xd8" * 16) * (250 * 31))
+    patch = audio.with_name("Keys.wav")
+    shutil.copyfile(audio, patch)
+    first = mcp.call("import", name=audio.name, if_revision=rev)
+    clip = first["data"]["selection"]["clip"]
+    second = mcp.call("import", name=patch.name, sampler=True, if_revision=first["revision"])
+    track = second["data"]["selection"]["track"]
+    saved = mcp.call("save", name="Disconnected")
+    path = Path(saved["data"]["path"])
+    doc = json.loads(path.read_bytes())
+    disk_ids = {s["disk"]["id"] for s in [doc["media"][0]["sample"], doc["tracks"][-1]["patch"]["sample"]]}
+    assert mcp.call("clip", clip=clip)["data"]["media"]["disk"]["online"]
+    rev = mcp.call("new", if_revision=saved["revision"])["revision"]
+    for i, source in enumerate(sorted(disk_ids)):
+        (profile / "media" / f"{source}.wav").unlink()
+        sidecar = Path(f"{path}.media", f"{source}.wav")
+        if i == 0:
+            sidecar.unlink()
+        else:
+            damaged = bytearray(sidecar.read_bytes())
+            damaged[100] ^= 1
+            sidecar.write_bytes(damaged)
+    rev = mcp.call("open", name="Disconnected", if_revision=rev)["revision"]
+
+    def verify(online):
+        status = mcp.call("inspect")["data"]
+        media = mcp.call("inspect", clip=clip)["data"]["media"]
+        sample = mcp.call("inspect", track=track)["data"]["patch"]["sample"]
+        assert media["disk"]["online"] == sample["disk"]["online"] == online
+        assert media["name"] == "Region" and sample["name"] == "Keys"
+        assert media["frame_count"] == sample["frame_count"] == 248000
+        if online:
+            assert "missing_media" not in status and "relink" not in status
+        else:
+            assert sorted(s["name"] for s in status["missing_media"]) == ["Keys", "Region"]
+            assert all(not s["disk"]["online"] for s in status["missing_media"])
+            assert "save" in status["relink"].lower()
+        assert "pcm_f32le" not in json.dumps(mcp.call("project"))
+
+    verify(False)
+    before = mcp.call("project")
+    assert "relink" in mcp.call("listen", False, beats=1)["error"].lower()
+    mcp.call("export", False, name="Missing")
+    mcp.call("save", False, name="Missing")
+    wrong = audio.with_name("Changed.wav")
+    altered = bytearray(audio.read_bytes())
+    altered[80] ^= 16
+    wrong.write_bytes(altered)
+    mcp.call("import", False, name=wrong.name, if_revision=rev)
+    assert mcp.call("project") == before
+    rev = mcp.call("import", name=audio.name, if_revision=rev)["revision"]
+    verify(True)
+    assert not mcp.call("listen", beats=1)["data"]["analysis"]["silent"]
+    rev = mcp.call("save", name="Reconnected")["revision"]
+    rev = mcp.call("undo", if_revision=rev)["revision"]
+    verify(False)
+    assert mcp.call("project")["data"] == before["data"]
+    rev = mcp.call("redo", if_revision=rev)["revision"]
+    verify(True)
+    assert json.loads(path.read_bytes()) == doc
+    print("Disk: missing + corrupt, region and patch names, refused incomplete Listen, Save, export and wrong PCM, one relink, Save As, Undo and Redo: OK")
+
+
 def private_socket():
     def refused(target):
         result = sp.run([EXE, "--serve", "--silent", "--blank"], env={**env, "CADENCE_SOCKET": str(target)},
@@ -621,6 +696,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                     catalog(mcp)
                 if len(sys.argv) > 4:
                     comp(mcp, sys.argv[4])
+                relink(mcp)
             finally:
                 server.terminate()
         assert not address.exists()
