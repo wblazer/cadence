@@ -10,6 +10,11 @@ fn agent_cadenza() -> Reply {
 }
 
 fn agent_command_examples(op: str) -> str {
+    if op == "edit" { return "[{\"op\":\"edit\",\"label\":\"Lower reply\",\"edits\":[{\"op\":\"transpose\",\"clip\":2,\"semitones\":-12}]}]" }
+    if op == "versions" { return "[{\"op\":\"versions\",\"offset\":0,\"limit\":32}]" }
+    if op == "checkpoint" { return "[{\"op\":\"checkpoint\",\"name\":\"Before breakdown\"}]" }
+    if op == "restore" { return "[{\"op\":\"restore\",\"version\":17}]" }
+    if op == "redo" { return "[{\"op\":\"redo\"},{\"op\":\"redo\",\"version\":18}]" }
     if op == "extensions" { return "[{\"op\":\"extensions\",\"refresh\":true}]" }
     if op == "extension" { return "[{\"op\":\"extension\",\"id\":\"cadence.orbit\"}]" }
     if op == "run_extension" { return "[{\"op\":\"run_extension\",\"id\":\"cadence.orbit\",\"generation\":1,\"clip\":2,\"notes\":[]}]" }

@@ -1,5 +1,25 @@
 namespace host
 
+fn agent_same(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.is_empty() || b.is_empty() { return false }
+    if a.starts_with("{") && b.starts_with("{") {
+        let names = j_keys(a)
+        if names.len() != j_keys(b).len() { return false }
+        for name in names { if !agent_same(j_get(a,name),j_get(b,name)) { return false } }
+        return true
+    }
+    if a.starts_with("[") && b.starts_with("[") {
+        let x = j_items(a)
+        let y = j_items(b)
+        if x.len() != y.len() { return false }
+        for i in 0u64..x.len() { if !agent_same(x[i],y[i]) { return false } }
+        return true
+    }
+    if a.starts_with("\"") && b.starts_with("\"") { return (std.json.decode<str>(a) ?? "") == (std.json.decode<str>(b) ?? "") }
+    (std.num.parse_f64(a) ?? std.f64.INFINITY) == (std.num.parse_f64(b) ?? -std.f64.INFINITY)
+}
+
 pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
     let op = j_str(command,"op")
     if op == "status" {
