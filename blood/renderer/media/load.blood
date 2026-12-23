@@ -27,6 +27,7 @@ priv fn media_header(h: [u8], sr: u32, bytes: u32) -> bool {
 }
 
 priv fn disk_pcm(disk: std.json.DocNode, dir: [u8], cache: [u8], sr: u32, mut pcm: [f32]) -> bool needs { MediaFS } {
+    if !disk.is_object() || disk.len() != 3 { return false }
     let frames = unsigned(disk, "frames", 0)
     let expected = unsigned(disk, "crc32", 4294967296)
     if sr < 8000 || sr > 192000 || frames == 0 || frames > 536870906 || pcm.len() != frames * 2 || expected > 4294967295 { return false }

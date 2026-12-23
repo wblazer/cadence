@@ -27,6 +27,12 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
     let offset = 0u64
     if !media_bank(root, dir, cache, mut sources, mut pcm, mut offset) { return 3 }
     if !media_prepare_regions(rows, s, tempi, sources, mut regions, mut takes, mut picks) { return 3 }
+    for i in 0..regions.len() {
+        if regions[i].tail != 0 {
+            regions[s.endings].tail_slot = i
+            s.endings += 1
+        }
+    }
     let muting = false
     let scan = rows.elems()
     while scan.next(rows) is Option.Some(r) {
@@ -72,6 +78,8 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
     std.slice.sort_by(mut notes[0..s.events], |a: Note, b: Note| -> std.Ordering {
         if a.start < b.start { std.Ordering.Less } else if a.start > b.start { std.Ordering.Greater } else { a.id.cmp(b.id) }
     })
+    s.capacity = voice_capacity(notes[0..s.events])
+    if s.capacity > voices.len() { return 0 }
     let last = 0.0f64
     for i in 0..s.events {
         last = last.max(notes[i].off)
@@ -124,6 +132,7 @@ priv fn transport(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: 
             if voices[i].live != 0 { voices[i].hit.start += s.beat - s.fx_beat }
         }
         s.playing = 1
+        s.quiet = 0
         reposition(mut s, tracks, lanes, notes, tempi, meters, mut voices, s.beat)
     }
     if cmd == 3 {
@@ -165,10 +174,16 @@ priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64) {
         output[pos + ch] = x * tail
     }
     s.tick += 1
+    if s.last[0].abs().max(s.last[1].abs()) > 1e-6 { s.quiet = 0 }
+    else if s.quiet < 1000000 { s.quiet += 1 }
 }
 
 priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut out: [f32]) needs { Math, Dsp, MixMath } {
     for frame in 0..out.len() / 2 {
+        if s.playing == 0 && s.active == 0 && s.tail_frame == 0 && s.quiet > s.sr.to_u64() * 3 {
+            for i in frame * 2..out.len() { out[i] = 0.0 }
+            return
+        }
         let wrap_now = s.playing != 0 && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
         let control = wrap_now || (s.tick & 31) == 0 || s.snap != 0
         for i in 0..tracks.len() {
