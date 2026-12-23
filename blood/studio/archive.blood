@@ -1,0 +1,177 @@
+namespace host
+
+@derive(std.Json)
+struct HostRecord {
+    node: HostVersion
+    focus: HostFocus
+    links: str
+    @std.Json(raw: true) project: str
+}
+
+@derive(std.Json)
+struct HostArchive {
+    format: u64
+    path: str
+    stamp: str
+    saved: u64
+    back: u64
+    next_id: u64
+    records: Vec<HostRecord>
+}
+
+fn host_archive_path(h: Host, create: bool) -> str needs { StorageOS, TakesIO } {
+    let folder = "${h.storage.root}/versions"
+    let dir = StorageOS.dir(folder,if create { 1 } else { 0 })
+    if dir < 0 { return "" }
+    defer { StorageOS.close(dir) }
+    if TakesIO.mode(dir) != 448 { return "" }
+    let key = storage_base(storage_memory_path(h.storage.root,h.path))
+    "$folder/$key"
+}
+
+fn host_record(node: HostVersion, focus: HostFocus, links: str, project: str, ids: Set<u64>) -> str {
+    let item = node.clone()
+    if !ids.contains(item.parent) { item.parent = 0; item.entry = "null" }
+    if !ids.contains(item.preferred) { item.preferred = 0 }
+    let head = "{\"node\":${std.json.encode(item)},\"focus\":${std.json.encode(focus)},\"links\":${j_quote(links)}"
+    "$head,\"project\":$project}"
+}
+
+fn host_records(steps: Vec<HostStep>, ids: Set<u64>, mut records: Vec<str>, mut seen: Set<str>, cache: str) needs { StorageOS } {
+    for step in steps {
+        if !ids.contains(step.document) { continue }
+        records.push(host_record(step.node,step.focus,step.links,step.project,ids))
+        if step.media == "" || step.media == cache { continue }
+        for sample in storage_samples(step.project) {
+            let key = storage_binding(sample)
+            if key == "" || step.offline.contains(key) || !seen.insert(key) { continue }
+            let name = "${j_str(j_get(sample,"disk"),"id")}.wav"
+            if storage_unused("$cache/$name") {
+                let _ = storage_copy_audio("${step.media}/$name",sample,cache,name)
+            }
+        }
+    }
+}
+
+fn host_persist(mut h: Host) -> bool needs { StorageOS, TakesIO } {
+    if !h.version_dirty || h.path == "" || h.storage.stamp == "" || h.checkpoint == 0 { return true }
+    let path = host_archive_path(h,true)
+    if path == "" { return false }
+    let lock = storage_lock(h.storage.root,".versions.lock")
+    if lock < 0 { return false }
+    defer { storage_release(lock) }
+    if storage_current(h.path) != h.storage.stamp || storage_current(path) != h.version_stamp { return false }
+    let ids: Set<u64> = Set.new()
+    for node in host_nodes(h) {
+        if node.scope == h.version.scope { ids.insert(node.version) }
+    }
+    if !ids.contains(h.checkpoint) { return false }
+    let back = if h.document != h.checkpoint { h.document } else if ids.contains(h.return_version) { h.return_version } else { 0u64 }
+    let records: Vec<str> = [host_record(h.version,host_capture_focus(h),h.links,h.project,ids)]
+    let seen: Set<str> = Set.new()
+    let cache = "${h.storage.root}/media"
+    host_records(h.previous,ids,mut records,mut seen,cache)
+    host_records(h.future,ids,mut records,mut seen,cache)
+    host_records(h.branches,ids,mut records,mut seen,cache)
+    let text = "{\"format\":1,\"path\":${j_quote(h.path)},\"stamp\":${j_quote(h.storage.stamp)},\"saved\":${h.checkpoint},\"back\":$back,\"next_id\":${h.next_id},\"records\":${j_array(records)}}"
+    let write = storage_atomic(path,text,h.version_stamp)
+    if write.error != "" { return false }
+    h.version_stamp = move write.stamp
+    h.version_dirty = false
+    true
+}
+
+fn host_archive_ok(data: HostArchive, h: Host) -> bool {
+    if data.format != 1 || data.path != h.path || data.stamp != h.storage.stamp || data.saved == 0 ||
+        data.records.is_empty() || data.records.len() > 256 || data.next_id == 0 || data.next_id > 9007199254740991 { return false }
+    let parents: Map<u64,u64> = Map.new()
+    let scope = data.records[0].node.scope
+    let anchor = false
+    for item in data.records {
+        let node = item.node
+        if node.version == 0 || node.version >= 9007199254740991 || node.scope != scope || scope == 0 ||
+            (parents.lookup(node.version) ?? 9007199254740991u64) != 9007199254740991 || node.parent >= node.version || node.label.len() > 256 ||
+            node.checkpoint.len() > 256 || (node.author != "you" && node.author != "agent") { return false }
+        if item.links != "" {
+            let book = std.json.decode<PhraseBook>(item.links) catch { std.json.Bad { .. } => return false }
+            if book.links.len() > 64 { return false }
+            for link in book.links {
+                if link.repeats.len() < 2 || link.shared.is_empty() { return false }
+                for copy in link.repeats { if copy.notes.len() != link.shared.len() { return false } }
+            }
+        }
+        if item.project.len() > STORAGE_LIMIT || !item.project.starts_with("{") { return false }
+        if node.version == data.saved {
+            if h.project.trim() != item.project.trim() { return false }
+            anchor = true
+        }
+        parents.insert(node.version,node.parent)
+    }
+    for item in data.records {
+        let node = item.node
+        if node.parent != 0 && ((parents.lookup(node.parent) ?? 9007199254740991u64) == 9007199254740991 || !node.entry.starts_with("{")) { return false }
+        if node.preferred != 0 && (parents.lookup(node.preferred) ?? 0u64) != node.version { return false }
+    }
+    anchor
+}
+
+fn host_resume(mut h: Host) needs { HostIO } {
+    if h.path == "" || h.storage.stamp == "" { return }
+    let path = host_archive_path(h,false)
+    if path == "" { return }
+    let file = storage_read(path,STORAGE_LIMIT)
+    if file.error != "" { return }
+    let data = std.json.decode<HostArchive>(file.text) catch { std.json.Bad { .. } => return }
+    if data.path != h.path { return }
+    h.version_stamp = file.stamp.clone()
+    if !host_archive_ok(data,h) { return }
+    let bridge = h.version.clone()
+    host_pool(mut h)
+    defer { host_paths(mut h) }
+    let prior = host_find_step(h.branches,data.saved)
+    if prior < h.branches.len() {
+        if h.branches[prior].project.trim() != h.project.trim() { return }
+        let parent = host_find_step(h.branches,bridge.parent)
+        if parent < h.branches.len() && h.branches[parent].node.preferred == bridge.version { h.branches[parent].node.preferred = 0 }
+        let known = h.branches.remove(prior) ?? HostStep {}
+        h.version = move known.node
+        h.links = move known.links
+        host_restore_focus(mut h,known.focus)
+    } else {
+        for item in data.records {
+            if host_find_step(h.branches,item.node.version) != h.branches.len() { return }
+        }
+        let grafted = false
+        for item in data.records {
+            let node = item.node.clone()
+            if node.parent == 0 && bridge.parent != 0 && !grafted {
+                node.parent = bridge.parent
+                node.entry = bridge.entry.clone()
+                let prev = host_find_step(h.branches,bridge.parent)
+                if prev < h.branches.len() { h.branches[prev].node.preferred = node.version }
+                grafted = true
+            }
+            h.generation = std.num.max(h.generation,node.version)
+            if node.version == data.saved {
+                h.version = move node
+                h.links = item.links.clone()
+                host_restore_focus(mut h,item.focus)
+            } else {
+                h.branches.push(HostStep { document: node.version, node, project: item.project.clone(), focus: item.focus.clone(),
+                    media: h.storage.media.clone(), links: item.links.clone(), archived: true })
+            }
+        }
+    }
+    h.document = data.saved
+    h.checkpoint = data.saved
+    h.next_id = std.num.max(h.next_id,data.next_id)
+    h.return_version = if host_find_step(h.branches,data.back) < h.branches.len() { data.back } else { 0u64 }
+    h.version_dirty = false
+    host_paths(mut h)
+    host_trim(mut h)
+    host_history_label(mut h)
+}
+
+fn host_store_versions(mut h: Host) needs { HostIO } {
+    if !host_persist(mut h) { host_notice(mut h,0,false,false,"Version history could not be saved. Check space and access to the library.") }
+}

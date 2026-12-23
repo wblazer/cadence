@@ -78,11 +78,57 @@ def main(exe, source):
         shutil.copyfile(source, path)
         desk = Feed(Path(exe).resolve(), folder, path)
         try:
-            exercise(desk)
+            root, a, b, c = exercise(desk)
             desk.send("save")
             assert json.loads(path.read_bytes()) == desk.command("project")
+            assert desk.command("versions")["saved"] == c
+            desk.command("checkpoint", name="Final tempo")
+            d = edit(desk, "Later", 128)
         finally:
             desk.close()
+        before = path.read_bytes()
+        versions, = (folder / "library/versions").glob("*.json")
+        assert versions.stat().st_mode & 0o077 == 0
+        assert versions.parent.stat().st_mode & 0o077 == 0
+        desk = Feed(Path(exe).resolve(), folder, path)
+        try:
+            desk.pulse()
+            history = desk.command("versions")
+            assert history["current"] == history["saved"] == c and history["return_version"] == d, history
+            nodes = {n["version"]: n for n in history["versions"]}
+            assert set(nodes) == {root, a, b, c, d}
+            assert nodes[c]["checkpoint"] == "Final tempo"
+            assert nodes[a]["checkpoint"] == "First cut"
+            desk.command("redo", version=d)
+            assert desk.command("project")["bpm"] == 128
+            desk.command("restore", version=b)
+            assert desk.command("project")["bpm"] == 101
+            desk.send("undo")
+            assert desk.command("project")["bpm"] == 114
+            desk.command("redo", version=c)
+            desk.pulse()
+            assert not desk.snapshot["dirty"]
+            assert path.read_bytes() == before
+            print("Restart: original IDs, named nodes, saved cursor, unsaved return, both redo paths and clean flag: OK")
+        finally:
+            desk.close()
+        other = folder / "Copy.cadence"
+        shutil.copyfile(path, other)
+        for profile, song in [(folder, other), (folder / "separate", path), (folder, path)]:
+            profile.mkdir(exist_ok=True)
+            if profile == folder and song == path:
+                data = json.loads(path.read_bytes())
+                data["name"] = "Outside"
+                path.write_text(json.dumps(data))
+            desk = Feed(Path(exe).resolve(), profile, song)
+            try:
+                desk.pulse()
+                assert desk.command("versions")["total"] == 1
+                reject(desk, "restore", version=b)
+                assert desk.command("project") == json.loads(song.read_bytes())
+            finally:
+                desk.close()
+        print("Equal-byte copy, second profile and outside replacement never inherit another tree: OK")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,7 @@ pub fn host_transport(h: Host) -> str {
     let meters = "\"master_peak\":[${std.json.encode(h.device.left)},${std.json.encode(h.device.right)}],\"track_peaks\":${std.json.encode(h.device.peaks)}"
     let clock = "\"position\":${j_quote(agent_stamp(h.clock,h.beat))},\"measure\":${agent_measure(h.clock,h.beat)}"
     let audio = "\"audio_io\":${j_get(device_status(h),"audio")},\"audio_take\":${j_get(pulse,"take")}"
-    "{${status},${meters},${clock},${audio},\"midi\":${midi_status(h)},\"comparison\":${host_cue_status(h)},\"launcher\":${takes_launcher(h)},${device_pulse(h)}}"
+    "{${status},${meters},${clock},${audio},\"midi\":${midi_status(h)},\"launcher\":${takes_launcher(h)},${device_pulse(h)}}"
 }
 
 fn host_pulse(h: Host) -> str {
@@ -225,14 +225,10 @@ struct HostNoteRequest {
 fn host_control(mut h: Host, op: str, request: str) -> Reply needs { HostIO } {
     let message = ""
     if op == "play" {
-        if h.beat >= host_timeline(h) { device_seek(0.0); h.beat = 0.0 }
+        if h.beat >= h.length { device_seek(0.0); h.beat = 0.0 }
         device_play(true)
         h.playing = true
     } else if op == "pause" || op == "stop" {
-        if op == "stop" {
-            let left = host_leave_cue(mut h,false)
-            if left.error != "" { return left }
-        }
         let finished = host_finish_recording(mut h)
         message = finished.message.clone()
         host_release_all(mut h)
@@ -243,11 +239,7 @@ fn host_control(mut h: Host, op: str, request: str) -> Reply needs { HostIO } {
     } else if op == "seek" {
         if h.recording { return Reply { error: "Stop recording before seeking" } }
         let beat = std.json.decode<f64>(j_get(request,"beat")) ?? -1.0
-        if beat < 0.0 || beat > host_timeline(h) { return Reply { error: "Seek inside the song" } }
-        if h.cue.active && (beat < h.cue.start || beat >= h.cue.end) {
-            let left = host_leave_cue(mut h,false)
-            if left.error != "" { return left }
-        }
+        if beat < 0.0 || beat > h.length { return Reply { error: "Seek inside the song" } }
         host_release_all(mut h)
         device_seek(beat)
         h.beat = beat

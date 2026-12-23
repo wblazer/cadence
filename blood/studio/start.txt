@@ -14,9 +14,10 @@ Use ./cadence-native ctl inspect to inspect the live document, and
 ./cadence-native mcp for the stdio agent bridge. Keep Example.score as a
 reference; open a writable copy if you want to edit the text.
 
-Use Agent to compare a proposal: A is your song, B is the proposed version.
-Keep B makes one edit you can undo. Discard leaves your music unchanged.
-Linked repeats last for this session; the notes themselves are saved.
+Agent edits apply immediately. Ctrl+Z undoes a whole edit. Use History
+to name a checkpoint, return to an earlier version or choose a branch.
+Editing after Undo keeps both versions. History stays in your local library,
+not the song file. Save separate copies of milestones you want to keep.
 If recording was interrupted, check Imports for a partial WAV. Audio since
 the last checkpoint may be missing. Use Save As after restoring lost media.
 For the mix choose WAV or FLAC. Stems ZIP groups tracks routed into buses.

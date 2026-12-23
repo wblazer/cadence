@@ -204,7 +204,7 @@ priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: st
     }
     let out = std.text.Builder.with_capacity(4096)
     out.push_str("{\"kind\":\"snapshot\",\"generation\":${h.generation},\"next_id\":${h.next_id},\"name\":${j_quote(p.name)},\"path\":${j_quote(h.path)},\"socket\":${j_quote(h.socket)},\"engine\":${j_quote(h.engine)},\"projects\":${j_quote(h.projects)},\"partial\":${j_quote(detail)}")
-    out.push_str(",\"score_path\":${j_quote(h.score_path)},\"score_status\":${j_quote(h.score_status)},\"score_trouble\":${h.score_trouble},\"score_conflict\":${h.score_conflict},\"side\":${j_quote(h.side)},\"proposal\":${j_quote(h.proposal)},\"undo\":${j_quote(h.undo)},\"redo\":${j_quote(h.redo)},\"dirty\":${h.dirty}")
+    out.push_str(",\"score_path\":${j_quote(h.score_path)},\"score_status\":${j_quote(h.score_status)},\"score_trouble\":${h.score_trouble},\"score_conflict\":${h.score_conflict},\"last_edit\":${j_quote(h.undo)},\"last_author\":${j_quote(h.version.author)},\"undo\":${j_quote(h.undo)},\"redo\":${j_quote(h.redo)},\"dirty\":${h.dirty}")
     out.push_str(",\"bpm\":${std.json.encode(p.bpm)},\"length\":${std.json.encode(p.length)},\"loop_start\":${std.json.encode(p.loop_start)},\"loop_end\":${std.json.encode(p.loop_end)},\"looping\":${p.looping},\"metronome\":${p.metronome},\"swing\":${std.json.encode(p.swing)},\"master\":${std.json.encode(p.master)},\"inserts\":${p.inserts},\"tempos\":${tempos},\"meters\":${meters},\"track_count\":${p.tracks.len()},\"tracks\":[")
     for i in 0u64..p.tracks.len() {
         let t = p.tracks[i]

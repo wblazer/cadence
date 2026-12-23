@@ -89,6 +89,7 @@ pub struct Host {
     takes: TakesState = TakesState {}
     plugins: PluginsState = PluginsState {}
     tools: ToolsState = ToolsState {}
+    melody: IdeasJob = IdeasJob {}
     previous: Vec<HostStep> = []
     future: Vec<HostStep> = []
     branches: Vec<HostStep> = []
@@ -98,9 +99,6 @@ pub struct Host {
     version_dirty: bool = false
     document: u64 = 0
     checkpoint: u64 = 0
-    other: str = ""
-    other_focus: HostFocus = HostFocus {}
-    cue: HostCue = HostCue {}
     by_agent: bool = false
     online: bool = false
     previewing: bool = false

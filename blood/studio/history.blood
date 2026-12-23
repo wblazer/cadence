@@ -47,7 +47,7 @@ fn host_entry(before: str, after: str, old: HostIndex, next: HostIndex, label: s
     "{\"label\":${j_quote(label)},\"revision\":${revision},\"author\":\"${author}\",\"tracks\":${std.json.encode(rows)},\"notes_delta\":${nb-na},\"clips_delta\":${cb-ca}}"
 }
 
-fn host_install(mut h: Host, project: str, path: str, comparing: bool) -> Reply needs { HostIO } {
+fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } {
     let checked = model_validate(project)
     if checked.error != "" { return checked }
     let next = std.json.decode<u64>(checked.data) ?? 0u64
@@ -60,13 +60,7 @@ fn host_install(mut h: Host, project: str, path: str, comparing: bool) -> Reply 
     h.project = project.clone()
     h.path = path.clone()
     if h.online {
-        let loaded = if h.cue.active {
-            let looped = host_cue_project(project,h.cue)
-            host_monitor(mut h,looped)
-        } else if comparing && index.length < h.length {
-            let padded = host_align(project,previous)
-            host_monitor(mut h,padded)
-        } else { device_load(mut h) }
+        let loaded = device_load(mut h)
         if loaded.error != "" {
             h.project = move previous
             h.path = move old_path
@@ -97,7 +91,7 @@ fn host_pending(h: Host) -> str {
 pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply needs { HostIO } {
     let pending = host_pending(h)
     if pending != "" { return Reply { error: pending } }
-    let installed = host_install(mut h,project,path,false)
+    let installed = host_install(mut h,project,path)
     if installed.error != "" { return installed }
     h.generation += 1
     h.document = h.generation
@@ -134,6 +128,8 @@ fn host_reset_song(mut h: Host) needs { HostIO } {
 }
 
 pub fn host_saved(mut h: Host, path: str) {
+    if path != h.path { h.version_stamp = "" }
+    h.version_dirty = path != ""
     h.checkpoint = h.document
     h.path = path.clone()
     h.dirty = false
@@ -170,6 +166,7 @@ fn host_song_step(h: Host, label: str, entry: str) -> HostStep {
 }
 
 fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) -> Reply needs { HostIO } {
+    host_store_versions(mut h)
     let label = match op {
         "new" => "New song", "song" => "Open factory song", "recover" => "Recover draft", _ => "Open session"
     }
@@ -180,6 +177,7 @@ fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) ->
     let entry = host_entry(step.project,h.project,old,h.index,label,agent,h.generation)
     step.entry = j_set(entry,"switches_song","true")
     host_append(mut h,step)
+    if h.path != "" { host_resume(mut h) }
     host_history_label(mut h)
     if agent { result.data = agent_status(h) }
     result
@@ -204,13 +202,14 @@ fn host_change(mut h: Host, project: str, label: str, controller: bool, previous
     step.controller = controller
     let old = if join { std.json.decode<HostIndex>(step.project) ?? HostIndex {} } else { h.index.clone() }
     let path = h.path.clone()
-    let installed = host_install(mut h,project,path,false)
+    let installed = host_install(mut h,project,path)
     if installed.error != "" { return installed }
     phrase_detach(mut h,old)
     step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)
     let answer = "{\"changed\":true,\"undo\":${step.entry},\"version\":${h.generation+1}}"
     if join { let _ = h.previous.pop() ?? HostStep {} }
     host_push(mut h,step)
+    if h.by_agent { host_notice(mut h,0,true,false,"Agent · $label") }
     Reply { data: answer }
 }
 
@@ -219,21 +218,4 @@ fn host_travel(mut h: Host, undo: bool) -> Reply needs { HostIO } {
     if !undo && h.version.preferred == 0 { return Reply { error: "Nothing to redo" } }
     if undo { return host_checkout(mut h,h.version.parent,"undo") }
     host_checkout(mut h,h.version.preferred,"redo")
-}
-
-pub fn host_side(h: Host, side: str) -> str {
-    if side == "a" { return if h.side == "b" { h.other.clone() } else { h.project.clone() } }
-    if side != "b" || h.side == "" { return "" }
-    if h.side == "b" { h.project.clone() } else { h.other.clone() }
-}
-
-pub fn host_original(h: Host) -> str { host_side(h,"a") }
-pub fn host_alternative(h: Host) -> str { host_side(h,"b") }
-
-pub fn host_stage(mut h: Host, project: str, label: str, agent: bool) -> Reply needs { HostIO } {
-    let prior = h.by_agent
-    h.by_agent = agent
-    let result = host_commit(mut h,project,label)
-    h.by_agent = prior
-    result
 }

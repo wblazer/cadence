@@ -71,20 +71,30 @@ For a private session without a window use `./cadence-native --serve
 --silent --blank`. `--silent` releases audio devices. It does not prevent
 an explicit offline export. Check `ctl describe` for supported commands.
 Read the current revision with `ctl inspect` before changing the project.
-Use a proposal to try a change, then compare A (your song) to B (the
-proposal). Keep B creates one undo step. Discard leaves the music alone;
-trying the same idea again may assign different IDs to the same notes.
+Edits take effect immediately. Give a batch one label; Ctrl+Z undoes the
+batch. In History, name a checkpoint, return to an older version or choose
+which branch to redo. Editing after Undo preserves the other branch.
+
+```sh
+./cadence-native ctl versions
+./cadence-native ctl checkpoint name="First mix" --if-revision REVISION
+./cadence-native ctl restore version=VERSION --if-revision REVISION
+```
+
+Replace `REVISION` with the latest response revision and `VERSION` with a
+version ID from the list. After a restore, `return_version` points back to
+where you were. `undo` moves to the parent. `redo` follows the last visited
+child; `redo version=VERSION` picks a different child. The same commands
+are available as `cadence_*` tools over MCP.
 
 Linked repeats apply note changes to related passages while preserving
-local variations. The music is saved, but links last only for this session.
-Review installed Cadenza tools in the window. An agent can inspect or
-check source and propose a run, not install a tool.
+local variations. Versions keep selection and repeat links with the music.
 
-Use Ideas → Form to rearrange sections as B. For a sung or played line,
+Use Ideas → Form to rearrange sections. For a sung or played line,
 select a recording of up to 30 seconds and use Ideas → Write → Find the
 melody. Check the resulting notes by ear. This analyzes a single line,
-not a whole band. Analysis runs on the control thread, so the window
-and agent may briefly wait for it to finish.
+not a whole band. You can keep working while analysis runs. Changing
+the song before it finishes cancels the result.
 
 ## Build
 
@@ -137,6 +147,7 @@ python3 -B blood/studio/check/racks.py "$exe" "$sessions/Low Tide/Low Tide.caden
 python3 -B blood/studio/check/lossless.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/studio/check/score_mix.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/studio/check/scale.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/studio/check/versions.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/recovery.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
@@ -160,13 +171,13 @@ the RIFF header.
 - The existing Blood window starts `cadence-studio --blood` as a private
   child. `io.c` supplies Linux descriptors, polling and process lifetime.
   The Blood loop serializes the window and agent commands against the same
-  generation, selection, history and comparison sides. Monitoring a preview
-  does not rewrite the project. Keep commits B as one undo step.
+  generation, selection and history. Monitoring a gesture does not rewrite
+  the project. Each finished edit goes straight into history.
 - `build` composes a control-thread package and in-process notation
   dependency. The device and renderer are separate compiled Blood archives.
   C bridges connect ALSA, file descriptors, native library APIs and thread
   lifetime. A C++ adapter exposes the vendored Signalsmith Stretch library;
-  Blood controls the transform and proposal. The editor uses
+  Blood controls the transform and commit. The editor uses
   third-party wgpu-native (Rust-based), font and windowing libraries.
 - Approving a CLAP or VST3 build requires the editor, the isolated
   `cadence-plugin-worker`, OpenSSL 3 and Linux Landlock ABI 3 or newer.
@@ -174,8 +185,7 @@ the RIFF header.
   settings: live playback leaves effects dry and instruments silent;
   offline audio rendering rejects incomplete mixes.
 - Jam monitors an editable launch arrangement. Enqueuing or extending a
-  performance can restart voices or effect tails. Finish and audition
-  the result as take B before keeping it.
+  performance can restart voices or effect tails. Finish commits one edit.
 - Ordinary and punch recordings checkpoint a WAV under Imports. After
   an interruption, import the partial recording into a copy of your song.
   Audio since the last checkpoint may be lost; there is no power-loss
@@ -191,7 +201,13 @@ the RIFF header.
   document. Use Save As to choose a fresh destination. That history step
   does not reconnect a previous score or grant permission to overwrite it.
   Agent imports use simple managed names, not arbitrary filesystem paths.
-  History is bounded by memory and step count; large documents may show
+  Native version trees live in the private library's `versions/` folder,
+  not the project. They are tied to the saved path, file identity and content.
+  A copy, outside replacement or different profile starts separate history.
+  Reopening loads the saved music, not an unsaved branch. History retains
+  up to 256 versions and targets 128 MiB of prior state, preferring named
+  versions when pruning. Save a separate copy to keep a permanent milestone.
+  Large documents may show
   only part of the note data in the window. File operations, exports and
   Cadenza runs can occupy the control loop. No physical driver, latency or hardware
   compatibility guarantee is implied by the virtual-device checks.

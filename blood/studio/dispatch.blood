@@ -37,7 +37,6 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
     if result.error != "" { return result }
     host_focus(mut h,created)
     result.data = j_set(result.data,"created",created)
-    if h.by_agent && j_bool(result.data,"changed") { result.message = "Agent · ${label}" }
     result
 }
 
@@ -103,8 +102,9 @@ pub fn host_command(mut h: Host, command: str, agent: bool) -> Reply needs { Hos
     let op = j_str(command,"op")
     let result = host_dispatch(mut h,op,command,agent)
     h.by_agent = before
+    if result.error == "" && (op == "save" || op == "checkpoint") { host_store_versions(mut h) }
     h.pulse_due = 0
-    if agent && result.error == "" && result.message != "" { host_notice(mut h,0,true,false,result.message) }
+    if agent && result.error == "" && result.message != "" && !j_bool(result.data,"changed") { host_notice(mut h,0,true,false,result.message) }
     result
 }
 
@@ -214,6 +214,8 @@ fn host_request(mut h: Host, request: str) needs { HostIO } {
     let stale = gen != "" && j_u64(request,"generation") != h.generation
     let action = j_str(request,"action")
     let result = host_window(mut h,action,request)
+    if result.deferred { h.melody.id = id; return }
+    if result.error == "" && (action == "save" || action == "save_as") { host_store_versions(mut h) }
     if action == "edit" || action == "shift_notes" || (action == "preview" && result.error != "") {
         let dropped = host_drop_preview(mut h)
         host_report(mut h,dropped)
