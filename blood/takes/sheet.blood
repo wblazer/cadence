@@ -1,0 +1,186 @@
+namespace host
+
+struct TakesAxis {
+    id: u64 = 0
+    track: u64 = 0
+    start: f64 = 0.0
+    end: f64 = 0.0
+    time: f64 = 0.0
+    duration: f64 = 0.0
+    origin: f64 = 0.0
+    scale: f64 = 1.0
+    lead: str = ""
+    lanes: Vec<str> = []
+    picks: Vec<str> = []
+}
+
+fn takes_num(x: f64) -> str { std.json.encode(x) }
+fn takes_range(a: f64, b: f64) -> str { "[${takes_num(a)},${takes_num(b)}]" }
+
+fn takes_axis(project: str, clock: str, id: u64) -> TakesAxis {
+    for row in j_items(j_get(project,"tracks")) {
+        let lead = j_find(j_get(row,"clips"),id)
+        if lead == "" { continue }
+        let audio = j_get(lead,"audio")
+        let speed = j_f64(audio,"speed")
+        if speed <= 0.0 { break }
+        let start = j_f64(lead,"start")
+        let end = start+j_f64(lead,"length")
+        let time = model_seconds_at(clock,start)
+        let duration = model_seconds_at(clock,end)-time
+        let reversed = j_bool(audio,"reverse")
+        let origin = j_f64(audio,"offset")+if reversed { speed*duration } else { 0.0 }
+        let stack = j_get(lead,"takes")
+        return TakesAxis { id, track: j_u64(row,"id"), start, end, time, duration, origin,
+            scale: if reversed { -speed } else { speed }, lead: move lead,
+            lanes: j_items(j_get(stack,"lanes")), picks: j_items(j_get(stack,"picks")) }
+    }
+    TakesAxis {}
+}
+
+fn takes_span(axis: TakesAxis, clock: str, x: f64, y: f64) -> (f64,f64) {
+    let a = (x-axis.origin)/axis.scale
+    let b = (y-axis.origin)/axis.scale
+    let lo = a.min(b).max(0.0)
+    let hi = a.max(b).min(axis.duration)
+    if hi-lo <= 1e-8 { return (0.0,0.0) }
+    (model_beat_at(clock,axis.time+lo).max(axis.start),model_beat_at(clock,axis.time+hi).min(axis.end))
+}
+
+fn takes_visible(axis: TakesAxis, clock: str, lane: u64) -> (f64,f64) {
+    if lane == 0 { return (axis.start,axis.end) }
+    if lane > axis.lanes.len() { return (0.0,0.0) }
+    let l = axis.lanes[lane-1]
+    let x = j_f64(l,"origin")
+    takes_span(axis,clock,x,x+j_f64(l,"seconds")*j_f64(l,"scale"))
+}
+
+priv fn takes_visible_json(a: f64, b: f64) -> str { if a < b { takes_range(a,b) } else { "null" } }
+
+fn takes_blend(axis: TakesAxis) -> str {
+    takes_num(1000.0*j_f64(j_get(axis.lead,"takes"),"blend")/axis.scale.abs())
+}
+
+fn takes_next(offset: u64, limit: u64, count: u64) -> str {
+    if offset >= count || count-offset <= limit { "null" } else { "${offset+limit}" }
+}
+
+fn takes_describe(h: Host, request: str) -> Reply {
+    let id = j_u64(request,"clip")
+    let offset = j_u64(request,"offset")
+    let limit = agent_limit(request,48)
+    if limit < 1 || limit > 256 { return Reply { error: "Request 1–256 takes per page" } }
+    let c = takes_axis(h.project,h.clock,id)
+    if c.id == 0 { return Reply { error: "Choose an audio lead first" } }
+    let lanes: Vec<str> = []
+    let phrases: Vec<str> = []
+    let n = c.lanes.len()
+    let m = c.picks.len()
+    let media = j_get(h.project,"media")
+    for i in 0u64..n {
+        if i < offset || i-offset >= limit { continue }
+        let l = c.lanes[i]
+        let (a,b) = takes_visible(c,h.clock,i+1)
+        let audio = j_get(l,"audio")
+        let sample = j_get(j_find(media,j_u64(audio,"source")),"sample")
+        let online = sample != "" && !storage_offline(h,sample)
+        lanes.push("{\"lane\":${i+1},\"name\":${j_get(l,"name")},\"audio\":$audio,\"seconds\":${j_get(l,"seconds")},\"visible\":${takes_visible_json(a,b)},\"online\":$online}")
+    }
+    for i in 0u64..m {
+        if i < offset || i-offset >= limit { continue }
+        let p = c.picks[i]
+        let (a,b) = takes_span(c,h.clock,j_f64(p,"from"),j_f64(p,"to"))
+        phrases.push("{\"lane\":${j_u64(p,"lane")},\"visible\":${takes_visible_json(a,b)}}")
+    }
+    let blend = if n == 0 { "null" } else { takes_blend(c) }
+    let next = takes_next(offset,limit,std.num.max(n,m))
+    Reply { data: "{\"clip\":$id,\"lead\":${j_get(c.lead,"audio")},\"range\":${takes_range(c.start,c.end)},\"lane_count\":$n,\"phrase_count\":$m,\"lanes\":${j_array(lanes)},\"phrases\":${j_array(phrases)},\"next_offset\":$next,\"blend_ms\":$blend}" }
+}
+
+priv fn takes_region(lane: u64, a: f64, b: f64) -> str {
+    "{\"lane\":$lane,\"start\":${takes_num(a)},\"end\":${takes_num(b)}}"
+}
+
+fn takes_regions(c: TakesAxis, clock: str) -> str {
+    let regions: Vec<str> = []
+    let at = c.start
+    for i in 0u64..c.picks.len() {
+        let k = if c.scale < 0.0 { c.picks.len()-1-i } else { i }
+        let p = c.picks[k]
+        let (a,b) = takes_span(c,clock,j_f64(p,"from"),j_f64(p,"to"))
+        if a >= b { continue }
+        if a-at > 1e-8 { regions.push(takes_region(0,at,a)) }
+        regions.push(takes_region(j_u64(p,"lane"),a,b))
+        at = b
+    }
+    if c.end-at > 1e-8 { regions.push(takes_region(0,at,c.end)) }
+    j_array(regions)
+}
+
+priv fn takes_peaks(w: ViewWave, axis: TakesAxis, clock: str, lane: u64, a: f64, b: f64) -> str {
+    if !view_available(w) || a >= b { return "null" }
+    let item = if lane == 0 { axis.lead.clone() } else { axis.lanes[lane-1].clone() }
+    let audio = j_get(item,"audio")
+    let origin = if lane == 0 { axis.origin } else { j_f64(item,"origin") }
+    let scale = if lane == 0 { axis.scale } else { j_f64(item,"scale") }
+    let duration = if lane == 0 { axis.duration } else { j_f64(item,"seconds") }
+    let speed = j_f64(audio,"speed")
+    let offset = j_f64(audio,"offset")
+    let reverse = j_bool(audio,"reverse")
+    let values: Vec<f32> = []
+    let prev: f64 = 0.0
+    for i in 0u64..257 {
+        let time = model_seconds_at(clock,a+(b-a)*i.to_f64()/256.0)
+        let t = (axis.origin+(time-axis.time)*axis.scale-origin)/scale
+        let pos = (offset+speed*(if reverse { duration-t } else { t }))*w.rate.to_f64()
+        if i != 0 {
+            let lo = prev.min(pos).floor().max(0.0).min((w.frames-1).to_f64()).to_u64()
+            let hi = prev.max(pos).ceil().min(w.frames.to_f64()).max((lo+1).to_f64()).to_u64()
+            values.push(view_height(view_read(w,lo,hi)))
+        }
+        prev = pos
+    }
+    std.json.encode(values)
+}
+
+fn takes_rows(h: Host, c: TakesAxis, page: u64) -> (str,str) {
+    let rows: Vec<str> = []
+    let lead = "null"
+    let media = std.json.decode<Vec<ViewMedia>>(j_get(h.takes.draft,"media")) ?? []
+    let waves: Vec<ViewWave> = []
+    for i in 0u64..c.lanes.len()+1 {
+        if i > 0 && (i <= page || i > page+128) { continue }
+        let item = if i == 0 { c.lead.clone() } else { c.lanes[i-1].clone() }
+        let id = j_u64(j_get(item,"audio"),"source")
+        let (a,b) = takes_visible(c,h.clock,i)
+        let k = waves.len()
+        for n in 0u64..waves.len() { if waves[n].source == id { k = n; break } }
+        if k == waves.len() {
+            for m in media { if m.id == id { waves.push(view_decode(h,m.sample,id)); break } }
+        }
+        let online = k < waves.len() && view_available(waves[k])
+        let peaks = if online { takes_peaks(waves[k],c,h.clock,i,a,b) } else { "null" }
+        let start = if a < b { takes_num(a) } else { "null" }
+        let end = if a < b { takes_num(b) } else { "null" }
+        let row = "{\"lane\":$i,\"name\":${j_get(item,"name")},\"start\":$start,\"end\":$end,\"online\":$online,\"peaks\":$peaks}"
+        if i == 0 { lead = move row } else { rows.push(move row) }
+    }
+    (lead,j_array(rows))
+}
+
+fn takes_emit(mut h: Host) {
+    if h.takes.axis.id == 0 { host_send(mut h,"{\"kind\":\"comp\",\"open\":false}"); return }
+    let selected = h.takes.selected
+    let page = if selected == 0 { 0u64 } else { (selected-1)/128*128 }
+    if h.takes.rows == "" || h.takes.page != page {
+        let (lead,lanes) = takes_rows(h,h.takes.axis,page)
+        h.takes.rows = "\"lead\":$lead,\"offset\":$page,\"lanes\":$lanes"
+        h.takes.page = page
+    }
+    let t = h.takes
+    let c = t.axis
+    let info = "\"clip\":${c.id},\"range\":${takes_range(t.a,t.b)},\"selected\":$selected,\"listening\":${t.listening},\"solo\":${t.solo},\"context\":${t.context},\"click\":${t.click},\"cycle\":${t.cycle},\"lead_in\":${j_quote(t.roll)}"
+    let state = "\"changed\":${t.changed},\"can_undo\":${!t.history.is_empty()},\"note\":${j_quote(t.note)},\"lane_count\":${c.lanes.len()},\"name\":${j_get(c.lead,"name")},\"bounds\":${takes_range(c.start,c.end)},\"blend_ms\":${takes_blend(c)}"
+    let frame = "{\"kind\":\"comp\",\"open\":true,$info,$state,${t.rows},\"regions\":${takes_regions(c,h.clock)}}"
+    host_send(mut h,frame)
+}
