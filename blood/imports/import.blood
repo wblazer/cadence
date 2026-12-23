@@ -112,19 +112,33 @@ priv fn imports_spec(fd: i32, ext: str, format: u64, size: u64) needs { ImportsI
     }
 }
 
-priv fn imports_audio(mut batch: ImportBatch, fd: i32, size: u64, ext: str, cache: str, title: str, beat: f64, track: u64, sampler: bool) needs { HostIO } fails { ImportProblem } {
+priv fn imports_open(parent: str, base: str) -> i32 needs { StorageOS } fails { ImportProblem } {
+    let dir = StorageOS.dir(parent,0)
+    imports_require(dir >= 0,"Cannot open the source folder")?
+    defer { StorageOS.close(dir) }
+    let fd = StorageOS.open(dir,base,0)
+    imports_require(fd >= 0,"Cannot open $base. Choose a regular file, not a link.")?
+    fd
+}
+
+priv fn imports_audio(parent: str, base: str, ext: str, cache: str, title: str, mut budget: u64, mut peaks: Vec<ViewDiskPeaks>) -> (str,f64) needs { HostIO } fails { ImportProblem } {
+    let fd = imports_open(parent,base)?
+    defer { StorageOS.close(fd) }
+    let stamp = imports_stamp(fd)
+    let size = StorageOS.size(fd)
+    imports_require(stamp != "" && size > 0 && size <= 4294967296i64,"Choose a non-empty file up to 4 GiB")?
     let info: [i64;5] = [0i64;5]
     let decoder = ImportsIO.decoder(fd,mut info)
     imports_require(decoder != 0,"Cannot decode $title. Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI.")?
     defer { ImportsIO.close(decoder) }
-    imports_spec(fd,ext,info[3].to_u64(),size)?
+    imports_spec(fd,ext,info[3].to_u64(),size.to_u64())?
     imports_require(info[2] == 1 || info[2] == 2,"${info[2]} channels · Use mono or stereo")?
     imports_require(info[0] > 0 && info[1] > 0 && info[4] == 1,"Empty or incomplete recording")?
     let rate = info[1].to_u64()
     let frames = info[0].to_u64()
     let sink = ImportSink {}
     defer { imports_clean(mut sink) }
-    imports_begin(mut sink,cache,rate,frames,batch.budget)?
+    imports_begin(mut sink,cache,rate,frames,budget)?
     let buf = std.bytes.Bytes.zeroed(262144)
     while sink.count < frames {
         let count = imports_min(frames-sink.count,32768)
@@ -145,20 +159,61 @@ priv fn imports_audio(mut batch: ImportBatch, fd: i32, size: u64, ext: str, cach
     }
     let extra: [u8;8] = [0u8;8]
     imports_require(ImportsIO.decode(decoder,mut extra,1) == 0,"Recording length changed")?
-    let sample = imports_finish(mut sink,cache,title,mut batch.peaks)?
-    if sink.fd < 0 { batch.budget -= frames }
-    imports_place(mut batch,sample,title,frames.to_f64()/rate.to_f64(),beat,track,sampler)?
+    let sample = imports_finish(mut sink,cache,title,mut peaks)?
+    imports_require(stamp == imports_stamp(fd),"Source changed during import")?
+    if sink.fd < 0 { budget -= frames }
+    (sample,frames.to_f64()/rate.to_f64())
+}
+
+priv fn imports_path(file: str) -> (str,str) fails { ImportProblem } {
+    imports_require(file.starts_with("/"),"Choose an absolute file path")?
+    let i = file.len()
+    while i > 1 && file.byte(i-1) != '/' { i -= 1 }
+    let parent = if i == 1 { "/" } else { file[0..i-1].clone() }
+    (parent,file[i..file.len()].clone())
+}
+
+pub fn imports_recording(mut h: Host, project: str, path: str, title: str) -> Reply needs { HostIO } {
+    let cache = "${h.storage.root}/media"
+    let peaks: Vec<ViewDiskPeaks> = []
+    defer { imports_remove(cache,peaks) }
+    try {
+        imports_require(h.storage.root.starts_with("/"),"Media library is unavailable")?
+        let (parent,base) = imports_path(path)?
+        let budget = imports_budget(project)
+        let (sample,_) = imports_audio(parent,base,"wav",cache,imports_title(title,"Take"),mut budget,mut peaks)?
+        if !peaks.is_empty() {
+            if h.imports.recording_revision != h.generation { h.imports.recordings.clear() }
+            h.imports.recording_revision = h.generation
+            h.imports.recordings.push(peaks[0].id.clone())
+            imports_publish(mut h,mut peaks)
+        }
+        Reply { data: sample }
+    } catch {
+        ImportProblem { message } => Reply { error: message },
+    }
+}
+
+pub fn imports_abandon_recording(mut h: Host, sample: str) needs { HostIO } {
+    if h.imports.recording_revision != h.generation { return }
+    let id = j_str(j_get(sample,"disk"),"id")
+    if id == "" || h.project.contains(id) { return }
+    for i in 0u64..h.imports.recordings.len() {
+        if h.imports.recordings[i] == id {
+            let _ = h.imports.recordings.try_remove(i)
+            imports_drop_cache(mut h,id)
+            return
+        }
+    }
 }
 
 priv fn imports_one(mut batch: ImportBatch, root: str, file: str, chosen: bool, stacked: bool, beat: f64, track: u64, sampler: bool) needs { HostIO } fails { ImportProblem } {
     let parent = "$root/imports"
     let base = file.clone()
     if chosen {
-        imports_require(file.starts_with("/"),"Choose an absolute file path")?
-        let i = file.len()
-        while i > 1 && file.byte(i-1) != '/' { i -= 1 }
-        parent = if i == 1 { "/" } else { file[0..i-1].clone() }
-        base = file[i..file.len()].clone()
+        let (folder,name) = imports_path(file)?
+        parent = move folder
+        base = move name
     } else {
         imports_require(!file.starts_with(".") && !file.contains("/") && !file.contains("\\") && !file.contains(":"),"Use a name from Imports, not a path")?
         let i = 0u64
@@ -176,26 +231,22 @@ priv fn imports_one(mut batch: ImportBatch, root: str, file: str, chosen: bool, 
     let midi = ext == "mid" || ext == "midi"
     imports_require(midi || " wav wave flac aif aiff aifc ogg oga mp3 ".contains(" $ext ") && !ext.contains(" "),"Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI")?
     imports_require(!midi || (!stacked && track == 0 && !sampler),"Import MIDI separately onto new tracks")?
-    let dir = StorageOS.dir(parent,0)
-    imports_require(dir >= 0,"Cannot open the source folder")?
-    defer { StorageOS.close(dir) }
-    let fd = StorageOS.open(dir,base,0)
-    imports_require(fd >= 0,"Cannot open $base. Choose a regular file, not a link.")?
-    defer { StorageOS.close(fd) }
-    let stamp = imports_stamp(fd)
-    let size = StorageOS.size(fd)
-    imports_require(stamp != "" && size > 0 && size <= 4294967296i64,"Choose a non-empty file up to 4 GiB")?
     if !stacked { batch.label = if sampler { "Sampler · $title" } else { "Import $title" } }
     if midi {
-        imports_require(size <= 16777216,"MIDI file exceeds 16 MiB")?
+        let fd = imports_open(parent,base)?
+        defer { StorageOS.close(fd) }
+        let stamp = imports_stamp(fd)
+        let size = StorageOS.size(fd)
+        imports_require(stamp != "" && size > 0 && size <= 16777216,"Choose a non-empty MIDI file up to 16 MiB")?
         let bytes = std.bytes.Bytes.zeroed(size.to_u64())
         let dst = bytes.slice_mut(0,size.to_u64())
         imports_pread(fd,0,mut dst)?
         imports_smf(mut batch,bytes.view_of(),beat)?
+        imports_require(stamp == imports_stamp(fd),"Source changed during import")?
     } else {
-        imports_audio(mut batch,fd,size.to_u64(),ext,"$root/media",title,beat,track,sampler)?
+        let (sample,seconds) = imports_audio(parent,base,ext,"$root/media",title,mut batch.budget,mut batch.peaks)?
+        imports_place(mut batch,sample,title,seconds,beat,track,sampler)?
     }
-    imports_require(stamp == imports_stamp(fd),"Source changed during import")?
 }
 
 priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { HostIO } fails { ImportProblem } {

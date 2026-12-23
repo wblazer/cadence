@@ -13,6 +13,8 @@ pub struct ImportsState {
     plan: ImportPlan = ImportPlan {}
     render: ImportRender = ImportRender {}
     pending: str = ""
+    recording_revision: u64 = 0
+    recordings: Vec<str> = []
 }
 
 pub fn imports_status(h: Host) -> str {
@@ -28,6 +30,10 @@ pub fn imports_discard(mut h: Host) needs { HostIO } {
     if id == "" { return }
     h.imports.pending = ""
     if h.generation > h.imports.revision+1 || h.project.contains(id) { return }
+    imports_drop_cache(mut h,id)
+}
+
+fn imports_drop_cache(mut h: Host, id: str) needs { StorageOS } {
     let dir = StorageOS.dir("${h.storage.root}/media",0)
     if dir < 0 { return }
     defer { StorageOS.close(dir) }
