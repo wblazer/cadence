@@ -226,6 +226,20 @@ def exercise(exe, fixture, root, mode):
         desk.call("open", path=str(destination))
         assert desk.command("project")["tracks"][1]["print_source"] == 1
         print("PASS cancelled disk print cleaned, managed WAV", job["frames"], "frames, CRC, save and reopen")
+        missing = root / "missing.cadence"
+        slots = [dict(id=str(i)*64, kind="effect", name="Unavailable", params=[dict(value=.5, id=7)]) for i in (1, 2)]
+        original["tracks"][0]["plugins"] = slots
+        missing.write_text(json.dumps(original, indent=2))
+        desk.call("open", path=str(missing))
+        assert desk.command("plugins")["tracks"][0]["status"] == "unavailable"
+        slots = [dict(s, params=[dict(id=7, value=.5)], bypass=i == 0, wet=1.) for i, s in enumerate(slots)]
+        desk.call("edit", ok=False, edits=[dict(op="plugin_rack", track=1, plugins=slots+[slots[1]])])
+        desk.call("edit", ok=False, edits=[dict(op="plugin_rack", track=1, plugins=[dict(slots[0], id="3"*64)])])
+        desk.call("edit", edits=[dict(op="plugin_rack", track=1, plugins=slots)])
+        assert desk.command("project")["tracks"][0]["plugins"] == slots
+        desk.command("undo")
+        assert desk.command("project") == original
+        print("PASS missing devices bypassed one at a time, no duplicate or new unapproved slot, exact Undo")
     desk.close()
 
 
