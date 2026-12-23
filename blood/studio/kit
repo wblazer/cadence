@@ -18,7 +18,7 @@ libraries = ("libharfbuzz.so.0", "libfreetype.so.6", "libgraphite2.so.3", "libpn
              "libbrotlidec.so.1", "libbrotlicommon.so.1", "libbz2.so.1.0", "libglib-2.0.so.0",
              "libpcre2-8.so.0")
 system = re.compile(r"(libc|libm|libdl|libpthread|libgcc_s|libstdc\+\+|libz|libasound|libwayland-client|libxkbcommon"
-                    r"|libxcb|libxcb-randr|libfontconfig)\.so\.\d+|ld-linux-x86-64\.so\.2")
+                    r"|libxcb|libxcb-randr|libfontconfig|libsndfile)\.so\.\d+|ld-linux-x86-64\.so\.2")
 
 
 def output(*cmd):
@@ -69,7 +69,7 @@ def audit(stage):
         if path.name == "cadence-window":
             need = {"wayland-client", "xkbcommon", "xcb", "xcb-randr", "wgpu_native", "harfbuzz", "fontconfig", "freetype"}
         if path.name == "cadence-studio":
-            need = {"asound"}
+            need = {"asound", "sndfile"}
         missing = need - {re.sub(r"^lib|\.so.*", "", dep) for dep in deps}
         if missing:
             raise ValueError(f"{path.name}: incomplete build; missing {missing}")

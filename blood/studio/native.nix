@@ -3,6 +3,7 @@
   llvmPackages,
   binutils-unwrapped,
   alsa-lib,
+  libsndfile,
   python3,
   rsync,
   makeWrapper,
@@ -31,7 +32,7 @@ llvmPackages.stdenv.mkDerivation {
     rsync
     makeWrapper
   ];
-  buildInputs = [ alsa-lib ];
+  buildInputs = [ alsa-lib libsndfile ];
   postPatch = ''
     patchShebangs blood
   '';

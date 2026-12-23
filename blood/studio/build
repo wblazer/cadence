@@ -15,7 +15,7 @@ blood = here.parent
 platform = blood / "platform"
 sdk = runpy.run_path(str(platform / "dev"))
 work = sdk["work"]
-modules = ("studio", "model", "view", "agent", "storage", "device", "catalog")
+modules = ("studio", "model", "view", "agent", "storage", "device", "catalog", "imports")
 
 
 def stage(out):
@@ -49,7 +49,9 @@ def stage(out):
     for pattern in ("*.h", "libcadence_*.a"):
         for path in out.glob(pattern):
             shutil.copyfile(path, dest / path.name)
-    libraries = ["cadence_device", "cadence_renderer", "asound", "m", "pthread", "dl"]
+    if not os.environ.get("CADENCE_BLOOD_SOURCE"):
+        (dest / "libsndfile.so").write_text("INPUT ( -l:libsndfile.so.1 )\n")
+    libraries = ["cadence_device", "cadence_renderer", "asound", "sndfile", "m", "pthread", "dl"]
     (dest / "package.blood").write_text(f"""Package {{
     name: "host"
     entry: "host.main"

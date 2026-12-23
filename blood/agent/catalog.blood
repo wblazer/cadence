@@ -34,6 +34,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("save_patch", "!name:s !track:u overwrite:b", "Save a track sound under a managed name. Overwrite only with approval and if_revision.", false),
         agent_spec("recall_patch", "!name:s !track:u propose:b", "Apply a saved sound; pass propose:true for an editable B comparison.", false),
         agent_spec("recover", "!slot:u", "Open a recovery slot after confirming with the musician.", false),
+        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:list", "Import audio or MIDI by managed Imports name, never a path. Use sampler:true for an instrument or alongside for a stack of audio files. Ask before changing the song.", false),
         agent_spec("export", "name:s format:wav sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV to the managed Exports folder. Use preview:true to calculate size without writing. Selection means clip bounds, not solo. Ask before writing or replacing. Pin if_revision and if_side.", false),
         agent_spec("variation", "clip:u offset:u limit:limit", "Compare A and B by stable IDs regardless of the selected side. Pass clip and offset to page changed rows.", true),
         agent_spec("edit", "label:s !edits:edits", "Apply one ordered edit batch immediately as one undo step. Ask first; prefer propose.", false),

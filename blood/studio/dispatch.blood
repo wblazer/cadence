@@ -74,6 +74,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if op == "select" || op == "select_clips" { return host_select(mut h,command,op=="select_clips") }
     if op == "view" { return host_set_view(mut h,command) }
     if op == "export" { return host_export(h,command,false) }
+    if op == "import" { return imports_run(mut h,command,false,agent) }
     if host_one_of(op,["play","pause","stop","seek","note_on","note_off","preview","panic","record"]) {
         return host_control(mut h,op,command)
     }
@@ -108,6 +109,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     let op = j_str(command,"op")
     let guarded = host_one_of(action,["open","new","edit","shift_notes","preview","save","save_as","link_score","unlink_score","resolve_score","undo","redo","hear","keep","discard","export","import"])
     if action == "record" { guarded = j_get(request,"enabled") != "false" }
+    if action == "take" { guarded = j_str(request,"step") == "start" || j_str(request,"step") == "keep" }
     if action == "command" {
         guarded = host_requires_revision(command) || op == "compare" || op == "export"
         if op == "record" && j_get(command,"enabled") == "false" { guarded = false }
@@ -116,7 +118,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         h.refresh = true
         return Reply { error: "The song changed before that arrived · Nothing was overwritten, try it again" }
     }
-    if guarded && h.device.phase != "" { return Reply { error: "Finish the audio take first" } }
+    if guarded && h.device.phase != "" && action != "take" { return Reply { error: "Finish the audio take first" } }
     if action == "command" {
         if op == "listen" && j_bool(command,"audio") { return Reply { error: "Use a file export for audio" } }
         if op == "phrases" { h.watch_phrases = true; h.refresh = true }
@@ -136,6 +138,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     }
     if action == "audition" { return host_control(mut h,action,request) }
     if action == "export" { return host_export(h,request,true) }
+    if action == "import" { return imports_run(mut h,request,true,false) }
     if action == "wave" { return view_wave(h,request) }
     if host_one_of(action,["play","pause","stop","seek","record","select","undo","redo","keep","discard"]) {
         return host_dispatch(mut h,action,request,false)
@@ -146,6 +149,15 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     if action == "device" || action == "take" {
         h.watch_devices = true
         h.device_due = 0
+        if action == "take" && j_str(request,"step") == "keep" {
+            let beat = std.json.encode(h.device.take_beat)
+            let saved = device_action(mut h,action,request)
+            if saved.error != "" { return saved }
+            let path = j_quote(saved.message)
+            let kept = imports_run(mut h,"{\"action\":\"import\",\"path\":${path},\"beat\":${beat}}",true,false)
+            if kept.error != "" { kept.error.push(" · Audio saved at ${saved.message}") }
+            return kept
+        }
         return device_action(mut h,action,request)
     }
     Reply { error: "Unsupported studio action: ${action}" }

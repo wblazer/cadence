@@ -1,6 +1,6 @@
 namespace host
 
-pub layer HostIO = { DeviceIO, StorageOS, AgentIO, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer HostIO = { DeviceIO, StorageOS, AgentIO, ImportsIO, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
 
 pub struct Reply {
     error: str = ""
