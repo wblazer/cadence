@@ -12,6 +12,7 @@ pub struct Session {
     metronome: u8 = 0
     snap: u8 = 1
     master: f32 = 0.85
+    isolated: u64 = 0
     length: f64 = 64.0
     loop_start: f64 = 0.0
     loop_end: f64 = 64.0

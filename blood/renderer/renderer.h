@@ -30,6 +30,7 @@ void cadence_renderer_expression(CadenceRenderer *r, uint64_t track, int32_t ben
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames);
 int cadence_renderer_media_status(const CadenceRenderer *r);
 int cadence_renderer_failed(const CadenceRenderer *r);
+int cadence_renderer_isolate(CadenceRenderer *r, uint64_t track_id);
 uint64_t cadence_renderer_media_holds(const CadenceRenderer *r);
 double cadence_renderer_beat(const CadenceRenderer *r);
 int cadence_renderer_playing(const CadenceRenderer *r);

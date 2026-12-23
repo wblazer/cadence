@@ -111,6 +111,18 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
     1
 }
 
+@export("cadence_audio_isolate")
+pub fn isolate(mut session: [Session], tracks: [Track], id: u64) -> u32 {
+    if session.len() != 1 || session[0].offline == 0 || session[0].playing != 0 || session[0].tick != 0 { return 0 }
+    for i in 0..tracks.len() {
+        if tracks[i].id == id {
+            session[0].isolated = i + 1
+            return 1
+        }
+    }
+    0
+}
+
 @export("cadence_audio_release")
 pub fn release_at(mut session: [Session], tempi: [Tempo], end: f64) -> u64 needs { Dsp } {
     if session.len() != 1 || session[0].offline == 0 || session[0].tick != 0 || session[0].playing != 0 { return 0 }
@@ -291,8 +303,15 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             let sec = to_seconds(tempi, s.beat)
             for k in 0..9 { mix[0].seconds[k] = (sec - to_seconds(tempi, s.beat - intervals[k].to_f64())).min(2.0).to_f32() }
         }
-        let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, mut lanes, mut grid, s.fx_beat, tempi[s.tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
-        finish(mut s, mixed, mut out, frame * 2)
+        if s.isolated != 0 {
+            let dry = lanes[s.isolated - 1].input
+            out[frame * 2] = dry[0]
+            out[frame * 2 + 1] = dry[1]
+            s.tick += 1
+        } else {
+            let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, mut lanes, mut grid, s.fx_beat, tempi[s.tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
+            finish(mut s, mixed, mut out, frame * 2)
+        }
         s.snap = 0
         advance(mut s, tempi)
     }

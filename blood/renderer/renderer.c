@@ -185,6 +185,9 @@ int cadence_renderer_media_status(const CadenceRenderer *r) {
     return r->session.stream.failed ? -1 : r->session.stream.hold ? 0 : 1;
 }
 int cadence_renderer_failed(const CadenceRenderer *r) { return r->session.stream.failed != 0; }
+int cadence_renderer_isolate(CadenceRenderer *r, uint64_t track_id) {
+    return r && cadence_audio_isolate(&r->session, 1, r->tracks, r->layout.tracks, track_id);
+}
 uint64_t cadence_renderer_media_holds(const CadenceRenderer *r) { return r->session.stream.misses; }
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames) {
     if (!frames || frames > SIZE_MAX / (2 * sizeof(float))) return;
