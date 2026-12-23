@@ -42,18 +42,20 @@ pub struct MidiState {
     count: u64 = 0
 }
 
-fn midi_track(h: Host) -> u64 {
+priv fn midi_destination(h: Host, setup: str) -> u64 {
     if h.recording { return h.take.track }
-    let track = j_u64(h.midi.setup,"track")
+    let track = j_u64(setup,"track")
     if track > 0 { track } else { h.track }
 }
 
-fn midi_clip(h: Host) -> u64 {
+fn midi_track(h: Host) -> u64 { midi_destination(h,h.midi.setup) }
+
+priv fn midi_clip(h: Host, setup: str) -> u64 {
     if h.recording { return h.take.clip }
-    let clip = j_u64(h.midi.setup,"clip")
+    let clip = j_u64(setup,"clip")
     if clip == 0 { clip = h.clip }
     let (i,k) = host_index_clip(h.index,clip)
-    if i == h.index.tracks.len() || h.index.tracks[i].id != midi_track(h) || h.index.tracks[i].clips[k].audio != "null" { return 0 }
+    if i == h.index.tracks.len() || h.index.tracks[i].id != midi_destination(h,setup) || h.index.tracks[i].clips[k].audio != "null" { return 0 }
     clip
 }
 
@@ -80,9 +82,9 @@ pub fn midi_status(h: Host) -> str {
     let out = "{\"port\":${midi_optional(m.output.label)},\"busy\":false,\"error\":${midi_optional(m.output.error)},\"track\":${midi_id(p.track)},\"channel\":${p.channel},\"live\":${p.thru}}"
     let learn = if m.learn == "" { "null" } else { "[${m.target},${j_quote(m.learn)}]" }
     let setup = if m.revision != h.generation || m.side != h.side { midi_setup(h.project) } else { m.setup.clone() }
-    let monitor = if h.recording { h.take.track } else if j_u64(setup,"track") > 0 { j_u64(setup,"track") } else { h.track }
+    let monitor = midi_destination(h,setup)
     let input = "\"input\":${midi_optional(m.input.label)},\"busy\":false,\"error\":${midi_optional(m.input.error)},\"setup\":${setup},\"output\":${out}"
-    let state = "\"monitor_track\":${midi_id(monitor)},\"record_clip\":${midi_id(midi_clip(h))},\"activity\":${j_quote(m.activity)},\"learn\":${learn}"
+    let state = "\"monitor_track\":${midi_id(monitor)},\"record_clip\":${midi_id(midi_clip(h,setup))},\"activity\":${j_quote(m.activity)},\"learn\":${learn}"
     "{${input},${state},\"keys\":${j_array(keys)},\"expression\":${j_array(states)},\"sustain_channels\":${std.json.encode(pedals)}}"
 }
 
@@ -148,6 +150,7 @@ fn midi_unlink(mut link: MidiLink, out: i32, error: str) needs { MidiIO } {
 }
 
 priv fn midi_disconnect_input(mut h: Host, error: str) needs { HostIO } {
+    if h.midi.player.thru { midi_express(mut h.midi.player,MidiExpression {}) }
     midi_reset_input(mut h)
     midi_unlink(mut h.midi.input,0,error)
     h.midi.activity = ""
@@ -158,6 +161,7 @@ priv fn midi_present(s: str) -> bool { s != "" && s != "null" }
 
 pub fn midi_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
     if action != "device" { return Reply { error: "Expected device action" } }
+    midi_sync(mut h)
     h.device_due = 0
     let op = j_str(request,"do")
     let port = j_get(request,"port")
@@ -204,6 +208,7 @@ pub fn midi_action(mut h: Host, action: str, request: str) -> Reply needs { Host
             if result.error != "" { return result }
             h.midi.player.track = id
             midi_score(mut h)
+            if h.midi.output.error != "" { return Reply { error: h.midi.output.error.clone() } }
         }
     } else if op == "learn" {
         let param = j_str(request,"param")
@@ -224,12 +229,18 @@ pub fn midi_action(mut h: Host, action: str, request: str) -> Reply needs { Host
 
 priv fn midi_setup(project: str) -> str {
     let raw = j_get(project,"midi")
-    if raw == "" { "{\"channel\":null,\"track\":null,\"clip\":null,\"mappings\":[]}" } else { raw }
+    if raw == "" { return "{\"channel\":null,\"track\":null,\"clip\":null,\"mappings\":[]}" }
+    for key in ["channel","track","clip"] {
+        if j_get(raw,key) == "" { raw = j_set(raw,key,"null") }
+    }
+    if j_get(raw,"mappings") == "" { raw = j_set(raw,"mappings","[]") }
+    raw
 }
 
 fn midi_sync(mut h: Host) needs { HostIO } {
     let changed = h.midi.revision != h.generation || h.midi.side != h.side
     if changed {
+        if h.side != "" || h.midi.side == "" { midi_resume(h) }
         h.midi.revision = h.generation
         h.midi.side = h.side.clone()
         h.midi.setup = midi_setup(h.project)
@@ -238,7 +249,7 @@ fn midi_sync(mut h: Host) needs { HostIO } {
         if h.midi.player.track != 0 { midi_score(mut h) }
     }
     if h.watch_devices && h.midi.panel {
-        let clip = midi_clip(h)
+        let clip = midi_clip(h,h.midi.setup)
         if changed || clip != h.midi.clip {
             h.midi.clip = clip
             h.midi.count = 0
@@ -258,6 +269,8 @@ pub fn midi_start(mut h: Host) -> Reply needs { HostIO } {
 }
 
 pub fn midi_tick(mut h: Host) needs { HostIO } {
+    let input = h.midi.input.name != ""
+    let output = h.midi.output.name != ""
     midi_sync(mut h)
     if h.now >= h.midi.check_at {
         h.midi.check_at = h.now+400
@@ -282,7 +295,17 @@ pub fn midi_tick(mut h: Host) needs { HostIO } {
         }
     }
     midi_controls_tick(mut h)
-    if h.midi.player.track != 0 { midi_play(mut h.midi,h.playing,h.beat) }
+    if h.midi.player.track != 0 {
+        if h.playing && h.midi.player.playing && h.beat-h.midi.player.last > 0.02 {
+            let jump = model_seconds_at(h.clock,h.beat)-model_seconds_at(h.clock,h.midi.player.last)
+            if jump > 0.055 { h.midi.player.refresh = true }
+        }
+        midi_play(mut h.midi,h.playing,h.beat)
+    }
+    if !h.midi.panel {
+        if input && h.midi.input.name == "" { host_notice(mut h,0,false,false,h.midi.input.error) }
+        if output && h.midi.output.name == "" { host_notice(mut h,0,false,false,h.midi.output.error) }
+    }
 }
 
 pub fn midi_panic(mut h: Host) needs { HostIO } {

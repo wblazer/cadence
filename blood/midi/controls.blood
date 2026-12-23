@@ -135,6 +135,7 @@ priv fn midi_commit_controls(mut h: Host) -> Reply needs { HostIO } {
     let previous = if edits.len() == 1 && source == c.source && h.now < c.last+480 && h.generation == c.revision { c.revision } else { 0u64 }
     let result = host_controller(mut h,next.data,previous)
     if result.error != "" { return result }
+    if h.midi.revision != h.generation { midi_resume(h) }
     c.source = if edits.len() == 1 { source } else { 0u64 }
     c.revision = h.generation
     c.last = h.now

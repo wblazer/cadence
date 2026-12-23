@@ -30,6 +30,26 @@ priv fn midi_monitor(track: u64, s: MidiExpression) needs { DeviceIO } {
     device_expression(track,s.bend,s.modulation,s.expression,s.brightness,s.pressure)
 }
 
+fn midi_resume(h: Host) needs { DeviceIO } {
+    if !h.online { return }
+    for v in h.midi.voices {
+        if !midi_owns(h,v) || host_index_track(h.index,v.track) == h.index.tracks.len() { continue }
+        let mask = v.pressed | v.sustained
+        for i in 0u64..16u64 {
+            if (mask & (1u64 << i)) != 0 { midi_monitor(v.track,h.midi.channels[i]); break }
+        }
+        device_note(v.track,v.pitch,v.velocity)
+    }
+}
+
+priv fn midi_lift(mut h: Host, v: MidiVoice) needs { HostIO } {
+    let _ = host_key(mut h,v.track,v.pitch.to_u64(),0.0,0)
+    for held in h.midi.voices {
+        if held.track == v.track && midi_owns(h,held) { return }
+    }
+    midi_monitor(v.track,MidiExpression {})
+}
+
 priv fn midi_release(mut h: Host, mask: u64, key: u8, lift: bool, silence: bool) needs { HostIO } {
     if lift { h.midi.pedals = h.midi.pedals & (65535u64 ^ mask) }
     let i = h.midi.voices.len()
@@ -46,17 +66,20 @@ priv fn midi_release(mut h: Host, mask: u64, key: u8, lift: bool, silence: bool)
         }
         if (v.sustained | v.pressed) == 0 {
             let _ = h.midi.voices.remove(i) ?? v
-            let _ = host_key(mut h,v.track,v.pitch.to_u64(),0.0,0)
+            midi_lift(mut h,v)
         } else { h.midi.voices[i] = v }
     }
 }
 
 fn midi_reset_input(mut h: Host) needs { HostIO } {
-    for v in h.midi.voices { midi_monitor(v.track,MidiExpression {}) }
+    let tracks: Set<u64> = Set.new()
+    for v in h.midi.voices {
+        if tracks.insert(v.track) { midi_monitor(v.track,MidiExpression {}) }
+    }
     midi_release(mut h,65535,0,true,true)
     h.midi.channels = [MidiExpression {};16]
     h.midi.learn = ""
-    h.midi.controls.positions.clear()
+    h.midi.controls = MidiControls {}
 }
 
 priv fn midi_down(mut h: Host, ch: u64, pitch: u8, raw: u8) needs { HostIO } {
@@ -79,13 +102,13 @@ priv fn midi_down(mut h: Host, ch: u64, pitch: u8, raw: u8) needs { HostIO } {
             let _ = h.midi.voices.remove(i) ?? v
         } else if (v.sustained | v.pressed) == 0 {
             let _ = h.midi.voices.remove(i) ?? v
-            let _ = host_key(mut h,v.track,v.pitch.to_u64(),0.0,0)
+            midi_lift(mut h,v)
         } else { h.midi.voices[i] = v }
     }
+    midi_monitor(track,h.midi.channels[ch-1])
     let result = host_key(mut h,track,pitch.to_u64(),velocity,0)
     if result.error != "" { h.midi.activity = result.error.clone(); return }
     h.midi.voices.push(next)
-    midi_monitor(track,h.midi.channels[ch-1])
     h.midi.activity = "Ch $ch · Note $pitch · Velocity $raw"
 }
 
@@ -124,7 +147,7 @@ priv fn midi_change(mut h: Host, ch: u64, s: MidiExpression, accepted: bool, rec
 }
 
 fn midi_packet(mut h: Host, status: u8, a: u8, b: u8, len: i32) needs { HostIO } {
-    if status == 255 && len == 1 { midi_reset_input(mut h); return }
+    if status == 255 && len == 1 { midi_panic(mut h); return }
     let kind = status >> 4
     if (kind == 13 && len != 2) || (kind != 13 && len != 3) || a >= 128 || (len == 3 && b >= 128) { return }
     let ch = (status & 15).to_u64()+1

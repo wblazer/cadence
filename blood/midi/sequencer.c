@@ -13,8 +13,10 @@ static snd_seq_t *scan;
 static int client, port;
 
 static int open_seq(snd_seq_t **seq) {
-    int rc = snd_seq_open(seq, "default", SND_SEQ_OPEN_DUPLEX, SND_SEQ_NONBLOCK);
+    snd_seq_t *handle = NULL;
+    int rc = snd_seq_open(&handle, "default", SND_SEQ_OPEN_DUPLEX, SND_SEQ_NONBLOCK);
     if (rc < 0) return rc;
+    *seq = handle;
     snd_seq_set_client_name(*seq, "Cadence");
     return 0;
 }
