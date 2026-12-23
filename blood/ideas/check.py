@@ -1,10 +1,13 @@
 """Exercise Ideas through the live studio window protocol in a temporary profile."""
 
+import array
+import math
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+import wave
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "studio/check"))
@@ -122,6 +125,58 @@ def ideas(desk, original):
         print(take["summary"], "only on empty project, exact Undo OK")
 
 
+def guide(path, pitches, rate=24000):
+    samples = array.array("h")
+    for note in pitches:
+        hz = 440 * 2 ** ((note - 69) / 12)
+        for i in range(round(0.37 * rate)):
+            t = i / rate
+            phase = math.tau * hz * t
+            envelope = max(0, min(1, (t - 0.025) * 40, (0.315 - t) * 25))
+            samples.append(round(16000 * envelope * (math.sin(phase) + 0.16 * math.sin(2 * phase))) if note else 0)
+    with wave.open(str(path), "wb") as f:
+        f.setparams((1, 2, rate, 0, "NONE", ""))
+        f.writeframes(samples.tobytes())
+
+
+def melody(desk, root):
+    reject(desk, "melody")
+    guide(root / "Quiet.wav", [0])
+    desk.send("import", path=str(root / "Quiet.wav"))
+    reject(desk, "melody")
+    assert desk.command("variation") is None
+    pitches = [57, 60, 64, 67, 65, 62]
+    guide(root / "Guide.wav", pitches)
+    desk.send("import", path=str(root / "Guide.wav"), beat=4.125)
+    clip = desk.pulse()["clip"]
+    desk.command("edit", edits=[dict(op="duplicate_clip", clip=clip, start=12.125)])
+    original = desk.command("project")
+    take = desk.command("melody", clip=clip)
+    analysis = take["analysis"]
+    assert analysis["source_clip"] == clip and analysis["pitches"] == pitches
+    assert analysis["preset"] == "Sugar Reed" and not analysis["snap"]
+    assert analysis["before_track_fx"] and analysis["confidence"] > 0.5
+    assert 1 < analysis["voiced_seconds"] <= analysis["seconds"]
+    assert desk.command("variation")["analysis"] == analysis
+    song = desk.command("project")
+    assert song["tracks"][-2]["clips"][0]["muted"]
+    assert song["tracks"][-2]["clips"][1] == original["tracks"][-1]["clips"][1]
+    notes = song["tracks"][-1]["clips"][0]["notes"]
+    assert [n["id"] for n in notes] == take["created"]["notes"]
+    levels = [desk.command("listen", side=s, start=take["start"], beats=take["beats"])["analysis"] for s in ("a", "b")]
+    assert all(not a["silent"] for a in levels) and levels[0]["rms_dbfs"] != levels[1]["rms_dbfs"]
+    desk.command("discard")
+    assert desk.command("project") == original
+    desk.command("select", clip=clip)
+    light = desk.command("melody", snap=True)
+    assert light["analysis"]["snap"] and light["analysis"]["pitches"] == pitches
+    snapped = compare(desk, original, light)["tracks"][-1]["clips"][0]["notes"]
+    deltas = [abs(a["start"] - b["start"]) * 60 / original["bpm"] for a, b in zip(notes, snapped, strict=True)]
+    assert 0 < max(deltas) <= 0.025001
+    print("Melody:", pitches, "confidence", analysis["confidence"], "max snap seconds", max(deltas),
+          "A/B RMS dBFS", [a["rms_dbfs"] for a in levels], "scoped mute, Discard, Keep and Undo OK")
+
+
 def main(exe, sessions):
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as folder:
@@ -135,6 +190,7 @@ def main(exe, sessions):
             chords(desk, original)
             form(desk, original)
             ideas(desk, original)
+            melody(desk, root)
         finally:
             desk.close()
 
