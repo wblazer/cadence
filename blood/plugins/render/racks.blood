@@ -133,7 +133,7 @@ priv fn plugins_prepare(rows: std.json.DocNode, tracks: [Track], mut s: Session,
     while it.next(rows) is .Some(row) {
         let i = index
         index += 1
-        if tracks[i].active == 0 || truth(row,"muted") { continue }
+        if truth(row,"muted") { continue }
         let Option.Some(slots) = row.get("plugins") else { continue }
         let list = slots.elems()
         let enabled = false

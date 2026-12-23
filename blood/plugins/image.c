@@ -9,6 +9,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+int cadence_plugins_realpath(const uint8_t *path, size_t n, uint8_t *out, size_t cap) {
+    if (!n || n >= PATH_MAX || path[0] != '/' || memchr(path, 0, n)) return 0;
+    char name[PATH_MAX], resolved[PATH_MAX];
+    memcpy(name, path, n);
+    name[n] = 0;
+    struct stat st;
+    if (!realpath(name, resolved) || stat(resolved,&st)) return 0;
+    size_t len = strlen(resolved);
+    if (len > cap) return 0;
+    memcpy(out,resolved,len);
+    return S_ISDIR(st.st_mode) ? -(int)len : (int)len;
+}
+
 int cadence_plugins_open(const uint8_t *path, size_t n) {
     if (!n || n >= PATH_MAX || path[0] != '/' || memchr(path, 0, n)) return -1;
     char name[PATH_MAX];

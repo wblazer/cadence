@@ -1,0 +1,260 @@
+namespace host
+
+pub layer PluginsIO = { PluginsImage, PluginsOS }
+
+pub extern service PluginsOS {
+    fn path(path: [u8], mut dst: [u8]) -> i32 = "cadence_plugins_realpath"
+    fn abi() -> i32 = "cadence_plugins_landlock"
+    fn start(data: [u8]) -> u64 = "cadence_plugins_start"
+    fn reply(handle: u64, mut data: [u8]) -> i32 = "cadence_plugins_reply"
+    fn stop(handle: u64) = "cadence_plugins_stop"
+    fn clear() = "cadence_plugins_clear"
+    fn publish(id: [u8], data: [u8]) -> i32 = "cadence_plugins_register"
+    fn health(track: u64, mut data: [u64]) -> i32 = "cadence_plugins_health"
+    fn renderer(project: [u8], media: [u8], cache: [u8], rate: u32, mut error: [u8]) -> u64 = "cadence_plugins_renderer"
+    fn isolate(renderer: u64, track: u64) -> i32 = "cadence_plugins_isolate"
+    fn play(renderer: u64) = "cadence_plugins_play"
+    fn render(renderer: u64, mut pcm: [u8]) -> i32 = "cadence_plugins_render"
+    fn free(renderer: u64) = "cadence_plugins_free"
+}
+
+pub struct PluginsState {
+    entries: Vec<str> = []
+    stamp: str = ""
+    invalid: bool = false
+    print: PluginPrint = PluginPrint {}
+}
+
+priv fn plugins_module(path: str) -> str {
+    if !path.ends_with(".vst3") { return "" }
+    let base = storage_base(path)
+    if base.len() <= 5 { return "" }
+    "$path/Contents/x86_64-linux/${base[0..base.len()-5]}.so"
+}
+
+priv fn plugins_path(path: str) -> bool {
+    if !path.starts_with("/") || path.len() >= 4096 || path.contains("/../") { return false }
+    let pos = 0u64
+    while pos < path.len() {
+        let ch = std.text.scalar_at(path,pos)
+        if ch < 32 || (ch >= 127 && ch <= 159) { return false }
+        pos += std.text.scalar_len(path.byte(pos))
+    }
+    path.ends_with(".clap") || path.ends_with(".vst3") ||
+        plugins_module(storage_dir(storage_dir(storage_dir(path)))) == path
+}
+
+priv fn plugins_format(path: str) -> str {
+    if path.ends_with(".clap") { "clap" } else { "vst3" }
+}
+
+priv fn plugins_identity(binary: str, id: str) -> str needs { PluginsImage } {
+    let sha = j_str(binary,"sha256")
+    if sha.len() != 64 { return "" }
+    for i in 0..64 {
+        let c = sha.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return "" }
+    }
+    let hash = PluginsImage.sha()
+    if hash == 0 { return "" }
+    defer { PluginsImage.drop_hash(hash) }
+    let prefix: [u8;5] = ['v','s','t','3',0]
+    if plugins_format(j_str(binary,"path")) == "vst3" && PluginsImage.update(hash,prefix) != 1 { return "" }
+    let bytes: [u8;32] = [0;32]
+    if PluginsImage.update(hash,sha) != 1 || PluginsImage.update(hash,id) != 1 || PluginsImage.finish(hash,mut bytes) != 1 { return "" }
+    std.enc.hex_32(bytes)
+}
+
+priv fn plugins_lookup(h: Host, id: str) -> str {
+    for entry in h.plugins.entries { if j_str(entry,"id") == id { return entry.clone() } }
+    ""
+}
+
+priv fn plugins_valid(entries: Vec<str>) -> bool needs { PluginsImage } {
+    let seen: Set<str> = Set.new()
+    for entry in entries {
+        let b = j_get(entry,"binary")
+        let d = j_get(entry,"descriptor")
+        let id = j_str(entry,"id")
+        if !plugins_keys(entry," binary descriptor id ") || !plugins_keys(b," path sha256 ") ||
+            !plugins_path(j_str(b,"path")) || !plugins_descriptor(d) || id.len() != 64 ||
+            plugins_identity(b,j_str(d,"clap_id")) != id || !seen.insert(id.clone()) { return false }
+    }
+    true
+}
+
+priv fn plugins_register(entries: Vec<str>) -> bool needs { PluginsOS } {
+    PluginsOS.clear()
+    for entry in entries {
+        let d = j_get(entry,"descriptor")
+        let binary = j_get(entry,"binary")
+        let data = "{\"binary\":$binary,\"clap_id\":${j_get(d,"clap_id")},\"latency_48k\":${j_u64(d,"latency_48k")},\"latency_44100\":${j_u64(d,"latency_44100")}}"
+        if PluginsOS.publish(j_str(entry,"id"),data) != 0 { PluginsOS.clear(); return false }
+    }
+    true
+}
+
+pub fn plugins_start(mut h: Host) -> Reply needs { HostIO } {
+    PluginsOS.clear()
+    let path = "${h.storage.root}/approved-clap.json"
+    if storage_unused(path) { return Reply {} }
+    let file = storage_read(path,33554432)
+    let entries = j_items(file.text)
+    if file.error != "" || !file.text.trim().starts_with("[") || !j_valid(file.text) ||
+        !plugins_valid(entries) || !plugins_register(entries) {
+        h.plugins.invalid = true
+        return Reply { message: "Plug-in shelf unreadable or invalid. No native devices enabled; check approved-clap.json." }
+    }
+    h.plugins.entries = move entries
+    h.plugins.stamp = move file.stamp
+    Reply {}
+}
+
+priv fn plugins_save(mut h: Host, entries: Vec<str>) -> Reply needs { HostIO } {
+    let data = j_array(entries)
+    if data.len() > 33554432 || !plugins_valid(entries) { return Reply { error: "Invalid plug-in shelf or more than 32 MiB of device metadata" } }
+    let saved = storage_atomic("${h.storage.root}/approved-clap.json",data,h.plugins.stamp)
+    if saved.error != "" { return Reply { error: "Cannot safely update plug-in trust. Check the library and restart the studio." } }
+    h.plugins.stamp = move saved.stamp
+    if !plugins_register(entries) {
+        h.plugins.invalid = true
+        h.plugins.entries.clear()
+        return Reply { error: "Shelf saved but native devices disabled until restart" }
+    }
+    h.plugins.entries = entries.clone()
+    h.refresh = true
+    if h.online {
+        let reload = device_load(mut h)
+        if reload.error != "" { return Reply { message: "Shelf saved; audio reload failed: ${reload.error}" } }
+    }
+    Reply {}
+}
+
+priv fn plugins_find(h: Host, installed: bool) -> Reply needs { HostIO } {
+    let folder = "${h.storage.root}/plugins"
+    let dirs: Vec<str> = []
+    if installed {
+        let home = std.sys.Env.var("HOME") ?? ""
+        for ext in ["clap","vst3"] {
+            for root in ["/usr/lib","/usr/local/lib","/run/current-system/sw/lib"] { dirs.push("$root/$ext") }
+            if home.starts_with("/") { dirs.push("$home/.$ext"); dirs.push("$home/.nix-profile/lib/$ext") }
+        }
+    } else {
+        let dir = StorageOS.dir(folder,1)
+        if dir < 0 { return Reply { error: "Use a real plugins folder in the Cadence library" } }
+        StorageOS.close(dir)
+        dirs.push(folder.clone())
+    }
+    let paths: Vec<str> = []
+    let size = 0u64
+    for dir in dirs {
+        let list = std.sys.Fs.list(dir) ?? []
+        for item in list {
+            if !item.name.ends_with(".clap") && !item.name.ends_with(".vst3") { continue }
+            if item.kind is .Other || (item.kind is .Dir && !item.name.ends_with(".vst3")) { continue }
+            let path = "$dir/${item.name}"
+            if !plugins_path(path) { continue }
+            size += path.len()
+            if size > 1500000 { return Reply { error: "Too many installed modules. Use the library plugins folder instead." } }
+            paths.push(move path)
+        }
+    }
+    paths.sort_by(|a: str,b: str| -> std.Ordering { std.text.cmp(storage_base(a),storage_base(b)) })
+    Reply { data: "{\"folder\":${j_quote(folder)},\"files\":${std.json.encode<Vec<str>>(paths)},\"installed\":$installed}" }
+}
+
+priv fn plugins_inspect(input: str) -> Reply needs { PluginsIO } {
+    let data: [u8;4096] = [0;4096]
+    let n = PluginsOS.path(input,mut data)
+    let path = std.text.from_utf8_slice(data[0..n.abs().to_u64()]) ?? ""
+    if !path.ends_with(".clap") && !path.ends_with(".vst3") { return Reply { error: "Choose a readable .clap file or a Linux .vst3 bundle" } }
+    if n < 0 {
+        path = plugins_module(path)
+        let m = PluginsOS.path(path,mut data)
+        if m <= 0 || (std.text.from_utf8_slice(data[0..m.to_u64()]) ?? "") != path {
+            return Reply { error: "Use a .vst3 bundle with a named x86_64-linux module and no internal links" }
+        }
+    }
+    if !plugins_path(path) { return Reply { error: "Choose a readable plug-in path" } }
+    let total = 0u64
+    let sha = plugins_digest(path,-1,mut total)
+    if sha == "" { return Reply { error: "Choose a regular plug-in file up to 256 MiB" } }
+    Reply { data: "{\"path\":${j_quote(path)},\"sha256\":\"$sha\",\"format\":\"${plugins_format(path)}\"}" }
+}
+
+priv fn plugins_probe(op: str, binary: str, id: str) -> str needs { PluginsOS } {
+    let request = "{\"op\":\"$op\",\"rate\":48000,\"devices\":[{\"binary\":$binary,\"clap_id\":${j_quote(id)}}]}"
+    let handle = PluginsOS.start(request)
+    if handle == 0 { return "" }
+    defer { PluginsOS.stop(handle) }
+    let data = std.bytes.Bytes.new()
+    let buf: [u8;16384] = [0;16384]
+    while data.len() <= 33554432 {
+        let n = PluginsOS.reply(handle,mut buf)
+        if n < 0 || n > 16384 { return "" }
+        data.push_bytes(buf[0..n.to_u64()])
+        if n < 16384 {
+            let value = data.into_str() ?? ""
+            if j_valid(value) { return value }
+            break
+        }
+    }
+    ""
+}
+
+priv fn plugins_change(mut h: Host, request: str, trust: bool) -> Reply needs { HostIO } {
+    if h.plugins.invalid { return Reply { error: "Correct the invalid plug-in shelf and restart before changing trust" } }
+    if h.recording || h.device.phase != "" || h.side != "" || h.plugins.print.active {
+        return Reply { error: "Finish the take or print before changing plug-in trust" }
+    }
+    let path = j_str(request,"path")
+    let sha = j_str(request,"sha256")
+    let id = j_str(request,"device")
+    if trust {
+        if !plugins_path(path) || sha.len() != 64 { return Reply { error: "Review this plug-in's path and SHA-256 first" } }
+        let total = 0u64
+        if plugins_digest(path,-1,mut total) != sha { return Reply { error: "Plug-in file changed or missing. Review this build before trusting it." } }
+        if PluginsOS.abi() < 3 { return Reply { error: "Plug-in isolation requires Linux Landlock ABI 3 or later. Nothing was loaded." } }
+    } else {
+        sha = j_str(j_get(plugins_lookup(h,id),"binary"),"sha256")
+        if sha == "" { return Reply { error: "Not an approved plug-in" } }
+    }
+    let entries: Vec<str> = []
+    for entry in h.plugins.entries {
+        let b = j_get(entry,"binary")
+        if j_str(b,"sha256") == sha || (trust && j_str(b,"path") == path) { continue }
+        entries.push(entry.clone())
+    }
+    let count = 0u64
+    if trust {
+        let binary = "{\"path\":${j_quote(path)},\"sha256\":\"$sha\"}"
+        let until = std.sys.Clock.now()+20000000000u64
+        let ids = std.json.decode<Vec<str>>(plugins_probe("list",binary,"")) ?? []
+        if ids.is_empty() || ids.len() > 1024 { return Reply { error: "No compatible plug-in factory. Check the module, isolated worker and Linux sandbox." } }
+        let size = 0u64
+        for key in ids {
+            if std.sys.Clock.now() >= until { break }
+            if key.is_empty() || !plugins_text(key,512) { continue }
+            let desc = plugins_probe("probe",binary,key)
+            if desc.is_empty() || !plugins_descriptor(desc) || j_str(desc,"clap_id") != key { continue }
+            size += desc.len()
+            if size > 33554432 { return Reply { error: "Plug-in descriptors exceed the 32 MiB shelf budget" } }
+            let identity = plugins_identity(binary,key)
+            entries.push("{\"id\":\"$identity\",\"binary\":$binary,\"descriptor\":$desc}")
+            count += 1
+        }
+        if count == 0 { return Reply { error: "No compatible instruments or effects passed isolated probing" } }
+    }
+    let result = plugins_save(mut h,entries)
+    result.data = if trust { "{\"devices\":$count}" } else { "{\"forgotten\":${j_quote(id)}}" }
+    result
+}
+
+pub fn plugins_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
+    if action != "plugin" || h.by_agent { return Reply { error: "Plug-in trust is only available in the editor" } }
+    let op = j_str(request,"do")
+    if op == "find" { return plugins_find(h,j_bool(request,"installed")) }
+    if op == "inspect" { return plugins_inspect(j_str(request,"path")) }
+    if op == "trust" || op == "forget" { return plugins_change(mut h,request,op=="trust") }
+    Reply { error: "Choose Find, Review, Trust or Forget in Sound → Plug-ins" }
+}
