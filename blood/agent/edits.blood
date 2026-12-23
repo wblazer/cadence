@@ -66,7 +66,7 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
         "add_bus" => "Create a bus grouping tracks by ID. For a parallel return use return_fx instead of rerouting the dry signals.",
         "output" => "Route track to a bus target. Omit target for Master.",
         "send" => "Send track to a bus target at db. Send pre-fader with pre:true. Omit db to remove the send.",
-        "duck" => "Supply a sidechain with source track ID, threshold_db, ratio, attack and release. Omit sidechain to disable.",
+        "duck" => "Supply a sidechain with source track ID, threshold_db, ratio, attack_ms and release_ms. Omit sidechain to disable.",
         "arrange" => "Batch selected clips, e.g. action:{\"kind\":\"duplicate\",\"beats\":4}. Project beats.",
         "comp" => "Propose only: edit an audio lead's take lanes. Add by clip ID with action:{\"kind\":\"add\",\"take\":12,\"mute\":true}. Pick by lane in project beats, nudge and blend in milliseconds. Lane zero restores the original.",
         "launch_take" => "Replace the arrangement with runs like [{\"clip\":2,\"start\":0,\"end\":8}]. Use as the only edit, preferably in a proposal. Set once:true on a run for a single pass.",
@@ -75,7 +75,8 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
         "performance_range" => "Change one controller in [start,end) in clip-relative beats. points is a list of {beat,value}.",
         _ => "Use inside edit or propose. IDs are live project IDs. Time units are quarter-note beats.",
     }
-    Reply { data: "{\"kind\":\"edit\",\"description\":${j_quote(help)},\"schema\":$schema}" }
+    let example = j_set(agent_example(op),"op",j_quote(op))
+    Reply { data: "{\"kind\":\"edit\",\"description\":${j_quote(help)},\"schema\":$schema,\"example\":$example}" }
 }
 
 fn agent_check_edits(raw: str, staged: bool) -> str {

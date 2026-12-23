@@ -1,0 +1,160 @@
+namespace host
+
+fn agent_example(op: str) -> str {
+    match op {
+        "tempo" => "{\"bpm\":108}",
+        "tempo_point" => "{\"beat\":16,\"bpm\":132,\"ramp\":true}",
+        "remove_tempo" | "remove_meter" => "{\"beat\":16}",
+        "meter" => "{\"beat\":16,\"numerator\":7,\"denominator\":8}",
+        "time_map" => "{\"bpm\":100,\"map\":{\"tempos\":[{\"beat\":8,\"bpm\":120,\"ramp\":true}],\"meters\":[]}}",
+        "rename" => "{\"name\":\"New version\"}",
+        "length" => "{\"beats\":32}",
+        "loop" => "{\"start\":0,\"end\":8,\"enabled\":true}",
+        "swing" => "{\"amount\":0.13}",
+        "metronome" => "{\"enabled\":true}",
+        "master" => "{\"gain\":0.83}",
+        "add_track" => "{\"name\":\"Answer\",\"instrument\":\"bell\"}",
+        "remove_track" | "duplicate_track" => "{\"track\":1}",
+        "move_track" => "{\"track\":4,\"index\":0}",
+        "add_bus" => "{\"name\":\"Room\",\"tracks\":[1],\"return_fx\":\"reverb\"}",
+        "output" => "{\"track\":1,\"target\":5}",
+        "send" => "{\"track\":1,\"target\":5,\"db\":-16,\"pre\":false}",
+        "duck" => "{\"track\":3,\"sidechain\":{\"source\":1,\"depth_db\":6}}",
+        "track" => "{\"track\":1,\"pan\":-0.15,\"gain\":0.64}",
+        "patch" => "{\"track\":1,\"patch\":{\"tone\":0.6,\"attack\":0.025}}",
+        "preset" => "{\"track\":1,\"name\":\"Linen Tines\"}",
+        "plugin_rack" => "{\"track\":1,\"plugins\":[]}",
+        "inserts" => "{\"track\":1,\"effects\":[{\"kind\":\"tape\",\"mix\":0.4}]}",
+        "automate" => "{\"track\":1,\"param\":\"tone\",\"points\":[{\"beat\":0,\"value\":0.25},{\"beat\":8,\"value\":0.72}]}",
+        "add_clip" => "{\"track\":1,\"start\":16,\"length\":4,\"notes\":[{\"pitch\":67,\"start\":0.5,\"length\":0.7}]}",
+        "remove_clip" | "reverse" => "{\"clip\":2}",
+        "duplicate_clip" => "{\"clip\":2,\"start\":16}",
+        "clip" => "{\"clip\":2,\"muted\":true}",
+        "split" => "{\"clip\":2,\"beat\":4}",
+        "arrange" => "{\"clips\":[2,5],\"action\":{\"kind\":\"duplicate\",\"beats\":8,\"rows\":0}}",
+        "comp" => "{\"clip\":2,\"action\":{\"kind\":\"pick\",\"lane\":1,\"start\":4,\"end\":8}}",
+        "launch_take" => "{\"runs\":[{\"clip\":2,\"start\":0,\"end\":8}],\"end\":8}",
+        "midi_route" => "{\"track\":1,\"clip\":2,\"channel\":3}",
+        "midi_learn" => "{\"track\":1,\"channel\":3,\"cc\":21,\"param\":\"tone\"}",
+        "performance" => "{\"clip\":2,\"points\":[{\"beat\":0,\"state\":{\"bend\":2048}},{\"beat\":1,\"state\":{}}]}",
+        "performance_range" => "{\"clip\":2,\"controller\":\"modulation\",\"start\":0,\"end\":1,\"points\":[{\"beat\":0,\"value\":60}]}",
+        "add_notes" | "replace_notes" => "{\"clip\":2,\"notes\":[{\"pitch\":65,\"start\":0,\"length\":0.75,\"velocity\":0.8}]}",
+        "remove_notes" => "{\"clip\":2,\"notes\":[3]}",
+        "note" => "{\"clip\":2,\"note\":3,\"velocity\":0.61}",
+        "transpose" => "{\"clip\":2,\"semitones\":-12}",
+        "quantize" => "{\"clip\":2,\"grid\":0.25,\"strength\":0.7}",
+        "humanize" => "{\"clip\":2,\"timing\":0.02,\"velocity\":0.06,\"seed\":42}",
+        "velocity" => "{\"clip\":2,\"velocity\":0.7}",
+        _ => "{}",
+    }
+}
+
+priv const AGENT_SPARK: str = "{\"op\":\"patch\",\"track\":1,\"patch\":{\"graph\":{\"name\":\"Spark\",\"left\":2,\"nodes\":[{\"id\":1,\"unit\":{\"kind\":\"osc\",\"wave\":\"sine\",\"ratio\":2}},{\"id\":2,\"unit\":{\"kind\":\"osc\",\"wave\":\"sine\",\"phase\":1,\"index\":0.18}}]}}}"
+
+priv const AGENT_PULSE: str = "{\"op\":\"patch\",\"track\":1,\"patch\":{\"sustain\":0.8,\"graph\":{\"name\":\"Five in the air\",\"left\":7,\"nodes\":[{\"id\":1,\"unit\":{\"kind\":\"phase\",\"sync\":\"bar\",\"cycles\":2}},{\"id\":2,\"unit\":{\"kind\":\"lane\",\"phase\":1,\"values\":[0,12,7,0,14,7,12,19]}},{\"id\":3,\"unit\":{\"kind\":\"control\",\"source\":\"wheel\"}},{\"id\":4,\"unit\":{\"kind\":\"pulse\",\"phase\":1,\"steps\":8,\"hits\":5,\"fill\":3}},{\"id\":5,\"unit\":{\"kind\":\"envelope\",\"gate\":4,\"sustain\":0.32,\"release\":0.08}},{\"id\":6,\"unit\":{\"kind\":\"osc\",\"wave\":\"triangle\",\"pitch\":2}},{\"id\":7,\"unit\":{\"kind\":\"multiply\",\"a\":5,\"b\":6}}]}}}"
+
+fn agent_recipes() -> Reply {
+    let presets: Vec<str> = [
+        "{\"label\":\"Spark\",\"edits\":[$AGENT_SPARK]}",
+        "{\"label\":\"Five in the air\",\"edits\":[$AGENT_PULSE]}",
+        "{\"label\":\"Night drive\",\"edits\":[{\"op\":\"inserts\",\"track\":1,\"effects\":[{\"kind\":\"low_cut\"},{\"kind\":\"tape\",\"amount\":0.23},{\"kind\":\"auto_pan\",\"mix\":0.4}]}]}",
+        "{\"label\":\"Behind the beat\",\"edits\":[{\"op\":\"quantize\",\"clip\":2,\"grid\":0.25,\"strength\":0.62},{\"op\":\"humanize\",\"clip\":2,\"timing\":0.023,\"velocity\":0.06,\"seed\":41}]}",
+        "{\"label\":\"Orbital glass\",\"edits\":[{\"op\":\"patch\",\"track\":1,\"patch\":{\"layer\":\"bell\",\"layer_mix\":0.2,\"layer_semitones\":12,\"lfo_rate\":0.16,\"mods\":[{\"source\":\"lfo\",\"target\":\"pan\",\"amount\":0.24}]}},{\"op\":\"track\",\"track\":1,\"reverb\":0.21,\"delay\":0.12}]}",
+        "{\"label\":\"Mirror answer\",\"edits\":[{\"op\":\"duplicate_clip\",\"clip\":2,\"id\":81,\"start\":16},{\"op\":\"reverse\",\"clip\":81},{\"op\":\"transpose\",\"clip\":81,\"semitones\":-12},{\"op\":\"velocity\",\"clip\":81,\"velocity\":0.52}]}"
+    ]
+    Reply { data: "{\"how\":\"Inspect the live IDs, selection and current revision first. Adapt one recipe and pass its label and edits to propose with if_revision. Choose an unused ID instead of 81. Check timing and leave Keep or Discard to the musician.\",\"drums\":\"MIDI kick 36, rim 37, snare 38, clap 39, tom 41, closed/open hats 42/46, crash 49, ride 51, shaker 70, perc 75\",\"recipes\":${j_array(presets)}}" }
+}
+
+fn agent_effects() -> Reply {
+    let processors: Vec<str> = []
+    for kind in std.text.split_whitespace(MODEL_FX) {
+        let defaults = model_effect("{\"kind\":${j_quote(kind)}}",true) ?? ""
+        if defaults.is_empty() { return Reply { error: "No defaults for $kind" } }
+        let controls = match kind {
+            "drive" => "saturation|low-pass|symmetry (0.5 centered)",
+            "filter" => "resonance|cutoff|low / band / high-pass",
+            "chorus" => "depth|delay center|rate",
+            "delay" => "feedback|damping cutoff|rhythmic division",
+            "reverb" => "diffusion and wet level|damping cutoff|decay",
+            "compressor" => "compression and makeup|attack|release",
+            "bell_eq" => "gain −15 to +15 dB|frequency 30×2^(9t) Hz|Q 0.25×2^(5u)",
+            "low_cut" => "Q 0.5×2^(2a)|cutoff 20×2^(7t) Hz|slope 12 to 24 dB/oct",
+            "tape" => "drive 0–18 dB|roll-off 4000×2^(2t) Hz|wow 0–3 ms",
+            "pump" => "duck 0–24 dB|gradual to fast recovery|cycle ¼, ½, 1, 2 or 4 beats",
+            "auto_pan" => "depth|sine to soft square|cycle ¼, ½, 1, 2, 4, 8 or 16 beats",
+            "phaser" => "feedback 0–80%|center 100×2^(5t) Hz|rate 0.05×2^(6u) Hz",
+            _ => { return Reply { error: "Unknown insert effect $kind" } },
+        }
+        processors.push("{\"defaults\":$defaults,\"controls\":${std.json.encode(controls.split("|"))}}")
+    }
+    Reply { data: "{\"description\":\"Use inserts to replace the chain (up to six). Omit track for Master. Mix runs from dry (0) to wet (1). Controls are amount (a), tone (t), time (u) in order, range 0–1. Pump follows the beat, not a sidechain.\",\"processors\":${j_array(processors)}}" }
+}
+
+priv fn agent_unit_fields(kind: str) -> str {
+    match kind {
+        "input" => "!channel:left,right",
+        "beat" => "wave:wave beats:n:0.0625:64 offset:n:0:1",
+        "follower" => "!input:port attack:n:0.0001:2 release:n:0.0001:5",
+        "osc" => "wave:wave ratio:n:0.0625:32 detune:n:-100:100 pitch:port phase:port index:n:-4:4 width:n:0.05:0.95",
+        "noise" => "color:white,pink,brown",
+        "lfo" => "wave:wave hz:n:0.01:200 offset:n:0:1",
+        "control" => "!source:morph,motion,tone,resonance,width,velocity,gate,key,random,wheel,pressure,brightness,expression,bend",
+        "envelope" => "attack:n:0:20 decay:n:0:20 sustain:n:0:1 release:n:0:20 gate:port",
+        "steps" => "!hz:n:0.01:200 !values:values",
+        "phase" => "sync:song,note,bar cycles:u:1:32 span:u:1:32 offset:n:0:1",
+        "lane" => "!phase:port shift:port mode:hold,slide length:u:1:8 !values:values",
+        "pulse" => "!phase:port fill:port steps:u:1:32 hits:u:0:32 rotate:u:0:31 width:n:0.05:0.95",
+        "constant" => "!value:n:-64:64",
+        "scale" => "!input:port gain:n:-64:64 bias:n:-64:64",
+        "add" | "multiply" => "!a:port !b:port",
+        "mix" => "!a:port !b:port balance:n:0:1 modulation:port depth:n:-2:2",
+        "filter" => "!input:port mode:lowpass,highpass,bandpass,notch hz:n:10:24000 resonance:n:0:1 cutoff:port octaves:n:-10:10",
+        "shape" => "!input:port mode:soft,fold,clip,crush drive:n:0.1:16",
+        "resonate" => "!input:port ratio:n:0.0625:32 decay:n:0.005:12",
+        "hold" => "!input:port !clock:port",
+        "slew" => "!input:port !seconds:n:0.00001:10",
+        _ => "",
+    }
+}
+
+priv const AGENT_PORT: str = "{\"type\":\"integer\",\"minimum\":1,\"maximum\":65535}"
+
+priv fn agent_unit_schema(kind: str) -> str {
+    let fields = agent_unit_fields(kind)
+    if fields.is_empty() { return "" }
+    let required: Vec<str> = ["\"kind\""]
+    let props = "{\"kind\":{\"const\":${j_quote(kind)}}}"
+    for token in std.text.split_whitespace(fields) {
+        let parts = token.split(":")
+        let key = parts[0].clone()
+        if key.starts_with("!") { key = key[1..].clone(); required.push(j_quote(key)) }
+        let t = parts[1]
+        let spec = if t == "port" { AGENT_PORT }
+            else if t == "values" { "{\"type\":\"array\",\"minItems\":8,\"maxItems\":8,\"items\":{\"type\":\"number\",\"minimum\":-48,\"maximum\":48}}" }
+            else if t == "u" || t == "n" {
+                let number = if t == "u" { "integer" } else { "number" }
+                "{\"type\":\"$number\",\"minimum\":${parts[2]},\"maximum\":${parts[3]}}"
+            } else {
+                let options = if t == "wave" { "sine,triangle,saw,pulse" } else { t.clone() }
+                "{\"type\":\"string\",\"enum\":${std.json.encode(options.split(","))}}"
+            }
+        props = j_set(props,key,spec)
+    }
+    "{\"type\":\"object\",\"properties\":$props,\"required\":${j_array(required)},\"additionalProperties\":false}"
+}
+
+fn agent_graph(op: str, exact: bool) -> Reply {
+    if op.starts_with("graph.") {
+        let schema = agent_unit_schema(op[6..].clone())
+        if schema.is_empty() { return Reply { error: "Unknown unit. Use describe graph to see all kinds." } }
+        if exact { return Reply { data: schema } }
+        return Reply { data: "{\"kind\":\"unit\",\"schema\":$schema}" }
+    }
+    let kinds = std.text.split_whitespace("input beat follower osc noise lfo control envelope steps phase lane pulse constant scale add multiply mix filter shape resonate hold slew")
+    let unit = "{\"type\":\"object\",\"required\":[\"kind\"],\"properties\":{\"kind\":{\"type\":\"string\",\"enum\":${std.json.encode(kinds)}}}}"
+    let nodes = "{\"type\":\"array\",\"minItems\":1,\"maxItems\":32,\"items\":{\"type\":\"object\",\"required\":[\"id\",\"unit\"],\"properties\":{\"id\":$AGENT_PORT,\"unit\":$unit},\"additionalProperties\":false}}"
+    let schema = "{\"type\":\"object\",\"required\":[\"nodes\",\"left\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":64},\"nodes\":$nodes,\"left\":$AGENT_PORT,\"right\":$AGENT_PORT},\"additionalProperties\":false}"
+    if exact { return Reply { data: schema } }
+    let guide = "Use patch.graph as an instrument, or patch.fx_graph before inserts with fx_wet from 0 to 1. Connect 1–32 nodes by local IDs without feedback. Omit right for mono. Use clear_graph or clear_fx_graph to remove. Input and beat require FX. Phase, lane, pulse and performance controls require an instrument. Use graph.<kind> for unit fields; pulse hits cannot exceed steps and rotate must be smaller than steps. See library for working circuits."
+    Reply { data: "{\"kind\":\"graph\",\"description\":${j_quote(guide)},\"example\":$AGENT_SPARK,\"rhythm_example\":$AGENT_PULSE,\"schema\":$schema}" }
+}

@@ -121,6 +121,9 @@ priv fn agent_permission(h: Host, op: str) -> str {
     if !h.device.phase.is_empty() { return "A musician is recording or reviewing audio. Wait until the take is added or discarded." }
     if h.recording && !h.take.author && op != "panic" { return "A musician is recording. Wait for the take to finish." }
     if h.now < h.hand_until && op != "note_off" && op != "panic" { return "A hand edit is in progress. Wait for the musician to finish and inspect status." }
+    if !h.side.is_empty() && " save save_patch recall_patch new open recover song import ".contains(" $op ") {
+        return "Keep or discard the take first. Ask the musician before changing the shared song."
+    }
     ""
 }
 
