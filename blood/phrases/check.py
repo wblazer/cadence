@@ -79,25 +79,24 @@ def handoff(root, desk):
     assert desk.generation == old+1 and row["author"] == "you"
     assert row["repeats"][5]["notes"] == list(range(125, 130))
     frame = desk.wait(lambda x: x["kind"] == "phrases" and x["generation"] == desk.generation)
-    assert frame["phrases"] == [row] and frame["pending"] is None
+    assert frame["phrases"] == [row] and frame.get("pending") is None
     key = row["phrase"]
     desk.send("edit", edits=[note(127, start=21.75, velocity=0.743), note(114, pitch=76)])
     hand = desk.command("project")
     links = desk.command("phrases", phrase=key)
     pitch = dict(kind="pitch", phrase=key, note=127, pitch=71)
-    assert "musician" in agent(root, desk, dict(kind="unlink", phrase=key), ok=False)
     assert "Stale" in agent(root, desk, pitch, ok=False, offset=-1)
     for bad in [dict(note=0), dict(note=999), dict(pitch=74), dict(pitch=128), dict(pitch="71"), dict(other=1)]:
         fail(desk, **(pitch | bad))
     fail(desk, kind="link", clip=2, beats=4)
     assert desk.command("project") == hand and desk.command("phrases", phrase=key) == links
     receipt = agent(root, desk, pitch)
-    assert receipt["staged"] and receipt["repeats"] == 8 and receipt["kept"] == []
+    assert receipt["committed"] and receipt["repeats"] == 8 and receipt["kept"] == []
     assert receipt["label"] == "D5 → B4 in 8 repeats"
     assert receipt["lines"] == ["03.4.1 · E5 keeps its own pitch",
                                 "06.2.4 · B4 keeps its own timing and dynamics"], receipt
     b = desk.command("phrases", phrase=key)
-    assert b["pending"] == {k: receipt[k] for k in ("label", "lines", "kept")}
+    assert "pending" not in b and receipt["undo"]["author"] == "agent"
     assert b["phrases"][0]["shared"][2]["pitch"] == 71
     assert [d["text"] for d in b["phrases"][0]["repeats"][5]["different"]] == ["B4 0.25 later", "B4 60% → 74%"]
     expected = copy.deepcopy(hand)
@@ -105,32 +104,24 @@ def handoff(root, desk):
         if n["id"] in range(102, 140, 5):
             n["pitch"] = 71
     assert desk.command("project") == expected
-    desk.command("compare", side="a")
-    assert desk.command("project") == hand
-    assert desk.command("phrases", phrase=key)["phrases"] == links["phrases"]
-    fail(desk, **pitch)
-    fail(desk, kind="unlink", phrase=key)
-    desk.send("undo", ok=False)
-    desk.send("keep")
     assert desk.command("project") == expected
-    assert desk.command("phrases", phrase=key) == dict(b, pending=None)
+    assert desk.command("phrases", phrase=key) == b
     desk.send("undo")
     assert desk.command("project") == hand and desk.command("phrases", phrase=key) == links
     desk.send("redo")
-    assert desk.command("project") == expected and desk.command("phrases", phrase=key) == dict(b, pending=None)
-    print("8/8 first D5s; second D5, bar-three E5 and late/louder bar six intact; agent/desktop, guards, Keep from A, Undo/Redo")
+    assert desk.command("project") == expected and desk.command("phrases", phrase=key) == b
+    print("8/8 first D5s; second D5, bar-three E5 and late/louder bar six intact; agent/desktop, guards, named edit, Undo/Redo")
     desk.send("edit", edits=[note(104, pitch=72, velocity=0.95)])
     changes = dict(kind="carry", phrase=key, repeat=1, only=[dict(note=104, field="pitch")])
     carry = desk.command("phrase", action=changes)
     assert carry["repeats"] == 6 and carry["kept"][0]["note"] == 114
-    desk.send("discard")
+    desk.send("undo")
     assert desk.command("phrase", action=changes)["lines"] == carry["lines"]
-    desk.send("keep")
     fail(desk, **changes)
-    desk.command("phrase", action=dict(kind="unlink", phrase=key))
+    assert agent(root, desk, dict(kind="unlink", phrase=key))["unlinked"] == key
     desk.send("undo")
     assert not desk.command("phrases")["phrases"]
-    print("Selective pitch carry, local conflict preserved, Discard, stale pick rejected, Unlink survives Undo")
+    print("Selective pitch carry, local conflict preserved, Undo, stale pick rejected, Unlink survives Undo")
 
 
 def copies(root, desk):
@@ -141,23 +132,25 @@ def copies(root, desk):
     for commit in (False, True):
         receipt = desk.command("phrase", action=action)
         assert receipt["repeats"] == 7 and len(receipt["created"]["notes"]) == 35
-        assert desk.command("phrases")["phrases"][0]["phrase"] == 0
-        desk.command("compare", side="a")
-        assert desk.command("phrases")["phrases"] == []
-        desk.send("keep" if commit else "discard")
+        assert desk.command("phrases")["phrases"][0]["phrase"] == receipt["phrase"]
+        if commit:
+            assert receipt["phrase"] > first and set(receipt["created"]["notes"]).isdisjoint(ids)
+        else:
+            first, ids = receipt["phrase"], receipt["created"]["notes"]
+            desk.send("undo")
         if not commit:
             assert desk.command("project") == original and not desk.command("phrases")["phrases"]
-    links = desk.command("phrases", phrase=1)
+    links = desk.command("phrases", phrase=receipt["phrase"])
     assert len(links["phrases"][0]["repeats"]) == 8
     desk.send("undo")
     assert desk.command("project") == original and not desk.command("phrases")["phrases"]
     desk.send("redo")
-    assert desk.command("phrases", phrase=1) == links
+    assert desk.command("phrases", phrase=receipt["phrase"]) == links
     desk.send("undo")
     desk.send("edit", edits=[note(102, pitch=71)])
     desk.send("redo", ok=False)
     assert not desk.command("phrases")["phrases"]
-    print("7 in-clip copies; 35 new IDs, A/B, Discard, Keep, Undo/Redo, history fork")
+    print("7 in-clip copies; 35 new IDs, stable links and disjoint IDs across history branches")
 
 
 def assert_no_change(desk, **action):
@@ -184,7 +177,7 @@ def exceptions(root, desk):
         "C5 keeps its own pitch", "B4 already plays here", "D5 is left out here"]
     assert "02.2.4 · D5 keeps its own timing and dynamics" in answer["lines"]
     assert notes(desk)[117]["pitch"] == 71
-    desk.send("discard")
+    desk.send("undo")
     desk.send("edit", edits=[note(117, pitch=70)])
     assert "No linked notes can change" in assert_no_change(desk, **pitch)
     fixture(desk, 2)
@@ -193,7 +186,7 @@ def exceptions(root, desk):
     result = desk.command("phrase", action=dict(kind="carry", phrase=key, repeat=1))
     assert result["lines"] == ["02.2.4 · B4 keeps its own timing"]
     assert notes(desk)[107]["start"] == 5.75
-    desk.send("discard")
+    desk.send("undo")
     print("Missing match, local anchor, overlap, all-conflict refusal, pitch and local timing in the same move")
 
 
@@ -204,18 +197,16 @@ def add_remove(root, desk):
     desk.send("edit", edits=[note(108, pitch=68), dict(op="add_notes", clip=2, notes=[new]),
                              dict(op="remove_notes", clip=2, notes=[103])])
     carry = dict(kind="carry", phrase=key, repeat=1)
-    pending = desk.command("phrase", action=carry)
-    assert [k["text"] for k in pending["kept"]] == ["G#4 was changed here, so it stays"]
-    desk.send("keep")
+    receipt = desk.command("phrase", action=carry)
+    assert [k["text"] for k in receipt["kept"]] == ["G#4 was changed here, so it stays"]
     after = notes(desk)
     assert 113 not in after and after[108]["pitch"] == 68
     row = desk.command("phrases", phrase=key)["phrases"][0]
     ids = [r["notes"][-1] for r in row["repeats"]]
-    assert ids == [900, *pending["created"]["notes"]]
+    assert ids == [900, *receipt["created"]["notes"]]
     assert [after[i]["start"] for i in ids] == [1, 5, 9, 13]
     desk.send("edit", edits=[note(ids[2], pitch=62)])
     desk.command("phrase", action=carry | {"repeat": 3})
-    desk.send("keep")
     assert {notes(desk)[i]["pitch"] for i in ids} == {62}
     print("Add/remove by ID, changed local note retained, newly minted notes linked on subsequent carry")
 
@@ -229,7 +220,7 @@ def presence(root, desk):
     assert "split" in assert_no_change(desk, kind="carry", phrase=key, repeat=3)
     desk.send("edit", edits=[note(100, pitch=60)])
     assert desk.command("phrase", action=dict(kind="carry", phrase=key, repeat=1))["repeats"] == 1
-    desk.send("discard")
+    desk.send("undo")
     fixture(desk, 1)
     desk.send("edit", edits=[dict(op="duplicate_clip", clip=2, id=20, start=8),
                              dict(op="duplicate_clip", clip=2, id=30, start=16)])
@@ -246,15 +237,14 @@ def presence(root, desk):
     assert "deleted" in assert_no_change(desk, kind="carry", phrase=key, repeat=3)
     assert desk.command("phrase", action=dict(kind="carry", phrase=key, repeat=1))["repeats"] == 1
     assert desk.command("clip", clip=40)["notes"][2]["pitch"] == 74
-    desk.send("keep")
     desk.send("undo")
     desk.send("undo")
     assert desk.command("phrases", phrase=key)["phrases"] == [row]
     desk.send("new")
-    for _ in range(3):
-        desk.send("undo")
-        assert not desk.command("phrases")["phrases"]
-    print("Explicit clips, overlap refusal, split, moved/renamed, deleted and independent duplicate; no stale links across Open history")
+    assert not desk.command("phrases")["phrases"]
+    desk.send("undo")
+    assert desk.command("phrases", phrase=key)["phrases"] == [row]
+    print("Explicit clips, overlap refusal, split, moved/renamed, deleted and independent duplicate; links restored across Open history")
 
 
 def recycled(root, desk):
@@ -262,22 +252,24 @@ def recycled(root, desk):
     key = link(desk)["phrase"]
     gone = notes(desk)[112]
     desk.send("edit", edits=[dict(op="remove_notes", clip=2, notes=[112])])
-    for op in ("edit", "propose"):
-        desk.command(op, label="Reinsert", edits=[dict(op="add_notes", clip=2, notes=[gone])])
-        if op == "propose":
-            desk.send("keep")
+    for route in ("action", "command"):
+        write = dict(label="Reinsert", edits=[dict(op="add_notes", clip=2, notes=[gone])])
+        if route == "action":
+            desk.send("edit", **write)
+        else:
+            desk.command("edit", **write)
         desk.send("edit", edits=[note(102, pitch=71)])
         action = dict(kind="carry", phrase=key, repeat=1)
         assert desk.command("phrase", action=action)["repeats"] == 2
         assert notes(desk)[112]["pitch"] == 74
-        desk.send("discard")
+        desk.send("undo")
         desk.send("undo")
         desk.send("undo")
     desk.send("undo")
     desk.send("edit", edits=[note(102, pitch=71)])
     assert desk.command("phrase", action=action)["repeats"] == 3
     assert notes(desk)[112]["pitch"] == 71
-    desk.send("discard")
+    desk.send("undo")
     fixture(desk, 4)
     desk.send("edit", edits=[dict(op="remove_notes", clip=2, notes=[112])])
     desk.send("edit", edits=[dict(op="add_notes", clip=2, notes=[gone])])
@@ -289,7 +281,7 @@ def recycled(root, desk):
     desk.send("redo")
     desk.send("redo")
     assert desk.command("phrases", phrase=row["phrase"])["phrases"] == [row]
-    print("Reused ID detached on edit and proposal Keep, original ownership restored by Undo")
+    print("Reused ID detached on edit and command, original ownership restored by Undo")
 
 
 def alignment(root, desk):
@@ -306,13 +298,13 @@ def alignment(root, desk):
     assert desk.command("phrase", action=dict(kind="carry", phrase=row["phrase"], repeat=1))["repeats"] == 6
     now = notes(desk)
     assert (now[129]["pitch"], now[129]["start"], now[129]["velocity"], now[127]["pitch"]) == (71, 21.06, 0.72, 74)
-    desk.send("discard")
+    desk.send("undo")
     fixture(desk, 3)
     row = link(desk)
     desk.send("edit", edits=[dict(op="transpose", clip=2, notes=[102, 107, 112], semitones=-3)])
     desk.send("edit", edits=[dict(op="tempo", bpm=120)])
     desk.send("undo")
-    assert desk.command("phrase", action=dict(kind="carry", phrase=row["phrase"], repeat=2)) == dict(staged=False, repeats=0)
+    assert desk.command("phrase", action=dict(kind="carry", phrase=row["phrase"], repeat=2)) == dict(committed=False, repeats=0)
     desk.send("redo")
     assert all(not r["different"] for r in desk.command("phrases")["phrases"][0]["repeats"])
     desk.send("undo")
@@ -341,7 +333,6 @@ def boundaries(root, desk):
                              dict(op="performance", clip=2, points=[dict(beat=1, state=dict(bend=2048))])])
     assert "wheel" in assert_no_change(desk, kind="copy", clip=2, beats=4, copies=1)
     desk.command("phrase", action=dict(kind="copy", clip=2, copies=1))
-    desk.send("keep")
     clips = desk.command("project")["tracks"][0]["clips"]
     assert len(clips) == 2 and all(c["muted"] and c["performance"][0]["state"]["bend"] == 2048 for c in clips)
     fixture(desk, 1)
@@ -361,7 +352,6 @@ def low_tide(root, desk):
     copy_action = dict(kind="copy", clip=2, copies=2)
     result = desk.command("phrase", action=copy_action)
     assert len(result["created"]["clips"]) == 2
-    desk.send("keep")
     target = root / "kept.cadence"
     desk.send("save_as", path=str(target))
     saved = json.loads(target.read_bytes())
@@ -380,7 +370,6 @@ def low_tide(root, desk):
     assert desk.command("phrases", phrase=2)["phrases"] == [row]
     receipt = desk.command("phrase", action=dict(kind="pitch", phrase=row["phrase"], note=802, pitch=55))
     assert receipt["repeats"] == 2
-    desk.send("keep")
     desk.send("undo")
     assert desk.command("project") == original
     desk.send("new")
@@ -388,7 +377,7 @@ def low_tide(root, desk):
     desk.send("redo")
     assert not desk.command("phrases")["phrases"]
     desk.send("undo")
-    assert not desk.command("phrases")["phrases"]
+    assert desk.command("phrases", phrase=row["phrase"])["phrases"] == [row]
     print("Low Tide: full clip copies keep wheel/touch data through real save; session-only links; meter-aware pitch and Undo")
 
 

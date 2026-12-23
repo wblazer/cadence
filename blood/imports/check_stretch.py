@@ -27,11 +27,13 @@ def wait(s, job, expected="ready"):
             continue
         assert state["state"] == expected, state
         if expected == "ready":
-            assert percent == 100 and status["variation"]["side"] == "b"
+            assert percent == 100 and state["committed"] and "variation" not in status
+            assert state["undo"] == status["undo"] and state["undo"]["author"] == state["author"]
+            assert state["version"] == s.command("versions")["current"]
             if state["author"] == "agent":
                 assert not status["transport"]["playing"]
         else:
-            assert status["variation"] is None
+            assert not state.get("committed") and "variation" not in status
         return state
     raise TimeoutError(state)
 
@@ -50,9 +52,6 @@ def pitch(s):
     assert job["state"] == "rendering"
     state = wait(s, job["job"])
     assert state["seconds"] == 1.2 and state["input_source"] == source
-    s.command("compare",side="a")
-    s.command("compare",side="b")
-    s.command("keep")
     _, changed = s.saved()
     assert changed["media"][0] == original["media"][0]
     pcm = base64.b64decode(changed["media"][-1]["sample"]["pcm_f32le"])
@@ -75,16 +74,15 @@ def pitch(s):
     job = s.agent("stretch",semitones=-3)
     assert job["input_source"] == source
     wait(s,job["job"])
-    s.command("keep")
     _, again = s.saved()
     assert len(again["media"]) == 2
     assert again["tracks"][-1]["clips"][0]["audio"]["original"]["linear_pitch"] == 4
-    assert s.command("stretch",restore=True)["state"] == "ready"
-    s.command("keep")
+    restore = s.command("stretch",restore=True)
+    assert restore["state"] == "ready" and restore["committed"]
     _, restored = s.saved()
     assert restored["media"] == original["media"]
     assert restored["tracks"][-1]["clips"][0]["length"] == original["tracks"][-1]["clips"][0]["length"]
-    print(f"Music: 220 Hz → {target:.4f} Hz, error {error} cents; 57,600 frames, mono null exact; A/B, undo/redo, redraw from original and Restore")
+    print(f"Music: 220 Hz → {target:.4f} Hz, error {error} cents; 57,600 frames, mono null exact; immediate edit, undo/redo, redraw from original and Restore")
     s.send("new")
 
 
@@ -106,7 +104,6 @@ def drums(s):
     job = s.command("stretch",beats=2,anchors=[{"seconds":.3,"beat":1}],mode="drums")
     state = wait(s,job["job"])
     assert state["attacks"] == len(hits)
-    s.command("keep")
     _, doc = s.saved()
     pcm = base64.b64decode(doc["media"][-1]["sample"]["pcm_f32le"])
     frames = list(struct.iter_unpack("<ff",pcm))
@@ -166,13 +163,19 @@ def disk(s):
     assert s.generation == before and set(s.media.iterdir()) == cache
     sidecar.write_bytes((s.media/material).read_bytes())
     job = s.command("stretch",seconds=36,semitones=3)["job"]
-    wait(s,job)
+    first = wait(s,job)
     assert len(set(s.media.iterdir())-cache) == 1
-    s.command("discard")
-    assert set(s.media.iterdir()) == cache and s.saved()[1] == original
-    job = s.command("stretch",seconds=36,semitones=3)["job"]
-    wait(s,job)
-    s.command("keep")
+    first_audio, = set(s.media.iterdir())-cache
+    first_pcm = first_audio.read_bytes()
+    s.command("undo")
+    assert first_audio.read_bytes() == first_pcm and s.saved()[1] == original
+    job = s.command("stretch",seconds=36,semitones=-3)["job"]
+    second = wait(s,job)
+    assert second["version"] != first["version"]
+    s.command("restore", version=first["version"])
+    assert first_audio.read_bytes() == first_pcm
+    assert not s.command("listen", start=0, beats=1)["analysis"]["silent"]
+    s.command("restore", version=second["version"])
     _, changed = s.saved()
     linked = changed["media"][-1]["sample"]["disk"]
     assert linked["frames"] == 288000
@@ -183,7 +186,7 @@ def disk(s):
     assert s.saved()[1] == original
     s.send("redo")
     assert s.saved()[1] == changed and saved.exists()
-    print("Disk: 32s reversed trim → 36s / 288,000 frames; stale job, author, selection and revision guards; no temporary files or edits after cancellation/discard or concurrent source change")
+    print("Disk: 32s reversed trim → 36s / 288,000 frames; stale job, author, selection and revision guards; cancellation cleanup and both rendered branches intact")
 
 
 def closing(exe):
