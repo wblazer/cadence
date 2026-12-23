@@ -119,6 +119,17 @@ def main(executable, sessions):
             fresh.send("redo")
             detached(fresh, "Eight bars")
             print("Recover previous session, Undo to startup and Redo: OK")
+            stack = root / "Salt Glass.cadence"
+            shutil.copyfile(Path(sessions) / "Salt Glass" / stack.name, stack)
+            fresh.send("open", path=str(stack))
+            pick = dict(op="comp", clip=153, action=dict(kind="pick", lane=2, start=4, end=6))
+            proposal = fresh.command("propose", label="Try the second lane", edits=[pick])
+            assert proposal["cue"]["start"] == 4 and proposal["cue"]["beats"] == 4
+            fresh.command("cue", enabled=True)
+            assert fresh.pulse()["beat"] >= 4
+            fresh.send("discard")
+            assert fresh.pulse()["beat"] == 0
+            print("Comp pick cues its bar, not the entire recording: OK")
         finally:
             fresh.close()
 

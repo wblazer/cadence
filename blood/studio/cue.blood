@@ -99,6 +99,29 @@ fn host_cue_span(h: Host) -> HostCue {
     let length = h.length.max(j_f64(h.other,"length"))
     let (a,b) = host_cue_conductor(h)
     let (first,last) = if a < b { (a,b) } else { host_cue_music(h,length) }
+    host_cue_bars(h,first,last,length)
+}
+
+pub fn host_cue_range(mut h: Host, first: f64, last: f64) {
+    if h.side != "b" || h.cue.active || first < 0.0 || first >= last || last > h.cue.length { return }
+    h.cue = host_cue_bars(h,first,last,h.cue.length)
+}
+
+fn host_cue_picks(mut h: Host, edits: str) {
+    let first = h.cue.length
+    let last = 0.0f64
+    for edit in j_items(edits) {
+        if j_str(edit,"op") != "comp" { return }
+        let action = j_get(edit,"action")
+        if j_str(action,"kind") == "pick" {
+            first = first.min(j_f64(action,"start"))
+            last = last.max(j_f64(action,"end"))
+        }
+    }
+    if first < last { host_cue_range(mut h,first,last) }
+}
+
+fn host_cue_bars(h: Host, first: f64, last: f64, length: f64) -> HostCue {
     let bars = model_bars_until(h.clock,first+0.000000001)
     let index = if bars == 0 { 0u64 } else { bars-1 }
     let start = model_bar_start(h.clock,index)
