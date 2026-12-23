@@ -1,0 +1,15 @@
+Package {
+    name: "host"
+    entry: "host.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["cadence_plugins_*"]
+        linux: Link {
+            c_sources: ["image.c","sandbox.c","abi.c"]
+            c_flags: ["-std=gnu23"]
+            include_dirs: ["."]
+            ld_flags: ["-L."]
+            libs: ["cadence_vst3","stdc++","m","dl","crypto"]
+        }
+    } }
+    batches: [Batch { name: "worker", include: ["worker/*.blood"] }]
+}

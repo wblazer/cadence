@@ -1,0 +1,154 @@
+namespace host
+
+priv extern service Native {
+    fn prepare() -> i32 = "cadence_plugins_prepare"
+    fn restrict(strict: i32) -> i32 = "cadence_plugins_restrict"
+    fn recv(mut buf: [u8]) -> i32 = "cadence_plugins_recv"
+    fn send(data: [u8]) -> i32 = "cadence_plugins_send"
+    fn block(mut time: [f64], mut audio: [f32], mut events: [i32]) -> i32 = "cadence_plugins_block"
+    fn output(serial: f64, audio: [f32]) -> i32 = "cadence_plugins_output"
+    fn load(fd: i32, vst: i32) -> u64 = "cadence_plugins_load"
+    fn unload(handle: u64) = "cadence_plugins_unload"
+    fn count(handle: u64) -> i32 = "cadence_plugins_count"
+    fn info(handle: u64, index: i32, device: u64, field: i32, mut buf: [u8]) -> i32 = "cadence_plugins_info"
+    fn create(handle: u64, index: i32, rate: u32, mut layout: [i32]) -> u64 = "cadence_plugins_create"
+    fn destroy(device: u64) = "cadence_plugins_destroy"
+    fn control(device: u64, index: i32, mut data: [f64], mut name: [u8], mut group: [u8]) -> i32 = "cadence_plugins_control"
+    fn process(device: u64, time: [f64], events: [i32], changes: [f64], input: [f32], mut output: [f32]) -> i32 = "cadence_plugins_process"
+}
+
+priv struct Module { fd: i32, vst: i32, handle: u64 = 0, ids: Vec<str> = [] }
+
+priv fn info(module: Module, index: i32, device: u64, field: i32) -> str needs { Native } {
+    let data: [u8;512] = [0;512]
+    let n = Native.info(module.handle,index,device,field,mut data)
+    if n <= 0 || n > 512 { return "" }
+    let text = (std.text.from_utf8_slice(data[0..n.to_u64()]) ?? "").trim()
+    let result = ""
+    let pos = 0u64
+    let count = 0u64
+    while pos < text.len() && (field != 1 || count < 64) {
+        let ch = std.text.scalar_at(text,pos)
+        let next = pos + std.text.scalar_len(text.byte(pos))
+        if ch >= 32 && (ch < 127 || ch > 159) { result.push(text[pos..next]); count += 1 }
+        pos = next
+    }
+    result
+}
+
+priv fn reply(text: str) -> bool needs { Native } {
+    let bytes: [u8] = text
+    let pos = 0u64
+    while pos+16384 <= bytes.len() {
+        if Native.send(bytes[pos..pos+16384]) != 16384 { return false }
+        pos += 16384
+    }
+    Native.send(bytes[pos..bytes.len()]) == (bytes.len()-pos).to_i32()
+}
+
+priv fn request() -> str needs { Native } {
+    let buf: [u8;16384] = [0;16384]
+    let data = std.bytes.Bytes.new()
+    while data.len() <= 33554432 {
+        let n = Native.recv(mut buf)
+        if n < 0 || n > 16384 { return "" }
+        data.push_bytes(buf[0..n.to_u64()])
+        if n < 16384 { return data.into_str() ?? "" }
+    }
+    ""
+}
+
+priv fn run() -> u8 needs { Native, PluginsImage } {
+    let abi = Native.prepare()
+    if abi < 3 { return 1 }
+    let raw = request()
+    let op = j_str(raw,"op")
+    let devices = j_items(j_get(raw,"devices"))
+    if devices.is_empty() || devices.len() > 64 || (op != "list" && op != "probe" && op != "play") { return 1 }
+    let modules: Vec<Module> = []
+    let hashes: Map<str,u64> = Map.new()
+    let total = 0u64
+    let strict = 0i32
+    for entry in devices {
+        let binary = j_get(entry,"binary")
+        let sha = j_str(binary,"sha256")
+        let path = j_str(binary,"path")
+        let vst: i32 = if path.ends_with(".clap") { 0 } else { 1 }
+        if vst != 0 { strict = 1 }
+        if hashes.lookup(sha) is .Some(index) {
+            if modules[index].vst != vst { return 1 }
+            continue
+        }
+        let fd = PluginsImage.image()
+        if fd < 0 || sha.len() != 64 || plugins_digest(path,fd,mut total) != sha || PluginsImage.seal(fd) != 0 { return 1 }
+        hashes.insert(sha.clone(),modules.len())
+        modules.push(Module { fd,vst })
+    }
+    if Native.restrict(strict) != 0 { return 1 }
+    for i in 0..modules.len() {
+        let h = Native.load(modules[i].fd,modules[i].vst)
+        if h == 0 { return 1 }
+        modules[i].handle = h
+        let n = Native.count(h)
+        if n < 1 || n > (if modules[i].vst == 1 { 2048 } else { 1024 }) { return 1 }
+        for k in 0..n {
+            let id = info(modules[i],k,0,0)
+            if !plugins_text(id,512) || id.is_empty() { return 1 }
+            modules[i].ids.push(id.clone())
+        }
+    }
+    if op == "list" {
+        if !reply(std.json.encode<Vec<str>>(modules[0].ids)) { return 1 }
+    } else {
+        let rate = j_u64(raw,"rate")
+        if rate < 8000 || rate > 192000 { return 1 }
+        let rack: Vec<Processor> = []
+        let latency = 0u64
+        for entry in devices {
+            let Option.Some(index) = hashes.lookup(j_str(j_get(entry,"binary"),"sha256")) else { return 1 }
+            let module = modules[index]
+            let id = j_str(entry,"clap_id")
+            let selected: i32 = -1
+            for i in 0..module.ids.len() { if module.ids[i] == id { selected = i.to_i32(); break } }
+            if selected < 0 { return 1 }
+            let p = processor(module,selected,rate.to_u32())
+            if p.device == 0 || j_str(p.desc,"clap_id") != id { return 1 }
+            latency += p.delay.len()/2
+            if op == "probe" {
+                let time: [f64;8] = [0.0,120.0,0.0,0.0,0.0,0.0,0.0,0.0]
+                let events: [i32;1024] = [0;1024]
+                let audio: [f32;512] = [0.0;512]
+                if !process(mut p,time,events,mut audio) { return 1 }
+                Native.destroy(p.device)
+                if latency != 0 {
+                    let second = processor(module,selected,44100)
+                    if second.device != 0 {
+                        p.desc = j_set(p.desc,"latency_44100","${second.delay.len()/2}")
+                        Native.destroy(second.device)
+                    }
+                }
+                if !reply(p.desc) { return 1 }
+                break
+            }
+            if latency > rate || !configure(mut p,j_get(entry,"slot")) { return 1 }
+            rack.push(move p)
+        }
+        if op == "play" {
+            if !reply("{\"latency\":$latency}") { return 1 }
+            let time: [f64;8] = [0.0;8]
+            let events: [i32;1024] = [0;1024]
+            let audio: [f32;512] = [0.0;512]
+            while Native.block(mut time,mut audio,mut events) == 0 {
+                for i in 0..rack.len() { if !process(mut rack[i],time,events,mut audio) { return 1 } }
+                if Native.output(time[7],audio) != 0 { break }
+            }
+            for p in rack { Native.destroy(p.device) }
+        }
+    }
+    for m in modules { Native.unload(m.handle) }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { Native, PluginsImage } { run() }
+}
