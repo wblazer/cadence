@@ -45,14 +45,6 @@ struct AgentSocket {
 
 pub struct AgentState {
     clients: Vec<AgentSocket> = []
-    staged: u64 = 0
-    pending_links: str = ""
-    analysis: str = "null"
-    phrase: str = "null"
-    created: str = "{\"tracks\":[],\"clips\":[],\"notes\":[]}"
-    edits: str = "[]"
-    entry: str = "null"
-    review: str = "null"
     dispatching: bool = false
     launched: u64 = 0
     workers: u64 = 0
@@ -124,18 +116,12 @@ priv fn agent_permission(h: Host, op: str) -> str {
     if !h.device.phase.is_empty() { return "A musician is recording or reviewing audio. Wait until the take is added or discarded." }
     if h.recording && !h.take.author { return "A musician is recording. Wait for the take to finish." }
     if h.now < h.hand_until { return "A hand edit is in progress. Wait for the musician to finish and inspect status." }
-    if !h.side.is_empty() && " save save_patch recall_patch new open recover song import ".contains(" $op ") {
-        return "Keep or discard the take first. Ask the musician before changing the shared song."
-    }
     ""
 }
 
 priv fn agent_export_receipt(h: Host, data: str) -> str needs { StorageOS } {
     let plan = j_get(data,"bounce")
     if plan == "" { return data.clone() }
-    if j_get(plan,"variation") == "" {
-        plan = j_set(plan,"variation",if h.side == "" { "null" } else { j_quote(h.take_label) })
-    }
     if j_str(plan,"format") == "wav" {
         let pcm = j_u64(plan,"frames")*6
         plan = j_set(plan,"pcm_bytes","$pcm")
@@ -173,13 +159,18 @@ fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs {
     } else if !denied.is_empty() { reply.error = denied }
     else {
         if op == "export" && j_get(cmd,"format").is_empty() { cmd = j_set(cmd,"format","\"wav\"") }
+        let before = h.generation
         h.agent.dispatching = true
         reply = host_command(mut h,cmd,true)
         h.agent.dispatching = false
+        if reply.deferred { h.melody.fd = fd; return "" }
         if h.agent.launched != 0 { return "" }
         let opened = reply.data == "null" && host_one_of(op,["new","song","open","recover"])
-        if reply.error.is_empty() && (opened || op == "return_to_source") {
+        if reply.error.is_empty() && opened {
             reply.data = agent_status(h)
+        }
+        if reply.error.is_empty() && h.generation != before && !h.previous.is_empty() && !host_one_of(op,["undo","redo","restore","checkpoint"]) {
+            reply.data = agent_committed(reply.data,h.previous[h.previous.len()-1].entry,h.generation)
         }
         if reply.error.is_empty() && op == "export" { reply.data = agent_export_receipt(h,reply.data) }
     }
@@ -193,6 +184,15 @@ fn agent_wire_reply(reply: Reply, revision: u64) -> str {
     let result = "{\"Ok\":{\"ok\":$ok,\"revision\":$revision,\"data\":$data,\"error\":$error}}"
     if result.len() > AGENT_OUTPUT { return agent_wire_error("Reply exceeds 8 MiB; inspect a smaller section or track") }
     result
+}
+
+pub fn agent_melody_reply(mut h: Host, fd: i32, reply: Reply) needs { AgentIO } {
+    for i in 0u64..h.agent.clients.len() {
+        if h.agent.clients[i].fd != fd { continue }
+        h.agent.clients[i].output = agent_frame(agent_wire_reply(reply,h.generation))
+        h.agent.clients[i].deadline = AgentIO.now()+5000
+        return
+    }
 }
 
 pub fn agent_tick(mut h: Host) needs { HostIO } {
@@ -211,6 +211,7 @@ pub fn agent_tick(mut h: Host) needs { HostIO } {
     for _ in 0u64..n {
         if h.agent.clients.try_remove(0) is .Some(client) {
             let c = move client
+            if c.fd == h.melody.fd { h.agent.clients.push(move c); continue }
             if c.worker != 0 {
                 let ready = AgentIO.ready(c.worker)
                 if ready == 0 { h.agent.clients.push(move c); continue }
@@ -240,6 +241,7 @@ pub fn agent_tick(mut h: Host) needs { HostIO } {
                     h.agent.clients.push(move c)
                     continue
                 }
+                if c.fd == h.melody.fd { h.agent.clients.push(move c); continue }
                 if result.is_empty() { AgentIO.close(c.fd); continue }
                 c.output = agent_frame(result)
                 c.deadline = AgentIO.now()+5000

@@ -96,6 +96,8 @@ priv fn agent_rpc(mut s: AgentRpc, line: str) -> str needs { AgentIO } {
     let name = j_str(params,"name")
     if !name.starts_with("cadence_") { return agent_error(id,-32602,"Expected a Cadence tool name; use tools/list") }
     let op = name[8..].clone()
+    let retired = agent_retired(op)
+    if retired != "" { return agent_tool_error(id,retired,modern) }
     if agent_lookup(op).name.is_empty() { return agent_error(id,-32602,"Unknown tool; use tools/list") }
     let args = agent_get(params,"arguments","{}")
     if !args.starts_with("{") { return agent_tool_error(id,"Expected an arguments object",modern) }

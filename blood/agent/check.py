@@ -95,12 +95,15 @@ def discovery(mcp):
     assert {e["action"]["kind"] for e in actions} == {"link", "unlink", "pitch", "carry", "copy"}
     assert set(tools["cadence_launch"]["inputSchema"]["required"]) == {"generation", "action", "if_revision"}
     assert tools["cadence_plugins"]["annotations"]["readOnlyHint"]
-    for op in ["extensions", "extension", "check_extension", "chord_palette"]:
+    for op in ["extensions", "extension", "check_extension", "chord_palette", "form_chart"]:
         assert tools[f"cadence_{op}"]["annotations"]["readOnlyHint"]
     required = tools["cadence_run_extension"]["inputSchema"]["required"]
     assert set(required) == {"id", "generation", "clip", "notes", "if_revision"}
     assert set(tools["cadence_chords"]["inputSchema"]["required"]) == {"degrees", "if_revision"}
     assert set(tools["cadence_idea"]["inputSchema"]["required"]) == {"kind", "if_revision"}
+    assert set(tools["cadence_form"]["inputSchema"]["required"]) == {"order", "if_revision"}
+    assert tools["cadence_melody"]["inputSchema"]["required"] == ["if_revision"]
+    assert mcp.call("describe", operation="melody")["requires_revision"]
     assert mcp.call("describe", operation="cadenza") == ctl("describe", "cadenza")
     export = tools["cadence_export"]["inputSchema"]["properties"]
     assert set(export["format"]["enum"]) == {"wav", "flac", "midi", "stems"}

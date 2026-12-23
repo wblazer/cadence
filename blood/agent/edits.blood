@@ -68,25 +68,24 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
         "send" => "Send track to a bus target at db. Send pre-fader with pre:true. Omit db to remove the send.",
         "duck" => "Supply a sidechain with source track ID, threshold_db, ratio, attack_ms and release_ms. Omit sidechain to disable.",
         "arrange" => "Batch selected clips, e.g. action:{\"kind\":\"duplicate\",\"beats\":4}. Project beats.",
-        "comp" => "Propose only: edit an audio lead's take lanes. Add by clip ID with action:{\"kind\":\"add\",\"take\":12,\"mute\":true}. Pick by lane in project beats, nudge and blend in milliseconds. Lane zero restores the original.",
-        "launch_take" => "Replace the arrangement with runs like [{\"clip\":2,\"start\":0,\"end\":8}]. Use as the only edit, preferably in a proposal. Set once:true on a run for a single pass.",
+        "comp" => "Edit an audio lead's take lanes. Add by clip ID with action:{\"kind\":\"add\",\"take\":12,\"mute\":true}. Pick by lane in project beats, nudge and blend in milliseconds. Lane zero restores the original.",
+        "launch_take" => "Replace the arrangement with runs like [{\"clip\":2,\"start\":0,\"end\":8}]. Use as the only edit. Set once:true on a run for a single pass.",
         "plugin_rack" => "Replace the whole rack. Use slots and parameters from cadence_plugins by approved ID. An instrument can only be first. Preserve other slots unless asked to clear with plugins:[]. Agents cannot approve binaries.",
         "tempo_point" => "Insert a BPM change. ramp:true glides from the previous point; from moves an existing marker.",
         "performance_range" => "Change one controller in [start,end) in clip-relative beats. points is a list of {beat,value}.",
-        _ => "Use inside edit or propose. IDs are live project IDs. Time units are quarter-note beats.",
+        _ => "Use inside edit. IDs are live project IDs. Time units are quarter-note beats.",
     }
     let example = j_set(agent_example(op),"op",j_quote(op))
     Reply { data: "{\"kind\":\"edit\",\"description\":${j_quote(help)},\"schema\":$schema,\"example\":$example}" }
 }
 
-fn agent_check_edits(raw: str, staged: bool) -> str {
+fn agent_check_edits(raw: str) -> str {
     let edits = j_items(raw)
     if edits.is_empty() || edits.len() > 1024 { return "Supply 1–1024 edits; use describe for examples" }
     let valid = agent_edit_names()
     for i in 0u64..edits.len() {
         let op = j_str(edits[i],"op")
         if !valid.contains(op) { return "edits[$i]: Unknown edit $op; use describe for supported edits" }
-        if op == "comp" && !staged { return "Use propose to audition a comp before keeping it" }
         let problem = agent_check_fields(edits[i],agent_edit_fields(op),op)
         if !problem.is_empty() { return "edits[$i]: $problem" }
     }
