@@ -868,7 +868,7 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
         return
     }
     if inside(l.panel,e.x,e.y) {
-        if s.tab == 4u32 { s.sh.history_scroll = clamp(s.sh.history_scroll+e.dy*1.5,0.0,maxf(0.0,s.sh.history_rows.len().to_f32()*38.0-l.panel.h+history_header(l.panel)+10.0)) }
+        if s.tab == 4u32 { s.sh.history_scroll = clamp(s.sh.history_scroll+e.dy*1.5,0.0,maxf(0.0,s.sh.history_rows.len().to_f32()*38.0-l.panel.h+history_header(l.panel,s.sh.history)+10.0)) }
         else if inside(edit_rect(s,l),e.x,e.y) { let _ = panel_input(mut s,l,e) }
         return
     }

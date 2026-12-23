@@ -1,5 +1,18 @@
 namespace cadence
 
+test "redo after a slow Undo waits for the acknowledged project generation" {
+    let s = Studio { connected: true, song: Song { generation: 40 } }
+    let ack: [u8] = "{\"kind\":\"notice\",\"id\":9001,\"generation\":41,\"ok\":true}"
+    let _ = incoming(mut s,ack)
+    action(mut s,"redo")
+    s.now += 5000000000
+    assert s.sh.acknowledged_gen > s.song.generation
+    let frame: [u8] = "{\"kind\":\"snapshot\",\"generation\":41,\"name\":\"Original\"}"
+    let _ = incoming(mut s,frame)
+    assert s.sh.acknowledged_gen == s.song.generation
+    assert stamped(s,s.outbox[0]) == "{\"id\":9001,\"generation\":41,\"action\":\"redo\"}"
+}
+
 test "History follows every page and can restore a sibling in one guarded edit" {
     let s = Studio { connected: true, song: Song { generation: 740 } }
     history_ask(mut s)

@@ -93,6 +93,8 @@ pub struct Host {
     return_version: u64 = 0
     version_stamp: str = ""
     version_dirty: bool = false
+    version_warning: str = ""
+    version_alert: bool = false
     document: u64 = 0
     checkpoint: u64 = 0
     by_agent: bool = false

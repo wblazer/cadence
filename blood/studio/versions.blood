@@ -25,7 +25,19 @@ fn host_versions(h: Host, command: str) -> Reply {
         for child in nodes { if child.parent == node.version { children.push(child.version) } }
         items.push("{\"version\":${node.version},\"parent\":${node.parent},\"label\":${j_quote(node.label)},\"author\":${j_quote(node.author)},\"checkpoint\":${j_quote(node.checkpoint)},\"children\":${std.json.encode(children)},\"preferred\":${node.preferred}}")
     }
-    Reply { data: "{\"current\":${h.document},\"saved\":${h.checkpoint},\"return_version\":${h.return_version},\"total\":$count,\"offset\":$start,\"next_offset\":$next,\"versions\":${j_array(items)}}" }
+    Reply { data: "{\"current\":${h.document},\"saved\":${h.checkpoint},\"return_version\":${h.return_version},\"warning\":${j_quote(h.version_warning)},\"total\":$count,\"offset\":$start,\"next_offset\":$next,\"versions\":${j_array(items)}}" }
+}
+
+fn host_named_usage(steps: Vec<HostStep>) -> (u64,u64) {
+    let count = 0u64
+    let bytes = 0u64
+    for step in steps {
+        if step.node.checkpoint != "" {
+            count += 1
+            bytes += step.project.len()+step.links.len()+step.node.entry.len()
+        }
+    }
+    (count,bytes)
 }
 
 fn host_name_version(mut h: Host, name: str) -> Reply needs { HostIO } {
@@ -33,6 +45,14 @@ fn host_name_version(mut h: Host, name: str) -> Reply needs { HostIO } {
     if pending != "" { return Reply { error: pending } }
     if name.trim() != name || name == "" || std.text.char_count(name) > 64 {
         return Reply { error: "Name the version in 1–64 characters" }
+    }
+    if h.version.checkpoint == "" {
+        let (a,ba) = host_named_usage(h.previous)
+        let (b,bb) = host_named_usage(h.future)
+        let (c,bc) = host_named_usage(h.branches)
+        if a+b+c >= 253 || ba+bb+bc+h.project.len()+h.links.len()+h.version.entry.len() > 134217728 {
+            return Reply { error: "Checkpoint space full · Use Save As to keep this version" }
+        }
     }
     for i in 0..name.len() {
         if name.byte(i) < 32 || name.byte(i) == 127 { return Reply { error: "Use a single line for the version name" } }
@@ -113,6 +133,10 @@ fn host_trim(mut h: Host) {
             }
         }
         let old = h.branches.remove(remove) ?? HostStep {}
+        if old.node.checkpoint != "" {
+            h.version_warning = "History limit · Removed checkpoint: ${old.node.checkpoint}"
+            h.version_alert = true
+        }
         if old.document == h.return_version { h.return_version = 0 }
         if old.document == h.checkpoint { h.checkpoint = 0 }
         if h.version.parent == old.document { h.version.parent = old.node.parent }

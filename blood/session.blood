@@ -244,7 +244,7 @@ fn transmit(mut s: Studio) needs { Link } {
     if s.outbox.len() == 0u64 { return }
     if s.sh.pending != 0u64 && s.now > s.sh.pending { s.sh.pending = 0 }
     let held: Vec<str> = []
-    let blocked = false
+    let blocked = s.sh.acknowledged_gen > s.song.generation
     for body in s.outbox {
         let free = passes(body)
         if blocked || !free && s.sh.pending != 0u64 {
@@ -283,6 +283,9 @@ fn keep_notes(old: Song, mut next: Song) {
 
 fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
     let packet = std.json.decode_bytes<Packet>(bytes) ?? Packet {}
+    if packet.kind == "notice" || packet.kind == "result" {
+        s.sh.acknowledged_gen = std.num.max(s.sh.acknowledged_gen,packet.generation)
+    }
     if packet.kind == "pulse" {
         s.live = std.json.decode_bytes<Pulse>(bytes) ?? Pulse {}
         s.sh.pulse_ns = s.now

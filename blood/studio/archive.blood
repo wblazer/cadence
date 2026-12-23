@@ -16,6 +16,7 @@ struct HostArchive {
     stamp: str
     saved: u64
     back: u64
+    warning: str = ""
     next_id: u64
     records: Vec<HostRecord>
 }
@@ -79,7 +80,7 @@ fn host_persist(mut h: Host) -> bool needs { StorageOS, TakesIO } {
     host_records(h.previous,ids,mut records,mut seen,cache,h.checkpoint)
     host_records(h.future,ids,mut records,mut seen,cache,h.checkpoint)
     host_records(h.branches,ids,mut records,mut seen,cache,h.checkpoint)
-    let text = "{\"format\":1,\"path\":${j_quote(h.path)},\"stamp\":${j_quote(h.storage.stamp)},\"saved\":${h.checkpoint},\"back\":$back,\"next_id\":${h.next_id},\"records\":${j_array(records)}}"
+    let text = "{\"format\":1,\"path\":${j_quote(h.path)},\"stamp\":${j_quote(h.storage.stamp)},\"saved\":${h.checkpoint},\"back\":$back,\"warning\":${j_quote(h.version_warning)},\"next_id\":${h.next_id},\"records\":${j_array(records)}}"
     let write = storage_atomic(path,text,h.version_stamp)
     if write.error != "" { return false }
     h.version_stamp = move write.stamp
@@ -88,7 +89,7 @@ fn host_persist(mut h: Host) -> bool needs { StorageOS, TakesIO } {
 }
 
 fn host_archive_ok(data: HostArchive, h: Host) -> bool {
-    if data.format != 1 || data.path != h.path || data.stamp != h.storage.stamp || data.saved == 0 ||
+    if data.format != 1 || data.path != h.path || data.stamp != h.storage.stamp || data.saved == 0 || data.warning.len() > 512 ||
         data.records.is_empty() || data.records.len() > 256 || data.next_id == 0 || data.next_id > 9007199254740991 { return false }
     let parents: Map<u64,u64> = Map.new()
     let scope = data.records[0].node.scope
@@ -173,6 +174,7 @@ fn host_resume(mut h: Host) needs { HostIO } {
     }
     h.document = data.saved
     h.checkpoint = data.saved
+    h.version_warning = data.warning.clone()
     h.next_id = std.num.max(h.next_id,data.next_id)
     h.return_version = if host_find_step(h.branches,data.back) < h.branches.len() { data.back } else { 0u64 }
     h.version_dirty = false

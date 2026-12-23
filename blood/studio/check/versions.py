@@ -70,6 +70,43 @@ def exercise(desk):
     return root, a, b, c
 
 
+def capacity(exe, folder):
+    desk = Feed(exe, folder, None)
+    try:
+        desk.pulse()
+        desk.send("new")
+        names = {}
+        for i in range(253):
+            name = f"Cut {i}"
+            ident = desk.command("checkpoint", name=name)["version"]
+            names[ident] = name
+            edit(desk, f"Tempo {i}", 121 + i % 2)
+        reject(desk, "checkpoint", name="Over capacity")
+        for i in range(10):
+            edit(desk, f"Move {i}", 110 + i % 2)
+        tree = desk.command("versions", limit=256)
+        assert tree["total"] == 256 and not tree["warning"]
+        assert {v["version"]: v["checkpoint"] for v in tree["versions"] if v["checkpoint"]} == names
+        desk.send("undo")
+        assert desk.command("project")["bpm"] == 110
+        desk.send("redo")
+        assert desk.command("project")["bpm"] == 111
+        desk.command("restore", version=ident)
+        assert desk.command("checkpoint", name="Renamed")["version"] == ident
+        desk.send("save_as", path=str(folder / "Full.cadence"))
+    finally:
+        desk.close()
+    desk = Feed(exe, folder, folder / "Full.cadence")
+    try:
+        desk.pulse()
+        names[ident] = "Renamed"
+        tree = desk.command("versions", limit=256)
+        assert {v["version"]: v["checkpoint"] for v in tree["versions"] if v["checkpoint"]} == names
+        print("253 named checkpoints protected across further edits, immediate Undo, Redo, rename and reopen; 254th rejected")
+    finally:
+        desk.close()
+
+
 def main(exe, source):
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as tmp:
@@ -129,6 +166,7 @@ def main(exe, source):
             finally:
                 desk.close()
         print("Equal-byte copy, second profile and outside replacement never inherit another tree: OK")
+        capacity(Path(exe).resolve(), folder)
 
 
 if __name__ == "__main__":

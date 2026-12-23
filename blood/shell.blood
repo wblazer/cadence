@@ -86,6 +86,7 @@ pub struct Shell {
     clipboard: u32 = 0
     pending: u64 = 0
     pending_gen: u64 = 0
+    acknowledged_gen: u64 = 0
     reveal: bool = false
     preview_ns: u64 = 0
     scroll_ns: u64 = 0

@@ -103,6 +103,8 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
     h.return_version = 0
     h.version_stamp = ""
     h.version_dirty = false
+    h.version_warning = ""
+    h.version_alert = false
     h.checkpoint = if dirty { 0u64 } else { h.document }
     h.wave_media.clear()
     host_reset_song(mut h)

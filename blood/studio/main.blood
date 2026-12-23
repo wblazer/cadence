@@ -66,6 +66,10 @@ fn host_snapshot(mut h: Host) needs { HostIO } {
 priv fn host_feed(mut h: Host) needs { HostIO } {
     if h.replies.len() > 1 { return }
     if h.refresh { host_snapshot(mut h) }
+    if h.version_alert {
+        host_notice(mut h,0,false,false,h.version_warning)
+        h.version_alert = false
+    }
     if h.watch_devices && h.now >= h.device_due {
         let devices = midi_devices(h,device_status(h))
         if devices != h.device_frame { h.device_frame = devices.clone(); host_send(mut h,devices) }

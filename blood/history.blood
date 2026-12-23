@@ -22,6 +22,7 @@ pub struct History {
     current: u64 = 0
     saved: u64 = 0
     return_version: u64 = 0
+    warning: str = ""
     offset: u64 = 0
     next_offset: u64 = 0
     versions: Vec<Version> = []
@@ -118,7 +119,10 @@ fn history_parent(h: History, i: u64) -> u64 {
     h.versions.len()
 }
 
-fn history_header(a: ui.Rect) -> f32 { if a.w < 430.0 { 82.0 } else { 46.0 } }
+fn history_header(a: ui.Rect, h: History) -> f32 {
+    let base: f32 = if a.w < 430.0 { 82.0 } else { 46.0 }
+    if h.warning == "" { base } else { base+24.0 }
+}
 
 fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
     let h = s.sh.history
@@ -144,9 +148,10 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
             small(mut p,r(right-w-width-8.0,y,width,30.0),if width < 144.0 { "Return" } else { "Return to ${label}" },true,A_HISTORY_ROW,"Return to ${label}",h.return_version)
         }
     }
-    let top = a.y+history_header(a)
+    let top = a.y+history_header(a,h)
+    if h.warning != "" { text(mut p,r(x,top-26.0,right-x,22.0),h.warning,PEACH,12.0,1) }
     fill(mut p,r(x,top-1.0,right-x,1.0),RULE)
-    p.clip = r(a.x,top,a.w,maxf(0.0,a.h-history_header(a)))
+    p.clip = r(a.x,top,a.w,maxf(0.0,a.h-history_header(a,h)))
     if s.sh.history_rows.len() == 0u64 {
         text(mut p,p.clip,if h.current == 0u64 || h.next_offset > 0u64 { "Loading history…" } else { "No checkpoints yet" },DIM,13.0,1,1)
     }

@@ -211,8 +211,10 @@ the RIFF header.
   does not save the song. Reopening loads the saved music; use History
   (Ctrl+5) to return to another version. There is no per-edit crash guarantee.
   History keeps at most 256 versions and targets 128 MiB of previous state;
-  the private archive must fit in 160 MiB. Named versions get preference,
-  not permanent storage. Old branches may need audio from the private
+  the private archive must fit in 160 MiB. At most 253 checkpoints fit,
+  fewer for large projects. The current song, its parent and the saved
+  version take priority. If a larger edit displaces a checkpoint, History
+  and `ctl versions` show the last one removed. Old branches may need audio from the private
   media cache or the song's `.media` folder. To keep or move a milestone,
   restore it, Save As a separate project and keep its media with it.
   Large documents may show
