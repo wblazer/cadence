@@ -1,0 +1,237 @@
+namespace host
+
+struct PluginPrint {
+    job: u64 = 0
+    active: bool = false
+    agent: bool = false
+    legacy: bool = false
+    revision: u64 = 0
+    source: u64 = 0
+    track: u64 = 0
+    clip: u64 = 0
+    renderer: u64 = 0
+    end: u64 = 0
+    latency: str = ""
+    status: str = "null"
+    sink: ImportSink = ImportSink {}
+    signal: bool = false
+}
+
+pub fn plugins_status(h: Host) -> str {
+    if h.plugins.print.active || h.plugins.print.revision == h.generation { h.plugins.print.status.clone() } else { "null" }
+}
+
+priv fn plugins_receives(tracks: str, track: u64) -> bool {
+    for row in j_items(tracks) {
+        let route = j_get(row,"routing")
+        if j_u64(route,"output") == track { return true }
+        for send in j_items(j_get(route,"sends")) { if j_u64(send,"target") == track { return true } }
+    }
+    false
+}
+
+priv fn plugins_transfer(project: str, from: u64, to: u64) -> str {
+    let tracks = j_get(project,"tracks")
+    let solo = j_bool(j_find(tracks,from),"solo")
+    let result: Vec<str> = []
+    for t in j_items(tracks) {
+        let row = t.clone()
+        let id = j_u64(t,"id")
+        if id == from { row = j_set(j_set(row,"muted","true"),"solo","false") }
+        if id == to { row = j_set(j_set(row,"muted","false"),"solo","$solo") }
+        let route = j_get(row,"routing")
+        let duck = j_get(route,"duck")
+        if j_u64(duck,"source") == from {
+            row = j_set(row,"routing",j_set(route,"duck",j_set(duck,"source","$to")))
+        }
+        result.push(move row)
+    }
+    j_set(project,"tracks",j_array(result))
+}
+
+priv fn plugins_return(mut h: Host, command: str) -> Reply needs { HostIO } {
+    let track = j_u64(command,"track")
+    let source = j_u64(command,"source")
+    let tracks = j_get(h.project,"tracks")
+    let printed = j_find(tracks,track)
+    let original = j_find(tracks,source)
+    if source == 0 || track == 0 || j_u64(printed,"print_source") != source || j_bool(printed,"muted") || !j_bool(original,"muted") {
+        return Reply { error: "Switch from an active print to its linked, muted source" }
+    }
+    if plugins_receives(tracks,track) || plugins_receives(tracks,source) {
+        return Reply { error: "Remove incoming sends or outputs before switching tracks" }
+    }
+    let checked: Set<str> = Set.new()
+    for slot in j_items(j_get(original,"plugins")) {
+        if j_bool(slot,"bypass") { continue }
+        let entry = plugins_lookup(h,j_str(slot,"id"))
+        let binary = j_get(entry,"binary")
+        if entry == "" || plugins_slot_error(j_get(entry,"descriptor"),slot) != "" {
+            return Reply { error: "Restore or bypass the missing device before returning to source" }
+        }
+        if checked.insert(j_str(binary,"sha256")) {
+            let bytes = 0u64
+            if PluginsOS.abi() < 3 || plugins_digest(j_str(binary,"path"),-1,mut bytes) != j_str(binary,"sha256") {
+                return Reply { error: "Source plug-in changed, missing or unavailable in this sandbox" }
+            }
+        }
+    }
+    let next = plugins_transfer(h.project,track,source)
+    let result = host_commit(mut h,next,"Return to source · print muted")
+    if result.error != "" { return result }
+    let _ = host_select(mut h,"{\"track\":$source,\"panel\":\"notes\"}",false)
+    let job = std.num.max(h.plugins.print.job,h.generation)+1
+    let status = "{\"state\":\"restored\",\"revision\":${h.generation},\"source\":$source,\"track\":$track,\"job\":$job}"
+    h.plugins.print = PluginPrint { job,revision: h.generation,status: status.clone() }
+    Reply { data: status,message: "Source active · Audio print kept muted" }
+}
+
+priv fn plugins_begin(mut h: Host, source: u64, agent: bool, legacy: bool) -> Reply needs { HostIO } {
+    let rows = j_get(h.project,"tracks")
+    let row = j_find(rows,source)
+    if row == "" || source == 0 { return Reply { error: "Select a source track to print" } }
+    if plugins_receives(rows,source) { return Reply { error: "This track receives an output or send. Print its source tracks instead." } }
+    if j_bool(row,"muted") && !legacy { return Reply { error: "Unmute the source track before printing" } }
+    if h.next_id > 8999999999999998 { return Reply { error: "Not enough free IDs for a printed track" } }
+    let rate = plugins_rate(h)
+    let latency = 0u64
+    let hosted = false
+    for slot in j_items(j_get(row,"plugins")) {
+        if j_bool(slot,"bypass") { continue }
+        let entry = plugins_lookup(h,j_str(slot,"id"))
+        let desc = j_get(entry,"descriptor")
+        if entry == "" || plugins_slot_error(desc,slot) != "" { return Reply { error: "Approve or bypass unavailable devices before printing" } }
+        hosted = true
+        latency += plugins_latency(desc,rate)
+    }
+    if legacy && !hosted { return Reply { error: "Turn on at least one plug-in to print its rack" } }
+    let aligned = if hosted { std.json.encode<f64>(latency.to_f64()/rate.to_f64()) } else { j_get(row,"print_latency") }
+    let seconds = model_seconds_at(h.clock,h.length)
+    let release = 4.0f64
+    for t in j_items(rows) { release = release.max(j_f64(j_get(t,"patch"),"release").to_f32().to_f64()+2.0) }
+    let frames = if legacy { (seconds*rate.to_f64()).ceil().to_u64() } else { ((seconds+release)*rate.to_f64()).round().to_u64() }
+    let end = if legacy { frames } else { (seconds*rate.to_f64()).round().to_u64() }
+    if frames == 0 || frames > 536870906 { return Reply { error: "Print must fit a 4 GiB stereo WAV" } }
+    let dry = j_set(j_set(j_set(row,"muted","false"),"routing",""),"inserts","[]")
+    dry = j_set(dry,"patch",j_set(j_get(dry,"patch"),"fx_graph",""))
+    let project = j_set(j_set(j_set(h.project,"tracks","[$dry]"),"inserts","[]"),"midi","")
+    let cache = "${h.storage.root}/media"
+    let error: [u8;512] = [0;512]
+    let renderer = PluginsOS.renderer(project,h.storage.media,cache,rate,mut error)
+    if renderer == 0 {
+        let n = 0u64
+        while n < error.len() && error[n] != 0 { n += 1 }
+        let reason = std.text.from_utf8_slice(error[0..n]) ?? ""
+        return Reply { error: "Cannot prepare the print: $reason" }
+    }
+    if PluginsOS.isolate(renderer,source) != 1 {
+        PluginsOS.free(renderer)
+        return Reply { error: "Cannot isolate the selected source" }
+    }
+    let sink = ImportSink {}
+    imports_begin(mut sink,cache,rate.to_u64(),frames,imports_budget(h.project)) catch {
+        ImportProblem { message } => { imports_clean(mut sink); PluginsOS.free(renderer); return Reply { error: message } }
+    }
+    PluginsOS.play(renderer)
+    let job = std.num.max(h.plugins.print.job,h.generation)+1
+    let author = if agent { "agent" } else { "you" }
+    let status = "{\"job\":$job,\"state\":\"rendering\",\"source\":$source,\"author\":\"$author\",\"revision\":${h.generation},\"sample_rate\":$rate,\"frames\":$frames,\"percent\":0,\"include_release\":${!legacy}}"
+    h.plugins.print = PluginPrint { job,active: true,agent,legacy,revision: h.generation,source,track: h.track,
+        clip: h.clip,renderer,end,latency: aligned,status: status.clone(),sink: move sink }
+    Reply { data: status }
+}
+
+priv fn plugins_install(project: str, source: u64, next: u64, sample: str, latency: str, end: u64) -> str {
+    let rows: Vec<str> = []
+    let name = j_get(sample,"name")
+    for t in j_items(j_get(project,"tracks")) {
+        rows.push(t.clone())
+        if j_u64(t,"id") != source { continue }
+        let target = j_set(j_set(j_set(t,"id","$next"),"name",name),"print_source","$source")
+        target = j_set(j_set(j_set(target,"plugins",""),"sample_source",""),"print_latency",latency)
+        let patch = j_get(j_find(j_get(model_new("Print"),"tracks"),1),"patch")
+        let original = j_get(t,"patch")
+        for key in ["fx_graph","fx_wet","tone","resonance","width","morph","motion"] {
+            if j_get(original,key) != "" { patch = j_set(patch,key,j_get(original,key)) }
+        }
+        let audio = "{\"source\":${next+2},\"print_end\":$end,\"offset\":0.0,\"gain\":1.0,\"speed\":1.0,\"reverse\":false,\"fade_in\":0.0,\"fade_out\":0.0}"
+        let clip = "{\"id\":${next+1},\"name\":$name,\"start\":0.0,\"length\":${j_get(project,"length")},\"muted\":false,\"notes\":[],\"audio\":$audio}"
+        rows.push(j_set(j_set(target,"patch",patch),"clips","[$clip]"))
+    }
+    let media = j_items(j_get(project,"media"))
+    media.push("{\"id\":${next+2},\"sample\":$sample}")
+    let song = j_set(j_set(project,"tracks",j_array(rows)),"media",j_array(media))
+    plugins_transfer(song,source,next)
+}
+
+priv fn plugins_end(mut h: Host, state: str, error: str) needs { HostIO } {
+    if h.plugins.print.renderer != 0 { PluginsOS.free(h.plugins.print.renderer) }
+    imports_clean(mut h.plugins.print.sink)
+    let status = j_set(j_set(h.plugins.print.status,"state",j_quote(state)),"revision","${h.generation}")
+    if error != "" {
+        status = j_set(status,"error",j_quote(error))
+        if !h.plugins.print.legacy && !h.plugins.print.agent { host_notice(mut h,660012,false,false,error) }
+    }
+    h.plugins.print = PluginPrint { job: h.plugins.print.job,revision: h.generation,status }
+    h.pulse_due = 0
+}
+
+priv fn plugins_finish(mut h: Host) needs { HostIO } fails { ImportProblem } {
+    imports_require(h.plugins.print.signal,"No sound to print. Add notes or audio first.")?
+    let cache = "${h.storage.root}/media"
+    let source = h.plugins.print.source
+    let title = imports_title(j_str(j_find(j_get(h.project,"tracks"),source),"name"),"Source")
+    let peaks: Vec<ViewDiskPeaks> = []
+    let sample = imports_finish(mut h.plugins.print.sink,cache,"$title · Print",mut peaks)?
+    let next = h.next_id
+    let project = plugins_install(h.project,source,next,sample,h.plugins.print.latency,h.plugins.print.end)
+    let previous = h.by_agent
+    h.by_agent = h.plugins.print.agent
+    let result = host_commit(mut h,project,"Print audio · source muted")
+    h.by_agent = previous
+    if result.error != "" {
+        imports_remove(cache,peaks)
+        fail ImportProblem { message: result.error.clone() }
+    }
+    let disk = !peaks.is_empty()
+    imports_publish(mut h,mut peaks)
+    let _ = host_select(mut h,"{\"track\":$next,\"clip\":${next+1},\"panel\":\"notes\"}",false)
+    let status = j_set(j_set(h.plugins.print.status,"track","$next"),"clip","${next+1}")
+    h.plugins.print.status = j_set(j_set(status,"percent","100"),"disk","$disk")
+    plugins_end(mut h,"ready","")
+    host_notice(mut h,0,true,false,if disk { "Printed · Original muted · Save with .media folder" } else { "Printed · Original muted" })
+}
+
+priv fn plugins_render(mut job: PluginPrint) needs { HostIO } fails { ImportProblem } {
+    let frames = std.num.min(4096u64,job.sink.frames-job.sink.count)
+    let data: [u8;32768] = [0;32768]
+    let len = frames*8
+    imports_require(PluginsOS.render(job.renderer,mut data[0..len]) == 0,"Print failed: source media or native worker stopped responding")?
+    if !job.signal {
+        for i in 0..frames*2 {
+            if std.f32.from_bits(std.bytes.load_u32_le(data,4*i)).abs() > 1e-6 { job.signal = true; break }
+        }
+    }
+    imports_append(mut job.sink,data[0..len])?
+    let percent = std.num.min(99u64,job.sink.count*100/job.sink.frames)
+    job.status = j_set(job.status,"percent","$percent")
+}
+
+pub fn plugins_tick(mut h: Host) needs { HostIO } {
+    if !h.plugins.print.active { return }
+    if h.generation != h.plugins.print.revision || h.track != h.plugins.print.track || h.clip != h.plugins.print.clip ||
+        plugins_rate(h).to_u64() != h.plugins.print.sink.rate || h.side != "" || h.previewing ||
+        h.hand_until > h.now || h.recording || h.device.phase != "" {
+        plugins_end(mut h,"cancelled","Print cancelled · Song, selection or setup changed")
+        return
+    }
+    try {
+        plugins_render(mut h.plugins.print)?
+        if h.plugins.print.sink.count == h.plugins.print.sink.frames { plugins_finish(mut h)? }
+    } catch { ImportProblem { message } => plugins_end(mut h,"failed",message) }
+}
+
+pub fn plugins_stop(mut h: Host) needs { HostIO } {
+    if h.plugins.print.active { plugins_end(mut h,"cancelled","Print stopped") }
+    PluginsOS.clear()
+}

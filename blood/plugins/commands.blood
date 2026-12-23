@@ -1,0 +1,113 @@
+namespace host
+
+priv fn plugins_rate(h: Host) -> u32 {
+    if h.device.requested == 0 { 48000 } else { h.device.requested }
+}
+
+priv fn plugins_match(slot: str, before: str, agent: bool) -> bool {
+    if !agent && j_bool(slot,"bypass") { return true }
+    for old in j_items(before) {
+        if j_str(slot,"id") != j_str(old,"id") || j_str(slot,"name") != j_str(old,"name") ||
+            j_str(slot,"kind") != j_str(old,"kind") || j_get(slot,"params") != j_get(old,"params") { continue }
+        if j_bool(slot,"bypass") { return true }
+        if !agent && !j_bool(old,"bypass") && j_get(old,"wet") == j_get(slot,"wet") { return true }
+    }
+    false
+}
+
+pub fn plugins_check(h: Host, edits: str, agent: bool) -> str needs { HostIO } {
+    for edit in j_items(edits) {
+        if j_str(edit,"op") != "plugin_rack" { continue }
+        let raw = j_get(edit,"plugins")
+        let invalid = plugin_rack_check(raw)
+        if invalid != "" { return invalid }
+        let current = j_find(j_get(h.project,"tracks"),j_u64(edit,"track"))
+        for slot in j_items(raw) {
+            if plugins_match(slot,j_get(current,"plugins"),agent) { continue }
+            let entry = plugins_lookup(h,j_str(slot,"id"))
+            if entry == "" { return "Not on this musician’s approved plug-in shelf" }
+            let error = plugins_slot_error(j_get(entry,"descriptor"),slot)
+            if error != "" { return error }
+        }
+    }
+    ""
+}
+
+priv fn plugins_catalog(h: Host, command: str) -> Reply needs { PluginsOS } {
+    let id = j_str(command,"id")
+    let offset = j_u64(command,"offset")
+    let limit = if j_get(command,"limit") == "" { 48u64 } else { j_u64(command,"limit") }
+    if limit < 1 || limit > 256 { return Reply { error: "Use limit 1–256" } }
+    let rate = plugins_rate(h)
+    let head = "{\"offset\":$offset,\"sample_rate\":$rate"
+    let items: Vec<str> = []
+    if id != "" {
+        let entry = plugins_lookup(h,id)
+        if entry == "" { return Reply { error: "Not on this musician’s approved plug-in shelf" } }
+        let desc = j_get(entry,"descriptor")
+        let list = j_items(j_get(desc,"params"))
+        for i in std.num.min(offset,list.len())..list.len() {
+            if items.len() >= limit { break }
+            items.push(list[i].clone())
+        }
+        let name = j_quote(j_str(desc,"name"))
+        let kind = j_quote(j_str(desc,"kind"))
+        let format = plugins_format(j_str(j_get(entry,"binary"),"path"))
+        let slot = "{\"id\":\"$id\",\"name\":$name,\"kind\":$kind,\"bypass\":false,\"wet\":1.0,\"params\":[]}"
+        return Reply { data: "$head,\"slot\":$slot,\"format\":\"$format\",\"total\":${list.len()},\"params\":${j_array(items)},\"latency_frames\":${plugins_latency(desc,rate)}}" }
+    }
+    let total = h.plugins.entries.len()
+    for i in std.num.min(total,offset)..total {
+        if items.len() >= limit { break }
+        let entry = h.plugins.entries[i]
+        let desc = j_get(entry,"descriptor")
+        let format = plugins_format(j_str(j_get(entry,"binary"),"path"))
+        let count = j_items(j_get(desc,"params")).len()
+        let device = "{\"id\":${j_get(entry,"id")},\"format\":\"$format\",\"parameters\":$count}"
+        for key in ["kind","name","vendor","version"] { device = j_set(device,key,j_get(desc,key)) }
+        items.push(move device)
+    }
+    let tracks: Vec<str> = []
+    for track in j_items(j_get(h.project,"tracks")) {
+        let rack = j_items(j_get(track,"plugins"))
+        if rack.is_empty() { continue }
+        let tid = j_u64(track,"id")
+        let info: [u64;2] = [0;2]
+        let state = PluginsOS.health(tid,mut info)
+        let status = "inactive"
+        if !j_bool(track,"muted") {
+            for slot in rack {
+                if j_bool(slot,"bypass") { continue }
+                status = if state == 1 { "ready" } else { "unavailable" }
+                break
+            }
+        }
+        tracks.push("{\"track\":$tid,\"status\":\"$status\",\"aligned_frames\":${info[0]},\"missed_blocks\":${info[1]}}")
+    }
+    Reply { data: "$head,\"total\":$total,\"devices\":${j_array(items)},\"tracks\":${j_array(tracks)}}" }
+}
+
+pub fn plugins_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    let op = j_str(command,"op")
+    if op == "plugins" { return plugins_catalog(h,command) }
+    if op == "cancel_print" {
+        if !h.plugins.print.active || j_u64(command,"job") != h.plugins.print.job { return Reply { error: "No matching active print job" } }
+        if agent && !h.plugins.print.agent { return Reply { error: "Only the musician can cancel their print" } }
+        plugins_end(mut h,"cancelled","Print cancelled")
+        return Reply { data: plugins_status(h), message: "Print cancelled" }
+    }
+    if h.plugins.print.active { return Reply { error: "A track is already printing" } }
+    if h.side != "" || h.recording || h.device.phase != "" || h.previewing || h.hand_until > h.now {
+        return Reply { error: "Finish the take, recording or hand edit first" }
+    }
+    if storage_missing(h,h.project) != "[]" { return Reply { error: "Relink missing audio before printing or switching tracks" } }
+    if op == "return_to_source" { return plugins_return(mut h,command) }
+    if op != "print_track" && op != "print_plugins" { return Reply { error: "Unknown plug-in command" } }
+    let legacy = op == "print_plugins"
+    let result = plugins_begin(mut h,j_u64(command,"track"),agent,legacy)
+    if result.error != "" || !legacy { return result }
+    while h.plugins.print.active { plugins_tick(mut h) }
+    let status = plugins_status(h)
+    if j_str(status,"state") != "ready" { return Reply { error: j_str(status,"error") } }
+    Reply { data: agent_status(h) }
+}
