@@ -10,6 +10,7 @@ pub extern service StorageOS {
     fn write(fd: i32, src: [u8]) -> i64 = "cadence_storage_write"
     fn rename(dir: i32, a: [u8], b: [u8], exchange: i32) -> i32 = "cadence_storage_rename"
     fn unlink(dir: i32, name: [u8]) -> i32 = "cadence_storage_unlink"
+    fn exists(dir: i32, name: [u8]) -> i32 = "cadence_storage_exists"
     fn random() -> u64 = "cadence_storage_random"
     fn sync(fd: i32) -> i32 = "cadence_storage_sync"
     fn close(fd: i32) = "cadence_storage_close"
@@ -55,6 +56,13 @@ priv fn storage_current(path: str) -> str needs { StorageOS } {
     storage_at(dir,storage_base(path),1)
 }
 
+priv fn storage_unused(path: str) -> bool needs { StorageOS } {
+    let dir = StorageOS.dir(storage_dir(path),0)
+    if dir < 0 { return false }
+    defer { StorageOS.close(dir) }
+    StorageOS.exists(dir,storage_base(path)) == 0
+}
+
 priv fn storage_read_all(fd: i32, mut bytes: std.bytes.Bytes, n: u64) -> bool needs { StorageOS } {
     let offset: u64 = 0
     while offset < n {
@@ -67,17 +75,22 @@ priv fn storage_read_all(fd: i32, mut bytes: std.bytes.Bytes, n: u64) -> bool ne
 }
 
 priv fn storage_read(path: str, limit: u64) -> StorageFile needs { StorageOS } {
+    storage_read_file(path,limit,0)
+}
+
+priv fn storage_read_file(path: str, limit: u64, mode: i32) -> StorageFile needs { StorageOS } {
     let dir = StorageOS.dir(storage_dir(path),0)
     if dir < 0 { return StorageFile { error: "Cannot open folder for $path" } }
     defer { StorageOS.close(dir) }
-    let fd = StorageOS.open(dir,storage_base(path),0)
+    let fd = StorageOS.open(dir,storage_base(path),mode)
     if fd < 0 { return StorageFile { error: "Cannot open $path. Use a regular file, not a link." } }
     defer { StorageOS.close(fd) }
     let stamp = storage_stamp(fd,1)
     let size = StorageOS.size(fd)
     if size < 1 || size.to_u64() > limit { return StorageFile { error: "Use a non-empty file up to ${limit / 1048576} MiB: $path" } }
     let bytes = std.bytes.Bytes.zeroed(size.to_u64())
-    if !storage_read_all(fd,mut bytes,size.to_u64()) || stamp == "" || storage_at(dir,storage_base(path),1) != stamp {
+    if !storage_read_all(fd,mut bytes,size.to_u64()) || stamp == "" || storage_stamp(fd,1) != stamp ||
+        (mode == 0 && storage_at(dir,storage_base(path),1) != stamp) {
         return StorageFile { error: "File changed while reading $path. Try again." }
     }
     let text = bytes.into_str() catch { std.Malformed { .. } => return StorageFile { error: "Use UTF-8 text: $path" } }

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
@@ -30,7 +31,7 @@ int32_t cadence_storage_open(int32_t dir, const uint8_t *p, size_t n, int32_t fl
     int fd = openat(dir, buf, mode | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
     if (fd < 0) return -1;
     struct stat st;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (flags != 3 && st.st_nlink != 1) ||
         (flags == 2 && flock(fd, LOCK_EX | LOCK_NB))) {
         close(fd);
         return -1;
@@ -76,6 +77,14 @@ int32_t cadence_storage_unlink(int32_t dir, const uint8_t *p, size_t n) {
     char buf[PATH_MAX];
     if (!name(buf, p, n) || strchr(buf, '/')) return -1;
     return unlinkat(dir, buf, 0);
+}
+
+int32_t cadence_storage_exists(int32_t dir, const uint8_t *p, size_t n) {
+    char buf[PATH_MAX];
+    struct stat st;
+    if (!name(buf, p, n) || strchr(buf, '/')) return -1;
+    if (!fstatat(dir, buf, &st, AT_SYMLINK_NOFOLLOW)) return 1;
+    return errno == ENOENT ? 0 : -1;
 }
 
 uint64_t cadence_storage_random(void) {
