@@ -1,0 +1,32 @@
+namespace cadence_sound
+
+test "loop boundaries retrigger score notes but preserve held live input" {
+    let racks = [PluginRack { instrument: 1, handle: 1 }]
+    let voices = [
+        Player { hit: Note { id: 41,key: 60,off: 9.0,velocity: 0.75 } },
+        Player { live: 1,hit: Note { seed: 41,key: 64,off: 1e30,velocity: 0.5 } }
+    ]
+    let s = Session { active: 2,beat: 7.99 }
+    plugins_notes(s,voices,s.beat,mut racks)
+    assert racks[0].notes == 2 && racks[0].count == 2
+    s.plugins.frame = 1
+    s.plugins.previous = s.beat
+    s.beat = 0.0
+    plugins_notes(s,voices,s.beat,mut racks)
+    assert racks[0].notes == 4 && racks[0].count == 2
+    assert racks[0].events[8] == 1 && racks[0].events[9] == 60
+    assert racks[0].events[10] == 0 && racks[0].events[11] == 1
+    assert racks[0].events[12] == 1 && racks[0].events[13] == 60
+    assert racks[0].events[14] != 0 && racks[0].events[15] == 3
+    s.plugins.frame = 2
+    s.plugins.previous = 0.0
+    voices[1].hit.seed = 42
+    plugins_notes(s,voices,s.beat,mut racks)
+    assert racks[0].notes == 6 && racks[0].count == 2
+    assert racks[0].events[18] == 0 && racks[0].events[19] == 2
+    assert racks[0].events[22] != 0 && racks[0].events[23] == 4
+    s.plugins.frame = 3
+    s.active = 0
+    plugins_notes(s,voices,s.beat,mut racks)
+    assert racks[0].notes == 8 && racks[0].count == 0
+}

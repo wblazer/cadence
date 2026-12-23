@@ -89,6 +89,7 @@ priv fn plugins_frame(mut s: Session, mut racks: [PluginRack], mut alignment: [f
         plugins_step(mut racks[i],mut alignment[base..base+length*2],mut lanes[i],s.plugins,s.offline.to_i32(),s.beat,bpm,s.seconds,s.playing,s.sr)
         if racks[i].failed != 0 && s.offline != 0 { s.plugins.failed = 1 }
     }
+    s.plugins.previous = s.beat
     s.plugins.frame += 1
     if s.plugins.frame%256 == 0 { s.plugins.serial += 1 }
 }

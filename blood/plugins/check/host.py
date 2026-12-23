@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 
 class Desk:
@@ -72,6 +73,18 @@ def exercise(exe, fixture, root, mode):
     assert desk.call("plugin", do="find")["files"] == [str(path)]
     review = desk.call("plugin", do="inspect", path=str(path))
     assert review == dict(path=str(path), sha256=sha, format="clap")
+    bundle = path.parent / "Calibration.vst3"
+    module = bundle / "Contents/x86_64-linux/Calibration.so"
+    module.parent.mkdir(parents=True)
+    module.symlink_to(path)
+    desk.call("plugin", ok=False, do="inspect", path=str(bundle))
+    module.unlink()
+    shutil.copyfile(fixture, module)
+    assert desk.call("plugin", do="inspect", path=str(bundle)) == dict(path=str(module), sha256=sha, format="vst3")
+    desk.command("trust", ok=False, path=str(path), sha256=sha)
+    desk.command("plugins", ok=False, id=4)
+    desk.command("plugins", ok=False, offset=-1)
+    desk.command("plugins", ok=False, limit=257)
     assert not (root / "approved-clap.json").exists()
     desk.call("plugin", ok=False, do="trust", path=str(path), sha256="0"*64)
     assert desk.command("plugins")["total"] == 0
@@ -109,6 +122,10 @@ def exercise(exe, fixture, root, mode):
     if mode != "unsupported":
         slot["params"] = [dict(id=7, value=.5)]
         rack = [dict(op="plugin_rack", track=1, plugins=[slot])]
+        path.write_bytes(b"changed since approval")
+        desk.call("edit", ok=False, edits=rack)
+        desk.command("propose", ok=False, label="Changed", edits=rack)
+        shutil.copyfile(fixture, path)
         desk.command("propose", label="Calibration", edits=rack)
         desk.command("keep")
         desk.call("command", ok=False, generation=desk.generation-1, command=dict(op="print_plugins", track=1))
@@ -128,6 +145,22 @@ def exercise(exe, fixture, root, mode):
         desk.command("undo")
         assert desk.command("project") == original
         print("PASS mapped native print", count, "frames, stale refusal, routing + detector transfer, MIDI pin, exact Undo")
+        reference = root / "source.wav"
+        desk.call("export", path=str(reference), format="wav", sample_rate=48000)
+        assert reference.stat().st_size > 44
+        for fault in (1, 2, 3):
+            failed = dict(slot, params=[dict(id=8, value=fault)])
+            desk.call("edit", edits=[dict(op="plugin_rack", track=1, plugins=[failed])])
+            before = desk.generation
+            error = desk.command("print_plugins", ok=False, track=1)
+            assert "worker" in error.lower() and desk.generation == before
+            if fault == 3:
+                partial = root / "partial.wav"
+                desk.call("export", ok=False, path=str(partial), format="wav", sample_rate=48000)
+                assert not partial.exists()
+            desk.command("undo")
+            assert desk.command("project") == original
+        print("PASS no commit on worker crash, timeout or NaN")
     original = desk.command("project")
     job = desk.command("print_track", track=1)
     desk.command("cancel_print", ok=False, job=job["job"]+1)
@@ -143,6 +176,15 @@ def exercise(exe, fixture, root, mode):
     assert printed["print_source"] == 1 and song["tracks"][0]["muted"]
     assert desk.command("clip", clip=printed["clips"][0]["id"])["media"]["frame_count"] == job["frames"]
     desk.command("return_to_source", ok=False, track=printed["id"], source=15)
+    if mode != "unsupported":
+        result = root / "print.wav"
+        desk.call("export", path=str(result), format="wav", sample_rate=48000)
+        assert reference.read_bytes() == result.read_bytes()
+        print("PASS source and printed WAV identical through release,", result.stat().st_size, "bytes; NaN export left no file")
+        path.write_bytes(b"changed since approval")
+        desk.command("return_to_source", ok=False, track=printed["id"], source=1)
+        assert desk.command("project") == song
+        shutil.copyfile(fixture, path)
     desk.command("return_to_source", track=printed["id"], source=1)
     restored = desk.command("project")
     assert not restored["tracks"][0]["muted"] and restored["tracks"][1]["muted"]
@@ -163,6 +205,27 @@ def exercise(exe, fixture, root, mode):
         desk = Desk(exe, root)
         assert desk.command("plugins")["total"] == 0
         print("PASS revocation, settings retained, no unapproved offline print or Listen, clear and restart")
+    else:
+        desk.call("edit", edits=[dict(op="length", beats=96)])
+        start = desk.command("print_track", track=1)
+        desk.command("select", track=15)
+        desk.wait(lambda m: m.get("kind") == "pulse" and not m.get("task"))
+        assert not list((root / "media").iterdir())
+        job = desk.command("print_track", track=1)
+        assert job["job"] != start["job"] and job["frames"] > 48000 * 30
+        desk.wait(lambda m: m["kind"] == "snapshot" and m["generation"] > job["revision"])
+        destination = root / "print.cadence"
+        desk.call("save_as", path=str(destination))
+        doc = json.loads(destination.read_bytes())
+        media = doc["media"][0]["sample"]["disk"]
+        wave = Path(str(destination) + ".media") / (media["id"] + ".wav")
+        data = wave.read_bytes()
+        assert data[:4] == b"RIFF" and len(data) == 44+8*job["frames"] and zlib.crc32(data[44:]) == media["crc32"]
+        desk.close()
+        desk = Desk(exe, root)
+        desk.call("open", path=str(destination))
+        assert desk.command("project")["tracks"][1]["print_source"] == 1
+        print("PASS cancelled disk print cleaned, managed WAV", job["frames"], "frames, CRC, save and reopen")
     desk.close()
 
 

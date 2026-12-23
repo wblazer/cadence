@@ -16,6 +16,7 @@ priv fn plugins_match(slot: str, before: str, agent: bool) -> bool {
 }
 
 pub fn plugins_check(h: Host, edits: str, agent: bool) -> str needs { HostIO } {
+    let checked: Set<str> = Set.new()
     for edit in j_items(edits) {
         if j_str(edit,"op") != "plugin_rack" { continue }
         let raw = j_get(edit,"plugins")
@@ -28,15 +29,30 @@ pub fn plugins_check(h: Host, edits: str, agent: bool) -> str needs { HostIO } {
             if entry == "" { return "Not on this musician’s approved plug-in shelf" }
             let error = plugins_slot_error(j_get(entry,"descriptor"),slot)
             if error != "" { return error }
+            let binary = j_get(entry,"binary")
+            if !j_bool(slot,"bypass") && checked.insert(j_str(binary,"sha256")) && !plugins_available(binary) {
+                return "Plug-in changed, missing or unavailable in this sandbox. Review the file before editing."
+            }
         }
     }
     ""
 }
 
+priv fn plugins_available(binary: str) -> bool needs { PluginsIO } {
+    let bytes = 0u64
+    PluginsOS.abi() >= 3 && plugins_digest(j_str(binary,"path"),-1,mut bytes) == j_str(binary,"sha256")
+}
+
 priv fn plugins_catalog(h: Host, command: str) -> Reply needs { PluginsOS } {
     let id = j_str(command,"id")
-    let offset = j_u64(command,"offset")
+    let offset = 0u64
+    if j_get(command,"offset") != "" {
+        offset = std.json.decode<u64>(j_get(command,"offset")) catch {
+            std.json.Bad { .. } => return Reply { error: "Use a nonnegative offset" }
+        }
+    }
     let limit = if j_get(command,"limit") == "" { 48u64 } else { j_u64(command,"limit") }
+    if j_get(command,"id") != "" && id.is_empty() { return Reply { error: "Choose an approved plug-in identity" } }
     if limit < 1 || limit > 256 { return Reply { error: "Use limit 1–256" } }
     let rate = plugins_rate(h)
     let head = "{\"offset\":$offset,\"sample_rate\":$rate"

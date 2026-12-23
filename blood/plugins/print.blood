@@ -69,11 +69,8 @@ priv fn plugins_return(mut h: Host, command: str) -> Reply needs { HostIO } {
         if entry == "" || plugins_slot_error(j_get(entry,"descriptor"),slot) != "" {
             return Reply { error: "Restore or bypass the missing device before returning to source" }
         }
-        if checked.insert(j_str(binary,"sha256")) {
-            let bytes = 0u64
-            if PluginsOS.abi() < 3 || plugins_digest(j_str(binary,"path"),-1,mut bytes) != j_str(binary,"sha256") {
-                return Reply { error: "Source plug-in changed, missing or unavailable in this sandbox" }
-            }
+        if checked.insert(j_str(binary,"sha256")) && !plugins_available(binary) {
+            return Reply { error: "Source plug-in changed, missing or unavailable in this sandbox" }
         }
     }
     let next = plugins_transfer(h.project,track,source)
