@@ -62,6 +62,14 @@ enum Action {
         label: Option<String>,
         edits: Vec<Edit>,
     },
+    ShiftNotes {
+        label: String,
+        clip: u64,
+        mask: String,
+        start: f64,
+        length: f64,
+        pitch: i8,
+    },
     Gesture {
         active: bool,
     },
@@ -367,6 +375,27 @@ impl Link {
                 studio.hand = None;
                 Command::Edit { label, edits }
             }
+            Action::ShiftNotes {
+                label,
+                clip,
+                mask,
+                start,
+                length,
+                pitch,
+            } => {
+                Self::check(studio, generation)?;
+                let (_, part) = studio
+                    .session
+                    .project()
+                    .clip(clip)
+                    .context("No such clip")?;
+                let edit = shift_notes(part, &mask, start, length, pitch)?;
+                studio.hand = None;
+                Command::Edit {
+                    label: Some(label),
+                    edits: vec![edit],
+                }
+            }
             Action::Undo => Command::Undo,
             Action::Redo => Command::Redo,
             Action::New { name } => Command::New { name },
@@ -636,6 +665,44 @@ impl Link {
             self.notice = Some(*instant);
         }
     }
+}
+
+fn shift_notes(part: &Clip, mask: &str, start: f64, length: f64, pitch: i8) -> Result<Edit> {
+    ensure!(
+        mask.len() == part.notes.len()
+            && mask.contains('1')
+            && mask.bytes().all(|b| matches!(b, b'0' | b'1')),
+        "Invalid note selection"
+    );
+    let tolerance = f64::from(f32::EPSILON) * part.length.max(1.) * 2.;
+    let mut notes = Vec::with_capacity(part.notes.len());
+    for (mut note, selected) in part.notes.iter().copied().zip(mask.bytes()) {
+        if selected == b'1' {
+            note.start += start;
+            note.length += length;
+            note.pitch = note
+                .pitch
+                .checked_add_signed(pitch)
+                .context("Pitch outside MIDI range")?;
+            ensure!(
+                note.start >= -tolerance
+                    && note.length >= MIN_BEAT - tolerance
+                    && note.start + note.length <= part.length + tolerance,
+                "Notes must stay inside the clip"
+            );
+            if length != 0. {
+                note.length = note.length.min(part.length - note.start).max(MIN_BEAT);
+            }
+            if start != 0. {
+                note.start = note.start.min(part.length - note.length).max(0.);
+            }
+        }
+        notes.push(note.into());
+    }
+    Ok(Edit::ReplaceNotes {
+        clip: part.id,
+        notes,
+    })
 }
 
 fn settle(studio: &mut Studio, step: impl FnOnce(&mut Studio)) -> Result<()> {

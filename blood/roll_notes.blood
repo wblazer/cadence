@@ -194,6 +194,20 @@ fn roll_ids(s: Studio) -> str {
     if s.roll.sel.len() == 0u64 { "null" } else { std.json.encode<Vec<u64>>(s.roll.sel) }
 }
 
+fn roll_shift(mut s: Studio, v: RollView, label: str, start: f32, length: f32, pitch: i64) {
+    if s.roll.draft.len() <= 1000u64 { roll_commit(mut s,v,label); return }
+    if start == 0.0 && length == 0.0 && pitch == 0i64 { roll_reset(mut s); return }
+    let mask = ""
+    for n in s.song.tracks[v.t].clips[v.c].notes {
+        mask.push_byte(if roll_has(s.roll.sel,n.id) { 49u8 } else { 48u8 })
+    }
+    s.error = false
+    send(mut s,"{\"generation\":${s.song.generation},\"id\":9001,\"action\":\"shift_notes\",\"clip\":${s.clip},\"label\":${quote(label)},\"mask\":\"${mask}\",\"start\":${roll_num(roll_exact(start))},\"length\":${roll_num(roll_exact(length))},\"pitch\":${pitch}}")
+    if s.error { roll_reset(mut s); return }
+    roll_hold(mut s,1)
+    roll_share(mut s)
+}
+
 fn roll_nudge(mut s: Studio, v: RollView, amount: f32, resize: bool) {
     let delta = amount
     s.roll.draft.clear()
@@ -214,7 +228,7 @@ fn roll_nudge(mut s: Studio, v: RollView, amount: f32, resize: bool) {
     }
     out.sort_by({ (a: Note, b: Note) -> std.Ordering => a.id.cmp(b.id) })
     s.roll.draft = move out
-    roll_commit(mut s,v,if resize { "Resize notes" } else { "Nudge notes" })
+    roll_shift(mut s,v,if resize { "Resize notes" } else { "Nudge notes" },if resize { 0.0 } else { delta },if resize { delta } else { 0.0 },0)
 }
 
 fn roll_transpose(mut s: Studio, v: RollView, semitones: i64) {

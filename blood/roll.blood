@@ -12,6 +12,8 @@ pub struct RollDrag {
     start0: f32 = 0.0
     top0: f32 = 0.0
     value0: f32 = 0.0
+    delta: f32 = 0.0
+    transpose: i64 = 0
     note: u64 = 0
     pitch: u64 = 0
     generation: u64 = 0
@@ -1004,6 +1006,8 @@ fn roll_shape(mut s: Studio, v: RollView) {
     }
     let next = s.song.next_id
     let copies: Vec<Note> = []
+    s.roll.g.delta = delta
+    s.roll.g.transpose = shift
     for n in s.song.tracks[v.t].clips[v.c].notes {
         if !roll_has(s.roll.sel,n.id) { continue }
         let m = n
@@ -1127,5 +1131,11 @@ fn roll_up(mut s: Studio, v: RollView) {
         else if g.kind == ROLL_WIPE { "Erase notes" }
         else if g.kind == ROLL_STEP { if g.erase { "Clear steps" } else { "Add steps" } }
         else { "Shape velocity" }
-    roll_commit(mut s,v,label)
+    if (g.kind == ROLL_MOVE && !g.alt) || g.kind == ROLL_SIZE || g.kind == ROLL_TRIM {
+        let start = if g.kind == ROLL_SIZE { 0.0 } else { g.delta }
+        let length = if g.kind == ROLL_SIZE { g.delta } else if g.kind == ROLL_TRIM { -g.delta } else { 0.0 }
+        roll_shift(mut s,v,label,start,length,g.transpose)
+    } else {
+        roll_commit(mut s,v,label)
+    }
 }

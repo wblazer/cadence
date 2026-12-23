@@ -53,6 +53,23 @@ test "moving one note sends only what changed and keeps its identity" {
     assert s.roll.g.kind == 0u32 && roll_drafting(s)
 }
 
+test "a large group nudge keeps the selection tied to its original snapshot" {
+    let s = roll_case()
+    let notes: Vec<Note> = []
+    for i in 0u64..6000u64 {
+        notes.push(Note { id: i+20u64, start: 0.0, length: 1.0, pitch: 60, velocity: 0.8 })
+        if i % 2u64 == 0u64 { s.roll.sel.push(i+20u64) }
+    }
+    s.song.tracks[0u64].clips[0u64].notes = move notes
+    let v = roll_view(s,roll_area())
+    roll_nudge(mut s,v,0.25,false)
+    s.song.generation = 10u64
+    let sent = stamped(s,s.outbox[0u64])
+    assert sent.contains("\"generation\":9,\"id\":9001,\"action\":\"shift_notes\"")
+    assert sent.contains("\"mask\":\"10101010") && sent.contains("\"start\":0.25")
+    assert sent.len() < 6200u64
+}
+
 test "copying allocates new ids and leaves the originals" {
     let s = roll_case()
     let v = roll_view(s,roll_area())

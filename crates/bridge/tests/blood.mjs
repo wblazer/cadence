@@ -456,6 +456,46 @@ try {
   }
 
   {
+    const path = join(songs, "Group.cadence");
+    const project = JSON.parse(saved);
+    const clip = 800001;
+    const notes = Array.from({ length: 8192 }, (_, i) => ({
+      id: 900000 + i, pitch: 60 + i % 12, start: i / 2048, length: 0.5, velocity: 0.75,
+    }));
+    project.tracks[0].clips = [{ id: clip, name: "Group", start: 0, length: 8, notes }];
+    writeFileSync(path, JSON.stringify(project));
+    desk = new Desk([], { CADENCE_BLOOD_PROJECT: path });
+    await desk.until(() => desk.song);
+    const ordered = () => desk.song.tracks[0].clips[0].notes;
+    const current = () => [...ordered()].sort((a, b) => a.id - b.id);
+    const original = current();
+    function checkGroup(expected) {
+      const actual = current();
+      assert.equal(actual.length, expected.length);
+      expected.forEach((note, i) => assert.deepEqual(actual[i], note));
+    }
+    const generation = desk.song.generation;
+    const move = { label: "Move notes", clip, mask: "10".repeat(4096), start: 0.25, length: 0, pitch: 1 };
+    await desk.send("shift_notes", { ...move, mask: "1" }, false);
+    await desk.send("shift_notes", { ...move, mask: "1x".repeat(4096) }, false);
+    await desk.send("shift_notes", { ...move, length: -1 }, false);
+    assert.equal(desk.song.generation, generation);
+    await desk.send("shift_notes", move);
+    const moved = original.map((note, i) => i % 2 ? note : { ...note, start: note.start + 0.25, pitch: note.pitch + 1 });
+    checkGroup(moved);
+    assert((await desk.send("shift_notes", { ...move, generation }, false)).stale);
+    const mask = ordered().map((n) => n.id % 2 ? "0" : "1").join("");
+    await desk.send("shift_notes", { ...move, mask, start: 0, length: 0.25, pitch: 0 });
+    checkGroup(moved.map((note, i) => i % 2 ? note : { ...note, length: 0.75 }));
+    await desk.send("undo");
+    checkGroup(moved);
+    await desk.send("undo");
+    checkGroup(original);
+    await desk.close();
+    console.log("Large group moves and resizes use one bounded edit apiece: OK");
+  }
+
+  {
     const dense = join(songs, "Controllers.cadence");
     const project = JSON.parse(saved);
     const performance = Array.from({ length: 22000 }, (_, i) => ({
