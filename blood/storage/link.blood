@@ -38,6 +38,7 @@ priv fn storage_open_score(mut h: Host, path: str) needs { HostIO } fails { Stor
     let side = "$path.cadence"
     let source = storage_current(side)
     let base = ""
+    let peaks: Vec<ViewDiskPeaks> = []
     let next: u64 = 1
     if mark != "" || source != "" {
         let saved = storage_read(side,STORAGE_LIMIT)
@@ -45,14 +46,14 @@ priv fn storage_open_score(mut h: Host, path: str) needs { HostIO } fails { Stor
         let valid = model_validate(saved.text)
         storage_require(valid.error == "","Invalid studio file: ${valid.error}")?
         storage_require(mark == "" || j_str(saved.text,"name").ends_with(" · studio $mark"),"Wrong studio file for $path. Restore the companion marked $mark.")?
-        let media = storage_media(saved.text,"$side.media","${h.storage.root}/media","")
+        let media = storage_media_files(saved.text,"$side.media","${h.storage.root}/media","",mut peaks)
         storage_require(media.error == "",media.error)?
         next = std.json.decode<u64>(valid.data) ?? 1
         base = move saved.text
     }
     let music = storage_assemble(score,base,next)?
     let page = StoragePage { text: file.text.clone(), score: move score, stamp: file.stamp.clone(), companion: source.clone(), music: move music }
-    let result = storage_replace(mut h,page.music.project,"","$side.media","",false)
+    let result = storage_replace(mut h,page.music.project,"","$side.media","",false,move peaks)
     storage_require(result.error == "",result.error)?
     h.score_path = path.clone()
     let notice = if mark == "" && source != "" { "Linked with a legacy studio file · check its sounds" } else { "Linked · ${storage_base(path)}" }

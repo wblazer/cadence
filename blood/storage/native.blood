@@ -1,10 +1,11 @@
 namespace host
 
-priv fn storage_replace(mut h: Host, project: str, path: str, media: str, stamp: str, dirty: bool) -> Reply needs { HostIO } {
+priv fn storage_replace(mut h: Host, project: str, path: str, media: str, stamp: str, dirty: bool, move peaks: Vec<ViewDiskPeaks>) -> Reply needs { HostIO } {
     let prior = h.storage.media.clone()
     h.storage.media = media.clone()
     let result = host_replace(mut h,project,path,dirty)
     if !result.error.is_empty() { h.storage.media = move prior; return result }
+    h.wave_media = move peaks
     h.storage.stamp = stamp.clone()
     h.storage.due = 0
     h.storage.warning = ""
@@ -20,10 +21,11 @@ priv fn storage_load(mut h: Host, path: str, copy: bool) -> Reply needs { HostIO
         return Reply { error: "Not a valid version 1 Cadence project: ${storage_base(path)}" }
     }
     let media = "$path.media"
-    let checked = storage_media(file.text,media,"${h.storage.root}/media","")
+    let peaks: Vec<ViewDiskPeaks> = []
+    let checked = storage_media_files(file.text,media,"${h.storage.root}/media","",mut peaks)
     if checked.error != "" { return checked }
-    if copy { return storage_replace(mut h,file.text,"",media,"",true) }
-    storage_replace(mut h,file.text,path,media,file.stamp,false)
+    if copy { return storage_replace(mut h,file.text,"",media,"",true,move peaks) }
+    storage_replace(mut h,file.text,path,media,file.stamp,false,move peaks)
 }
 
 priv fn storage_save(mut h: Host, path: str, overwrite: bool) -> Reply needs { StorageOS } {
@@ -57,7 +59,7 @@ priv fn storage_gather(h: Host, project: str, path: str) -> Reply needs { Storag
 priv fn storage_new(mut h: Host, request: str) -> Reply needs { HostIO } {
     let name = j_str(request,"name")
     let project = model_new(if name.is_empty() { "Untitled" } else { name })
-    storage_replace(mut h,project,"","","",false)
+    storage_replace(mut h,project,"","","",false,[])
 }
 
 priv fn storage_factory(mut h: Host, name: str) -> Reply needs { HostIO } {

@@ -36,7 +36,7 @@ priv fn storage_header(data: [u8], rate: u32, size: u32) -> bool {
     true
 }
 
-priv fn storage_stream(path: str, sample: str, out: i32) -> Reply needs { StorageOS } {
+priv fn storage_stream(path: str, sample: str, out: i32, collect: bool, mut peaks: Vec<ViewDiskPeaks>) -> Reply needs { StorageOS } {
     let disk = j_get(sample,"disk")
     let frames = j_u64(disk,"frames")
     let rate = j_u64(sample,"sample_rate")
@@ -62,23 +62,37 @@ priv fn storage_stream(path: str, sample: str, out: i32) -> Reply needs { Storag
     if out >= 0 && !storage_write_all(out,buf.view_range(0,44)) { return Reply { error: "Cannot write audio header." } }
     let remaining = size
     let crc: u32 = 0
+    let width: u64 = 256
+    while width * 32768 < frames { width *= 2 }
+    let wave = ViewDiskPeaks { id: j_str(disk,"id"), frames: frames, rate: rate, crc32: j_u64(disk,"crc32"), width: width }
     while remaining > 0 {
         let n = if remaining > buf.len() { buf.len() } else { remaining }
         if !storage_read_all(fd,mut buf,n) { return Reply { error: "Short audio read: $path" } }
         let block = buf.view_range(0,n)
         if !storage_pcm(block) { return Reply { error: "Invalid audio samples: $path" } }
         crc = std.hash.crc32_from(crc,block)
+        if collect {
+            let at: u64 = 0
+            let end = n / 8
+            while at < end {
+                let to = if at + width < end { at + width } else { end }
+                wave.blocks.push(view_frames(block,at,to))
+                at = to
+            }
+        }
         if out >= 0 && !storage_write_all(out,block) { return Reply { error: "Cannot collect audio. Check disk space." } }
         remaining -= n
     }
     if "$crc" != want || stamp.is_empty() || stamp != storage_at(dir,storage_base(path),1) {
         return Reply { error: "Audio changed or failed checksum: $path. Restore the original recording." }
     }
+    if collect { peaks.push(move wave) }
     Reply {}
 }
 
 pub fn storage_check_audio(path: str, sample: str) -> Reply needs { StorageOS } {
-    storage_stream(path,sample,-1)
+    let peaks: Vec<ViewDiskPeaks> = []
+    storage_stream(path,sample,-1,false,mut peaks)
 }
 
 priv fn storage_copy_audio(source: str, sample: str, target: str, name: str) -> Reply needs { StorageOS } {
@@ -93,13 +107,19 @@ priv fn storage_copy_audio(source: str, sample: str, target: str, name: str) -> 
     defer { StorageOS.close(fd) }
     let discard = true
     defer { if discard { let _ = StorageOS.unlink(dir,tmp) } }
-    let result = storage_stream(source,sample,fd)
+    let peaks: Vec<ViewDiskPeaks> = []
+    let result = storage_stream(source,sample,fd,false,mut peaks)
     if result.error != "" { return result }
     let installed = storage_install(dir,tmp,fd,name,"",mut discard)
     Reply { error: move installed.error }
 }
 
 priv fn storage_media(project: str, source: str, cache: str, target: str) -> Reply needs { StorageOS } {
+    let peaks: Vec<ViewDiskPeaks> = []
+    storage_media_files(project,source,cache,target,mut peaks)
+}
+
+priv fn storage_media_files(project: str, source: str, cache: str, target: str, mut peaks: Vec<ViewDiskPeaks>) -> Reply needs { StorageOS } {
     if !project.contains("\"disk\"") && !project.contains("\\u") { return Reply {} }
     let samples: Vec<str> = []
     for item in j_items(j_get(project,"media")) { samples.push(j_get(item,"sample")) }
@@ -113,7 +133,17 @@ priv fn storage_media(project: str, source: str, cache: str, target: str) -> Rep
         if !storage_audio_id(id) { return Reply { error: "Invalid media ID." } }
         let name = "$id.wav"
         let path = if source != "" && storage_current("$source/$name") != "" { "$source/$name" } else { "$cache/$name" }
-        let copied = storage_copy_audio(path,sample,target,name)
+        let duplicate = false
+        for wave in peaks {
+            if wave.id != id { continue }
+            if wave.frames != j_u64(disk,"frames") || wave.crc32 != j_u64(disk,"crc32") || wave.rate != j_u64(sample,"sample_rate") {
+                return Reply { error: "Conflicting references to $name." }
+            }
+            duplicate = true
+            break
+        }
+        if duplicate { continue }
+        let copied = if target == "" { storage_stream(path,sample,-1,true,mut peaks) } else { storage_copy_audio(path,sample,target,name) }
         if copied.error != "" { return copied }
         found = true
     }
