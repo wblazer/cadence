@@ -1,0 +1,225 @@
+namespace host
+
+priv fn ideas_landing(p: IdeasSong, span: IdeasSpan) -> IdeasSpan fails { IdeasError } {
+    let occupied: Vec<IdeasSpan> = []
+    for t in p.tracks {
+        for c in t.clips {
+            if c.start+c.length > span.end { occupied.push(IdeasSpan { start: c.start, end: c.start+c.length }) }
+        }
+    }
+    occupied.sort_by(|a: IdeasSpan,b: IdeasSpan| -> std.Ordering {
+        if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { .Equal }
+    })
+    let beats = ideas_beats(span)
+    let clear = span.end
+    let limit = 16384.0f64
+    for clip in occupied {
+        if clear+beats <= clip.start { limit = clip.start; break }
+        clear = clear.max(clip.end)
+    }
+    let aligned = span.end+((clear-span.end)/4.0).ceil()*4.0
+    if aligned+beats <= limit { clear = aligned }
+    ideas_require(clear+beats <= 16384.0,"No clear ${ideas_fixed(beats)}-beat section before the song limit. Try an earlier or shorter loop.")?
+    IdeasSpan { start: clear, end: clear+beats }
+}
+
+priv fn ideas_rotate(mut notes: Vec<IdeasNote>, beats: f64, seed: u64) {
+    if beats < 8.0 || (beats/4.0).floor()*4.0 != beats { return }
+    let bars = beats.to_u64()/4
+    let cut = 4.0*(1u64+(seed%(bars-1)+bars/2-1)%(bars-1)).to_f64()
+    let count = notes.len()
+    for i in 0u64..count {
+        let n = notes[i]
+        if n.start < cut {
+            notes[i].start += beats-cut
+            if n.start+n.length > cut {
+                notes[i].length = cut-n.start
+                notes.push(IdeasNote { start: 0.0, length: n.start+n.length-cut, pitch: n.pitch, velocity: n.velocity })
+            }
+        } else { notes[i].start -= cut }
+    }
+    let kept: Vec<IdeasNote> = []
+    for n in notes { if n.length >= 1.0/3840.0 { kept.push(n) } }
+    notes = move kept
+    ideas_sort(mut notes)
+}
+
+priv fn ideas_play_next(mut out: Vec<IdeasNote>, end: f64, at: f64, length: f64, pitch: u64, velocity: f32) {
+    let held = length.min(end-at)
+    if held >= 1.0/3840.0 { out.push(IdeasNote { start: at, length: held, pitch, velocity: velocity.min(0.98) }) }
+}
+
+priv fn ideas_pattern(style: u64, flip: bool, last: bool, back: bool) -> Vec<f64> {
+    if back {
+        if style == 0 { return [1.03,3.03] }
+        if style == 1 { return [1.01,3.01] }
+        return [2.03]
+    }
+    if style == 0 { return if flip { [0.0,0.75,2.5] } else { [0.0,1.5,2.75] } }
+    if style == 1 { return if flip && last { [0.0,1.0,2.0,2.75] } else { [0.0,1.0,2.0,3.0] } }
+    if flip { [0.0,3.0] } else { [0.0] }
+}
+
+priv fn ideas_fill(s: IdeasStyle) -> Vec<(f64,u64,f32)> {
+    let variant = s.seed/3%4
+    if variant == 3 { return [] }
+    if s.style == 2 { return if variant == 1 { [(3.0,70,0.43)] } else { [] } }
+    if variant == 1 { return [(2.77,37,0.46),(3.52,38,0.72)] }
+    if variant == 2 { return [(3.25,38,0.53),(3.5,38,0.76)] }
+    if s.style == 0 { return [(3.26,37,0.44),(3.50,41,0.80)] }
+    [(2.76,38,0.44),(3.26,45,0.65),(3.50,41,0.81)]
+}
+
+priv fn ideas_drums(s: IdeasStyle, source: Vec<IdeasNote>, beats: f64) -> Vec<IdeasNote> {
+    let out: Vec<IdeasNote> = []
+    let spacings: [f64;3] = [0.34,0.18,0.69]
+    for bar in 0u64..(beats/4.0).ceil().to_u64() {
+        let start = bar.to_f64()*4.0
+        let last = start+4.0 >= beats
+        let end = if beats >= 4.0 && last { beats-0.25 } else { beats }
+        let turn = false
+        for back in [false,true] {
+            let best = -1.0f32
+            let index = 0u64
+            for i in 0u64..source.len() {
+                let n = source[i]
+                if n.start < start || n.start >= start+4.0 { continue }
+                if n.pitch >= 35 && n.pitch <= 40 && back == (n.pitch >= 37) && n.velocity >= best {
+                    index = i
+                    best = n.velocity
+                }
+            }
+            if best < 0.0 { continue }
+            let n = source[index]
+            let pattern = ideas_pattern(s.style,(bar+s.seed%2)%2 == 1,last,back)
+            for i in 0u64..pattern.len() {
+                let strength = if i == 0 || s.style == 1 { 1.0f32 } else { 0.87f32 }
+                let pitch = if back && s.style == 2 { 37u64 } else { n.pitch }
+                ideas_play_next(mut out,end,start+pattern[i],n.length,pitch,n.velocity*(strength*s.accent))
+            }
+            if back && start+4.0 == beats {
+                turn = true
+                for hit in ideas_fill(s) {
+                    let (at,pitch,level) = hit
+                    ideas_play_next(mut out,end,start+at,n.length,pitch,n.velocity*level)
+                }
+            }
+        }
+        let prior = -1.0f64
+        let i = 0u64
+        for n in source {
+            if n.start < start || n.start >= start+4.0 || (n.pitch >= 35 && n.pitch <= 40) { continue }
+            let accent = if (i+bar)%3 == 0 { 1.07f32 } else { 0.81f32 }
+            i += 1
+            if n.start-prior < spacings[s.style] || (turn && n.start >= start+3.25) { continue }
+            prior = n.start
+            let pitch = n.pitch
+            if s.style == 2 && (pitch == 42 || pitch == 44 || pitch == 46) { pitch = 70 }
+            if s.style == 1 && (pitch == 42 || pitch == 44) && (n.start-n.start.floor()-0.5).abs() < 0.09 { pitch = 46 }
+            let late = if s.style == 0 { 0.025f64 } else { 0.0f64 }
+            ideas_play_next(mut out,end,n.start+late,n.length,pitch,n.velocity*(s.accent*accent))
+        }
+    }
+    out
+}
+
+priv fn ideas_phrase(s: IdeasStyle, patch: IdeasPatch, notes: Vec<IdeasNote>, beats: f64) -> Vec<IdeasNote> {
+    let out: Vec<IdeasNote> = []
+    let sampler = patch.instrument == "sampler"
+    let sustained = patch.instrument == "pad" || patch.attack >= 0.12
+    let low = 0u64
+    let high = 0u64
+    for n in notes {
+        if n.pitch < 50 { low += 1 }
+        if n.pitch >= 67 { high += 1 }
+    }
+    let bass = patch.instrument == "bass" || patch.instrument == "sub" || low > notes.len()/2
+    let shifts: [f64;5] = [0.25,0.5,0.75,0.0,0.25]
+    let echoes: [f64;3] = [0.5,0.75,0.25]
+    let shift = shifts[s.seed%5]
+    let echo = echoes[s.seed/5%3]
+    let pocket = s.style == 0
+    let drive = s.style == 1
+    let drift = s.style == 2
+    let end = if beats < 4.0 { beats } else if drift { beats-0.75 } else { beats-0.25 }
+    let last = -2.0f64
+    let i = 0u64
+    while i < notes.len() {
+        let start = notes[i].start
+        let first = i
+        let roll = if sustained { 0.16f64 } else { 0.068f64 }
+        let top = notes[i].pitch
+        while i < notes.len() && notes[i].start-start < roll {
+            if notes[i].pitch > top { top = notes[i].pitch }
+            i += 1
+        }
+        let lead = !bass && !sustained && i-first == 1
+        let opening = (start < beats*0.5) != (s.seed/15%2 == 1)
+        let spacing = if drift && bass { 1.75f64 } else if drift { 0.88f64 } else if drive { 0.18f64 }
+            else if lead && opening { 0.94f64 } else { 0.37f64 }
+        if start-last < spacing { continue }
+        last = start
+        let next = i
+        while next < notes.len() && notes[next].start-start < spacing { next += 1 }
+        let gap = (if next < notes.len() { notes[next].start.min(end) } else { end })-start
+        let delay = 0.0f64
+        if pocket && lead { delay = shift+0.025 }
+        if drive && !lead { delay = if bass && shift >= 0.5 { 0.5f64 } else { 0.25f64 } }
+        if drift && !bass { delay = shift }
+        delay = delay.min(((gap-0.14).max(0.0)*4.0).floor()*0.25)
+        let room = (gap-delay).max(0.0)
+        let repeat = 0.0f64
+        if pocket && bass { repeat = 0.25+echo }
+        if pocket && lead && (!opening || notes.len() <= 2) { repeat = echo+shift }
+        if drive && (bass || start-(start/2.0).floor()*2.0 < 1.0) { repeat = echo }
+        if sustained || room < repeat+0.22 { repeat = 0.0 }
+        for k in first..i {
+            if k-first == 8 { break }
+            let n = notes[k]
+            let held = n.length
+            if drift { held = (held*1.55).max(room.min(2.75)*0.83) }
+            else if pocket && !sustained { held = held.min(if bass { 0.77f64 } else { 0.51f64 }) }
+            else if drive && !sustained { held = held.min(0.39) }
+            let pitch = n.pitch
+            if drift && !sampler && lead && high > notes.len()/2 && pitch >= 60 { pitch -= 12 }
+            if drive && !sampler && !bass && i-first > 1 && pitch == top && top < 71 { pitch += 12 }
+            let length = held.min((if repeat == 0.0 { room } else { repeat })*0.93)
+            let accent = if opening && lead && !drive { 0.79f32 } else { 1.0f32 }
+            let at = n.start+delay
+            ideas_play_next(mut out,end,at,length,pitch,n.velocity*(s.accent*accent))
+            if repeat > 0.0 {
+                if bass && !sampler { pitch = if pitch <= 44 { pitch+12 } else { pitch-12 } }
+                ideas_play_next(mut out,end,at+repeat,(room-repeat).min(0.42)*0.81,pitch,n.velocity*(0.69*s.accent))
+            }
+        }
+    }
+    out
+}
+
+priv fn ideas_next(clock: str, p: IdeasSong, s: IdeasStyle, audible: Vec<bool>, span: IdeasSpan) -> IdeasPlan fails { IdeasError } {
+    let to = ideas_landing(p,span)?
+    let title = if s.style == 0 { "Skip break" } else if s.style == 1 { "Lift" } else { "Half-time" }
+    let plan = IdeasPlan { start: to.start, beats: ideas_beats(to) }
+    let beats = ideas_beats(span)
+    let parts = 0u64
+    for i in 0u64..p.tracks.len() {
+        let t = p.tracks[i]
+        if !audible[i] || !ideas_gain_up(t,span) || !ideas_gain_up(t,to) { continue }
+        let source = ideas_events(t,span,0)
+        ideas_rotate(mut source,beats,s.seed)
+        if source.is_empty() { continue }
+        let notes = if t.patch.instrument == "kit" { ideas_drums(s,source,beats) } else { ideas_phrase(s,t.patch,source,beats) }
+        if notes.is_empty() {
+            let n = source[0]
+            ideas_play_next(mut notes,beats,n.start,n.length,n.pitch,n.velocity*(s.accent*0.85))
+        }
+        if notes.is_empty() { continue }
+        ideas_append(mut plan,p.swing,t.id,title,mut notes)
+        parts += 1
+    }
+    ideas_require(parts > 0,"No audible parts to develop. Check the selection, mute, solo and gain.")?
+    if p.looping { ideas_loop(p,mut plan,if to.start == span.end { span.start } else { to.start },to.end) }
+    let plural = if parts == 1 { "" } else { "s" }
+    plan.summary = "${ideas_span_name(clock,span)} → ${ideas_span_name(clock,to)} · $title · $parts part$plural"
+    plan
+}

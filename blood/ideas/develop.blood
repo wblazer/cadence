@@ -1,0 +1,146 @@
+namespace host
+
+@derive(Copy)
+priv struct IdeasSpan { start: f64, end: f64 }
+
+@derive(Copy)
+priv struct IdeasStyle { style: u64, seed: u64, accent: f32 }
+
+priv fn ideas_beats(span: IdeasSpan) -> f64 {
+    let delta = span.end-span.start
+    let grid = (delta*4.0).round()/4.0
+    if (delta-grid).abs() < 1e-8 { grid } else { delta }
+}
+
+priv fn ideas_fixed(value: f64) -> str {
+    let x = (value*100.0).round().to_u64()
+    "${x/100}.${x/10%10}${x%10}"
+}
+
+priv fn ideas_measure(clock: str, beat: f64) -> u64 {
+    let n = model_bars_until(clock,beat)
+    if n > 0 && model_bar_start(clock,n) > beat { n-1 } else { n }
+}
+
+priv fn ideas_span_name(clock: str, span: IdeasSpan) -> str {
+    let i = ideas_measure(clock,span.start)
+    let j = ideas_measure(clock,span.end)
+    if model_bar_start(clock,i) == span.start && model_bar_start(clock,j) == span.end {
+        if i+1 == j { return "Bar $j" }
+        return "Bars ${i+1}–$j"
+    }
+    "Beat ${ideas_fixed(span.start)} + ${ideas_fixed(ideas_beats(span))} beats"
+}
+
+priv fn ideas_gain_up(t: IdeasTrack, span: IdeasSpan) -> bool {
+    if ideas_gain(t,span.start) > 0.0 || ideas_gain(t,span.end) > 0.0 { return true }
+    for line in t.automation {
+        if line.param != "gain" { continue }
+        for point in line.points {
+            if point.beat > span.start && point.beat < span.end && point.value > 0.0 { return true }
+        }
+    }
+    false
+}
+
+priv fn ideas_sort(mut notes: Vec<IdeasNote>) {
+    notes.sort_by(|a: IdeasNote,b: IdeasNote| -> std.Ordering {
+        if a.start < b.start { .Less } else if a.start > b.start { .Greater } else { b.pitch.cmp(a.pitch) }
+    })
+}
+
+priv fn ideas_events(t: IdeasTrack, span: IdeasSpan, only: u64) -> Vec<IdeasNote> {
+    let notes: Vec<IdeasNote> = []
+    for c in t.clips {
+        if c.muted || (only != 0 && c.id != only) || c.start >= span.end || c.start+c.length <= span.start { continue }
+        for n in c.notes {
+            let at = c.start+n.start
+            let start = at.max(span.start)
+            let length = (at+n.length).min(span.end)-start
+            if n.velocity > 0.0 && length >= 1.0/3840.0 {
+                notes.push(IdeasNote { start: start-span.start, length, pitch: n.pitch, velocity: n.velocity })
+            }
+        }
+    }
+    ideas_sort(mut notes)
+    notes
+}
+
+priv fn ideas_source(p: IdeasSong, clock: str, audible: Vec<bool>, clip: u64, answer: bool) -> IdeasSpan fails { IdeasError } {
+    let span = IdeasSpan { start: p.loop_start, end: p.loop_end }
+    if clip != 0 {
+        let (i,k) = ideas_target(p,clip)?
+        let c = p.tracks[i].clips[k]
+        span = IdeasSpan { start: c.start, end: c.start+c.length }
+        if answer {
+            ideas_require(c.audio == "null","Choose a MIDI phrase to answer, not an audio clip")?
+            ideas_require(!c.muted && audible[i] && ideas_gain_up(p.tracks[i],span),"Unmute the call and check solo and gain before answering")?
+        }
+    }
+    ideas_require(ideas_beats(span) >= 0.25,"Choose at least a sixteenth note (¼ beat)")?
+    if ideas_beats(span) <= 32.0 { return span }
+    let first = span.end
+    let last = span.start
+    for i in 0u64..p.tracks.len() {
+        let t = p.tracks[i]
+        if !audible[i] || !ideas_gain_up(t,span) { continue }
+        for n in ideas_events(t,span,if answer { clip } else { 0u64 }) {
+            first = first.min(span.start+n.start)
+            last = last.max(span.start+n.start+n.length)
+        }
+    }
+    ideas_require(last > first,"No audible notes here. Try another phrase.")?
+    let end = model_bar_start(clock,model_bars_until(clock,last)).min(span.end)
+    let start = model_bar_start(clock,ideas_measure(clock,first)).max(span.start).min(end-0.25)
+    if answer { IdeasSpan { start, end: end.min(start+32.0) } } else { IdeasSpan { start: start.max(end-32.0), end } }
+}
+
+priv fn ideas_loop(p: IdeasSong, mut plan: IdeasPlan, start: f64, stop: f64) {
+    let end = if (stop-p.length).abs() <= 1e-8 { p.length } else { stop }
+    if p.looping && p.loop_start == start && p.loop_end == end { return }
+    plan.edits.push("{\"op\":\"loop\",\"start\":${std.json.encode(start)},\"end\":${std.json.encode(end)},\"enabled\":true}")
+}
+
+priv fn ideas_append(mut plan: IdeasPlan, swing: f32, track: u64, name: str, mut notes: Vec<IdeasNote>) {
+    let latest = plan.beats-swing.to_f64()*0.15-0.04
+    for i in 0u64..notes.len() { notes[i].start = notes[i].start.min(latest) }
+    plan.edits.push(ideas_clip(track,plan.start,plan.beats,name,notes))
+}
+
+priv fn ideas_develop(h: Host, p: IdeasSong, command: str, clip: u64) -> IdeasPlan fails { IdeasError } {
+    ideas_require(p.master > 0.0,"Raise the master gain to hear a take.")?
+    let kind = j_str(command,"kind")
+    let style = if j_get(command,"style") == "" { "pocket" } else { j_str(command,"style") }
+    ideas_require(host_one_of(kind,["start","answer","next"]),"Choose Start, Answer or Next")?
+    ideas_require(host_one_of(style,["pocket","drive","drift"]),"Choose Pocket, Drive or Drift")?
+    let raw = j_get(command,"seed")
+    let original = 0u64
+    if raw != "" {
+        original = std.json.decode<u64>(raw) catch { std.json.Bad { .. } => { fail IdeasError { reason: "Use an unsigned seed" } } }
+    }
+    let seed = original ^ (original >> 32)
+    let index = if style == "pocket" { 0u64 } else if style == "drive" { 1u64 } else { 2u64 }
+    let s = IdeasStyle { style: index, seed, accent: 0.89f32+(seed%10000*3819%10000).to_f32()*0.00001 }
+    let plan = IdeasPlan {}
+    if kind == "start" {
+        plan = ideas_start(h,p,s)?
+    } else {
+        let answer = kind == "answer"
+        ideas_require(!answer || clip != 0,"Select a clip to answer")?
+        let audible = ideas_audible(p)
+        let span = ideas_source(p,h.clock,audible,clip,answer)?
+        if answer { plan = ideas_answer(h,p,s,audible,span,clip)? }
+        else { plan = ideas_next(h.clock,p,s,audible,span)? }
+    }
+    let count = 0u64
+    let loop_note = ""
+    for edit in plan.edits {
+        count += j_items(j_get(edit,"notes")).len()
+        if kind != "start" && j_str(edit,"op") == "loop" { loop_note = " · loop updated" }
+    }
+    ideas_require(count > 0,"No audible notes here. Try another phrase.")?
+    let plural = if count == 1 { "" } else { "s" }
+    plan.summary.push(" · $count note${plural}${loop_note}")
+    plan.label = "${std.text.upper(kind[0..1])}${kind[1..kind.len()]} · ${std.text.upper(style[0..1])}${style[1..style.len()]} · $original"
+    plan
+}

@@ -56,6 +56,47 @@ def chords(desk, original):
         print(take["summary"], "A/B, Keep and Undo OK")
 
 
+def ideas(desk, original):
+    reject(desk, "idea", kind="start")
+    reject(desk, "idea", kind="answer", clip=99999999)
+    reject(desk, "idea", kind="next", seed=-1)
+    reject(desk, "idea", kind="answer", style="unknown")
+    for style in ["pocket", "drive", "drift"]:
+        desk.command("select", clip=2)
+        args = dict(kind="answer", style=style, seed=17)
+        take = desk.command("idea", **args)
+        assert len(take["created"]["tracks"]) == 1
+        answer = desk.command("project")["tracks"][-1]
+        assert answer["clips"][0]["name"] == "Reply"
+        desk.command("discard")
+        assert desk.command("project") == original
+        repeat = desk.command("idea", clip=2, **args)
+        heard = desk.command("listen", side="b", start=0, beats=4)
+        assert not heard["analysis"]["silent"]
+        song = compare(desk, original, repeat)
+        assert song["tracks"][:-1] == original["tracks"]
+        notes = lambda t: [(n["pitch"], n["start"], n["length"], n["velocity"]) for n in t["clips"][0]["notes"]]
+        assert notes(answer) == notes(song["tracks"][-1])
+        take = desk.command("idea", kind="next", clip=2, style=style, seed=2**64-1)
+        assert take["start"] == 16 and take["beats"] == 16
+        assert not take["created"]["tracks"]
+        song = compare(desk, original, take)
+        for old, new in zip(original["tracks"], song["tracks"], strict=True):
+            assert old["clips"] == new["clips"][:len(old["clips"])]
+        print(repeat["summary"], "and", take["summary"], "OK")
+    desk.send("new")
+    blank = desk.command("project")
+    for style, bpm in [("pocket", 98), ("drive", 126), ("drift", 84)]:
+        take = desk.command("idea", kind="start", style=style, seed=33)
+        assert len(take["created"]["tracks"]) == 3 and len(take["created"]["clips"]) == 3
+        assert not desk.command("listen", side="b", beats=4)["analysis"]["silent"]
+        assert desk.command("listen", side="a", beats=4)["analysis"]["silent"]
+        song = compare(desk, blank, take)
+        assert song["bpm"] == bpm and song["length"] == 16
+        assert len(song["tracks"]) == 4
+        print(take["summary"], "only on empty project, exact Undo OK")
+
+
 def main(exe, sessions):
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as folder:
@@ -67,6 +108,7 @@ def main(exe, sessions):
             desk.pulse()
             original = desk.command("project")
             chords(desk, original)
+            ideas(desk, original)
         finally:
             desk.close()
 

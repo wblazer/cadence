@@ -124,7 +124,8 @@ priv fn ideas_chords(p: IdeasSong, id: u64, pal: IdeasPalette, command: str) -> 
     let plan = IdeasPlan { start: pal.start, beats: pal.beats,
         label: "Chords · ${chords.replace("dim","°")} · $title",
         summary: "$chords · $title · ${notes.len()} notes on a new track" }
-    ideas_voice(mut plan.edits,id,"Chords","Linen Tines",1,[0.64,-0.0,0.23,0.08],ideas_solo(p),false)
+    ideas_voice(mut plan.edits,id,"Chords","Linen Tines",1,[0.64,0.0,0.23,0.08],ideas_solo(p),false)
+    plan.edits[2] = j_set(plan.edits[2],"pan","")
     plan.edits.push(ideas_clip(id,pal.start,pal.beats,chords,notes))
     plan
 }

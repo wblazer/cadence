@@ -1,0 +1,178 @@
+namespace host
+
+priv struct IdeasHarmony {
+    notes: Vec<IdeasNote> = []
+    root: u64 = 0
+    center: i64 = 0
+}
+
+priv fn ideas_harmony(p: IdeasSong, audible: Vec<bool>, span: IdeasSpan, call: Vec<IdeasNote>) -> IdeasHarmony {
+    let h = IdeasHarmony {}
+    let weights: [f64;12] = [0.0;12]
+    let below = 0u64
+    for i in 0u64..p.tracks.len() {
+        let t = p.tracks[i]
+        if !audible[i] || t.patch.instrument == "kit" || !ideas_gain_up(t,span) { continue }
+        for n in ideas_events(t,span,0) {
+            h.notes.push(n)
+            weights[n.pitch%12] += n.length.max(0.125).min(2.0)*n.velocity.to_f64()
+        }
+    }
+    for n in call {
+        weights[n.pitch%12] += n.length.max(0.125).min(2.0)*n.velocity.to_f64()
+        if n.pitch < 67 { below += 1 }
+    }
+    h.center = if below <= call.len()/2 { 61i64 } else { 73i64 }
+    let best = -1.0f64
+    for root in 0u64..12 {
+        let score = 0.0f64
+        for d in [0u64,2,4,5,7,9,11] { score += weights[(root+d)%12] }
+        score += 0.1*weights[root]
+        score += 0.05*weights[(root+7)%12]
+        if score >= best { best = score; h.root = root }
+    }
+    h
+}
+
+priv fn ideas_reply_pitch(h: IdeasHarmony, at: f64, target: i64, previous: i64) -> u64 {
+    let chord: [f32;12] = [0.0;12]
+    let held: [bool;12] = [false;12]
+    for n in h.notes {
+        let sounds = n.start <= at+0.08 && n.start+n.length > at
+        let pc = n.pitch%12
+        if sounds { held[pc] = true }
+        if sounds || (n.start/4.0).floor() == (at/4.0).floor() {
+            chord[pc] = chord[pc].max(if sounds { n.velocity } else { n.velocity*0.62 })
+        }
+    }
+    let best = 1000.0f32
+    let pitch = 0u64
+    for k in 0u64..17 {
+        let candidate = h.center.to_u64()-8+k
+        let pc = candidate%12
+        let d = (pc+12-h.root)%12
+        if d == 1 || d == 3 || d == 6 || d == 8 || d == 10 { continue }
+        let cost = (candidate.to_f32()-target.to_f32()).abs()-5.5*chord[pc]
+        if previous != 0 {
+            let jump = (previous.to_f32()-candidate.to_f32()).abs()
+            cost += if jump == 0.0 { 3.0f32 } else { (jump-5.0).max(0.0) }
+        }
+        if held[(pc+1)%12] || held[(pc+11)%12] { cost += 8.0 }
+        if cost < best { best = cost; pitch = candidate }
+    }
+    pitch
+}
+
+priv fn ideas_pulses(call: Vec<IdeasNote>, kit: bool) -> Vec<IdeasNote> {
+    let out: Vec<IdeasNote> = []
+    for n in call {
+        let len = out.len()
+        if len == 0 || n.start-out[len-1].start >= 0.06 { out.push(n); continue }
+        let last = out[len-1]
+        if (kit && n.velocity > last.velocity) || (!kit && n.pitch > last.pitch) {
+            out[len-1] = n
+            out[len-1].start = last.start
+        }
+    }
+    out
+}
+
+priv fn ideas_spaces(notes: Vec<IdeasNote>, beats: f64, kit: bool, attacks: bool) -> Vec<IdeasSpan> {
+    let out: Vec<IdeasSpan> = []
+    let interval = if kit { 2.0f64 } else { 4.0f64 }
+    let minimum = if attacks { 0.13f64 } else if kit { 0.32f64 } else { 0.66f64 }
+    let rest = 0.0f64
+    for i in 0u64..notes.len() {
+        let n = notes[i]
+        let length = if attacks { 0.08f64 } else if kit { n.length.min(0.14) } else { n.length }
+        rest = rest.max(n.start+length)
+        let until = if i+1 == notes.len() { beats } else { notes[i+1].start }
+        let gap = IdeasSpan { start: rest, end: until.min(rest+interval) }
+        if ideas_beats(gap) < minimum { continue }
+        let len = out.len()
+        if len > 0 && (rest/interval).floor() == (out[len-1].start/interval).floor() {
+            if ideas_beats(gap) >= ideas_beats(out[len-1]) { out[len-1] = gap }
+        } else { out.push(gap) }
+    }
+    out
+}
+
+priv fn ideas_reply(mut out: Vec<IdeasNote>, s: IdeasStyle, h: IdeasHarmony, gap: IdeasSpan, pulses: Vec<IdeasNote>, phrase: u64, interlock: bool) {
+    let end = 1u64
+    while end < pulses.len() && pulses[end].start <= gap.start { end += 1 }
+    let size = if end > 4 { 4u64 } else { end }
+    let reverse = s.seed/5%2 == 1
+    let rotation = s.seed/10%size
+    let pace: [f64;3] = [1.0,0.75,1.5]
+    let gate: [f64;3] = [0.76,0.59,0.9]
+    let maximum: [u64;3] = [4,5,3]
+    let contour: [i64;5] = [3,-4,0,5,-2]
+    let motion: [i64;4] = [3,-2,-3,2]
+    let drums: [u64;5] = [37,70,75,45,39]
+    let accents: [f32;5] = [0.79,0.61,0.74,0.68,0.55]
+    let at = (((gap.start*4.0).ceil()+(s.seed%3).to_f64())*0.25).min(gap.start+ideas_beats(gap)*0.36)
+    let target = h.center+contour[s.seed%5]
+    let previous = 0i64
+    let count = if interlock { 2u64 } else { maximum[s.style] }
+    for j in 0u64..count {
+        let left = gap.end-at
+        if left < 0.06 { break }
+        let a = (rotation+j)%size
+        let b = (rotation+j+1)%size
+        let n = pulses[if reverse { end-1-a } else { end-size+a }]
+        let next = pulses[if reverse { end-1-b } else { end-size+b }]
+        let delta = if reverse { n.start-next.start } else { next.start-n.start }
+        let beat = if delta > 0.0 { delta.max(0.25).min(1.0) } else { 0.5f64 }
+        let step = if s.style == 0 { beat } else { (beat*pace[s.style]*4.0).round().max(1.0)*0.25 }
+        let last = j+1 == count || left < step+0.19
+        let pitch = drums[(s.seed%5+phrase*2+j)%5]
+        if h.center != 0 {
+            pitch = ideas_reply_pitch(h,at,target,previous)
+            let shift = next.pitch.to_i64()-n.pitch.to_i64()
+            if shift == 0 { shift = motion[(j+phrase)%4] }
+            if shift < -5 { shift = -5 }
+            if shift > 5 { shift = 5 }
+            previous = pitch.to_i64()
+            target = if s.seed%5%2 == 0 { previous-shift } else { previous+shift }
+        }
+        let sustain = if h.center == 0 { 0.17f64 } else if last { 1.25*pace[s.style] } else { step }
+        let velocity = (0.35f32+0.61*n.velocity)*accents[j]*(s.accent+0.15)
+        out.push(IdeasNote { start: at, pitch, velocity, length: sustain.min(left)*gate[s.style] })
+        if last { break }
+        at += step
+    }
+}
+
+priv fn ideas_answer(h: Host, p: IdeasSong, s: IdeasStyle, audible: Vec<bool>, span: IdeasSpan, id: u64) -> IdeasPlan fails { IdeasError } {
+    let (i,k) = ideas_target(p,id)?
+    let t = p.tracks[i]
+    let call = ideas_events(t,span,id)
+    ideas_require(!call.is_empty(),"No notes to answer. Choose a sounding clip or try Start.")?
+    let kit = t.patch.instrument == "kit" || t.patch.instrument == "sampler"
+    if t.patch.instrument == "sampler" {
+        for n in call { if n.pitch != call[0].pitch { kit = false; break } }
+    }
+    let pulses = ideas_pulses(call,kit)
+    let harmony = if kit { IdeasHarmony {} } else { ideas_harmony(p,audible,span,call) }
+    let beats = ideas_beats(span)
+    let gaps = ideas_spaces(call,beats,kit,false)
+    let interlock = gaps.is_empty() || (!kit && beats >= 8.0 && gaps.len() == 1 && ideas_beats(gaps[0]) < 1.35)
+    if interlock {
+        gaps = ideas_spaces(pulses,beats,kit,true)
+        if gaps.is_empty() { gaps.push(IdeasSpan { start: beats*0.5, end: beats }) }
+    }
+    let notes: Vec<IdeasNote> = []
+    for j in 0u64..gaps.len() { ideas_reply(mut notes,s,harmony,gaps[j],pulses,j,interlock) }
+    let presets = ["Nylon Study","Cork Marimba","Silk Wire","Glass Mallets","Music Box","Bamboo Flute","Tack Box","Velvet Kit"]
+    let gains: [f32;8] = [1.01,1.51,1.02,1.0,1.18,0.96,0.64,0.68]
+    let sends: [f32;8] = [0.23,0.09,0.21,0.19,0.39,0.18,0.16,0.0]
+    let pair = if kit { 6u64 } else { s.style*2 }
+    let index = pair+s.seed%2
+    let preset = presets[index]
+    let placement = if interlock { "between attacks" } else { "in the rests" }
+    let plan = IdeasPlan { start: span.start, beats, summary: "${ideas_span_name(h.clock,span)} · $preset answers “${t.clips[k].name}” $placement" }
+    ideas_voice(mut plan.edits,h.next_id,"Answer · $preset",preset,8,[gains[index],0.27,sends[pair],sends[pair+1]],ideas_solo(p),false)
+    ideas_append(mut plan,p.swing,h.next_id,if kit { "Cross-rhythm" } else { "Reply" },mut notes)
+    if p.looping && (span.start < p.loop_start || span.end > p.loop_end) { ideas_loop(p,mut plan,span.start,span.end) }
+    plan
+}
