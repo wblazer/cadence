@@ -158,7 +158,7 @@ fn host_push(mut h: Host, step: HostStep) {
 
 fn host_song_step(h: Host, label: str, entry: str) -> HostStep {
     HostStep { project: h.project.clone(), document: h.document, label: label.clone(), entry: entry.clone(),
-        switches_song: true, media: h.storage.media.clone(), waves: h.wave_media.clone() }
+        switches_song: true, media: h.storage.media.clone(), offline: h.storage.offline.clone(), waves: h.wave_media.clone() }
 }
 
 fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) -> Reply needs { HostIO } {
@@ -215,11 +215,15 @@ fn host_travel(mut h: Host, undo: bool) -> Reply needs { HostIO } {
     let path = h.path.clone()
     if step.switches_song {
         h.storage.media = step.media.clone()
+        h.storage.offline = step.offline.clone()
         path = ""
     }
     let installed = host_install(mut h,step.project,path,false)
     if installed.error != "" {
-        if step.switches_song { h.storage.media = move back.media }
+        if step.switches_song {
+            h.storage.media = move back.media
+            h.storage.offline = move back.offline
+        }
         if undo { h.previous.push(move step) } else { h.future.push(move step) }
         return installed
     }

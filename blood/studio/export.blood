@@ -9,6 +9,7 @@ fn host_export_name(name: str) -> str {
 }
 
 fn host_export(h: Host, request: str, chosen: bool) -> Reply needs { HostIO } {
+    if storage_missing(h,h.project) != "[]" { return Reply { error: "Relink the missing audio before exporting" } }
     let preview = j_bool(request,"preview")
     if preview && chosen { return Reply { error: "Use the export preview command" } }
     let target = ""

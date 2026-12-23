@@ -17,6 +17,7 @@ struct HostStep {
     controller: bool = false
     switches_song: bool = false
     media: str = ""
+    offline: Set<str> = Set.new()
     waves: Vec<ViewDiskPeaks> = []
 }
 

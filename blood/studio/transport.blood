@@ -41,7 +41,7 @@ fn host_pulse(h: Host) -> str {
     "{\"kind\":\"pulse\",\"generation\":${h.generation},${live},${focus},${task}\"note_clip\":${h.take.clip},\"note_take\":${j_array(h.take.notes)},${device_pulse(h)}}"
 }
 
-fn host_monitor(mut h: Host, project: str) -> Reply needs { HostIO } {
+pub fn host_monitor(mut h: Host, project: str) -> Reply needs { HostIO } {
     let previous = h.project.clone()
     h.project = project.clone()
     let result = device_load(mut h)
