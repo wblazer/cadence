@@ -225,6 +225,7 @@ fn phrase_catch_up(mut future: Vec<HostStep>, prior: PhraseLink, next: PhraseLin
 fn phrase_changed(mut h: Host, book: PhraseBook) {
     h.links = std.json.encode(book)
     h.generation += 1
+    h.version_dirty = true
     h.refresh = true
 }
 

@@ -381,9 +381,34 @@ def low_tide(root, desk):
     print("Low Tide: full clip copies keep wheel/touch data through real save; session-only links; meter-aware pitch and Undo")
 
 
+def restart(exe, source):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        path = root / source.name
+        shutil.copyfile(source, path)
+        for step in range(3):
+            desk = Feed(exe, root, path)
+            try:
+                desk.pulse()
+                if step == 0:
+                    original = desk.command("versions")["current"]
+                    row = link(desk)
+                elif step == 1:
+                    assert desk.command("phrases", phrase=row["phrase"])["phrases"] == [row]
+                    agent(root, desk, dict(kind="unlink", phrase=row["phrase"]))
+                else:
+                    assert desk.command("phrases")["phrases"] == []
+                assert desk.command("versions")["current"] == original
+                assert path.read_bytes() == source.read_bytes()
+            finally:
+                desk.close()
+        print("Link-only and unlink-only changes survived restart without changing the song file or version")
+
+
 def main():
     os.umask(0o077)
     exe, project = map(lambda arg: Path(arg).resolve(), sys.argv[1:])
+    restart(exe, project)
     for check in (handoff, copies, low_tide, exceptions, add_remove, presence, recycled, alignment, boundaries):
         with session(exe, project) as (root, desk):
             check(root, desk)
