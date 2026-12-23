@@ -7,7 +7,15 @@ takes at the same beat and undo a change without leaving the studio.
 
 ## Choose a desktop
 
-**Run `./cadence-blood`** to start the Blood desktop and its engine.
+**Run `./cadence-native`** for the standalone Blood desktop and engine. Run
+it from the source root with Nix flakes enabled or from the extracted
+`Cadence-Native/` Linux kit. This development path starts a Blood studio
+and audio renderer, not the Rust backend. Use copies of songs and their
+`.media` folders. See [standalone setup and limitations](blood/studio/README.md).
+
+### Earlier desktops
+
+**Run `./cadence-blood`** to start the hybrid desktop and its Rust engine.
 On NixOS, run it from the root of the source archive or Git checkout with
 flakes enabled. The first run builds the app. On other Linux systems, run it
 inside the extracted `Cadence-Blood/` binary folder and keep that folder

@@ -1,5 +1,9 @@
 # Building the Blood desktop
 
+For the standalone Blood engine and `./cadence-native`, use the
+[native studio instructions](../studio/README.md). The commands below
+build the earlier hybrid desktop.
+
 Cadence's Blood window (`cadence-blood`) starts the Rust engine (`cadence`)
 as a private child. The score helper (`cadence-notation`) sits beside it.
 Blood 0.0.19 is a pre-alpha, so the compiler, standard library, UI source and

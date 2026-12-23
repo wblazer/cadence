@@ -1,0 +1,113 @@
+# Cadence Native
+
+`./cadence-native` runs the Blood editor, studio and renderer. It is a
+separate development build, not an engine switch inside `./cadence-blood`.
+The previous hybrid launcher and the original `./cadence` remain available.
+Do not edit the same song in two desktops at once.
+
+## Run on Linux
+
+Use an x86-64-v3 machine with Vulkan, ALSA, libsndfile 1.2+ with MP3 support,
+Fontconfig, X11 and Wayland client libraries. The kit's `Start Here.txt`
+gives its minimum glibc version. Extract the whole `Cadence-Native/` folder,
+then run these commands there. With Nix and flakes enabled, the same commands
+work at the source root, with a build on first use.
+
+```sh
+./cadence-native
+./cadence-native --silent "/path/to/Song.cadence"
+./cadence-native "/path/to/Score.score"
+```
+
+The first command opens Apricot Radio. Space plays and pauses; Ctrl+P
+finds commands and F1 shows gestures. Work on copies while evaluating the
+build. Keep `.cadence.media` beside the corresponding `.cadence` file.
+Keep a score's companion `.score.cadence` and its media with the `.score`.
+Do not replace an existing project to test file compatibility.
+
+The default library lives under `$XDG_DATA_HOME/cadence-studio` or
+`~/.local/share/cadence-studio`. To test separately, create a private
+directory (`umask 077`), set `CADENCE_HOME` to its absolute path and set
+`CADENCE_SOCKET` to a new socket path inside it. Use the same environment
+for the client and server. A second terminal can run:
+
+```sh
+./cadence-native ctl inspect
+./cadence-native ctl describe
+./cadence-native mcp
+```
+
+`mcp` is a stdio bridge; the studio owns the document and local socket.
+For a private session without a window use `./cadence-native --serve
+--silent --blank`. `--silent` releases audio devices. It does not prevent
+an explicit offline export. Check `ctl describe` for supported commands;
+the shared window may expose actions the standalone engine cannot run yet.
+
+## Build
+
+On Ubuntu 24.04 install standard development tools, Bash, Python 3, rsync,
+binutils and ALSA development files. The pinned Linux SDK is cached under
+`~/.cache/cadence-blood`; it does not install a system compiler. From the
+repository root:
+
+```sh
+blood/platform/dev setup
+export BLOOD_JOBS=3
+out="$PWD/target/native"
+blood/studio/build "$out"
+blood/platform/dev build --release cadence.main -o "$out/cadence-window"
+CADENCE_ENGINE="$out/cadence-studio" CADENCE_CATALOG="$PWD/blood/catalog/assets" \
+  blood/platform/dev exec "$out/cadence-window"
+```
+
+`blood/studio/kit "$PWD/dist" --label local` builds the Linux tarball,
+checks ELF dependencies and includes the catalog, fonts, notices and the
+Blood notation helper. After SDK setup use `CADENCE_BLOOD_OFFLINE=1` to
+forbid SDK downloads. On Nix, build `./blood/platform#native` from a Git
+checkout or `"path:$PWD?dir=blood/platform#native"` from unpacked source.
+Neither path builds a Cadence Rust crate or needs Cargo or rustc.
+
+## Check
+
+The controller tests use the complete host package. Only use `--host-only`
+to reuse unchanged device and renderer archives in the same output folder.
+The other checks use private temporary libraries and socket pairs or Unix
+sockets. Tests that exercise playback and recording use virtual ALSA
+devices, not speakers or a microphone.
+
+```sh
+export CADENCE_CATALOG="$PWD/blood/catalog/assets"
+exe="$out/cadence-studio"
+blood/studio/build --host-only --test "$out"
+python3 -B blood/agent/check.py "$exe"
+python3 -B blood/imports/check.py "$exe"
+python3 -B blood/storage/check/linked.py "$exe"
+sessions="/path/to/Cadence Sessions"
+python3 -B blood/studio/check/control.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/model/check/editor.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/studio/check/sessions.py "$exe" "$sessions"
+```
+
+`blood/studio/check/bounces.py EXE SESSIONS CATALOG REFERENCE` compares
+complete editor WAV exports to an independent manifest. Supply one line
+per Studio Session and factory song: `PASS STEM-RATE stereo_frames COUNT
+pcm24_sha256 HASH`. The hash covers the stereo 24-bit PCM payload, not
+the RIFF header.
+
+## Runtime boundaries
+
+- The existing Blood window starts `cadence-studio --blood` as a private
+  child. `io.c` supplies Linux descriptors, polling and process lifetime.
+  The Blood loop serializes the window and agent commands against the same
+  generation, selection, history and comparison sides. Monitoring a preview
+  does not rewrite the project. Keep commits B as one undo step.
+- `build` composes a control-thread package and in-process notation
+  dependency. The device and renderer are separate compiled Blood archives.
+  C bridges connect ALSA, file descriptors, native library APIs and thread
+  lifetime. The renderer prepares audio off the callback. The editor uses
+  third-party wgpu-native (Rust-based), font and windowing libraries.
+- The model and storage modules validate native projects and media.
+  Agent imports use simple managed names, not arbitrary filesystem paths.
+  Export and file operations are not real-time tasks. A full WAV export can
+  occupy the control loop. No physical driver, latency or hardware
+  compatibility guarantee is implied by the virtual-device checks.
