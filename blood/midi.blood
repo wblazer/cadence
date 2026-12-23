@@ -1,0 +1,170 @@
+namespace cadence
+
+@derive(std.Json)
+pub struct MidiMap { track: u64, param: str, channel: u64, cc: u64 }
+
+@derive(std.Json)
+pub struct MidiSetup {
+    channel: Option<u64> = .None
+    track: Option<u64> = .None
+    clip: Option<u64> = .None
+    mappings: Vec<MidiMap> = []
+}
+
+@derive(std.Json)
+pub struct MidiKey { pitch: u64, velocity: f32, sustained: bool }
+
+@derive(std.Json)
+pub struct DevMidiOut {
+    port: Option<str> = .None
+    track: Option<u64> = .None
+    channel: u64 = 1
+    live: bool = false
+    busy: bool = false
+    error: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct DevMidi {
+    input: Option<str> = .None
+    busy: bool = false
+    error: Option<str> = .None
+    activity: str = ""
+    monitor_track: Option<u64> = .None
+    record_clip: Option<u64> = .None
+    setup: MidiSetup = MidiSetup {}
+    keys: Vec<MidiKey> = []
+    sustain_channels: Vec<u64> = []
+    output: DevMidiOut = DevMidiOut {}
+}
+
+pub struct MidiDesk {
+    open: bool = false
+    page: u64 = 0
+    scroll: f32 = 0.0
+    manual: bool = false
+    channel: u64 = 1
+    cc: u64 = 21
+}
+
+pub const A_MIDI: u32 = 260
+const A_MIDI_TAB: u32 = 261
+const A_MIDI_FIND: u32 = 262
+const A_MIDI_PORT: u32 = 263
+const A_MIDI_CH: u32 = 264
+const A_MIDI_PIN: u32 = 265
+const A_MIDI_THRU: u32 = 266
+const A_MIDI_MODE: u32 = 267
+const A_MIDI_STEP: u32 = 268
+const A_MIDI_TARGET: u32 = 269
+const A_MIDI_FORGET: u32 = 270
+const A_MIDI_CLEAR: u32 = 271
+
+fn midi_close(mut s: Studio) {
+    if !s.dev.midi.open { return }
+    s.dev.midi.open = false
+    device(mut s,"\"midi_panel\",\"open\":false")
+}
+
+fn midi_page(mut s: Studio, page: u64) {
+    s.dev.midi.page = page
+    s.dev.midi.scroll = 0.0
+    device(mut s,"\"learn\"")
+}
+
+fn midi_locked(s: Studio) -> bool {
+    s.live.recording || s.live.take is .Some(_) || s.song.proposal != "" || s.jam.open
+}
+
+fn midi_selected_clip(s: Studio) -> u64 {
+    let i = track_index(s)
+    if i < s.song.tracks.len() {
+        let k = clip_index(s)
+        if k < s.song.tracks[i].clips.len() && !s.song.tracks[i].clips[k].audio { return s.clip }
+    }
+    0
+}
+
+fn midi_route(mut s: Studio, ch: u64, track: u64, clip: u64) {
+    let filter = if ch == 0u64 { "" } else { ",\"channel\":${ch}" }
+    let pin = if track == 0u64 { "" } else { ",\"track\":${track}" }
+    let take = if clip == 0u64 { "" } else { ",\"clip\":${clip}" }
+    edit(mut s,"Route MIDI keyboard","{\"op\":\"midi_route\"${filter}${pin}${take}}")
+}
+
+fn midi_step(mut m: MidiDesk, arg: u64) {
+    if arg < 2u64 {
+        m.channel = (m.channel+(if arg == 0u64 { 14u64 } else { 0u64 }))%16u64+1
+        return
+    }
+    let steps: [u64;4] = [110,119,1,10]
+    m.cc = (m.cc+steps[arg-2])%120u64
+    if m.cc == 64u64 { m.cc = if arg < 4u64 { 63u64 } else { 65u64 } }
+}
+
+fn midi_act(mut s: Studio, id: u32, arg: u64) -> bool {
+    if id < A_MIDI || id > A_MIDI_CLEAR { return false }
+    let output = s.dev.midi.page == 2u64
+    let track = s.track
+    let ch = s.dev.state.midi.setup.channel ?? 0u64
+    let pinned = s.dev.state.midi.setup.track ?? 0u64
+    let clip = s.dev.state.midi.setup.clip ?? 0u64
+    match id {
+        A_MIDI => {
+            if s.dev.midi.open { s.dev.open = false; midi_close(mut s); return true }
+            if s.live.take is .Some(_) { toast(mut s,"Finish the microphone take first"); return true }
+            s.idea.open = false
+            s.dev.open = true
+            s.dev.midi.open = true
+            s.dev.state.midi_panel = false
+            s.dev.midi.page = 0
+            s.dev.midi.scroll = 0.0
+            device(mut s,"\"midi_panel\",\"open\":true")
+        }
+        A_MIDI_TAB => midi_page(mut s,arg)
+        A_MIDI_FIND => device(mut s,if output { "\"midi_scan\",\"output\":true" } else { "\"midi_scan\",\"output\":false" })
+        A_MIDI_PORT => {
+            let side = if output { "midi_output" } else { "midi_input" }
+            let port = if arg == 0u64 { "" } else { ",\"port\":${arg-1}" }
+            let source = if output && arg > 0u64 { ",\"track\":${track}" } else { "" }
+            device(mut s,"\"${side}\"${port}${source}")
+            s.dev.midi.scroll = 0.0
+        }
+        A_MIDI_CH => {
+            if output { device(mut s,"\"midi_channel\",\"channel\":${arg}") }
+            else if !midi_locked(s) { midi_route(mut s,arg,pinned,clip) }
+        }
+        A_MIDI_PIN => {
+            if midi_locked(s) { return true }
+            let selected = midi_selected_clip(s)
+            if arg == 0u64 { midi_route(mut s,ch,0,0) }
+            else if arg == 2u64 && selected == 0u64 { toast(mut s,"Select a MIDI clip to pin it") }
+            else if track != 0u64 { midi_route(mut s,ch,track,if arg == 1u64 { 0u64 } else { selected }) }
+        }
+        A_MIDI_THRU => device(mut s,if s.dev.state.midi.output.live { "\"midi_thru\",\"enabled\":false" } else { "\"midi_thru\",\"enabled\":true" })
+        A_MIDI_MODE => { s.dev.midi.manual = !s.dev.midi.manual; midi_page(mut s,1) }
+        A_MIDI_STEP => midi_step(mut s.dev.midi,arg)
+        A_MIDI_TARGET => {
+            if track == 0u64 || midi_locked(s) { return true }
+            let param = mix_param(arg.to_u32())
+            let target = "\"track\":${track},\"param\":\"${param}\""
+            if s.dev.midi.manual || s.dev.state.silent {
+                let cc = s.dev.midi.cc
+                let channel = s.dev.midi.channel
+                edit(mut s,"Map CC ${cc}","{\"op\":\"midi_learn\",\"channel\":${channel},\"cc\":${cc},${target}}")
+            } else if s.dev.state.midi.input is .None { toast(mut s,"Connect an input or use Manual CC") }
+            else if (s.dev.state.learning ?? "") == param { device(mut s,"\"learn\"") }
+            else { device(mut s,"\"learn\",${target}") }
+        }
+        A_MIDI_FORGET => {
+            if midi_locked(s) { return true }
+            device(mut s,"\"learn\"")
+            edit(mut s,"Forget controller","{\"op\":\"midi_learn\",\"channel\":${arg/128u64},\"cc\":${arg%128u64}}")
+        }
+        A_MIDI_CLEAR => {
+            if !midi_locked(s) { edit(mut s,"Clear expression","{\"op\":\"performance\",\"clip\":${arg},\"points\":[]}") }
+        }
+        _ => {}
+    }
+    true
+}

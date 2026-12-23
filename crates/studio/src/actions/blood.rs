@@ -271,6 +271,7 @@ impl Link {
                         | Action::Device(
                             devices::Device::List
                                 | devices::Device::Scan
+                                | devices::Device::MidiPanel { open: false }
                                 | devices::Device::Input { .. }
                         )
                         | Action::Comp(_)
@@ -297,7 +298,7 @@ impl Link {
             Action::Device(device) => {
                 self.devices.get_or_insert(Value::Null);
                 self.checked = None;
-                return device.run(studio);
+                return device.run(studio, generation);
             }
             Action::Take { step } => return step.run(studio),
             Action::Comp(step) => return step.run(studio),
@@ -557,6 +558,9 @@ impl Link {
                 command
             }
         };
+        if matches!(command, Command::Select { .. } | Command::Record { .. }) {
+            studio.midi_input.learn = None;
+        }
         let edits = matches!(command, Command::Edit { .. });
         let ends_take = matches!(command, Command::Record { enabled: false });
         let guarded = command.requires_revision() && !ends_take
@@ -612,7 +616,12 @@ impl Link {
     }
 
     fn watch(&mut self, studio: &Studio) {
-        let due = self.checked.is_none_or(|at| at.elapsed() >= IDLE);
+        let interval = if studio.ui.modal == Some(crate::ui::Modal::Midi) {
+            PULSE
+        } else {
+            IDLE
+        };
+        let due = self.checked.is_none_or(|at| at.elapsed() >= interval);
         if let Some(previous) = self.devices.as_mut().filter(|_| due) {
             self.checked = Some(Instant::now());
             let state = devices::state(studio);

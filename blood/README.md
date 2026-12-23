@@ -61,6 +61,41 @@ two-beat chord. Repeats become ordinary notes, not linked patterns. You
 need the matching `cadence-notation` helper beside the engine, not an open
 score. If a score is linked, only a kept sketch goes into it.
 
+## Play a MIDI keyboard
+
+**Ctrl+I** opens **MIDI & Learn**. You can also right-click Record or
+open Sound and MIDI. Scroll inside the card in a small tile. **Panic**
+stays at the top on all three tabs. **Esc** closes the card, cancels
+listening for a new assignment and releases the agent edit lock.
+
+- **Input:** click **Find inputs**, then **Connect** on your keyboard.
+  Leave **Omni** on or choose a performance channel. Mint keys are down;
+  lilac keys are sustained. **Follow** plays the selection. **Pin track**
+  keeps monitoring that track; select one of its MIDI clips to record.
+  **Pin clip** fixes both destinations so you can select another track.
+  Check the **Take** name, then press **R** to start and again to finish.
+  **Ctrl+Z** undoes the take. Moving the wheels, expression, brightness or
+  pressure during a take replaces that clip’s expression pass.
+- **Learn:** select the track to control. Click a target and move an
+  absolute knob or fader. Click the target again to cancel. The first
+  message assigns without changing the sound; move through the displayed
+  pickup value to take over. One sweep is one undo. **Manual CC** works
+  without hardware: choose a channel and CC, then click the target.
+  In silent mode the manual controls appear automatically. Assignments
+  ignore the performance filter. Reusing a CC or target replaces its old
+  assignment. **Forget** and **Ctrl+Z** remove and restore a mapping.
+- **Output:** select the track to send, choose a dedicated channel, then
+  **Find outputs** and click a port to start sending. Internal audio still
+  plays. **Live thru** adds live keys on that track; avoid feedback.
+  Disconnect before switching tracks or channels. Panic on the external
+  instrument itself if its cable comes loose.
+
+The song saves pins, filtering and mappings, never permission to connect.
+Changing songs drops both ports. Silent mode keeps hardware off. One input,
+one output track/channel, one expression pass per clip; no MPE, relative
+encoders, clock or SysEx. See [MIDI performance](../docs/midi-performance.md)
+for controller details and API examples.
+
 ## Try an edit across repeats
 
 In a clip with a recurring phrase, click **Repeats** beside the piano roll

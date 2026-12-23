@@ -610,6 +610,7 @@ fn record_menu(mut s: Studio, x: f32, y: f32) {
         item(if s.keys.on { "Put the typing keyboard away" } else { "Play with the typing keyboard" },A_KEYS,"K",0,I_ROLL),
         item("Record the microphone",A_MIC,"",0,I_SAMPLE),
         item("",A_NONE),
+        item("MIDI & Learn…",A_MIDI,"Ctrl+I",0,I_KEYS),
         item("Sound and MIDI…",A_DEV,"",0,I_SOUND),
         item("Stop stuck notes",A_PANIC,"",0,I_STOP),
     ]
@@ -846,6 +847,10 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
         if id == A_METER_NUM { let b = bar_at(s.song,s.sh.tempo_beat); if up || b.numerator > 1u64 { set_meter(mut s,if up { b.numerator+1 } else { b.numerator-1 },b.denominator) } }
         return
     }
+    if s.dev.open && inside(devices_rect(s,l),e.x,e.y) {
+        if s.dev.midi.open { midi_scroll(mut s,l,e.dy) }
+        return
+    }
     if id == A_MASTER {
         let g = gain_at(travel(s.song.master)-e.dy/24.0*0.02)
         edit(mut s,"Master ${db(g)}","{\"op\":\"master\",\"gain\":${num(g)}}")
@@ -957,12 +962,13 @@ fn key(mut s: Studio, l: Layout, e: Input) {
     }
     if popup_open(s) { if e.key == ESC || e.key == ENTER || e.key == F1 { dismiss(mut s) }; return }
     if s.sh.drag.kind != D_NONE && s.sh.drag.settle == 0u64 && e.key == ESC { drop_drag(mut s); return }
-    if e.key == ESC && (s.idea.open || s.dev.open) { s.idea.open = false; s.dev.open = false; return }
+    if e.key == ESC && (s.idea.open || s.dev.open) { s.idea.open = false; s.dev.open = false; midi_close(mut s); return }
     if e.key == ESC && s.sh.cutting { s.sh.cutting = false; s.sh.copied.clear(); toast(mut s,"Cut cancelled"); return }
     if e.ctrl {
         let hit: u32 = match e.key {
             112 => A_PALETTE
             107 => A_PALETTE
+            105 => A_MIDI
             122 => if e.shift { A_REDO } else { A_UNDO }
             121 => A_REDO
             115 => if e.shift { A_SAVE_AS } else { A_SAVE }
@@ -1196,7 +1202,7 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
             if inside(side_rect(s,l),e.x,e.y) { let _ = mix_input(mut s,side_rect(s,l),e) } else { let _ = panel_input(mut s,l,e) }
         }
         WHEEL => wheel(mut s,p,l,e)
-        KEY => { if popup_open(s) || s.sh.field.kind != F_NONE || !keys_input(mut s,e) { key(mut s,l,e) } }
+        KEY => { if popup_open(s) || s.sh.field.kind != F_NONE || s.dev.midi.open && e.key == ESC || !keys_input(mut s,e) { key(mut s,l,e) } }
         KEY_UP => { let _ = if grid_shown(s) { grid_input(mut s,grid_area(l),e) } else { panel_input(mut s,l,e) } }
         _ => {}
     }
@@ -1208,6 +1214,10 @@ fn tick(mut s: Studio, seconds: f32) {
     let d = s.sh.drag
     jam_tick(mut s)
     grid_tick(mut s)
+    if s.dev.midi.open && (!s.dev.open || s.modal != "" || s.shop.open || mix_modal(s) || s.sh.guard != "" || popup_open(s) || s.sh.wish != "") {
+        s.dev.open = false
+        midi_close(mut s)
+    }
     tell_view(mut s,l)
     // Leaving a song waits for your last edit to land, so the question about unsaved work is honest.
     if s.sh.wish != "" && s.sh.guard == "" && s.sh.pending == 0u64 && s.outbox.len() == 0u64 {

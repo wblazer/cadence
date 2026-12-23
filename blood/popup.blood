@@ -348,6 +348,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: if files_linked(s) { "Live score file · Experimental" } else { "Link an editable score file · Experimental" }, id: A_SCORE, icon: I_LINK },
         Item { label: "Connect an agent", keys: "Ctrl+Shift+A", id: A_AGENT, icon: I_AGENT },
         Item { label: "Sound, microphone and MIDI devices", id: A_DEV, icon: I_SOUND },
+        Item { label: "MIDI & Learn · keyboard and controllers", id: A_MIDI, keys: "Ctrl+I", icon: I_KEYS },
         Item { label: "Record the microphone", id: A_MIC, icon: I_SAMPLE },
         Item { label: "Grid instrument", keys: "Ctrl+G", id: A_GRID, icon: I_SOUND },
         Item { label: "Grid effect", id: A_GRID, arg: 1, icon: I_SOUND },

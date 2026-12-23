@@ -1,0 +1,79 @@
+namespace cadence
+
+fn midi_fixture() -> Studio {
+    let s = Studio { connected: true, width: 320.0, height: 360.0, track: 5, clip: 6 }
+    assert incoming(mut s,"{\"kind\":\"snapshot\",\"tracks\":[{\"id\":5,\"name\":\"Bell\",\"color\":0,\"instrument\":\"keys\",\"gain\":1,\"pan\":0,\"delay\":0,\"reverb\":0,\"muted\":false,\"solo\":false,\"clips\":[{\"id\":6,\"name\":\"A\",\"audio\":false,\"muted\":false,\"start\":0,\"length\":8}]}]}") == SYNC
+    key(mut s,layout(s),Input { kind: KEY, ctrl: true, key: 105 })
+    assert s.dev.midi.open && s.dev.open && s.outbox.len() == 1u64
+    assert s.outbox[0] == "{\"action\":\"device\",\"do\":\"midi_panel\",\"open\":true}"
+    s.outbox.clear()
+    devices_take(mut s,"{\"midi_panel\":true,\"midi\":{\"input\":\"Virtual\",\"setup\":{\"channel\":3,\"track\":1,\"clip\":2,\"mappings\":[{\"channel\":5,\"cc\":21,\"track\":5,\"param\":\"tone\"}]},\"monitor_track\":1,\"record_clip\":2,\"keys\":[{\"pitch\":65,\"velocity\":0.8,\"sustained\":true}],\"sustain_channels\":[3],\"output\":{\"port\":null,\"channel\":6,\"track\":null,\"live\":false}}}")
+    assert s.dev.state.midi.keys[0].sustained && s.dev.state.midi.sustain_channels[0] == 3u64
+    s
+}
+
+test "MIDI channel preserves the pin and the three destination choices preserve the channel" {
+    let s = midi_fixture()
+    assert midi_act(mut s,A_MIDI_CH,0)
+    assert s.outbox[0].contains("\"midi_route\",\"track\":1,\"clip\":2}")
+    for i in 0u64..3u64 { assert midi_act(mut s,A_MIDI_PIN,i) }
+    assert s.outbox[1].contains("\"midi_route\",\"channel\":3}")
+    assert s.outbox[2].contains("\"channel\":3,\"track\":5}")
+    assert s.outbox[3].contains("\"channel\":3,\"track\":5,\"clip\":6}")
+    s.live.recording = true
+    assert midi_act(mut s,A_MIDI_CH,7)
+    assert s.outbox.len() == 4u64
+}
+
+test "Manual CC never assigns sustain or channel mode, including ten-step jumps" {
+    let m = MidiDesk {}
+    for cc in 0u64..120u64 {
+        for arg in 2u64..6u64 {
+            m.cc = cc
+            midi_step(mut m,arg)
+            assert m.cc < 120u64 && m.cc != 64u64
+        }
+    }
+    midi_step(mut m,0)
+    assert m.channel == 16u64
+    midi_step(mut m,1)
+    assert m.channel == 1u64
+}
+
+test "Learn is a device action; manual assignment and Forget are undoable edits" {
+    let s = midi_fixture()
+    assert midi_act(mut s,A_MIDI_TAB,1)
+    assert midi_act(mut s,A_MIDI_TARGET,2)
+    assert s.outbox[1].contains("\"do\":\"learn\",\"track\":5,\"param\":\"tone\"")
+    assert midi_act(mut s,A_MIDI_MODE,0)
+    assert s.outbox[2].contains("\"do\":\"learn\"}")
+    assert midi_act(mut s,A_MIDI_TARGET,2)
+    assert s.outbox[3].contains("\"op\":\"midi_learn\",\"channel\":1,\"cc\":21,\"track\":5,\"param\":\"tone\"")
+    assert midi_act(mut s,A_MIDI_FORGET,661)
+    assert s.outbox[5].contains("\"op\":\"midi_learn\",\"channel\":5,\"cc\":21}")
+    key(mut s,layout(s),Input { kind: KEY, key: ESC })
+    assert !s.dev.midi.open && !s.dev.open && s.outbox[6].contains("\"open\":false")
+}
+
+test "Panic stays above scrolled MIDI controls in the smallest tile" {
+    let s = midi_fixture()
+    let l = layout(s)
+    let a = midi_rect(s,l)
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    for page in 0u64..3u64 {
+        midi_page(mut s,page)
+        midi_scroll(mut s,l,2000.0)
+        p.hits.clear()
+        draw_midi(mut p,s,l)
+        let i = under(p,a.x+a.w-82.0,a.y+20.0) ?? p.hits.len()
+        assert i < p.hits.len() && p.hits[i].id == A_PANIC
+        for h in p.hits {
+            assert h.a.x >= a.x && h.a.x+h.a.w <= a.x+a.w
+            assert h.a.y >= a.y && h.a.y+h.a.h <= a.y+a.h
+        }
+    }
+    assert midi_act(mut s,A_MIDI_CH,16)
+    assert midi_act(mut s,A_MIDI_PORT,1)
+    assert s.outbox[3].contains("\"do\":\"midi_channel\",\"channel\":16")
+    assert s.outbox[4].contains("\"do\":\"midi_output\",\"port\":0,\"track\":5")
+}

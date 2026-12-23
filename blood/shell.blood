@@ -615,10 +615,10 @@ fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let menu_only = s.sh.menu.len() > 0u64 && s.modal == "" && s.sh.guard == "" && intersect(menu_rect(s),ideas_rect(s,l)).w*intersect(menu_rect(s),ideas_rect(s,l)).h <= 0.0
     if (!covered || menu_only) && !grid { draw_ideas(mut p,s,l) }
     if !covered && s.sh.menu.len() == 0u64 { draw_devices(mut p,s,l) }
-    if !covered && !draw_mic(mut p,s,l) { draw_proposal(mut p,s,l); draw_rescue(mut p,s,l) }
+    if !covered && !s.dev.midi.open && !draw_mic(mut p,s,l) { draw_proposal(mut p,s,l); draw_rescue(mut p,s,l) }
     p.mx = s.mx
     p.my = s.my
-    if !covered && keys_shown(s) { draw_keys(mut p,s,l) }
+    if !covered && !s.dev.midi.open && keys_shown(s) { draw_keys(mut p,s,l) }
     if s.modal == "" && s.sh.guard == "" { draw_shop(mut p,s) }
     if mix_modal(s) {
         p.overlay = true

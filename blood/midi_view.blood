@@ -1,0 +1,317 @@
+namespace cadence
+
+fn midi_manual(s: Studio) -> bool { s.dev.midi.manual || s.dev.state.silent }
+
+fn midi_ports(s: Studio) -> u64 {
+    let m = s.dev.state.midi
+    if s.dev.state.silent { return 0 }
+    if s.dev.midi.page == 2u64 {
+        if m.output.track is .Some(_) || m.output.busy { return 0 }
+        return s.dev.state.midi_outputs.len()
+    }
+    if s.dev.midi.page == 1u64 || m.input is .Some(_) || m.busy { return 0 }
+    s.dev.state.midi_inputs.len()
+}
+
+fn midi_height(s: Studio) -> f32 {
+    let rows = midi_ports(s).to_f32()*36.0
+    match s.dev.midi.page {
+        0 => 374.0+rows+(if s.dev.state.expression_points > 0u64 { 36.0 } else { 0.0 })
+        1 => 344.0+(if midi_manual(s) { 38.0 } else { 0.0 })+s.dev.state.midi.setup.mappings.len().to_f32()*36.0
+        _ => if s.dev.state.midi.output.track is .Some(_) { 238.0 } else { 306.0+rows }
+    }
+}
+
+fn midi_rect(s: Studio, l: Layout) -> ui.Rect {
+    let w = minf(442.0,s.width-16.0)
+    let h = minf(minf(548.0,midi_height(s)+100.0),s.height-l.top.h-l.status.h-12.0)
+    r(s.width-w-8.0,l.top.h+6.0,w,h)
+}
+
+fn midi_limit(s: Studio, l: Layout) -> f32 { maxf(0.0,midi_height(s)+100.0-midi_rect(s,l).h) }
+
+fn midi_scroll(mut s: Studio, l: Layout, dy: f32) {
+    let limit = midi_limit(s,l)
+    s.dev.midi.scroll = clamp(minf(s.dev.midi.scroll,limit)+dy*1.5,0.0,limit)
+}
+
+fn midi_button(mut p: Paint, box: ui.Rect, label: str, id: u32, arg: u64, tip: str, on: bool = false, tint: u32 = MINT) {
+    button(mut p,box,label,on,tint)
+    hit(mut p,box,id,tip,arg)
+}
+
+fn midi_track(mut p: Paint, s: Studio, box: ui.Rect, track: u64, prefix: str) {
+    let i = mix_find(s,track)
+    if i == s.song.tracks.len() { text(mut p,box,"Select a track",DIM,13.0,1); return }
+    let t = s.song.tracks[i]
+    let tint = color(t.color)
+    fill(mut p,r(box.x,box.y+5.0,3.0,box.h-10.0),tint,1.5)
+    text(mut p,r(box.x+10.0,box.y,box.w-10.0,box.h),"${prefix} · ${t.name}",tint,14.0,2)
+}
+
+fn midi_activity(mut p: Paint, s: Studio, box: ui.Rect) {
+    let d = s.dev.state
+    let m = d.midi
+    let output = s.dev.midi.page == 2u64
+    let learn = s.dev.midi.page == 1u64
+    let busy = if output { m.output.busy } else { m.busy }
+    let linked = if output { m.output.track is .Some(_) } else { m.input is .Some(_) }
+    let name = if output { m.output.port ?? "MIDI output" } else { m.input ?? "MIDI input" }
+    let scanned = if output { d.outputs_scanned } else { d.inputs_scanned }
+    let error = if output { m.output.error ?? "" } else { m.error ?? "" }
+    let tint = if error != "" { RED } else if linked { MINT } else { MUTED }
+    let note = if error != "" { error.clone() } else if d.silent { "Silent mode · hardware off" }
+        else if busy { "Looking…" }
+        else if output && linked { "Sending playback" }
+        else if linked { if m.activity != "" { m.activity.clone() } else { "Play a key or move a knob" } }
+        else if learn { "Map without gear with Manual CC" }
+        else if midi_ports(s) > 0u64 { if output { "Choose a port to send" } else { "Choose a keyboard" } }
+        else if scanned { "No ports found · plug in and retry" }
+        else { "Not connected" }
+    fill(mut p,box,BG,8.0)
+    circle(mut p,box.x+14.0,box.y+17.0,3.5,tint)
+    let w = box.w-(if d.silent { 36.0 } else { 132.0 })
+    text(mut p,r(box.x+25.0,box.y+6.0,w,20.0),name,if linked { MINT } else { WHITE },13.0,2)
+    text(mut p,r(box.x+12.0,box.y+25.0,w+13.0,22.0),note,if error != "" { RED } else { DIM },12.0,1)
+    hit(mut p,box,A_NOOP,"${name} · ${note}")
+    if !d.silent && (!busy || linked) {
+        let b = r(box.x+box.w-104.0,box.y+11.0,96.0,30.0)
+        if linked { midi_button(mut p,b,"Disconnect",A_MIDI_PORT,0,"Release this MIDI connection") }
+        else if learn { midi_button(mut p,b,"Input",A_MIDI_TAB,0,"Go to MIDI input") }
+        else { midi_button(mut p,b,if scanned { "Refresh" } else if output { "Find outputs" } else { "Find inputs" },A_MIDI_FIND,0,"Find ports without connecting",true) }
+    }
+    let n = midi_ports(s)
+    for i in 0u64..n {
+        let row = r(box.x,box.y+58.0+i.to_f32()*36.0,box.w,30.0)
+        if row.y > p.clip.y+p.clip.h { break }
+        if row.y+row.h < p.clip.y { continue }
+        let label = if output { d.midi_outputs[i].clone() } else { d.midi_inputs[i].clone() }
+        if output && s.track == 0u64 { text(mut p,row,"Select a track to send to ${label}",DIM); continue }
+        let verb = if output { "Send to" } else { "Connect" }
+        fill(mut p,row,if hot(p,row) { RULE } else { RAISED },5.0)
+        text(mut p,r(row.x+10.0,row.y,row.w-94.0,row.h),label,WHITE,12.5,1)
+        text(mut p,r(row.x+row.w-80.0,row.y,70.0,row.h),verb,MINT,12.0,2,2)
+        hit(mut p,row,A_MIDI_PORT,"${verb} · ${label}",i+1)
+    }
+}
+
+fn midi_channels(mut p: Paint, box: ui.Rect, channel: u64, output: bool, locked: bool) {
+    let label = if output { "Destination" } else { "Performance" }
+    let value = if channel == 0u64 { "Omni" } else { "Ch ${channel}" }
+    text(mut p,r(box.x,box.y,box.w-84.0,28.0),"${label} · ${value}",DIM,12.5,1)
+    if locked { return }
+    if !output { midi_button(mut p,r(box.x+box.w-80.0,box.y,80.0,26.0),"Omni",A_MIDI_CH,0,"Listen on all channels",channel == 0u64) }
+    let step = (box.w+4.0)/8.0
+    for i in 0u64..16u64 {
+        let ch = i+1
+        let b = r(box.x+(i%8u64).to_f32()*step,box.y+32.0+(i/8u64).to_f32()*31.0,step-4.0,27.0)
+        midi_button(mut p,b,"${ch}",A_MIDI_CH,ch,"${label} channel ${ch}",channel == ch)
+    }
+}
+
+fn midi_keys(mut p: Paint, m: DevMidi, box: ui.Rect) {
+    let names = ""
+    let keys = std.buf.filled<u32>(128,0u32)
+    for key in m.keys {
+        if key.pitch >= 128u64 { continue }
+        let tint = if key.sustained { LILAC } else { blend(0x329978,MINT,key.velocity) }
+        keys.set(key.pitch,tint)
+        if names.len() < 54u64 { names = "${names}${roll_name(key.pitch)}  " }
+    }
+    let w = box.w/75.0
+    for sharp in [false,true] {
+        let x = box.x
+        for i in 0u64..128u64 {
+            let black = roll_black(i)
+            if sharp == black {
+                let k = keys.get(i)
+                let base = if sharp { BG } else if i == 60u64 { WHITE } else { 0x797984 }
+                let a = if sharp { r(x-w*0.38,box.y,w*0.76,14.0) } else { r(x,box.y,w-0.8,25.0) }
+                fill(mut p,a,if k == 0u32 { base } else { k },0.8)
+            }
+            if !black { x += w }
+        }
+    }
+    let pedal = m.sustain_channels.len() > 0u64
+    text(mut p,r(box.x,box.y+27.0,box.w-90.0,20.0),if names == "" { "Held keys" } else { names.clone() },if names == "" { MUTED } else { MINT },12.0,1)
+    text(mut p,r(box.x+box.w-90.0,box.y+27.0,90.0,20.0),if pedal { "Sustain on" } else { "Sustain off" },if pedal { LILAC } else { MUTED },12.0,1,2)
+}
+
+fn midi_input_page(mut p: Paint, s: Studio, a: ui.Rect) {
+    let m = s.dev.state.midi
+    let x = a.x
+    let w = a.w
+    let y = a.y+62.0+midi_ports(s).to_f32()*36.0
+    midi_keys(mut p,m,r(x,y,w,48.0))
+    y += 54.0
+    fill(mut p,r(x,y,w,1.0),RULE)
+    let pin = m.setup.track ?? 0u64
+    let part = m.setup.clip ?? 0u64
+    let locked = midi_locked(s)
+    midi_track(mut p,s,r(x,y+6.0,w,27.0),m.monitor_track ?? 0u64,if pin == 0u64 { "Following" } else { "Pinned" })
+    if locked { text(mut p,r(x,y+37.0,w,26.0),"Finish the take or comparison to change routing.",DIM) }
+    else {
+        let active = if pin == 0u64 { 0u64 } else if part == 0u64 { 1u64 } else { 2u64 }
+        segment(mut p,r(x,y+36.0,w,32.0),["Follow","Pin track","Pin clip"],active,A_MIDI_PIN,"Follow selection, pin this track, or pin this track and MIDI clip")
+    }
+    y += 74.0
+    let take = m.record_clip ?? 0u64
+    let name = if clip_of(s,take) is .Some((i,k)) { "Take · ${s.song.tracks[i].clips[k].name}" } else { "Select a MIDI clip" }
+    text(mut p,r(x,y,w-110.0,32.0),name,WHITE,13.0,1)
+    if s.live.recording || take != 0u64 && !locked {
+        midi_button(mut p,r(x+w-104.0,y,104.0,32.0),if s.live.recording { "Finish take" } else { "Record · R" },A_RECORD,0,"Record into the MIDI destination",true,RED)
+    }
+    y += 42.0
+    midi_channels(mut p,r(x,y,w,92.0),m.setup.channel ?? 0u64,false,locked)
+    y += 100.0
+    if s.dev.state.expression_points > 0u64 {
+        text(mut p,r(x,y,w-134.0,28.0),"${s.dev.state.expression_points} points",LILAC,12.0,1)
+        if !locked { midi_button(mut p,r(x+w-128.0,y,128.0,28.0),"Clear expression",A_MIDI_CLEAR,take,"Remove this clip’s expression, keeping notes · Undo restores it") }
+        y += 36.0
+    }
+    text(mut p,r(x,y,w,18.0),"Pedal extends notes. Bend range ±2 st.",DIM)
+    text(mut p,r(x,y+18.0,w,18.0),"Moving wheels replaces clip expression.",DIM)
+}
+
+fn midi_output_page(mut p: Paint, s: Studio, a: ui.Rect) {
+    let out = s.dev.state.midi.output
+    let linked = out.track is .Some(_)
+    let x = a.x
+    let y = a.y
+    let w = a.w
+    midi_track(mut p,s,r(x,y,w,28.0),out.track ?? s.track,"Send")
+    midi_channels(mut p,r(x,y+36.0,w,94.0),out.channel,true,linked)
+    y += if linked { 72.0 } else { 140.0 }
+    if !s.dev.state.silent {
+        midi_button(mut p,r(x,y,118.0,30.0),if out.live { "Live thru · On" } else { "Live thru · Off" },A_MIDI_THRU,0,"Also send live keys on this track",out.live)
+        text(mut p,r(x+128.0,y,w-128.0,30.0),"Avoid MIDI feedback.",DIM)
+    }
+    y += 42.0
+    midi_activity(mut p,s,r(x,y,w,52.0))
+    y += 62.0+midi_ports(s).to_f32()*36.0
+    text(mut p,r(x,y,w,18.0),if linked { "Disconnect to change track or channel." } else { "Connect only to gear you control." },DIM)
+    text(mut p,r(x,y+18.0,w,18.0),"Plays alongside Cadence. Mute and solo apply.",DIM)
+    text(mut p,r(x,y+36.0,w,18.0),"Switching songs closes both ports.",DIM)
+}
+
+fn midi_source(mut p: Paint, s: Studio, a: ui.Rect) {
+    let m = s.dev.midi
+    let step = (a.w-104.0)/6.0
+    let x = a.x
+    let labels: [str;6] = ["‹","›","−10","−","+", "+10"]
+    for i in 0u64..6u64 {
+        if i == 1u64 || i == 4u64 {
+            let width = if i == 1u64 { 44.0 } else { 54.0 }
+            let value = if i == 1u64 { "Ch ${m.channel}" } else { "CC ${m.cc}" }
+            text(mut p,r(x,a.y,width,28.0),value,LILAC,12.0,2,1)
+            x += width
+        }
+        if i == 2u64 { x += 6.0 }
+        midi_button(mut p,r(x,a.y,step-2.0,28.0),labels[i],A_MIDI_STEP,i,if i < 2u64 { "Source channel" } else { "Controller 0–119 · sustain (64) is reserved" })
+        x += step
+    }
+}
+
+fn midi_bank(mut p: Paint, s: Studio, a: ui.Rect) {
+    let i = track_index(s)
+    if i == s.song.tracks.len() { return }
+    let t = s.song.tracks[i]
+    let patch = mix_patch(t)
+    let step = (a.w+6.0)/3.0
+    for k in 0u64..9u64 {
+        let field = k.to_u32()
+        let ctl = MixCtl { kind: MC_TRACK, track: t.id, field }
+        let value = mix_at(t,patch,field,play_beat(s))
+        let (lo,hi) = mix_bounds(ctl)
+        let pos = clamp((value-lo)/(hi-lo),0.0,1.0)
+        let param = mix_param(field)
+        let active = (s.dev.state.learning ?? "") == param
+        let auto = mix_curve(t,field) < t.automation.len()
+        let mapped = ""
+        for m in s.dev.state.midi.setup.mappings {
+            if m.track == t.id && m.param == param { mapped = "CC ${m.cc}"; break }
+        }
+        let status = if active { "Listening…" } else if auto { "Auto" } else if mapped != "" { mapped.clone() } else { mix_format(s,ctl,value) }
+        let tint = if active { PEACH } else if mapped != "" { MINT } else { LILAC }
+        let b = r(a.x+(k%3u64).to_f32()*step,a.y+(k/3u64).to_f32()*58.0,step-6.0,52.0)
+        let name = mix_name(s,ctl)
+        fill(mut p,b,if active { blend(RAISED,PEACH,0.15) } else if hot(p,b) { RULE } else { RAISED },6.0)
+        text(mut p,r(b.x+8.0,b.y+4.0,b.w-16.0,17.0),name,WHITE,12.5,2)
+        text(mut p,r(b.x+8.0,b.y+21.0,b.w-16.0,17.0),status,tint,11.5,1)
+        fill(mut p,r(b.x+8.0,b.y+42.0,b.w-16.0,3.0),BG,1.5)
+        fill(mut p,r(b.x+8.0,b.y+42.0,(b.w-16.0)*pos,3.0),tint,1.5)
+        if !midi_locked(s) { hit(mut p,b,A_MIDI_TARGET,"${name} · ${mix_format(s,ctl,value)} · ${if active { "Click to cancel" } else { "Assign controller" }}",k) }
+    }
+}
+
+fn midi_learn_page(mut p: Paint, s: Studio, a: ui.Rect) {
+    let d = s.dev.state
+    let manual = midi_manual(s)
+    let x = a.x
+    let y = a.y+62.0
+    let w = a.w
+    midi_track(mut p,s,r(x,y,w-108.0,28.0),s.track,"Map")
+    if !d.silent { midi_button(mut p,r(x+w-102.0,y,102.0,28.0),"Manual CC",A_MIDI_MODE,0,"Map by channel and CC instead of moving hardware",manual,LILAC) }
+    y += 36.0
+    if manual { midi_source(mut p,s,r(x,y,w,28.0)); y += 38.0 }
+    let hint = if midi_locked(s) { "Finish the take or comparison to map." } else if manual { "Set a channel and CC, then click a control." }
+        else if d.learning is .Some(_) { "Move a knob now · click again to cancel." }
+        else { "Choose a control, then move a knob." }
+    text(mut p,r(x,y,w,20.0),hint,if d.learning is .Some(_) { PEACH } else { DIM },12.0,1)
+    y += 26.0
+    midi_bank(mut p,s,r(x,y,w,174.0))
+    y += 178.0
+    text(mut p,r(x,y,w,18.0),"Move through the value to pick it up.",DIM)
+    text(mut p,r(x,y+18.0,w,18.0),"Automation and recording take priority.",DIM)
+    y += 42.0
+    let maps = d.midi.setup.mappings
+    for i in 0u64..maps.len() {
+        let row = y+i.to_f32()*36.0
+        if row > p.clip.y+p.clip.h { break }
+        if row+34.0 < p.clip.y { continue }
+        let m = maps[i]
+        let t = mix_find(s,m.track)
+        if t == s.song.tracks.len() { continue }
+        let label = m.param.clone()
+        for k in 0u32..9u32 { if mix_param(k) == m.param { label = mix_name(s,MixCtl { kind: MC_TRACK, track: m.track, field: k }); break } }
+        let name = "${label} · ${s.song.tracks[t].name}"
+        fill(mut p,r(x,row,w,1.0),RULE)
+        text(mut p,r(x,row,96.0,34.0),"Ch ${m.channel} · CC ${m.cc}",MINT,11.5,2)
+        text(mut p,r(x+96.0,row,w-164.0,34.0),name,color(s.song.tracks[t].color),12.0,1)
+        if !midi_locked(s) { midi_button(mut p,r(x+w-64.0,row+4.0,64.0,26.0),"Forget",A_MIDI_FORGET,m.channel*128u64+m.cc,"Remove ${name} · Undo restores this assignment") }
+    }
+}
+
+fn draw_midi(mut p: Paint, s: Studio, l: Layout) {
+    let a = midi_rect(s,l)
+    let x = a.x+14.0
+    let w = a.w-28.0
+    let edge = x+w
+    let whole = p.clip
+    p.overlay = true
+    card(mut p,a,12.0)
+    hit(mut p,a,A_NOOP,"MIDI & Learn · Ctrl+I")
+    text(mut p,r(x,a.y+8.0,w-164.0,30.0),"MIDI & Learn",WHITE,16.0,2)
+    midi_button(mut p,r(edge-156.0,a.y+9.0,54.0,28.0),"Audio",A_DEV,0,"Back to sound settings")
+    midi_button(mut p,r(edge-96.0,a.y+9.0,62.0,28.0),"Panic",A_PANIC,0,"Release stuck keys, sustain and MIDI output",true,RED)
+    chip(mut p,r(edge-28.0,a.y+9.0,28.0,28.0),A_DEV_CLOSE,I_CLOSE,"Close · Esc",DIM,false,12.0)
+    segment(mut p,r(x,a.y+46.0,w,34.0),["Input","Learn","Output"],s.dev.midi.page,A_MIDI_TAB,"MIDI routing and controllers")
+    let view = r(x,a.y+90.0,w,a.h-100.0)
+    let limit = midi_limit(s,l)
+    let scroll = minf(limit,s.dev.midi.scroll)
+    if limit > 0.0 {
+        let thumb = view.h*view.h/(view.h+limit)
+        fill(mut p,r(edge+5.0,view.y,3.0,view.h),BG,1.5)
+        fill(mut p,r(edge+5.0,view.y+(view.h-thumb)*scroll/limit,3.0,thumb),MUTED,1.5)
+    }
+    p.clip = intersect(whole,view)
+    let body = r(x,view.y-scroll,w,midi_height(s))
+    if s.dev.midi.page != 2u64 { midi_activity(mut p,s,r(x,body.y,w,52.0)) }
+    match s.dev.midi.page {
+        1 => midi_learn_page(mut p,s,body)
+        2 => midi_output_page(mut p,s,body)
+        _ => midi_input_page(mut p,s,body)
+    }
+    p.clip = whole
+    p.overlay = false
+}
