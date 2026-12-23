@@ -1,0 +1,329 @@
+namespace host
+
+struct TakesRevision {
+    stack: str = ""
+    donor: u64 = 0
+    mute: str = ""
+}
+
+pub struct TakesState {
+    generation: u64 = 0
+    back: f64 = 0.0
+    draft: str = ""
+    axis: TakesAxis = TakesAxis {}
+    history: Vec<TakesRevision> = []
+    next: u64 = 0
+    unpublished: Vec<str> = []
+    run: TakesPunch = TakesPunch {}
+    changed: bool = false
+    a: f64 = 0.0
+    b: f64 = 0.0
+    selected: u64 = 0
+    solo: bool = false
+    context: bool = false
+    click: bool = false
+    cycle: bool = true
+    roll: str = "count"
+    listening: str = "null"
+    note: str = ""
+    rows: str = ""
+    page: u64 = 0
+}
+
+pub fn takes_busy(h: Host) -> bool { h.takes.axis.id != 0 }
+
+pub fn takes_launcher(h: Host) -> str { "{\"active\":false,\"generation\":0}" }
+
+fn takes_ready(h: Host) -> bool {
+    !takes_busy(h) && h.side == "" && h.device.phase == "" && !h.recording && !h.previewing && h.hand_until <= h.now && !h.imports.active
+}
+
+fn takes_pause(mut h: Host) needs { DeviceIO } {
+    if h.online { device_play(false); device_panic() }
+    h.held.clear()
+    h.playing = false
+    h.takes.listening = "null"
+}
+
+fn takes_seek(mut h: Host, beat: f64) needs { DeviceIO } {
+    if h.online { device_seek(beat) }
+    h.beat = beat
+}
+
+fn takes_start(mut h: Host, beat: f64) needs { DeviceIO } {
+    takes_seek(mut h,beat)
+    if h.online { device_play(true) }
+    h.playing = true
+}
+
+priv fn takes_open(mut h: Host, request: str) -> Reply needs { HostIO } {
+    if !takes_ready(h) { return Reply { error: "Finish the edit, jam, recording or comparison first" } }
+    let id = if j_get(request,"clip") == "" { h.clip } else { j_u64(request,"clip") }
+    let axis = takes_axis(h.project,h.clock,id)
+    if axis.id == 0 { return Reply { error: "Select an audio lead to punch or comp" } }
+    if axis.end-axis.start < 0.0625 { return Reply { error: "Choose at least 1/16 beat" } }
+    let a = axis.start.max(j_f64(h.project,"loop_start"))
+    let b = axis.end.min(j_f64(h.project,"loop_end"))
+    if !j_bool(h.project,"looping") || b-a < 0.0625 { a = axis.start; b = axis.end }
+    let selected = host_select(mut h,"{\"track\":${axis.track},\"clip\":$id}",false)
+    if selected.error != "" { return selected }
+    takes_pause(mut h)
+    h.takes = TakesState { generation: h.generation, next: h.next_id, back: h.beat, draft: h.project.clone(), axis: move axis, a, b }
+    Reply {}
+}
+
+fn takes_replace(project: str, clip: str, donor: u64, mute: str, solo: u64) -> str {
+    let rows = j_items(j_get(project,"tracks"))
+    let id = j_u64(clip,"id")
+    for i in 0u64..rows.len() {
+        let clips = j_items(j_get(rows[i],"clips"))
+        let changed = false
+        for k in 0u64..clips.len() {
+            let found = j_u64(clips[k],"id")
+            if found == id { clips[k] = clip.clone(); changed = true }
+            if donor != 0 && found == donor { clips[k] = j_set(clips[k],"muted",mute); changed = true }
+        }
+        if changed { rows[i] = j_set(rows[i],"clips",j_array(clips)) }
+        if solo != 0 {
+            let on = j_u64(rows[i],"id") == solo
+            rows[i] = j_set(rows[i],"solo","$on")
+            if on { rows[i] = j_set(rows[i],"muted","false") }
+        }
+    }
+    j_set(project,"tracks",j_array(rows))
+}
+
+fn takes_loop(project: str, a: f64, b: f64, cycle: bool, click: bool) -> str {
+    let p = j_set(project,"loop_start",takes_num(a))
+    p = j_set(p,"loop_end",takes_num(b))
+    p = j_set(p,"looping","$cycle")
+    j_set(p,"metronome","$click")
+}
+
+priv fn takes_pick(h: Host, lane: u64, start: f64, end: f64) -> Reply {
+    let (lo,hi) = takes_visible(h.takes.axis,h.clock,lane)
+    let a = lo.max(start.min(end))
+    let b = hi.min(start.max(end))
+    if b-a < 1.0/3840.0 { return Reply { error: "Select a longer recorded phrase inside the take" } }
+    Reply { data: "{\"kind\":\"pick\",\"lane\":$lane,\"start\":${takes_num(a)},\"end\":${takes_num(b)}}" }
+}
+
+priv fn takes_hear(mut h: Host, mode: str) -> Reply needs { HostIO } {
+    let t = h.takes
+    let c = t.axis
+    let lane = std.json.decode<u64>(mode) ?? 0u64
+    let project = t.draft.clone()
+    let clip = c.lead.clone()
+    if mode != "\"comp\"" {
+        if mode != "$lane" || lane > c.lanes.len() { return Reply { error: "Choose a valid take number" } }
+        if lane == 0 { clip = j_set(clip,"takes","") }
+        else {
+            let pick = takes_pick(h,lane,t.a,t.b)
+            if pick.error != "" { return pick }
+            let edit = "{\"op\":\"comp\",\"clip\":${c.id},\"action\":${pick.data}}"
+            let result = model_edit(project,h.next_id,"[$edit]")
+            if result.error != "" { return result }
+            project = move result.data
+            clip = takes_axis(project,h.clock,c.id).lead
+        }
+    }
+    clip = j_set(clip,"muted","false")
+    project = takes_replace(project,clip,0,"",if t.solo { c.track } else { 0u64 })
+    let pad = if t.context { 1.0 } else { 0.0 }
+    let a = (t.a-pad).max(0.0)
+    let b = (t.b+pad).min(h.length)
+    project = takes_loop(project,a,b,true,t.click)
+    if h.online {
+        let loaded = host_monitor(mut h,project)
+        if loaded.error != "" { return loaded }
+    }
+    if !h.playing || h.beat < a || h.beat >= b { takes_start(mut h,a) }
+    if mode != "\"comp\"" { h.takes.selected = lane }
+    h.takes.listening = mode.clone()
+    Reply {}
+}
+
+priv fn takes_set(mut h: Host, request: str) -> Reply needs { HostIO } {
+    let range = j_get(request,"range")
+    let roll = j_str(request,"lead_in")
+    let lane = j_get(request,"lane")
+    if j_get(request,"lead_in") != "" && !host_one_of(roll,["count","backing","off"]) { return Reply { error: "Invalid lead-in" } }
+    if lane != "" && (lane != "${j_u64(request,"lane")}" || j_u64(request,"lane") > h.takes.axis.lanes.len()) { return Reply { error: "Choose a valid take number" } }
+    for k in ["solo","context","click","cycle"] {
+        if !host_one_of(j_get(request,k),["","true","false"]) { return Reply { error: "Invalid $k switch" } }
+    }
+    if range != "" {
+        let marks = std.json.decode<Vec<f64>>(range) ?? []
+        let c = h.takes.axis
+        if marks.len() != 2 || marks[0] < c.start-1e-6 || marks[1] > c.end+1e-6 || marks[1]-marks[0] < 0.0625 {
+            return Reply { error: "Choose at least 1/16 beat inside the lead" }
+        }
+        h.takes.a = marks[0].max(c.start)
+        h.takes.b = marks[1].min(c.end)
+        h.takes.note = ""
+        takes_pause(mut h)
+    }
+    if lane != "" { h.takes.selected = j_u64(request,"lane") }
+    if roll != "" { h.takes.roll = roll.clone() }
+    if j_get(request,"cycle") != "" { h.takes.cycle = j_bool(request,"cycle") }
+    let restart = false
+    if j_get(request,"solo") != "" { h.takes.solo = j_bool(request,"solo"); restart = true }
+    if j_get(request,"context") != "" { h.takes.context = j_bool(request,"context"); restart = true }
+    if j_get(request,"click") != "" { h.takes.click = j_bool(request,"click"); restart = true }
+    if restart && h.takes.listening != "null" {
+        let mode = h.takes.listening.clone()
+        return takes_hear(mut h,mode)
+    }
+    Reply {}
+}
+
+priv fn takes_revise(mut h: Host, action: str, undo: bool) -> Reply needs { HostIO } {
+    let id = h.takes.axis.id
+    let kind = j_str(action,"kind")
+    let lane = j_u64(action,"lane")
+    let next = ""
+    if undo {
+        if h.takes.history.is_empty() { return Reply { error: "Nothing to undo in these takes" } }
+        let rev = h.takes.history.pop() ?? TakesRevision {}
+        let clip = j_set(h.takes.axis.lead,"takes",rev.stack)
+        next = takes_replace(h.takes.draft,clip,rev.donor,rev.mute,0)
+    } else {
+        let edit = action.clone()
+        if kind == "pick" {
+            if j_get(action,"lane") != "$lane" || j_get(action,"start") == "" || j_get(action,"end") == "" { return Reply { error: "Choose a lane and range" } }
+            let pick = takes_pick(h,lane,j_f64(action,"start"),j_f64(action,"end"))
+            if pick.error != "" { return pick }
+            edit = move pick.data
+        }
+        let result = model_edit(h.takes.draft,h.next_id,"[{\"op\":\"comp\",\"clip\":$id,\"action\":$edit}]")
+        if result.error != "" { return result }
+        next = move result.data
+        let rev = TakesRevision { stack: j_get(h.takes.axis.lead,"takes") }
+        if kind == "add" && j_bool(action,"mute") {
+            rev.donor = j_u64(action,"take")
+            rev.mute = j_get(takes_axis(h.takes.draft,h.clock,rev.donor).lead,"muted")
+        }
+        h.takes.history.push(move rev)
+        let bytes: u64 = 0
+        for entry in h.takes.history { bytes += entry.stack.len() }
+        while h.takes.history.len() > 64 || bytes > 16777216 {
+            let first = h.takes.history.remove(0) ?? TakesRevision {}
+            bytes -= first.stack.len()
+        }
+    }
+    h.takes.axis = takes_axis(next,h.clock,id)
+    h.takes.draft = move next
+    h.takes.changed = j_get(h.takes.axis.lead,"takes") != j_get(takes_axis(h.project,h.clock,id).lead,"takes")
+    if !h.takes.changed { h.takes.draft = h.project.clone() }
+    h.takes.note = ""
+    if undo || kind == "add" || kind == "nudge" { h.takes.rows = "" }
+    if kind == "add" {
+        h.takes.selected = h.takes.axis.lanes.len()
+        h.takes.note = if j_bool(action,"mute") { "Source clip muted · Click its lane to audition" } else { "Source left in place · Click its lane to audition" }
+    }
+    if kind == "pick" { h.takes.selected = lane }
+    if kind == "nudge" { h.takes.note = "Moved take $lane by ${j_get(action,"ms")} ms" }
+    h.takes.selected = std.num.min(h.takes.selected,h.takes.axis.lanes.len())
+    if h.playing {
+        let heard = takes_hear(mut h,"\"comp\"")
+        if heard.error != "" { takes_pause(mut h); return Reply { message: "Draft updated · ${heard.error}" } }
+    }
+    Reply {}
+}
+
+fn takes_close(mut h: Host, keep: bool, discard: bool) -> Reply needs { HostIO } {
+    if !keep && h.takes.changed && !discard { return Reply { error: "Keep or discard these takes first" } }
+    takes_pause(mut h)
+    let result = Reply {}
+    if keep && h.takes.changed {
+        let project = h.takes.draft.clone()
+        result = host_commit(mut h,project,"Comp takes")
+        if result.error != "" { return result }
+        result.message = "Kept ${h.takes.axis.lanes.len()} takes · Undo restores the song"
+    } else if h.online {
+        result = device_load(mut h)
+        if result.error != "" { return result }
+    }
+    if !keep { takes_abandon(mut h) }
+    let back = h.takes.back
+    h.takes = TakesState {}
+    takes_seek(mut h,back)
+    result
+}
+
+priv fn takes_handle(mut h: Host, request: str) -> Reply needs { HostIO } {
+    let op = j_str(request,"do")
+    if op == "open" { return takes_open(mut h,request) }
+    if h.takes.axis.id == 0 { return Reply { error: "Open a clip’s takes first" } }
+    if op == "stop" || op == "aside" { return takes_finish(mut h,op == "aside") }
+    if h.takes.run.span > 0.0 { return Reply { error: "Stop the punch first" } }
+    if h.takes.generation != h.generation && op != "close" { return Reply { error: "The song changed · Close the draft first" } }
+    if op == "set" { return takes_set(mut h,request) }
+    if op == "quiet" { takes_pause(mut h); return Reply {} }
+    if op == "hear" {
+        let lane = j_get(request,"lane")
+        return takes_hear(mut h,if lane == "" || lane == "null" { "\"comp\"" } else { lane })
+    }
+    if op == "undo" || op == "revise" { return takes_revise(mut h,j_get(request,"edit"),op == "undo") }
+    if op == "print" { return takes_print(mut h) }
+    if op == "punch" { return takes_arm(mut h) }
+    if op == "keep" || op == "close" { return takes_close(mut h,op == "keep",j_bool(request,"discard")) }
+    Reply { error: "Unsupported takes action: $op" }
+}
+
+pub fn takes_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
+    if action != "comp" { return Reply { error: "Choose the comp editor" } }
+    let result = takes_handle(mut h,request)
+    if result.error == "" { takes_emit(mut h) }
+    result
+}
+
+pub fn takes_transport(mut h: Host, op: str) -> Reply needs { HostIO } {
+    if h.takes.axis.id == 0 { return Reply { error: "Return to the timeline first" } }
+    let request = if op == "play" { "{\"do\":\"hear\"}" } else if h.takes.run.span > 0.0 { "{\"do\":\"stop\"}" } else { "{\"do\":\"quiet\"}" }
+    takes_action(mut h,"comp",request)
+}
+
+pub fn takes_status(h: Host) -> str {
+    let t = h.takes
+    let c = t.axis
+    if c.id == 0 { return "null" }
+    let audition = if t.listening == "null" || t.listening == "\"comp\"" { t.listening.clone() } else { j_quote("lane ${t.listening}") }
+    let progress = if t.run.span > 0.0 { takes_num(takes_progress(h)) } else { "null" }
+    "{\"clip\":${c.id},\"range\":${takes_range(t.a,t.b)},\"view\":${takes_range(c.start,c.end)},\"lane_count\":${c.lanes.len()},\"phrase_count\":${c.picks.len()},\"selected_lane\":${t.selected},\"cycle\":${t.cycle},\"audition\":$audition,\"draft\":${t.changed},\"count_left\":${takes_remaining(h)},\"pass_progress\":$progress}"
+}
+
+pub fn takes_pulse(h: Host) -> str {
+    if h.takes.axis.id == 0 { return "null" }
+    if h.takes.run.span == 0.0 { return "{\"clip\":${h.takes.axis.id},\"phase\":null}" }
+    let progress = takes_progress(h)
+    let pass = if progress < 0.0 { 0u64 } else if h.takes.cycle { progress.floor().to_u64()+1 } else { 1u64 }
+    let fraction = if h.takes.cycle { progress.max(0.0)-progress.max(0.0).floor() } else { progress.max(0.0).min(1.0) }
+    let peak = std.json.encode(h.device.peak)
+    "{\"clip\":${h.takes.axis.id},\"phase\":${j_quote(h.device.phase)},\"seconds\":${takes_num(h.device.seconds)},\"level\":[$peak],\"pass\":$pass,\"progress\":${takes_num(fraction)},\"count_left\":${takes_remaining(h)}}"
+}
+
+fn takes_abandon(mut h: Host) needs { HostIO } {
+    let pending = h.takes.unpublished.clone()
+    for sample in pending { imports_abandon_recording(mut h,sample) }
+    h.takes.unpublished.clear()
+}
+
+pub fn takes_tick(mut h: Host) needs { HostIO } {
+    takes_punch_tick(mut h)
+}
+
+pub fn takes_stop(mut h: Host) needs { HostIO } {
+    if !takes_busy(h) { return }
+    if h.takes.run.span > 0.0 {
+        let result = takes_finish(mut h,true)
+        host_report(mut h,result)
+    }
+    takes_pause(mut h)
+    takes_abandon(mut h)
+}
+
+pub fn takes_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    if j_str(command,"op") == "takes" { return takes_describe(h,command) }
+    Reply { error: "Unsupported launcher command" }
+}

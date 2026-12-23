@@ -1,0 +1,85 @@
+namespace host
+
+pub extern service TakesIO {
+    fn comp(handle: u64, clip: u64, offset: u64, mut data: [u8]) -> i32 = "cadence_takes_comp"
+}
+
+fn takes_media(project: str, id: u64, sample: str) -> str {
+    let media = j_items(j_get(project,"media"))
+    media.push("{\"id\":$id,\"sample\":$sample}")
+    j_set(project,"media",j_array(media))
+}
+
+fn takes_audio(id: u64, offset: f64) -> str {
+    "{\"source\":$id,\"offset\":${takes_num(offset)},\"speed\":1.0,\"gain\":1.0,\"reverse\":false,\"fade_in\":0.0,\"fade_out\":0.0}"
+}
+
+priv fn takes_printed(project: str, c: TakesAxis, title: str, id: u64, sample: str) -> str {
+    let rows = j_items(j_get(project,"tracks"))
+    let printed = "{\"id\":${id+1},\"name\":${j_quote(title)},\"start\":${takes_num(c.start)},\"length\":${j_get(c.lead,"length")},\"muted\":false,\"audio\":${takes_audio(id,0.0)},\"notes\":[]}"
+    for i in 0u64..rows.len() {
+        if j_u64(rows[i],"id") != c.track { continue }
+        let clips: Vec<str> = []
+        let placed = false
+        for clip in j_items(j_get(rows[i],"clips")) {
+            if !placed && j_f64(clip,"start") > c.start { clips.push(printed.clone()); placed = true }
+            clips.push(if j_u64(clip,"id") == c.id { j_set(clip,"muted","true") } else { clip.clone() })
+        }
+        if !placed { clips.push(printed.clone()) }
+        rows[i] = j_set(rows[i],"clips",j_array(clips))
+        break
+    }
+    takes_media(j_set(project,"tracks",j_array(rows)),id,sample)
+}
+
+priv fn takes_render(h: Host, c: TakesAxis, title: str, cache: str, mut peaks: Vec<ViewDiskPeaks>) -> str needs { HostIO } fails { ImportProblem } {
+    let source = j_u64(j_get(c.lead,"audio"),"source")
+    let sample = j_get(j_find(j_get(h.project,"media"),source),"sample")
+    let rate = std.num.max(48000u64,j_u64(sample,"sample_rate"))
+    let frames = (c.duration*rate.to_f64()).ceil().to_u64()
+    let sink = ImportSink {}
+    defer { imports_clean(mut sink) }
+    imports_begin(mut sink,cache,rate,frames,imports_budget(h.project))?
+    let err: [u8;1024] = [0;1024]
+    let handle = AgentIO.renderer(h.project,h.storage.media,cache,rate.to_u32(),mut err)
+    imports_require(handle != 0,"Cannot prepare a dry print · Check the audio sources")?
+    defer { AgentIO.release(handle) }
+    let buf = std.bytes.Bytes.zeroed(262144)
+    while sink.count < frames {
+        let count = std.num.min(frames-sink.count,32768u64)
+        let data = buf.slice_mut(0,count*8)
+        imports_require(TakesIO.comp(handle,c.id,sink.count,mut data) == 1,"The dry print could not be completed")?
+        imports_append(mut sink,data)?
+    }
+    imports_finish(mut sink,cache,title,mut peaks)?
+}
+
+fn takes_print(mut h: Host) -> Reply needs { HostIO } {
+    if h.takes.changed { return Reply { error: "Keep the comp before printing it" } }
+    let c = h.takes.axis.clone()
+    if j_bool(c.lead,"muted") { return Reply { error: "Unmute the comp before printing it" } }
+    let name = j_str(c.lead,"name")
+    let n = 0u64
+    for _ in 0u64..54 {
+        if n >= name.len() { break }
+        n += std.text.scalar_len(name.byte(n))
+    }
+    let bytes: [u8] = name
+    let title = "${std.text.from_utf8_slice(bytes[0..n]) ?? "Comp"} · Print"
+    let cache = "${h.storage.root}/media"
+    let peaks: Vec<ViewDiskPeaks> = []
+    takes_pause(mut h)
+    let sample = takes_render(h,c,title,cache,mut peaks) catch {
+        ImportProblem { message } => { return Reply { error: message } }
+    }
+    let id = h.next_id
+    let next = takes_printed(h.project,c,title,id,sample)
+    let result = host_commit(mut h,next,"Print comp")
+    if result.error != "" { imports_remove(cache,peaks); return result }
+    imports_publish(mut h,mut peaks)
+    let back = h.takes.back
+    h.takes = TakesState {}
+    takes_seek(mut h,back)
+    host_focus(mut h,"{\"tracks\":[],\"clips\":[${id+1}],\"notes\":[]}")
+    Reply { message: "Printed dry comp · Editable source muted underneath" }
+}
