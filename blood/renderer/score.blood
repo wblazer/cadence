@@ -38,6 +38,7 @@ pub struct ModRoute {
 @derive(Copy)
 pub struct Track {
     id: u64 = 0
+    program: GridProgram = GridProgram {}
     instrument: u32 = 1
     layer: u32 = 0
     layer_mix: f32 = 0.35
