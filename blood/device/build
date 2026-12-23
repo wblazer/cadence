@@ -5,7 +5,7 @@ mkdir -p "$1"
 out=$(CDPATH= cd -- "$1" && pwd)
 CADENCE_BLOOD_ONLY=device/driver "$root/blood/platform/dev" build --release cadence_device \
     --emit staticlib --emit-header "$out/cadence_device.h" -o "$out/driver.a"
-ld -r --whole-archive "$out/driver.a" -o "$out/driver.o"
+ld -r --force-group-allocation --whole-archive "$out/driver.a" -o "$out/driver.o"
 objcopy -G cadence_device_output_loop -G cadence_device_input_loop -G cadence_device_wave "$out/driver.o"
 ar rcs "$out/libcadence_device.a" "$out/driver.o"
 rm "$out/driver.o" "$out/driver.a"

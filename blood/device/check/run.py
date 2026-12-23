@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import os
+import hashlib
 from pathlib import Path
 import struct
 import subprocess
@@ -13,13 +14,15 @@ def inspect(path, captured=False):
         frames = audio.getnframes()
         assert audio.getparams()[:3] == (2, 3, 48000)
         assert frames > 0 and path.stat().st_size == 44 + frames * 6
+        digest = hashlib.sha256()
         heard = False
         while block := audio.readframes(4096):
             if captured:
                 assert block == bytes.fromhex("0000200100a0") * (len(block) // 6)
             heard |= any(block)
+            digest.update(block)
         assert heard
-        print(f"{path.name}: {frames} frames stereo PCM24 at 48000 Hz")
+        print(f"{path.name}: {frames} frames stereo PCM24 at 48000 Hz, data {digest.hexdigest()}")
 
 
 out = Path(sys.argv[1]).resolve()
