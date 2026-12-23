@@ -24,7 +24,7 @@ class Feed:
             [exe, "--blood"], cwd=root, stdin=child, stdout=child,
             env={**os.environ, "HOME": str(root), "CADENCE_HOME": str(root / "library"),
                  "CADENCE_SOCKET": str(root / "studio.sock"), "XDG_RUNTIME_DIR": str(root),
-                 "CADENCE_BLOOD_SILENT": "0", "CADENCE_BLOOD_PROJECT": str(path),
+                 "CADENCE_BLOOD_SILENT": "0", "CADENCE_BLOOD_PROJECT": str(path or ""),
                  "ALSA_CONFIG_PATH": str(config)})
         child.close()
         self.id = 0
@@ -55,6 +55,12 @@ class Feed:
         assert msg["ok"] == ok, msg
         return msg
 
+    def command(self, op, **fields):
+        return self.send("command", command={"op": op, **fields})["data"]
+
+    def pulse(self):
+        return self.wait(lambda m: m["kind"] == "pulse" and m["generation"] == self.generation)
+
     def close(self):
         self.channel.shutdown(socket.SHUT_WR)
         try:
@@ -69,8 +75,44 @@ class Feed:
                 self.process.wait()
 
 
+def proposal(desk, original):
+    a, b = original["tracks"][:2]
+    desk.send("select", track=a["id"])
+    desk.send("seek", beat=3)
+    assert abs(desk.pulse()["beat"] - 3) < 0.01
+    for commit in (False, True):
+        take = desk.command("propose", label="Shift pan", edits=[dict(op="track", track=b["id"], pan=0.43)])
+        assert take["side"] == "b" and take["cue"]["beats"] > 0
+        desk.send("select", track=b["id"])
+        cue = desk.command("cue", enabled=True)
+        assert cue["comparison"]["active"] and cue["playing"]
+        desk.wait(lambda m: m["kind"] == "pulse" and m["playing"] and m["beat"] > cue["beat"])
+        assert desk.command("compare", side="a")["side"] == "a"
+        assert desk.pulse()["track"] == a["id"]
+        desk.send("hear", side="b")
+        assert desk.pulse()["track"] == b["id"]
+        desk.send("hear", side="a")
+        if commit:
+            assert desk.command("keep")["kept"] == "Shift pan"
+            assert desk.pulse()["track"] == b["id"]
+            desk.send("undo")
+        else:
+            ended = desk.command("cue", enabled=False)
+            assert not ended["playing"] and abs(ended["beat"] - 3) < 0.01
+            assert desk.command("discard")["discarded"]
+            assert desk.pulse()["track"] == a["id"]
+        after = desk.pulse()
+        assert not after["playing"] and abs(after["beat"] - 3) < 0.01
+    desk.send("stop")
+    desk.send("select", track=a["id"])
+    print("Cue playback, independent A/B selections, Discard, Keep on A, paused playhead restore: OK")
+
+
 def check(desk, root, original):
-    pulse = desk.wait(lambda m: m["kind"] == "pulse")
+    pulse = desk.pulse()
+    assert desk.snapshot["generation"] == pulse["generation"]
+    assert desk.snapshot["name"] == original["name"]
+    assert [t["id"] for t in desk.snapshot["tracks"]] == [t["id"] for t in original["tracks"]]
     assert not pulse["silent"] and pulse["output"] == "streaming", pulse
     assert len(pulse["stereo"]) == len(original["tracks"]) * 2
     desk.send("play")
@@ -82,7 +124,13 @@ def check(desk, root, original):
     desk.send("stop")
     desk.send("seek", ok=False, beat=-1)
     desk.send("select", track=999999, ok=False)
+    proposal(desk, original)
     row = original["tracks"][0]
+    rack = dict(op="plugin_rack", track=row["id"])
+    desk.send("edit", edits=[dict(rack, plugins=[])])
+    for value in (None, [{"id": "unknown"}]):
+        desk.send("edit", ok=False, edits=[dict(rack, plugins=value)])
+        desk.send("command", ok=False, command=dict(op="propose", label="Invalid", edits=[dict(rack, plugins=value)]))
     part = row["clips"][0]
     note = part["notes"][0]
     desk.send("select", track=row["id"], clip=part["id"], notes=[note["id"]])
