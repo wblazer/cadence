@@ -1,0 +1,169 @@
+namespace host
+
+priv const MODEL_PATCH_FIELDS: str = "instrument graph clear_graph fx_graph clear_fx_graph fx_wet layer clear_layer layer_mix layer_semitones wave_a wave_b detune interval morph fm tone resonance motion width attack decay sustain release lfo_rate mods sample_source sample_start sample_end"
+priv const MODEL_FX: str = "drive filter chorus delay reverb compressor bell_eq low_cut tape pump auto_pan phaser"
+
+priv fn model_effect(input: str, fill: bool) -> str fails { ModelError } {
+    if fill { model_keys(input,"kind bypass mix amount tone time")? }
+    let kind = j_str(input,"kind")
+    model_assert(model_in(kind,MODEL_FX),"Unknown insert effect")?
+    if j_get(input,"bypass") != "" { model_bool(input,"bypass")? }
+    for key in ["mix","amount","tone","time"] {
+        if model_some(input,key) { model_range(input,key,0.0,1.0)? }
+    }
+    if !fill { return input.clone() }
+    let defaults = match kind {
+        "bell_eq" => "1.0 0.5666667 0.6666667 0.4",
+        "low_cut" => "1.0 0.25 0.2857143 1.0",
+        "tape" => "1.0 0.32 0.68 0.12",
+        "pump" => "1.0 0.55 0.5 0.5",
+        "auto_pan" => "1.0 0.58 0.15 0.5",
+        "phaser" => "0.5 0.45 0.55 0.45",
+        _ => "0.35 0.4 0.55 0.5",
+    }
+    let d = defaults.split(" ")
+    let fx = "{\"kind\":\"$kind\",\"bypass\":false,\"mix\":${d[0]},\"amount\":${d[1]},\"tone\":${d[2]},\"time\":${d[3]}}"
+    model_fields(fx,input,"bypass mix amount tone time")
+}
+
+priv fn model_inserts(obj: str, field: str, fill: bool) -> str fails { ModelError } {
+    let effects = model_list(obj,field)?
+    model_assert(effects.len() <= 6,"Up to 6 inserts per chain")?
+    let result: Vec<str> = []
+    for effect in effects { result.push(model_effect(effect,fill)?) }
+    j_array(result)
+}
+
+priv fn model_patch_check(patch: str) fails { ModelError } {
+    model_assert(model_in(j_str(patch,"instrument"),MODEL_INSTRUMENTS),"Unknown instrument")?
+    if model_some(patch,"layer") { model_assert(model_in(j_str(patch,"layer"),MODEL_INSTRUMENTS),"Unknown layer")? }
+    for key in ["wave_a","wave_b"] {
+        if j_get(patch,key) != "" { model_assert(model_in(j_str(patch,key),"sine triangle saw pulse noise"),"Unknown oscillator waveform")? }
+    }
+    for key in ["fx_wet","layer_mix","morph","fm","tone","resonance","motion","width","sustain","sample_start","sample_end"] {
+        if j_get(patch,key) != "" { model_range(patch,key,0.0,1.0)? }
+    }
+    let end = std.json.decode<f64>(j_get(patch,"sample_end")) ?? 1.0
+    model_assert(j_f64(patch,"sample_start") < end,"Invalid sample trim")?
+    for key in ["interval","layer_semitones"] {
+        if j_get(patch,key) == "" { continue }
+        let value = std.json.decode<i64>(j_get(patch,key)) ?? 25
+        model_assert(value >= -24 && value <= 24,"Layer and oscillator intervals must fit two octaves")?
+    }
+    if j_get(patch,"detune") != "" { model_range(patch,"detune",-100.0,100.0)? }
+    if j_get(patch,"attack") != "" { model_range(patch,"attack",0.0,10.0)? }
+    if j_get(patch,"decay") != "" { model_range(patch,"decay",0.0,12.0)? }
+    if j_get(patch,"release") != "" { model_range(patch,"release",0.0,12.0)? }
+    if j_get(patch,"lfo_rate") != "" { model_range(patch,"lfo_rate",0.01,30.0)? }
+    if j_get(patch,"mods") != "" {
+        let mods = model_list(patch,"mods")?
+        model_assert(mods.len() <= 8,"Up to 8 modulations per sound")?
+        for m in mods {
+            model_assert(model_in(j_str(m,"source"),"lfo velocity envelope key random"),"Unknown modulation source")?
+            model_assert(model_in(j_str(m,"target"),"tone tune pan amplitude morph"),"Unknown modulation target")?
+            model_range(m,"amount",-1.0,1.0)?
+        }
+    }
+    for key in ["graph","fx_graph"] {
+        if model_some(patch,key) {
+            let graph = j_get(patch,key)
+            let nodes = model_list(graph,"nodes")?
+            model_assert(!nodes.is_empty() && nodes.len() <= 32 && j_u64(graph,"left") != 0 && (!model_some(graph,"right") || j_u64(graph,"right") != 0),"Invalid Grid patch")?
+        }
+    }
+}
+
+priv fn model_update_patch(t: ModelTrack, update: str) -> str fails { ModelError } {
+    model_keys(update,MODEL_PATCH_FIELDS)?
+    let patch = j_get(t.body,"patch")
+    let body = t.body.clone()
+    for key in ["layer","graph","fx_graph"] {
+        let clear = "clear_$key"
+        if model_some(update,clear) { model_bool(update,clear)? }
+        if j_bool(update,clear) {
+            model_assert(!model_some(update,key),"Choose a $key or clear it, not both")?
+            patch = j_set(patch,key,if key == "layer" { "null" } else { "" })
+        }
+    }
+    for key in j_keys(update) {
+        if key.starts_with("clear_") || key == "sample_source" || !model_some(update,key) { continue }
+        if key == "mods" {
+            for m in model_list(update,key)? { model_keys(m,"source target amount")? }
+        }
+        patch = j_set(patch,key,j_get(update,key))
+    }
+    if model_some(update,"sample_source") {
+        let id = model_integer(update,"sample_source")?
+        model_assert(j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler","Choose Sampler as instrument or layer first")?
+        let matched = id > 0 && j_u64(body,"sample_source") == id
+        for clip in t.clips {
+            if model_some(clip,"audio") && j_u64(j_get(clip,"audio"),"source") == id { matched = true }
+        }
+        model_assert(matched,"Choose the source of an audio clip on this track")?
+        patch = j_set(patch,"sample","")
+        body = j_set(body,"sample_source","$id")
+    }
+    j_set(body,"patch",patch)
+}
+
+priv fn model_use_voice(body: str) -> str {
+    let plugins = j_items(j_get(body,"plugins"))
+    if plugins.is_empty() || j_str(plugins[0],"kind") != "instrument" { return body.clone() }
+    plugins[0] = j_set(plugins[0],"bypass","true")
+    j_set(body,"plugins",j_array(plugins))
+}
+
+priv fn model_automation_check(track: str, length: f64) fails { ModelError } {
+    let seen: Set<str> = Set.new()
+    for lane in model_list(track,"automation")? {
+        let param = j_str(lane,"param")
+        model_assert(model_in(param,MODEL_PARAMS) && seen.insert(param.clone()),"Unknown or repeated automation target")?
+        let points = model_list(lane,"points")?
+        model_assert(points.len() <= 4096,"Too many automation points")?
+        let last: f64 = -1.0
+        let lo = if param == "pan" { -1.0 } else { 0.0 }
+        let hi = if param == "gain" { 2.0 } else { 1.0 }
+        for p in points {
+            let beat = model_number(p,"beat")?
+            model_assert(beat >= 0.0 && beat <= length && beat > last,"Automation points must be ordered, unique and within the song")?
+            model_range(p,"value",lo,hi)?
+            last = beat
+        }
+    }
+}
+
+priv fn model_automate(body: str, edit: str) -> str fails { ModelError } {
+    let param = j_str(edit,"param")
+    model_assert(model_in(param,MODEL_PARAMS),"Unknown automation target")?
+    let points = model_list(edit,"points")?
+    for p in points { model_keys(p,"beat value")? }
+    let lanes: Vec<str> = []
+    let lane = "{\"param\":\"$param\"}"
+    for l in j_items(j_get(body,"automation")) {
+        if j_str(l,"param") == param { lane = l.clone() }
+        else { lanes.push(l.clone()) }
+    }
+    if !points.is_empty() { lanes.push(j_set(lane,"points",j_array(points))) }
+    j_set(body,"automation",j_array(lanes))
+}
+
+priv fn model_sound(mut doc: ModelDoc, edit: str, op: str) needs { StorageOS, std.sys.Env } fails { ModelError } {
+    if op == "inserts" && !model_some(edit,"track") {
+        doc.body = j_set(doc.body,"inserts",model_inserts(edit,"effects",true)?)
+        return
+    }
+    let i = model_track_at(doc,j_u64(edit,"track"))?
+    let body = doc.tracks[i].body.clone()
+    if op == "automate" { body = model_automate(body,edit)? }
+    else if op == "inserts" { body = j_set(body,"inserts",model_inserts(edit,"effects",true)?) }
+    else if op == "preset" {
+        let patch = model_preset(j_str(edit,"name"))
+        model_assert(patch.starts_with("{"),"Unknown or unavailable preset")?
+        body = model_use_voice(j_set(body,"patch",patch))
+    } else {
+        let update = j_get(edit,"patch")
+        body = model_update_patch(doc.tracks[i],update)?
+        if model_some(update,"instrument") || model_some(update,"graph") { body = model_use_voice(body) }
+    }
+    doc.tracks[i].body = body
+}

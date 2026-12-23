@@ -1,0 +1,208 @@
+namespace host
+
+priv const MODEL_DUCK: str = "{\"source\":0,\"pre\":true,\"threshold_db\":-30.0,\"ratio\":6.0,\"depth_db\":9.0,\"attack_ms\":3.0,\"release_ms\":160.0}"
+
+priv fn model_routed(body: str, routing: str) -> str {
+    j_set(body,"routing",if j_keys(routing).is_empty() { "" } else { routing.clone() })
+}
+
+priv fn model_route(body: str, edit: str, op: str) -> str fails { ModelError } {
+    let routing = model_or(body,"routing","{}")
+    if op == "output" { routing = j_set(routing,"output",model_or(edit,"target","")) }
+    else if op == "duck" {
+        let sidechain = ""
+        if model_some(edit,"sidechain") {
+            let update = j_get(edit,"sidechain")
+            let fields = "source pre threshold_db ratio depth_db attack_ms release_ms"
+            model_keys(update,fields)?
+            sidechain = model_fields(MODEL_DUCK,update,fields)
+            for key in j_keys(update) { model_assert(j_get(update,key) != "null","Invalid sidechain field")? }
+        }
+        routing = j_set(routing,"duck",sidechain)
+    } else {
+        let target = model_integer(edit,"target")?
+        let sends: Vec<str> = []
+        let found = false
+        let add = model_some(edit,"db")
+        let send = j_set(j_set(edit,"op",""),"track","")
+        if !model_some(edit,"pre") { send = j_set(send,"pre","false") }
+        for old in j_items(j_get(routing,"sends")) {
+            if j_u64(old,"target") != target { sends.push(old.clone()); continue }
+            found = true
+            if add { sends.push(model_fields(old,send,"db pre")) }
+        }
+        model_assert(add || found,"No send to this track")?
+        if add && !found { sends.push(send) }
+        routing = model_store_list(routing,"sends",sends)
+    }
+    model_routed(body,routing)
+}
+
+priv fn model_disconnect(body: str, removed: u64, parent: str) -> str {
+    let result = body.clone()
+    if j_u64(body,"print_source") == removed { result = j_set(result,"print_source","") }
+    if !model_some(body,"routing") { return result }
+    let routing = j_get(body,"routing")
+    let member = j_u64(routing,"output") == removed
+    if member { routing = j_set(routing,"output",parent) }
+    if j_u64(j_get(routing,"duck"),"source") == removed { routing = j_set(routing,"duck","") }
+    let sends: Vec<str> = []
+    for send in j_items(j_get(routing,"sends")) {
+        let target = j_u64(send,"target")
+        if target != removed && !(member && target == j_u64(routing,"output")) { sends.push(send.clone()) }
+    }
+    routing = model_store_list(routing,"sends",sends)
+    model_routed(result,routing)
+}
+
+priv fn model_words(text: str) -> str {
+    let out = ""
+    for part in text.split("_") {
+        if part.is_empty() { continue }
+        out.push(std.text.upper(part[0..1]))
+        out.push(part[1..part.len()])
+    }
+    out
+}
+
+priv fn model_bus(mut doc: ModelDoc, mut ids: ModelIds, edit: str) fails { ModelError } {
+    let members = model_selection(j_get(edit,"tracks"))?
+    model_assert(!members.is_empty(),"Choose at least one track")?
+    let id = model_id(mut ids,edit,"track")?
+    let fx = j_str(edit,"return_fx")
+    if model_some(edit,"return_fx") { model_assert(model_in(fx,MODEL_FX),"Unknown return effect")? }
+    let name = if model_some(edit,"name") { j_str(edit,"name") } else if model_some(edit,"return_fx") { "${model_words(fx)} return" } else { "Bus" }
+    let bus = model_track_body(id,name,doc.tracks.len()%10,"keys")
+    bus = j_set(j_set(bus,"gain","1.0"),"reverb","0.0")
+    if model_some(edit,"return_fx") {
+        let effect = model_effect("{\"kind\":${j_quote(fx)},\"mix\":1.0}",true)?
+        bus = j_set(bus,"inserts","[$effect]")
+    }
+    let count: u64 = 0
+    let parent = ""
+    for i in 0..doc.tracks.len() {
+        if !members.contains(doc.tracks[i].id) { continue }
+        let body = doc.tracks[i].body
+        if !fx.is_empty() {
+            doc.tracks[i].body = model_route(body,"{\"target\":$id,\"db\":-12.0}","send")?
+        } else {
+            let old = model_or(j_get(body,"routing"),"output","")
+            if count == 0 { parent = old.clone() }
+            else if old != parent { parent = "" }
+            doc.tracks[i].body = model_route(body,"{\"target\":$id}","output")?
+        }
+        count += 1
+    }
+    model_assert(count == members.len(),"One or more bus members no longer exist")?
+    if parent != "" { bus = j_set(bus,"routing","{\"output\":$parent}") }
+    doc.tracks.push(ModelTrack { id, body: bus })
+}
+
+priv fn model_track_edit(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) fails { ModelError } {
+    let key = j_u64(edit,"track")
+    let row = model_track_at(doc,key)?
+    if op == "remove_track" {
+        let removed = doc.tracks.remove(row) ?? ModelTrack {}
+        let parent = model_or(j_get(removed.body,"routing"),"output","")
+        for i in 0..doc.tracks.len() {
+            doc.tracks[i].body = model_disconnect(doc.tracks[i].body,key,parent)
+        }
+        model_unpin(mut doc,key,0)
+    } else if op == "move_track" {
+        let index = model_integer(edit,"index")?
+        model_assert(index < doc.tracks.len(),"Track index out of range")?
+        let t = doc.tracks.remove(row) ?? ModelTrack {}
+        doc.tracks.insert(index,t) ?? ()
+    } else if op == "duplicate_track" {
+        let id = model_id(mut ids,edit,"track")?
+        let t = doc.tracks[row]
+        let name = j_str(t.body,"name")
+        let end: u64 = 0
+        let n: u64 = 0
+        while end < name.len() && n < 59 {
+            end += std.text.scalar_len(name.byte(end))
+            n += 1
+        }
+        let copy = j_set(t.body,"id","$id")
+        copy = j_set(copy,"name",j_quote("${name[0..end]} copy"))
+        copy = j_set(copy,"print_source","")
+        copy = j_set(copy,"color","${(j_u64(t.body,"color")%10+1)%10}")
+        let clips: Vec<str> = []
+        for clip in t.clips { clips.push(model_copy_clip(mut ids,clip,"{}")?) }
+        doc.tracks.insert(row+1,ModelTrack { id, body: copy, clips, dirty: true }) ?? ()
+    } else {
+        doc.tracks[row].body = model_route(doc.tracks[row].body,edit,op)?
+    }
+}
+
+priv struct ModelNode { before: u64 = 0, after: Vec<u64> = [], receives: bool = false }
+
+priv fn model_wire_edge(mut nodes: Vec<ModelNode>, from: u64, to: u64, audio: bool) fails { ModelError } {
+    model_assert(from < nodes.len() && to < nodes.len(),"Unknown mixer track")?
+    model_assert(from != to,"A track cannot route to itself")?
+    nodes[from].after.push(to)
+    nodes[to].before += 1
+    if audio { nodes[to].receives = true }
+}
+
+priv fn model_routing_check(doc: ModelDoc) fails { ModelError } {
+    let nodes: Vec<ModelNode> = []
+    let rows: Map<u64,u64> = Map.new()
+    let count = doc.tracks.len()
+    for i in 0..count {
+        nodes.push(ModelNode {})
+        rows.insert(doc.tracks[i].id,i)
+    }
+    for i in 0..count {
+        let body = doc.tracks[i].body
+        if model_some(body,"print_source") {
+            let id = j_u64(body,"print_source")
+            model_assert(id != doc.tracks[i].id && rows.contains(id),"Invalid print source")?
+        }
+        if model_some(body,"print_latency") { model_range(body,"print_latency",0.0,1.0)? }
+        let route = j_get(body,"routing")
+        if route == "" { continue }
+        model_assert(route.starts_with("{"),"Invalid routing")?
+        let seen: Set<u64> = Set.new()
+        if model_some(route,"output") {
+            let id = model_integer(route,"output")?
+            seen.insert(id)
+            model_wire_edge(mut nodes,i,rows.lookup(id) ?? count,true)?
+        }
+        if j_get(route,"sends") != "" {
+            for send in model_list(route,"sends")? {
+                let id = model_integer(send,"target")?
+                model_assert(seen.insert(id),"Audio is already routed to this track")?
+                model_range(send,"db",-90.0,12.0)?
+                if j_get(send,"pre") != "" { model_bool(send,"pre")? }
+                model_wire_edge(mut nodes,i,rows.lookup(id) ?? count,true)?
+            }
+        }
+        if model_some(route,"duck") {
+            let duck = j_get(route,"duck")
+            let id = model_integer(duck,"source")?
+            if j_get(duck,"pre") != "" { model_bool(duck,"pre")? }
+            if j_get(duck,"threshold_db") != "" { model_range(duck,"threshold_db",-72.0,0.0)? }
+            if j_get(duck,"ratio") != "" { model_range(duck,"ratio",1.0,40.0)? }
+            if j_get(duck,"depth_db") != "" { model_range(duck,"depth_db",0.0,48.0)? }
+            if j_get(duck,"attack_ms") != "" { model_range(duck,"attack_ms",0.1,200.0)? }
+            if j_get(duck,"release_ms") != "" { model_range(duck,"release_ms",5.0,3000.0)? }
+            model_wire_edge(mut nodes,rows.lookup(id) ?? count,i,false)?
+        }
+    }
+    let ready: Vec<u64> = []
+    for i in 0..count {
+        if nodes[i].receives && !j_items(j_get(doc.tracks[i].body,"plugins")).is_empty() {
+            fail ModelError { reason: "Use internal effects on buses and send destinations" }
+        }
+        if nodes[i].before == 0 { ready.push(i) }
+    }
+    for i in 0..count {
+        model_assert(i < ready.len(),"This route would create feedback. Check outputs, sends and sidechain keys.")?
+        let feeds = nodes[ready[i]].after.clone()
+        for to in feeds {
+            nodes[to].before -= 1
+            if nodes[to].before == 0 { ready.push(to) }
+        }
+    }
+}
