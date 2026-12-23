@@ -1,0 +1,114 @@
+namespace host
+
+const EXPORTS_LIMIT: u64 = 4294967295
+
+struct ExportsEntry {
+    name: str
+    offset: u64
+    size: u64
+    written: u64 = 0
+    crc: u32 = 0
+}
+
+struct ExportsZip {
+    file: u64
+    budget: u64
+    offset: u64 = 0
+    entries: Vec<ExportsEntry> = []
+}
+
+fn exports_reserve(mut zip: ExportsZip, name: str, bytes: u64) -> u64 {
+    zip.entries.push(ExportsEntry { name: name.clone(), offset: zip.offset, size: bytes })
+    zip.offset += 30+name.len()+bytes
+    zip.entries.len()
+}
+
+fn exports_append(mut zip: ExportsZip, member: u64, bytes: [u8]) -> bool needs { ExportsIO } {
+    let i = member-1
+    let after = zip.entries[i].written+bytes.len
+    if zip.offset > zip.budget || after > zip.entries[i].size { return false }
+    let pos = zip.entries[i].offset+30+zip.entries[i].name.len()+zip.entries[i].written
+    if ExportsIO.write(zip.file,pos,bytes) == 0 { return false }
+    zip.entries[i].crc = std.hash.crc32_from(zip.entries[i].crc,bytes)
+    zip.entries[i].written = after
+    true
+}
+
+fn exports_text(mut zip: ExportsZip, name: str, body: str) -> bool needs { ExportsIO } {
+    let id = exports_reserve(mut zip,name,body.len())
+    exports_append(mut zip,id,body)
+}
+
+priv fn exports_header(mut out: std.bytes.Bytes, e: ExportsEntry, central: bool) {
+    let wide = e.offset >= EXPORTS_LIMIT
+    let version = if wide { 45u16 } else { 20u16 }
+    if central {
+        out.push_u32_le(0x02014b50)
+        out.push_u16_le(0x0300 | version)
+    } else { out.push_u32_le(0x04034b50) }
+    out.push_u16_le(version)
+    out.push_u16_le(0x0800)
+    out.push_u32_le(0)
+    out.push_u16_le(33)
+    out.push_u32_le(e.crc)
+    out.push_u32_le(e.size.to_u32())
+    out.push_u32_le(e.size.to_u32())
+    out.push_u16_le(e.name.len().to_u16())
+    out.push_u16_le(if central && wide { 12 } else { 0 })
+    if central {
+        out.push_u32_le(0)
+        out.push_u16_le(0)
+        out.push_u32_le(0x81a40000)
+        out.push_u32_le(if wide { 4294967295 } else { e.offset.to_u32() })
+    }
+    out.push_str(e.name)
+    if central && wide {
+        out.push_u16_le(1)
+        out.push_u16_le(8)
+        out.push_u64_le(e.offset)
+    }
+}
+
+fn exports_footer(mut out: std.bytes.Bytes, count: u64, offset: u64) -> bool {
+    let length = out.len()
+    let wide = count >= 65535 || offset+length+22 >= EXPORTS_LIMIT
+    if wide {
+        out.push_u32_le(0x06064b50)
+        out.push_u64_le(44)
+        out.push_u16_le(0x032d)
+        out.push_u16_le(45)
+        out.push_u64_le(0)
+        out.push_u64_le(count)
+        out.push_u64_le(count)
+        out.push_u64_le(length)
+        out.push_u64_le(offset)
+        out.push_u32_le(0x07064b50)
+        out.push_u32_le(0)
+        out.push_u64_le(offset+length)
+        out.push_u32_le(1)
+    }
+    let n = if count > 65535 { 65535u16 } else { count.to_u16() }
+    out.push_u32_le(0x06054b50)
+    out.push_u32_le(0)
+    out.push_u16_le(n)
+    out.push_u16_le(n)
+    out.push_u32_le(if length >= EXPORTS_LIMIT { 4294967295 } else { length.to_u32() })
+    out.push_u32_le(if offset >= EXPORTS_LIMIT { 4294967295 } else { offset.to_u32() })
+    out.push_u16_le(0)
+    wide
+}
+
+fn exports_finalize(zip: ExportsZip) -> Option<bool> needs { ExportsIO } {
+    let local = std.bytes.Bytes.new()
+    let directory = std.bytes.Bytes.new()
+    for entry in zip.entries {
+        if entry.size != entry.written || entry.size >= EXPORTS_LIMIT { return .None }
+        local.clear()
+        exports_header(mut local,entry,false)
+        if ExportsIO.write(zip.file,entry.offset,local.view_of()) == 0 { return .None }
+        exports_header(mut directory,entry,true)
+    }
+    let wide = exports_footer(mut directory,zip.entries.len(),zip.offset)
+    if zip.offset+directory.len() > zip.budget || ExportsIO.write(zip.file,zip.offset,directory.view_of()) == 0 { return .None }
+    .Some(wide)
+}

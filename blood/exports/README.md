@@ -24,3 +24,28 @@ Cuts carry held notes and expression into tick zero, preserve the next bar
 boundary after a pickup and release held controls at the cut. Only audible
 score tracks contribute; sidechain-only detector signals are not score parts.
 The exporter uses the host's `MidiExpression` data type, never its MIDI ports.
+
+Stem archives collect the mixer's final outputs (not their bus members), wet
+Delay and Reverb returns, and a separately mastered reference in one offline
+pass. Requires `cadence_renderer_last`, `cadence_renderer_returns` and
+`cadence_renderer_failed`. The returned FX samples already include the mixer's
+send-return gain; the offline release fade is applied to stems in Blood and
+to the reference by the renderer. No second master or synthetic substitute.
+
+Blood writes WAVE_FORMAT_EXTENSIBLE (float32 stems, PCM24 reference) and the
+stored ZIP/ZIP64 directory, CRCs, measurements, routing manifest and import
+notes. It reserves archive offsets only for non-silent stems, backfills leading
+zeros at first signal, and bounds interleaved block storage to 16 MiB of audio.
+Every WAV must fit below 4 GiB. At an estimated archive size of 4 GiB or more
+the caller must pass an approved `max_zip_bytes`. Preview does not have a
+filesystem location: `disk_available_bytes` is null. After opening the private
+file the actual destination filesystem's free space is checked before render.
+
+With the integrated host and the existing Studio Sessions, run:
+
+```
+python3 blood/exports/check.py /path/to/cadence-studio "/path/to/Low Tide.cadence"
+```
+
+This exercises the real editor protocol, isolated virtual ALSA, a temporary
+library and a project copy. Python is only used by the test.

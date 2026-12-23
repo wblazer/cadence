@@ -3,11 +3,14 @@ namespace host
 pub extern service ExportsIO {
     fn create(path: [u8], replace: i32) -> u64 = "cadence_exports_create"
     fn write(file: u64, offset: u64, bytes: [u8]) -> i32 = "cadence_exports_write"
+    fn available(file: u64) -> i64 = "cadence_exports_available"
+    fn limit() -> i64 = "cadence_exports_limit"
     fn finish(file: u64, commit: i32, replace: i32) -> i64 = "cadence_exports_finish"
     fn renderer(project: [u8], media: [u8], cache: [u8], rate: u32) -> u64 = "cadence_exports_renderer"
     fn release(handle: u64, end: f64) -> u64 = "cadence_exports_release"
     fn play(handle: u64) = "cadence_exports_play"
     fn render(handle: u64, mut samples: [f32]) -> i32 = "cadence_exports_render"
+    fn taps(handle: u64, mut samples: [f32], mut wet: [f32]) -> i32 = "cadence_exports_taps"
     fn failed(handle: u64) -> i32 = "cadence_exports_failed"
     fn free(handle: u64) = "cadence_exports_free"
     fn flac(file: u64, rate: u32, writing: i32) -> u64 = "cadence_exports_flac"
@@ -54,7 +57,7 @@ priv fn exports_flac(file: u64, render: u64, rate: u32, frames: u64) -> Reply ne
     Reply {}
 }
 
-priv fn exports_audio(file: u64, render: u64, plan: str) -> Reply needs { ExportsIO } {
+priv fn exports_audio(file: u64, render: u64, plan: str, stems: ExportsStems) -> Reply needs { ExportsIO } {
     let frames = j_u64(plan,"frames")
     let skip = j_u64(plan,"start_frame")
     if j_u64(plan,"tail_frames") > 0 && ExportsIO.release(render,j_f64(plan,"end")) != skip+frames {
@@ -68,14 +71,20 @@ priv fn exports_audio(file: u64, render: u64, plan: str) -> Reply needs { Export
         if ExportsIO.render(render,mut warm[0..2*n]) == 0 { return Reply { error: "Could not render the lead-in" } }
         left -= n
     }
+    if stems.upper > 0 { return exports_stems(file,render,plan,stems) }
     exports_flac(file,render,j_u64(plan,"sample_rate").to_u32(),frames)
 }
 
-priv fn exports_write(h: Host, file: u64, plan: str) -> Reply needs { ExportsIO } {
+priv fn exports_write(h: Host, file: u64, plan: str, stems: ExportsStems) -> Reply needs { ExportsIO } {
+    if stems.upper > 0 {
+        let available = ExportsIO.available(file)
+        if available < 0 && stems.upper >= EXPORTS_LIMIT { return Reply { error: "Cannot measure free space for a large stem archive" } }
+        if available >= 0 && stems.upper > available.to_u64() { return Reply { error: "Insufficient free space for up to ${stems.upper} bytes of stems" } }
+    }
     let cache = if h.storage.root == "" { "" } else { "${h.storage.root}/media" }
     let render = ExportsIO.renderer(h.project,h.storage.media,cache,j_u64(plan,"sample_rate").to_u32())
     if render == 0 { return Reply { error: "Cannot open the offline mix. Check media and plug-ins." } }
-    let reply = exports_audio(file,render,plan)
+    let reply = exports_audio(file,render,plan,stems)
     let failed = ExportsIO.failed(render)
     ExportsIO.free(render)
     if failed != 0 { return Reply { error: "Media or plug-in failure during export" } }
@@ -86,8 +95,12 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     let preview = j_bool(request,"preview")
     if preview && (overwrite || j_bool(request,"overwrite")) { return Reply { error: "Do not overwrite during a preview" } }
     let midi = format == "midi"
-    if !midi && format != "flac" { return Reply { error: "Choose FLAC or MIDI for this export" } }
-    let valid = if midi { target.ends_with(".mid") || target.ends_with(".midi") } else { target.ends_with(".flac") }
+    let valid = match format {
+        "midi" => target.ends_with(".mid") || target.ends_with(".midi"),
+        "flac" => target.ends_with(".flac"),
+        "stems" => target.ends_with(".zip"),
+        _ => return Reply { error: "Choose FLAC, MIDI or stems" },
+    }
     if !preview && (!target.starts_with("/") || !valid) { return Reply { error: "Choose a matching export destination" } }
     let query = j_set(j_set(j_set(request,"format","\"wav\""),"preview","true"),"overwrite","false")
     if midi {
@@ -97,24 +110,34 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     let measured = device_bounce(h,query,"",false)
     if measured.error != "" { return measured }
     let plan = j_set(j_get(measured.data,"bounce"),"format",j_quote(format))
-    if !midi && j_u64(plan,"sample_rate") > 96000 { return Reply { error: "Use 8–96 kHz for FLAC, or WAV for higher rates" } }
+    if format == "flac" && j_u64(plan,"sample_rate") > 96000 { return Reply { error: "Use 8–96 kHz for FLAC, or WAV for higher rates" } }
     plan = j_set(plan,"variation",if h.side == "" { "null" } else { j_quote(h.take_label) })
     let output = std.bytes.Bytes.new()
+    let stems = ExportsStems {}
     if midi {
         let score = exports_midi(h.project,plan,preview,mut output)
         if score.error != "" { return score }
         plan = move score.data
+    } else if format == "stems" {
+        let estimate = exports_stem_plan(mut stems,h.project,plan,request,preview)
+        if estimate.error != "" { return estimate }
+        plan = move estimate.data
     }
     if preview { return Reply { data: "{\"preview\":true,\"bounce\":$plan}" } }
+    let limit = ExportsIO.limit()
+    let maximum = if midi { output.len() } else if format == "stems" { stems.upper } else { 65536+8*j_u64(plan,"frames") }
+    if limit >= 0 && maximum > limit.to_u64() { return Reply { error: "Export exceeds the file size limit" } }
     let replace = if overwrite { 1i32 } else { 0i32 }
     let file = ExportsIO.create(target,replace)
     if file == 0 { return Reply { error: "Cannot create export. Check the folder, symlinks and overwrite confirmation." } }
     let result = Reply {}
     if midi {
         if ExportsIO.write(file,0,output.view_of()) == 0 { result.error = "Cannot write MIDI file" }
-    } else { result = exports_write(h,file,plan) }
+    } else { result = exports_write(h,file,plan,stems) }
     let bytes = ExportsIO.finish(file,if result.error == "" { 1 } else { 0 },replace)
     if result.error != "" { return result }
     if bytes < 0 { return Reply { error: "Cannot publish export. Check free space and destination." } }
-    Reply { data: "{\"path\":${j_quote(target)},\"bytes\":$bytes,\"bounce\":$plan}", message: "Exported $target" }
+    let receipt = "{\"path\":${j_quote(target)},\"bytes\":$bytes,\"bounce\":$plan"
+    if format == "stems" { receipt.push(",${result.data[1..result.data.len()]}") } else { receipt.push("}") }
+    Reply { data: receipt, message: "Exported $target" }
 }

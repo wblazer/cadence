@@ -1,0 +1,79 @@
+namespace host
+
+priv fn exports_db(value: f64) -> f64 { (200.0*value.max(1e-6).log10()).round()/10.0 }
+
+priv fn exports_levels(wave: ExportsWave, frames: u64) -> str {
+    let peak = exports_db(wave.peak.to_f64())
+    let rms = exports_db((wave.power/(2*frames).to_f64()).sqrt())
+    "{\"file\":${j_quote(wave.path)},\"peak_dbfs\":${std.json.encode(peak)},\"rms_dbfs\":${std.json.encode(rms)},\"silent\":${wave.peak == 0.0}}"
+}
+
+priv const EXPORTS_ROUTING: str = "Only channels feeding Master directly are printed, including buses and parallel returns. Bus members and sidechains are already applied. Sum tracks and shared returns once at unity for the pre-master mix. Reference.wav includes the master chain; listen to it separately."
+
+fn exports_manifest(mut zip: ExportsZip, stems: ExportsStems, plan: str, waves: Vec<ExportsWave>) -> Reply needs { ExportsIO } {
+    let frames = j_u64(plan,"frames")
+    let rate = j_u64(plan,"sample_rate")
+    let start = j_f64(plan,"start")
+    let end = j_f64(plan,"end")
+    let clock = exports_clock(stems.song,start,end)
+    let meter = ExportsMeter {}
+    if clock.map.meters.len() > 0 && clock.map.meters[0].beat == 0.0 { meter = clock.map.meters[0] }
+    let signature = "${meter.numerator}/${meter.denominator}"
+    let included: Vec<str> = []
+    let omitted: Vec<str> = []
+    let returns: Vec<str> = []
+    let cursor = 0u64
+    for i in 0..stems.song.tracks.len() {
+        let track = stems.song.tracks[i]
+        let identity = "\"id\":${track.id},\"name\":${j_quote(track.name)},\"number\":${i+1}"
+        let reason = stems.reasons[i].clone()
+        if reason == "" {
+            let k = cursor
+            cursor += 1
+            if waves[k].member != 0 {
+                let levels = exports_levels(waves[k],frames)
+                included.push("{$identity,${levels[1..levels.len()]}")
+                continue
+            }
+            reason = "silent"
+        }
+        omitted.push("{$identity,\"reason\":${j_quote(reason)},\"output\":${std.json.encode(track.routing.output)}}")
+    }
+    for i in 0u64..2u64 {
+        if waves[cursor+i].member == 0 { continue }
+        let name = if i == 0 { "Delay" } else { "Reverb" }
+        returns.push(j_set(exports_levels(waves[cursor+i],frames),"name",j_quote(name)))
+    }
+    let title = stems.song.name
+    let bpm = std.json.encode(clock.bpm)
+    let beats = std.json.encode(clock.length)
+    let source = j_u64(plan,"start_frame")
+    let tail = j_u64(plan,"tail_frames")
+    let duration = j_get(plan,"duration_seconds")
+    let manifest = "{\"version\":1,\"song\":${j_quote(title)},\"bpm\":$bpm,\"time_signature\":\"$signature\""
+    manifest.push(",\"sample_rate\":$rate,\"channels\":2,\"start_frame\":$source,\"frames\":$frames,\"beats\":$beats,\"tail_frames\":$tail,\"duration_seconds\":$duration")
+    manifest.push(",\"stem_encoding\":\"float32\",\"reference_encoding\":\"pcm24\",\"routing\":${j_quote(EXPORTS_ROUTING)}")
+    manifest.push(",\"tracks\":${j_array(included)},\"returns\":${j_array(returns)},\"omitted\":${j_array(omitted)}")
+    manifest.push(",\"reference\":${exports_levels(waves[cursor+2],frames)}")
+    manifest.push(",\"master\":{\"gain\":${std.json.encode(stems.song.master)},\"inserts\":${stems.song.inserts}}")
+    let ending = if tail == 0 { "exact · no extra tail or fade" } else { "including tails" }
+    let note = "$title\n$bpm BPM · $signature · $rate Hz · stereo · $frames frames $ending\n\n"
+    note.push("Play Reference.wav alone for the finished 24-bit mix with master effects, gain and limiter.\n\n")
+    note.push("For a new mix, turn off time stretching and normalization. Import all Stems/ WAVs together at bar 1 with faders at 0 dB and balance centered. Mute Reference.wav. The 32-bit float files preserve peaks above 0 dBFS. Lower your bus if needed.\n\n$EXPORTS_ROUTING\n\n")
+    note.push("Tracks: ${included.len()} · Shared FX: ${returns.len()} · Omitted: ${omitted.len()}\nSee manifest.json for names, levels, omissions and master settings.\n")
+    if clock.cropped {
+        manifest.push(",\"start_beat\":${std.json.encode(start)},\"end_beat\":${std.json.encode(end)},\"end_frame\":${j_u64(plan,"end_frame")}")
+        note.push("\nSource beats $start to $end (end excluded). All files start together at zero. The conductor starts at the cut.\n")
+    }
+    if !clock.map.tempos.is_empty() || !clock.map.meters.is_empty() {
+        manifest.push(",\"conductor\":${std.json.encode(clock.map)}")
+        note.push("\nImport MIDI for the same range for a matching ruler. Conductor beats are quarter notes. ramp=true means linear BPM from the preceding tempo point.\n")
+    }
+    manifest.push("}")
+    if !exports_text(mut zip,"Import.txt",note) || !exports_text(mut zip,"manifest.json",manifest) {
+        return Reply { error: "Could not write stem metadata" }
+    }
+    let .Some(wide) = exports_finalize(zip) else { return Reply { error: "Could not finalize stem archive" } }
+    let fields = if manifest.len() <= 3145728 { "\"manifest\":$manifest" } else { "\"manifest_in_zip\":\"manifest.json\"" }
+    Reply { data: "{\"zip64\":$wide,$fields}" }
+}

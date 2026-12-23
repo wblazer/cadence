@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 typedef struct SNDFILE_tag SNDFILE;
@@ -84,6 +86,20 @@ int cadence_exports_write(uint64_t handle, uint64_t offset, const uint8_t *data,
     return 1;
 }
 
+int64_t cadence_exports_available(uint64_t handle) {
+    Output *out = (Output *)(uintptr_t)handle;
+    struct statvfs stats;
+    if (fstatvfs(out->fd, &stats)) return -1;
+    return stats.f_bavail > INT64_MAX / (stats.f_frsize ?: 1) ? INT64_MAX :
+           (int64_t)(stats.f_bavail * stats.f_frsize);
+}
+
+int64_t cadence_exports_limit(void) {
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_FSIZE, &limit) || limit.rlim_cur > INT64_MAX) return -1;
+    return limit.rlim_cur;
+}
+
 int64_t cadence_exports_finish(uint64_t handle, int commit, int replace) {
     Output *out = (Output *)(uintptr_t)handle;
     struct stat st, tmp;
@@ -116,6 +132,14 @@ int cadence_exports_failed(uint64_t r) { return cadence_renderer_failed((Cadence
 int cadence_exports_render(uint64_t r, float *samples, size_t n) {
     cadence_renderer_render((CadenceRenderer *)(uintptr_t)r, samples, n / 2);
     return !cadence_exports_failed(r);
+}
+
+int cadence_exports_taps(uint64_t r, float *channels, size_t n, float *wet, size_t m) {
+    CadenceRenderer *renderer = (CadenceRenderer *)(uintptr_t)r;
+    if (n != cadence_renderer_tracks(renderer) * 2 || m != 4) return 0;
+    cadence_renderer_last(renderer, channels, NULL, n / 2);
+    cadence_renderer_returns(renderer, wet);
+    return 1;
 }
 
 uint64_t cadence_exports_flac(uint64_t handle, int rate, int writing) {
