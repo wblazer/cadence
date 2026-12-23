@@ -107,10 +107,15 @@ pub fn host_cue_range(mut h: Host, first: f64, last: f64) {
     h.cue = host_cue_bars(h,first,last,h.cue.length)
 }
 
-fn host_cue_picks(mut h: Host, edits: str) {
+fn host_cue_edits(mut h: Host, edits: str) {
+    let items = j_items(edits)
+    if items.len() == 1 && j_str(items[0],"op") == "launch_take" {
+        host_cue_range(mut h,0.0,j_f64(items[0],"end"))
+        return
+    }
     let first = h.cue.length
     let last = 0.0f64
-    for edit in j_items(edits) {
+    for edit in items {
         if j_str(edit,"op") != "comp" { return }
         let action = j_get(edit,"action")
         if j_str(action,"kind") == "pick" {

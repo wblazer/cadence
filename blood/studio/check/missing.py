@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise trusted offline classification on both patch and timeline media."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -55,6 +56,40 @@ def check(desk, root):
         assert desk.generation == before
         blocked(desk, root)
     print("Missing/damaged sources: live transport, detached history, blocked save and export, trusted reopen, unsafe inputs rejected")
+    desk.send("open", path=str(root / "lost.cadence"))
+    original = json.loads((root / "lost.cadence").read_bytes())
+    item = original["media"][0]
+    filename = item["sample"]["disk"]["id"] + ".wav"
+    tape = root / "trusted.cadence.media" / filename
+    other = root / "broken.cadence.media" / filename
+    revision = desk.generation
+    desk.send("import", path=str(other), ok=False)
+    desk.send("import", path=str(tape), generation=revision-1, ok=False)
+    assert desk.generation == revision
+    blocked(desk, root)
+    desk.send("import", path=str(tape))
+    assert desk.generation == revision + 1
+    peaks = desk.send("wave", source=item["id"], bins=240)["data"]["peaks"]
+    assert len(peaks) == 240 and max(peaks) > 0
+    desk.send("undo")
+    blocked(desk, root)
+    desk.send("redo")
+    repaired = root / "restored.cadence"
+    desk.send("save_as", path=str(repaired))
+    song = json.loads(repaired.read_bytes())
+    disk = song["media"][0]["sample"]["disk"]
+    assert disk["id"] != item["sample"]["disk"]["id"]
+    assert disk["crc32"] == item["sample"]["disk"]["crc32"]
+    assert song["tracks"][0]["patch"]["sample"]["disk"] == disk
+    assert len(song["tracks"]) == len(original["tracks"])
+    assert json.loads((root / "lost.cadence").read_bytes()) == original
+    desk.send("new")
+    cached = root / "library/media" / (disk["id"] + ".wav")
+    if cached.exists():
+        cached.unlink()
+    desk.send("open", path=str(repaired))
+    assert desk.send("wave", source=item["id"], bins=240)["data"]["peaks"] == peaks
+    print("Matching Import restored timeline and patch in one revision, rejected wrong/stale input, Undo, Redo, Save As and cache-free reopen: OK")
 
 
 def main(executable, sessions):
