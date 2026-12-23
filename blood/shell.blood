@@ -582,7 +582,7 @@ fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let l = layout(s)
     let whole = p.clip
     fill(mut p,whole,BG)
-    let popup = s.sh.menu.len() > 0u64 || s.sh.tempo || s.sh.palette || s.sh.help || s.modal != "" || s.shop.open
+    let popup = popup_open(s) || s.modal != "" || s.shop.open
     // Under a popup nothing behind it should look pressable.
     let covered = popup || mix_modal(s) || s.sh.guard != ""
     let floating = !covered && (s.idea.open && inside(ideas_rect(s,l),s.mx,s.my) || s.dev.open && inside(devices_rect(s,l),s.mx,s.my) || keys_shown(s) && inside(keys_rect(s,l),s.mx,s.my))

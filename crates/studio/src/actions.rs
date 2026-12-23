@@ -531,6 +531,28 @@ impl Studio {
                     .map(review::Review::brief);
                 json!({"label":label,"side":"b","created":created,"cue":self.cue.as_ref().map(|c|c.state()),"review":review})
             }
+            Command::Sketch {
+                cells,
+                start,
+                repeats,
+            } => {
+                ensure!(
+                    self.headless,
+                    "Sketch needs the Blood studio and cadence-notation"
+                );
+                self.no_pending()?;
+                ensure!(cells.len() <= 120, "Use up to 120 bytes of score cells");
+                ensure!(
+                    (0.0..self.project().length).contains(&start),
+                    "Start inside the song"
+                );
+                return Ok(Outcome::Later(Job::Sketch {
+                    cells,
+                    start,
+                    repeats: repeats.unwrap_or(1),
+                    next_id: self.session.next_id(),
+                }));
+            }
             Command::Idea {
                 kind,
                 style,
@@ -966,6 +988,10 @@ impl Studio {
                 && self.input.take.is_none();
             let data = match done {
                 Done::Extension(answer) => self.finish_extension(answer, author, can_stage, revision)?,
+                Done::Sketch(idea) => {
+                    ensure!(can_stage, "Song changed while reading the sketch. Inspect the latest revision before trying again.");
+                    self.stage_idea(idea, author)?
+                }
                 Done::Melody { result, selection } => {
                     self.melody_busy = false;
                     if author == Author::You && !self.showing(crate::ui::Modal::Melody) {

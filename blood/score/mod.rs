@@ -17,6 +17,7 @@ mod tests;
 
 pub use command::run;
 pub use merge::Prefer;
+pub(crate) use notation::sketch;
 pub(crate) use studio::POLL;
 
 use crate::storage;

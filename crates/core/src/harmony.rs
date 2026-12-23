@@ -93,12 +93,16 @@ pub fn instrument(project: &Project, next_id: u64) -> Result<(u64, Vec<Edit>)> {
         project.master > 0.,
         "Raise the master gain to hear the chords"
     );
+    keys_track(project, next_id, "Chords")
+}
+
+pub fn keys_track(project: &Project, next_id: u64, name: &str) -> Result<(u64, Vec<Edit>)> {
     let track = next_id.max(project.next_id());
     ensure!(track <= MAX_ID, "The song has run out of object IDs");
     let edits = vec![
         Edit::AddTrack {
             id: Some(track),
-            name: Some("Chords".into()),
+            name: Some(name.into()),
             instrument: None,
             color: Some(1),
         },

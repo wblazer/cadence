@@ -192,6 +192,11 @@ pub enum Command {
     Phrase {
         action: phrase::PhraseAction,
     },
+    Sketch {
+        cells: String,
+        start: f64,
+        repeats: Option<u8>,
+    },
     New {
         name: Option<String>,
     },
@@ -353,6 +358,7 @@ impl Command {
             self,
             Self::New { .. }
                 | Self::Phrase { .. }
+                | Self::Sketch { .. }
                 | Self::Song { .. }
                 | Self::Open { .. }
                 | Self::Recover { .. }

@@ -35,6 +35,12 @@ pub struct Catalog {
 }
 
 pub enum Job {
+    Sketch {
+        cells: String,
+        start: f64,
+        repeats: u8,
+        next_id: u64,
+    },
     PrintComp {
         clip: u64,
         next_id: u64,
@@ -108,6 +114,7 @@ pub enum Job {
 }
 
 pub enum Done {
+    Sketch(cadence_core::ideas::Idea),
     Printed(Project, u64),
     Extension(crate::actions::extensions::Answer),
     Files(Catalog),
@@ -344,6 +351,17 @@ fn save_project(
 }
 
 pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project>) -> Result<Done> {
+    if let Job::Sketch {
+        cells,
+        start,
+        repeats,
+        next_id,
+    } = job
+    {
+        return Ok(Done::Sketch(crate::score::sketch(
+            project, next_id, start, &cells, repeats,
+        )?));
+    }
     if let Job::Extension(task) = job {
         return Ok(Done::Extension(task.run(project, &root.join("extensions"))));
     }
@@ -387,7 +405,11 @@ pub fn run(root: &Path, recovery: &mut Recovery, job: Job, project: &Arc<Project
         directory(path)?;
     }
     match job {
-        Job::Extension(_) | Job::PrepareSource(..) | Job::Listen { .. } | Job::Melody { .. } => {
+        Job::Sketch { .. }
+        | Job::Extension(_)
+        | Job::PrepareSource(..)
+        | Job::Listen { .. }
+        | Job::Melody { .. } => {
             unreachable!()
         }
         Job::Files => {

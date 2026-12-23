@@ -151,6 +151,7 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     }
     if s.sh.tempo { draw_tempo(mut p,s,l) }
     if s.sh.palette { draw_palette(mut p,s) }
+    if s.sh.field.kind == F_SKETCH { draw_sketch(mut p,s) }
     if s.sh.help { draw_help(mut p,s) }
     if s.sh.field.kind == F_CLIP || s.sh.field.kind == F_LENGTH || s.sh.field.kind == F_TRACK && l.header < 100.0 {
         hit(mut p,whole,A_DISMISS)
@@ -355,6 +356,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Punch, loop takes and comp phrases", keys: "Ctrl+Shift+T", id: A_TAKES, icon: I_SAMPLE },
         Item { label: "Clip launcher", keys: "J", id: A_JAM, icon: I_LOOP },
         Item { label: "Ideas · Write a part or find a melody", keys: "I", id: A_IDEA_PAGE, icon: I_SEARCH },
+        Item { label: "Sketch a phrase · Type or paste notes", id: A_SKETCH, icon: I_ROLL },
         Item { label: "Chords", id: A_IDEA_PAGE, arg: 1, icon: I_ROLL },
         Item { label: "Cadenza tools", id: A_IDEA_PAGE, arg: 2, icon: I_SEARCH },
         Item { label: "Add a Cadenza tool", id: A_SHOP_FILE, icon: I_PLUS },

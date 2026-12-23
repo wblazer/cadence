@@ -1,0 +1,34 @@
+namespace cadence
+
+test "Sketch freezes the destination and revision; paste never stages a partial line" {
+    let s = Studio { connected: true, song: Song { generation: 31, length: 32.0 } }
+    s.live.beat = 6.5
+    sketch_open(mut s)
+    assert s.sh.field.kind == F_SKETCH && s.sh.field.all
+    sketch_insert(mut s,"D4\nend")
+    assert s.sketch.error != "" && s.sh.field.all && s.sh.field.text == s.sketch.draft
+    sketch_try(mut s)
+    assert s.outbox.is_empty()
+    sketch_insert(mut s,"E4+G4 . D4:2")
+    s.live.beat = 18.0
+    s.sketch.passes = 1
+    sketch_try(mut s)
+    sketch_try(mut s)
+    assert s.outbox.len() == 1
+    assert s.outbox[0].starts_with("{\"generation\":31,")
+    assert s.outbox[0].contains("\"op\":\"sketch\",\"cells\":\"E4+G4 . D4:2\",\"start\":4")
+    assert s.outbox[0].contains("\"repeats\":2")
+    s.result = "{\"id\":9182,\"kind\":\"notice\",\"ok\":false,\"text\":\"Invalid pitch\"}"
+    sketch_result(mut s)
+    assert !s.sketch.pending && s.sketch.error == "Invalid pitch" && s.sh.field.text == "E4+G4 . D4:2"
+    s.song.generation = 32
+    sketch_try(mut s)
+    assert s.outbox.len() == 1 && s.sketch.error.starts_with("Song changed")
+}
+
+test "Sketch never replaces an idea, even one the studio proposed" {
+    let s = Studio { connected: true, song: Song { proposal: "Last idea" } }
+    s.idea.mine = "Last idea"
+    sketch_open(mut s)
+    assert s.outbox.is_empty() && s.sh.field.kind == F_NONE
+}

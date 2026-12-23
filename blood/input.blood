@@ -20,7 +20,7 @@ fn dismiss(mut s: Studio) {
     s.sh.pick = 0
 }
 
-fn popup_open(s: Studio) -> bool { s.sh.menu.len() > 0u64 || s.sh.tempo || s.sh.palette || s.sh.help }
+fn popup_open(s: Studio) -> bool { s.sh.menu.len() > 0u64 || s.sh.tempo || s.sh.palette || s.sh.help || s.sh.field.kind == F_SKETCH }
 
 fn track_edit(mut s: Studio, i: u64, label: str, body: str) {
     if i >= s.song.tracks.len() { return }
@@ -161,6 +161,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
     let keep = id == A_TEMPO_ADD || id == A_TEMPO_DEL || id == A_TEMPO_RAMP || id == A_METER_NUM || id == A_METER_DEN || id == A_METER_DEL || id == A_NOOP || id == A_FIELD
     let at = play_beat(s)
     if !keep { dismiss(mut s) }
+    if id == A_SKETCH { sketch_open(mut s); return }
     if ideas_act(mut s,id,arg) { if s.idea.open { grid_close(mut s) }; return }
     if id == A_JAM { grid_close(mut s) }
     if jam_act(mut s,id,arg) { return }
@@ -1099,7 +1100,7 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
         }
         if e.kind == SYNC { rescue_sync(mut s) }
         if e.kind == SYNC && s.sh.guard_save && !unsaved(s) { guard_go(mut s) }
-        if e.kind == RESULT { history_take(mut s); ideas_take(mut s); jam_take(mut s); form_take(mut s); rescue_take(mut s); shop_take(mut s) }
+        if e.kind == RESULT { sketch_result(mut s); history_take(mut s); ideas_take(mut s); jam_take(mut s); form_take(mut s); rescue_take(mut s); shop_take(mut s) }
         if e.kind == SYNC && s.idea.open && s.idea.page == 1u64 && s.idea.asked != s.clip { ideas_ask(mut s) }
         if e.kind == CANCEL { let _ = keys_lift(mut s,0) }
         if e.kind == CANCEL && !captured(s.sh.drag.kind) && s.sh.drag.settle == 0u64 { drop_drag(mut s) }
@@ -1116,6 +1117,7 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
         if e.kind == KEY && e.key == ESC { guard_act(mut s,A_GUARD_STAY) }
         return
     }
+    if s.sh.field.kind == F_SKETCH { sketch_input(mut s,p,e); return }
     let d = s.sh.drag
     // A gesture stays with whoever saw its press.
     if captured(d.kind) && e.kind == KEY && e.key == ESC {

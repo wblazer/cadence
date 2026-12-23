@@ -74,6 +74,7 @@ pub struct Studio {
     param: str = "gain"
     sh: Shell = Shell {}
     idea: Ideas = Ideas {}
+    sketch: Sketch = Sketch {}
     jam: Jam = Jam {}
     form: Form = Form {}
     phrase: Phrase = Phrase {}

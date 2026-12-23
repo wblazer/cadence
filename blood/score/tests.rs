@@ -111,6 +111,36 @@ impl Desk {
 
 #[test]
 #[ignore = "needs CADENCE_NOTATION"]
+fn a_sketch_is_private_until_keep_and_undo_returns_the_linked_music() {
+    let mut d = Desk::new(SONG);
+    let a = d.session.original().clone();
+    for cells in ["", "C4:0", "C4\nend", "C4~3", "play 0 hook", "C4:9"] {
+        assert!(sketch(&a, d.session.next_id(), 8., cells, 1).is_err());
+    }
+    for keep in [false, true] {
+        let idea = sketch(&a, d.session.next_id(), 8., "E4:1/2 G4:1/2 D5 B4 G4", 2).unwrap();
+        d.session
+            .propose(&idea.label, Author::Agent, idea.edits, &library::presets())
+            .unwrap();
+        d.poll();
+        assert_eq!(d.text(), SONG);
+        if keep {
+            d.session.keep().unwrap();
+            d.poll();
+            assert!(d.text().contains("Sketch"));
+            d.agrees();
+            d.session.undo().unwrap();
+        } else {
+            d.session.discard().unwrap();
+        }
+        d.poll();
+        assert_eq!(d.text(), SONG);
+        assert_eq!(d.session.original(), &a);
+    }
+}
+
+#[test]
+#[ignore = "needs CADENCE_NOTATION"]
 fn a_text_file_is_a_whole_song() {
     let mut d = Desk::new(SONG);
     let song = d.session.project();

@@ -146,6 +146,60 @@ pub fn read(text: &str) -> Result<Score> {
     Ok(serde_json::from_slice(&engine("--read", text.as_bytes())?)?)
 }
 
+pub fn sketch(
+    project: &Project,
+    next_id: u64,
+    start: f64,
+    cells: &str,
+    repeats: u8,
+) -> Result<ideas::Idea> {
+    ensure!(
+        project.master > 0.,
+        "Raise the master gain to hear the sketch"
+    );
+    let request = serde_json::to_vec(&serde_json::json!({ "cells": cells, "repeats": repeats }))?;
+    let clip: Clip = serde_json::from_slice(&engine("--sketch", &request)?)?;
+    let beats = clip.length;
+    let count = clip.notes.len();
+    ensure!(
+        start + beats <= project.length + 1e-8,
+        "Not enough room for {beats} beats. Start earlier or shorten the sketch."
+    );
+    let (track, mut edits) = harmony::keys_track(project, next_id, "Sketch")?;
+    edits.push(Edit::AddClip {
+        track,
+        id: None,
+        name: Some("Sketch".into()),
+        start,
+        length: beats,
+        notes: clip
+            .notes
+            .into_iter()
+            .map(|n| NoteInput {
+                id: 0,
+                pitch: n.pitch,
+                start: n.start,
+                length: n.length,
+                velocity: n.velocity,
+            })
+            .collect(),
+    });
+    let beats_text = format!("{beats:.4}");
+    let beats_text = beats_text.trim_end_matches('0').trim_end_matches('.');
+    let label = format!(
+        "Sketch · {count} note{} · {beats_text} beat{}",
+        if count == 1 { "" } else { "s" },
+        if beats == 1. { "" } else { "s" }
+    );
+    Ok(ideas::Idea {
+        summary: format!("{label} · New {} track", harmony::PRESET),
+        label,
+        start,
+        beats,
+        edits,
+    })
+}
+
 /// Each `change` that may now alter a different note than it did in `old`.
 pub fn strays(old: &str, text: &str) -> Result<Vec<String>> {
     if old == text || !text.contains("change") {

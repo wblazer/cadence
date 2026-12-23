@@ -1,6 +1,6 @@
 namespace notation
 
-priv const USAGE: str = "cadence-notation checks a score from stdin.\n  cadence-notation < song.score          check it, or say which line is wrong\n  cadence-notation --notes < song.score  list every note with its beat, to aim a change\n  cadence-notation --read < song.score   the whole score as JSON\n  cadence-notation --write < request     {\"text\":…,\"score\":…} to a minimally edited score\n  cadence-notation --strays < request    {\"old\":…,\"text\":…} to each change that may now alter a different note"
+priv const USAGE: str = "cadence-notation checks a score from stdin.\n  cadence-notation < song.score          check it, or say which line is wrong\n  cadence-notation --notes < song.score  list every note with its beat, to aim a change\n  cadence-notation --read < song.score   the whole score as JSON\n  cadence-notation --write < request     {\"text\":…,\"score\":…} to a minimally edited score\n  cadence-notation --sketch < request    {\"cells\":\"C4 . G4:2\",\"repeats\":2} to one clip\n  cadence-notation --strays < request    {\"old\":…,\"text\":…} to each change that may now alter a different note"
 
 @derive(std.Json)
 priv struct Request {
@@ -34,7 +34,7 @@ pub fn main() -> u8 {
         try {
             let args = std.os.args()
             let mode: str = if args.is_empty() { "" } else { args[0].clone() }
-            if args.len() > 1 || !(mode.is_empty() || mode == "--read" || mode == "--write" || mode == "--strays" || mode == "--notes") {
+            if args.len() > 1 || !(mode.is_empty() || mode == "--read" || mode == "--write" || mode == "--strays" || mode == "--notes" || mode == "--sketch") {
                 std.sys.Stdio.eprintln(USAGE)
                 return 2
             }
@@ -44,6 +44,11 @@ pub fn main() -> u8 {
                 if bytes.len() > limit { fail Problem { message: "score exceeds 8 MiB" } }
             }
             let text = bytes.to_str()?
+            if mode == "--sketch" {
+                let ask: Sketch = std.json.decode(text)?
+                std.sys.Stdio.write_out(std.json.encode(sketch(ask)?))?
+                return 0
+            }
             if mode == "--write" {
                 let ask: Request = std.json.decode(text)?
                 std.sys.Stdio.write_out(if ask.text.is_empty() { publish(ask.score) } else { weave(ask.text, ask.score)? })?

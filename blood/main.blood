@@ -110,6 +110,13 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
             files_drop(mut s,uris)
             s.sh.dirty = true
         }
+        if s.sh.clipboard == 2u32 {
+            s.sh.clipboard = 0
+            if s.sh.field.kind == F_SKETCH {
+                let cells = window.clipboard_read() ?? ""
+                sketch_insert(mut s,cells.trim())
+            }
+        }
         if s.sh.clipboard == 1u32 {
             s.sh.clipboard = 0
             if window.clipboard_read() is .Some(t) { field_insert(mut s.sh.field,t.lines().get(0) ?? "") }

@@ -143,6 +143,7 @@ fn revision_required(op: &str) -> bool {
         op,
         "new"
             | "phrase"
+            | "sketch"
             | "song"
             | "open"
             | "recover"
@@ -273,6 +274,9 @@ fn description(op: &str) -> &'static str {
         "propose" => {
             "Preferred. Stage a named, editable B variation, not a commit. Example edits: [{\"op\":\"transpose\",\"clip\":42,\"semitones\":7}]. Use a real ID."
         }
+        "sketch" => {
+            "Blood studio only. Stage score cells (E4:1/2 G4:1/2 D5 B4 G4) as ordinary MIDI notes on a new Linen Tines track in B. One line, 120 bytes, up to 64 beats including repeats, within the song. No autoplay or file writes. Let the human choose Keep or Discard."
+        }
         "idea" => {
             "Stage one editable B take: start an empty song, answer a clip, or develop a next section. Listen with the returned start, beats and new revision. Let the human choose Keep or Discard before staging another."
         }
@@ -388,6 +392,12 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
             result["scope"] = json!(
                 "Row beat is relative to the clip; song_beat and at (bar.beat.sixteenth) are in the song. A changed row pairs only the fields that differ as [A, B]: pitch, start, length, velocity. Added notes carry now, removed ones was, notes moved from another clip both. renumbered notes kept their music but got new IDs. copy_of means an exact copy of that A clip, so it has no rows. A clip page itemizes that clip only."
             );
+        }
+        "sketch" => {
+            result["examples"] = json!([
+                {"op":"sketch","cells":"E4:1/2 G4:1/2 D5 B4 G4","start":0,"repeats":2},
+                {"op":"sketch","cells":"E3+B3:2!0.65 . G3","start":4}
+            ]);
         }
         "phrases" => {
             result["examples"] = json!([{"op":"phrases"},{"op":"phrases","phrase":1},{"op":"phrases","clip":2,"start":0,"beats":4}]);
@@ -603,6 +613,12 @@ fn tool_input(op: &str) -> Value {
         p["tail"]["description"] = json!(
             "Exact = no fade or padding. Release = audio decays only after the cut. MIDI always exact."
         );
+    }
+    if op == "sketch" {
+        let p = &mut v["properties"];
+        p["cells"] = json!({"type":"string","minLength":1,"maxLength":120,"description":"One .score pattern body, no header. C4 middle C, C4+E4 chord, . rest, :1/2 half beat, ~0.4 hold, !0.7 velocity, >0.02 late, | divider."});
+        p["start"] = json!({"type":"number","minimum":0,"description":"Absolute project beat, zero-based quarters."});
+        p["repeats"] = json!({"type":"integer","minimum":1,"maximum":8,"default":1,"description":"Total passes through the pattern."});
     }
     if op == "idea" {
         v["properties"]["clip"]["description"] =

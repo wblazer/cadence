@@ -39,6 +39,28 @@ to zoom to it. **0** fits the whole song or returns to your previous view.
   **Space** stops recording. Click a lane to hear it, drag across it to use
   part of that take, then **Ctrl+Enter** to keep the comp as one edit.
 
+## Try a phrase without a file
+
+Press **I → Sketch a phrase**, or **Ctrl+P** and search `Sketch`. Type or paste
+one line of [score cells](score/README.md#writing-one). Try this:
+
+```text
+E4:1/2 G4:1/2 D5 B4 G4
+```
+
+Start on the bar containing the playhead or step to another with **− / +**.
+Choose **2×** and press **Enter**. That’s ten notes in eight beats on a **new**
+Linen Tines track, even if a clip was selected. If any tracks are soloed,
+the new one joins them. The studio cues the start but doesn’t start playback.
+Press **Space**, switch **A / B**, and check **Changes**. Keep B to draw or
+move the notes, or discard and reopen Sketch to revise your line.
+
+One line, up to 120 bytes and 64 beats including repeats. The whole phrase
+must fit inside the song. Use `.` for a rest and `E3+B3:2!0.65` for a quiet
+two-beat chord. Repeats become ordinary notes, not linked patterns. You
+need the matching `cadence-notation` helper beside the engine, not an open
+score. If a score is linked, only a kept sketch goes into it.
+
 ## Try an edit across repeats
 
 In a clip with a recurring phrase, click **Repeats** beside the piano roll
