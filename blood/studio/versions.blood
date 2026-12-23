@@ -1,0 +1,174 @@
+namespace host
+
+fn host_nodes(h: Host) -> Vec<HostVersion> {
+    let nodes: Vec<HostVersion> = [h.version.clone()]
+    for step in h.previous { nodes.push(step.node.clone()) }
+    for step in h.future { nodes.push(step.node.clone()) }
+    for step in h.branches { nodes.push(step.node.clone()) }
+    nodes.sort_by { a,b => b.version.cmp(a.version) }
+    nodes
+}
+
+fn host_versions(h: Host, command: str) -> Reply {
+    let offset = j_u64(command,"offset")
+    let limit = if j_get(command,"limit") == "" { 64u64 } else { j_u64(command,"limit") }
+    if limit == 0 || limit > 256 { return Reply { error: "Use a page size from 1 to 256" } }
+    let nodes = host_nodes(h)
+    let count = nodes.len()
+    let start = std.num.min(offset,count)
+    let end = std.num.min(start+limit,count)
+    let next = if end == count { 0u64 } else { end }
+    let items: Vec<str> = []
+    for i in start..end {
+        let node = nodes[i]
+        let children: Vec<u64> = []
+        for child in nodes { if child.parent == node.version { children.push(child.version) } }
+        items.push("{\"version\":${node.version},\"parent\":${node.parent},\"label\":${j_quote(node.label)},\"author\":${j_quote(node.author)},\"checkpoint\":${j_quote(node.checkpoint)},\"children\":${std.json.encode(children)},\"preferred\":${node.preferred}}")
+    }
+    Reply { data: "{\"current\":${h.document},\"saved\":${h.checkpoint},\"return_version\":${h.return_version},\"total\":$count,\"offset\":$start,\"next_offset\":$next,\"versions\":${j_array(items)}}" }
+}
+
+fn host_name_version(mut h: Host, name: str) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    if name.trim() != name || name == "" || std.text.char_count(name) > 64 {
+        return Reply { error: "Name the version in 1–64 characters" }
+    }
+    for i in 0..name.len() {
+        if name.byte(i) < 32 || name.byte(i) == 127 { return Reply { error: "Use a single line for the version name" } }
+    }
+    if h.version.checkpoint != name {
+        h.version.checkpoint = name.clone()
+        h.generation += 1
+        h.version_dirty = true
+        h.refresh = true
+    }
+    Reply { data: "{\"label\":${j_quote(name)},\"version\":${h.document}}", message: "Checkpoint · $name" }
+}
+
+fn host_find_step(steps: Vec<HostStep>, id: u64) -> u64 {
+    for i in 0..steps.len() { if steps[i].document == id { return i } }
+    steps.len()
+}
+
+fn host_pool(mut h: Host) {
+    while !h.previous.is_empty() { h.branches.push(h.previous.pop() ?? HostStep {}) }
+    while !h.future.is_empty() { h.branches.push(h.future.pop() ?? HostStep {}) }
+}
+
+fn host_paths(mut h: Host) {
+    if !h.previous.is_empty() || !h.future.is_empty() { return }
+    let chain: Vec<HostStep> = []
+    let child = h.version.clone()
+    while child.parent != 0 {
+        let i = host_find_step(h.branches,child.parent)
+        if i == h.branches.len() { break }
+        let prior = h.branches.remove(i) ?? HostStep {}
+        prior.node.preferred = child.version
+        prior.switches_song = prior.node.scope != child.scope
+        prior.label = child.label.clone()
+        prior.entry = child.entry.clone()
+        child = prior.node.clone()
+        chain.push(move prior)
+    }
+    while !chain.is_empty() { h.previous.push(chain.pop() ?? HostStep {}) }
+    let parent = h.version.clone()
+    while parent.preferred != 0 {
+        let i = host_find_step(h.branches,parent.preferred)
+        if i == h.branches.len() || h.branches[i].node.parent != parent.version { break }
+        let next = h.branches.remove(i) ?? HostStep {}
+        next.switches_song = next.node.scope != parent.scope
+        parent = next.node.clone()
+        chain.push(move next)
+    }
+    while !chain.is_empty() { h.future.push(chain.pop() ?? HostStep {}) }
+}
+
+fn host_footprint(steps: Vec<HostStep>) -> u64 {
+    let bytes = 0u64
+    for step in steps {
+        bytes += step.project.len()+step.links.len()+step.node.entry.len()+step.entry.len()
+        for wave in step.waves { bytes += 16*wave.blocks.len() }
+    }
+    bytes
+}
+
+fn host_trim(mut h: Host) {
+    let total = h.previous.len()+h.future.len()+h.branches.len()
+    if total < 2 || (total < 256 && host_footprint(h.previous)+host_footprint(h.future)+host_footprint(h.branches) <= 134217728) { return }
+    host_pool(mut h)
+    while h.branches.len() > 1 && (h.branches.len() >= 256 || host_footprint(h.branches) > 134217728) {
+        let remove = 0u64
+        let priority = 100u64
+        for i in 0..h.branches.len() {
+            let n = h.branches[i].node
+            let rank = 0u64
+            if n.checkpoint != "" { rank += 4 }
+            if n.version == h.return_version { rank += 2 }
+            if n.version == h.checkpoint { rank += 8 }
+            if n.version == h.version.parent { rank += 16 }
+            if rank < priority || (rank == priority && n.version < h.branches[remove].document) {
+                remove = i
+                priority = rank
+            }
+        }
+        let old = h.branches.remove(remove) ?? HostStep {}
+        if old.document == h.return_version { h.return_version = 0 }
+        if old.document == h.checkpoint { h.checkpoint = 0 }
+        if h.version.parent == old.document { h.version.parent = old.node.parent }
+        if h.version.preferred == old.document { h.version.preferred = old.node.preferred }
+        for i in 0..h.branches.len() {
+            if h.branches[i].node.parent == old.document { h.branches[i].node.parent = old.node.parent }
+            if h.branches[i].node.preferred == old.document { h.branches[i].node.preferred = old.node.preferred }
+        }
+    }
+    host_paths(mut h)
+}
+
+fn host_checkout(mut h: Host, id: u64, op: str) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    if id == 0 || id == h.document { return Reply { error: "Choose a different version" } }
+    host_pool(mut h)
+    defer { host_paths(mut h) }
+    let i = host_find_step(h.branches,id)
+    if i == h.branches.len() { return Reply { error: "Version not found" } }
+    if op == "redo" && h.branches[i].node.parent != h.document { return Reply { error: "Choose a child of the current version" } }
+    let step = h.branches.remove(i) ?? HostStep {}
+    let cross = step.node.scope != h.version.scope
+    let back = if cross { host_song_step(h,"","") } else { host_checkpoint(h,"","") }
+    let path = if cross { "" } else { h.path.clone() }
+    h.storage.media = step.media.clone()
+    h.storage.offline = step.offline.clone()
+    let installed = host_install(mut h,step.project,path,false)
+    if installed.error != "" {
+        h.storage.media = move back.media
+        h.storage.offline = move back.offline
+        h.branches.push(move step)
+        return installed
+    }
+    if cross {
+        h.storage.stamp = ""
+        h.storage.link = StorageState {}.link
+        h.storage.due = 0
+        h.storage.warning = ""
+        h.wave_media = move step.waves
+        h.checkpoint = 0
+        h.version_stamp = ""
+        host_reset_song(mut h)
+    }
+    let label = if op == "undo" { h.version.label.clone() } else if step.node.checkpoint != "" { step.node.checkpoint.clone() } else { step.node.label.clone() }
+    if op == "undo" { step.node.preferred = h.document }
+    if op == "restore" { h.return_version = h.document }
+    h.branches.push(move back)
+    h.links = move step.links
+    h.document = step.document
+    h.version = move step.node
+    host_restore_focus(mut h,step.focus)
+    h.generation += 1
+    h.version_dirty = true
+    host_paths(mut h)
+    host_history_label(mut h)
+    let what = match op { "undo" => "Undo", "redo" => "Redo", _ => "Restored" }
+    Reply { data: "{\"label\":${j_quote(label)},\"version\":${h.document}}", message: "$what · $label" }
+}

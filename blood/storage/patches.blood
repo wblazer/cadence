@@ -40,6 +40,7 @@ priv fn storage_save_patch(h: Host, track: str, path: str, overwrite: bool) -> R
 }
 
 priv fn storage_patch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    if j_bool(command,"propose") { return Reply { error: "Recall applies immediately. Remove propose to recall this sound." } }
     let path = storage_named("${h.storage.root}/patches",j_str(command,"name"),".cadence-patch")
     if path == "" { return Reply { error: "Use a simple sound name, not a path." } }
     let id = j_u64(command,"track")
@@ -55,7 +56,10 @@ priv fn storage_patch(mut h: Host, command: str, agent: bool) -> Reply needs { H
             return Reply { error: "Not a valid Cadence sound: $path" }
         }
         let plugins = storage_or(sound,"plugins","[]")
-        if agent && plugins != storage_or(tracks[i],"plugins","[]") { return Reply { error: "Review plug-in rack changes in the studio first." } }
+        if plugins != storage_or(tracks[i],"plugins","[]") {
+            let blocked = plugins_check(h,"[{\"op\":\"plugin_rack\",\"track\":$id,\"plugins\":$plugins}]",agent)
+            if blocked != "" { return Reply { error: blocked } }
+        }
         let track = j_set(tracks[i],"sample_source","")
         for key in ["patch","inserts","reverb","delay"] { track = j_set(track,key,j_get(sound,key)) }
         track = j_set(track,"plugins",plugins)
@@ -66,9 +70,6 @@ priv fn storage_patch(mut h: Host, command: str, agent: bool) -> Reply needs { H
         let cached = storage_media(sound,"$path.media","${h.storage.root}/media","${h.storage.root}/media")
         if cached.error != "" { return cached }
         let label = "Recall ${j_str(sound,"name")}"
-        if j_bool(command,"propose") {
-            return agent_stage(mut h,label,project,"[]","{\"tracks\":[],\"clips\":[],\"notes\":[]}",agent)
-        }
         return host_commit(mut h,project,label)
     }
     Reply { error: "No such track." }

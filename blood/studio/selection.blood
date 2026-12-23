@@ -1,5 +1,6 @@
 namespace host
 
+@derive(std.Json)
 struct HostFocus {
     track: u64 = 0
     clip: u64 = 0
@@ -13,14 +14,13 @@ fn host_capture_focus(h: Host) -> HostFocus {
     HostFocus { track: h.track, clip: h.clip, panel: h.panel.clone(), clips: h.clips.clone(), notes: h.notes.clone(), grid_fx: h.grid_fx }
 }
 
-fn host_swap_focus(mut h: Host, prior: HostFocus) {
-    h.track = h.other_focus.track
-    h.clip = h.other_focus.clip
-    h.clips = h.other_focus.clips.clone()
-    h.notes = h.other_focus.notes.clone()
-    h.panel = h.other_focus.panel.clone()
-    h.grid_fx = h.other_focus.grid_fx
-    h.other_focus = prior.clone()
+fn host_restore_focus(mut h: Host, focus: HostFocus) {
+    h.track = focus.track
+    h.clip = focus.clip
+    h.clips = focus.clips.clone()
+    h.notes = focus.notes.clone()
+    h.panel = focus.panel.clone()
+    h.grid_fx = focus.grid_fx
     host_normalize(mut h)
 }
 

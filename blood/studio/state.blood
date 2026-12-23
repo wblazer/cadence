@@ -6,9 +6,25 @@ pub struct Reply {
     error: str = ""
     data: str = "null"
     message: str = ""
+    deferred: bool = false
+}
+
+@derive(std.Json)
+struct HostVersion {
+    version: u64 = 0
+    scope: u64 = 0
+    parent: u64 = 0
+    preferred: u64 = 0
+    label: str = ""
+    author: str = "you"
+    checkpoint: str = ""
+    @std.Json(raw: true) entry: str = "null"
 }
 
 struct HostStep {
+    node: HostVersion = HostVersion {}
+    focus: HostFocus = HostFocus {}
+    archived: bool = false
     project: str = ""
     links: str = ""
     entry: str = ""
@@ -75,6 +91,11 @@ pub struct Host {
     tools: ToolsState = ToolsState {}
     previous: Vec<HostStep> = []
     future: Vec<HostStep> = []
+    branches: Vec<HostStep> = []
+    version: HostVersion = HostVersion {}
+    return_version: u64 = 0
+    version_stamp: str = ""
+    version_dirty: bool = false
     document: u64 = 0
     checkpoint: u64 = 0
     other: str = ""

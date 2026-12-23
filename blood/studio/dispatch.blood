@@ -8,7 +8,7 @@ fn host_one_of(value: str, options: Vec<str>) -> bool {
 pub fn host_requires_revision(command: str) -> bool {
     let op = j_str(command,"op")
     if op == "save" || op == "save_patch" || op == "export" { return j_bool(command,"overwrite") }
-    host_one_of(op,["new","phrase","sketch","song","open","recover","import","print_plugins","print_track","cancel_print","return_to_source","recall_patch","edit","propose","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","cue","keep","discard","undo","redo","record"])
+    host_one_of(op,["new","phrase","sketch","song","open","recover","import","print_plugins","print_track","cancel_print","return_to_source","recall_patch","edit","install_extension","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","checkpoint","restore","undo","redo","record"])
 }
 
 fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
@@ -28,11 +28,6 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
         let edits = j_get(request,"edits")
         let blocked = plugins_check(h,edits,h.by_agent)
         if blocked != "" { return Reply { error: blocked } }
-        if h.by_agent {
-            for edit in j_items(edits) {
-                if j_str(edit,"op") == "comp" { return Reply { error: "Use propose to audition a comp before keeping it" } }
-            }
-        }
         let changed = model_apply(h.project,h.next_id,edits)
         if changed.error != "" { return Reply { error: move changed.error } }
         next = move changed.data
@@ -48,6 +43,10 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
 
 fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs { HostIO } {
     if op == "" { return Reply { error: "Expected a command" } }
+    if host_one_of(op,["propose","compare","keep","discard","cue"]) {
+        return Reply { error: "Use edit with a label and the current revision. Undo reverses the change." }
+    }
+    if op == "versions" { return host_versions(h,command) }
     if op == "takes" || op == "launcher" { return takes_command(mut h,command,agent) }
     if takes_busy(h) {
         if host_one_of(op,["play","pause","stop"]) { return takes_transport(mut h,op) }
@@ -55,7 +54,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
             return Reply { error: "Finish editing takes first" }
         }
     }
-    let guarded = host_requires_revision(command) || host_one_of(op,["compare","save","save_patch","export"])
+    let guarded = host_requires_revision(command) || host_one_of(op,["save","save_patch","export"])
     if agent && midi_busy(h) && !agent_lookup(op).read && op != "panic" && op != "note_off" {
         return Reply { error: "A MIDI edit is in progress. Wait for the musician to finish." }
     }
@@ -72,17 +71,17 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
         return plugins_command(mut h,command,agent)
     }
     if op == "edit" { return host_edit(mut h,command,false) }
-    if host_one_of(op,["extensions","extension","check_extension","run_extension"]) {
+    if host_one_of(op,["extensions","extension","check_extension","run_extension","install_extension"]) {
         return tools_command(mut h,command,agent)
     }
     if host_one_of(op,["chord_palette","chords","idea","form_chart","form","melody"]) { return ideas_command(mut h,command,agent) }
     if op == "history" { return Reply { data: host_history(h) } }
     if op == "library" { return host_library(mut h) }
+    if op == "checkpoint" { return host_name_version(mut h,j_str(command,"name")) }
+    if op == "restore" || (op == "redo" && j_get(command,"version") != "") {
+        return host_checkout(mut h,j_u64(command,"version"),op)
+    }
     if op == "undo" || op == "redo" { return host_travel(mut h,op=="undo") }
-    if op == "compare" { return host_compare(mut h,j_str(command,"side")) }
-    if op == "cue" { return host_cue(mut h,command) }
-    if op == "keep" { return host_keep(mut h) }
-    if op == "discard" { return host_discard(mut h) }
     if op == "select" || op == "select_clips" { return host_select(mut h,command,op=="select_clips") }
     if op == "view" { return host_set_view(mut h,command) }
     if op == "export" { return host_export(h,command,false) }
@@ -127,12 +126,12 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     if action == "preview_end" { return host_drop_preview(mut h) }
     let command = j_get(request,"command")
     let op = j_str(command,"op")
-    let guarded = host_one_of(action,["open","new","edit","shift_notes","preview","save","save_as","link_score","unlink_score","resolve_score","undo","redo","hear","keep","discard","export","import","comp"])
+    let guarded = host_one_of(action,["open","new","edit","shift_notes","preview","save","save_as","link_score","unlink_score","resolve_score","undo","redo","export","import","comp"])
     if action == "record" { guarded = j_get(request,"enabled") != "false" }
     if action == "plugin" { guarded = host_one_of(j_str(request,"do"),["trust","forget"]) }
     if action == "take" { guarded = j_str(request,"step") == "start" || j_str(request,"step") == "keep" }
     if action == "command" {
-        guarded = host_requires_revision(command) || op == "compare" || op == "export"
+        guarded = host_requires_revision(command) || op == "export"
         if op == "record" && j_get(command,"enabled") == "false" { guarded = false }
     }
     if guarded && j_u64(request,"generation") != h.generation {
@@ -166,16 +165,11 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         return host_preview(mut h,edits)
     }
     if action == "edit" || action == "shift_notes" { return host_edit(mut h,request,action=="shift_notes") }
-    if action == "hear" {
-        let side = j_str(request,"side")
-        if side == "" { side = if h.side == "a" { "b" } else { "a" } }
-        return host_compare(mut h,side)
-    }
     if action == "audition" { return host_control(mut h,action,request) }
     if action == "export" { return host_export(h,request,true) }
     if action == "import" { return imports_run(mut h,request,true,false) }
     if action == "wave" { return view_wave(h,request) }
-    if host_one_of(action,["play","pause","stop","seek","record","select","undo","redo","keep","discard"]) {
+    if host_one_of(action,["play","pause","stop","seek","record","select","undo","redo"]) {
         return host_dispatch(mut h,action,request,false)
     }
     if action == "open" || action == "new" { return host_switch(mut h,action,request,true,false) }
@@ -203,6 +197,12 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     Reply { error: "Unsupported studio action: ${action}" }
 }
 
+pub fn host_result(mut h: Host, id: u64, result: Reply) {
+    if result.error != "" { host_notice(mut h,id,false,false,result.error); return }
+    host_send(mut h,"{\"kind\":\"result\",\"id\":${id},\"generation\":${h.generation},\"ok\":true,\"data\":${result.data}}")
+    host_report(mut h,result)
+}
+
 fn host_request(mut h: Host, request: str) needs { HostIO } {
     h.pulse_due = 0
     if !j_valid(request) {
@@ -222,8 +222,7 @@ fn host_request(mut h: Host, request: str) needs { HostIO } {
         if stale { h.refresh = true }
         host_notice(mut h,id,false,stale,result.error)
     } else if host_one_of(action,["command","wave","tool","plugin"]) {
-        host_send(mut h,"{\"kind\":\"result\",\"id\":${id},\"generation\":${h.generation},\"ok\":true,\"data\":${result.data}}")
-        host_report(mut h,result)
+        host_result(mut h,id,result)
     } else if id != 0 || result.message != "" {
         if h.refresh && (action == "save" || action == "save_as") { host_snapshot(mut h) }
         host_notice(mut h,id,true,false,result.message)

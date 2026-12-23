@@ -1,16 +1,17 @@
 namespace host
 
 fn host_history_label(mut h: Host) {
-    h.undo = if h.previous.len() > 0 { h.previous[h.previous.len()-1].label.clone() } else { "" }
-    h.redo = if h.future.len() > 0 { h.future[h.future.len()-1].label.clone() } else { "" }
+    h.undo = if h.previous.len() > 0 { h.version.label.clone() } else { "" }
+    h.redo = if h.future.len() > 0 { h.future[h.future.len()-1].node.label.clone() } else { "" }
     h.dirty = h.document != h.checkpoint
     h.refresh = true
 }
 
 pub fn host_history(h: Host) -> str {
     let entries: Vec<str> = []
-    for i in 0u64..h.previous.len() { entries.push(h.previous[h.previous.len()-1-i].entry.clone()) }
-    let redo = if h.future.len() > 0 { h.future[h.future.len()-1].entry.clone() } else { "null" }
+    if h.previous.len() > 0 { entries.push(h.version.entry.clone()) }
+    for i in 1u64..h.previous.len() { entries.push(h.previous[h.previous.len()-i].node.entry.clone()) }
+    let redo = if h.future.len() > 0 { h.future[h.future.len()-1].node.entry.clone() } else { "null" }
     "{\"edits\":${j_array(entries)},\"redo\":${redo}}"
 }
 
@@ -88,8 +89,8 @@ fn host_install(mut h: Host, project: str, path: str, comparing: bool) -> Reply 
 }
 
 fn host_pending(h: Host) -> str {
-    if h.side != "" { return "Keep or discard the take first" }
     if h.recording { return "Finish recording first" }
+    if h.by_agent && (h.previewing || h.now < h.hand_until) { return "A hand edit is in progress" }
     ""
 }
 
@@ -100,6 +101,10 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
     if installed.error != "" { return installed }
     h.generation += 1
     h.document = h.generation
+    h.version = HostVersion { version: h.document, scope: h.document, label: "Original" }
+    h.return_version = 0
+    h.version_stamp = ""
+    h.version_dirty = false
     h.checkpoint = if dirty { 0u64 } else { h.document }
     h.wave_media.clear()
     host_reset_song(mut h)
@@ -136,33 +141,32 @@ pub fn host_saved(mut h: Host, path: str) {
 }
 
 fn host_checkpoint(h: Host, label: str, entry: str) -> HostStep {
-    HostStep { project: h.project.clone(), links: h.links.clone(), document: h.document, label: label.clone(), entry: entry.clone() }
+    HostStep { node: h.version.clone(), focus: host_capture_focus(h), project: h.project.clone(), links: h.links.clone(), document: h.document, label: label.clone(), entry: entry.clone(), media: h.storage.media.clone(), offline: h.storage.offline.clone() }
 }
 
 fn host_append(mut h: Host, step: HostStep) {
-    h.previous.push(step.clone())
-    let size: u64 = 0
-    let drop: u64 = 0
-    for i in 0u64..h.previous.len() {
-        let prior = h.previous[h.previous.len()-1-i]
-        size += prior.project.len() + prior.links.len()
-        for wave in prior.waves { size += 16*wave.blocks.len() }
-        if i > 0 && (size > 134217728 || i >= 128) { drop = h.previous.len()-i; break }
-    }
-    while drop > 0 { let _ = h.previous.remove(0) ?? HostStep {}; drop -= 1 }
-    h.future.clear()
+    let before = step.clone()
+    before.node.preferred = h.document
+    h.version = HostVersion { version: h.document, scope: h.version.scope, parent: before.document,
+        label: before.label.clone(), author: j_str(before.entry,"author"), entry: before.entry.clone() }
+    h.previous.push(move before)
+    while !h.future.is_empty() { h.branches.push(h.future.pop() ?? HostStep {}) }
+    h.version_dirty = true
+    host_trim(mut h)
 }
 
 fn host_push(mut h: Host, step: HostStep) {
-    host_append(mut h,step)
     h.generation += 1
     h.document = h.generation
+    host_append(mut h,step)
     host_history_label(mut h)
 }
 
 fn host_song_step(h: Host, label: str, entry: str) -> HostStep {
-    HostStep { project: h.project.clone(), document: h.document, label: label.clone(), entry: entry.clone(),
-        switches_song: true, media: h.storage.media.clone(), offline: h.storage.offline.clone(), waves: h.wave_media.clone() }
+    let step = host_checkpoint(h,label,entry)
+    step.switches_song = true
+    step.waves = h.wave_media.clone()
+    step
 }
 
 fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) -> Reply needs { HostIO } {
@@ -195,7 +199,7 @@ fn host_change(mut h: Host, project: str, label: str, controller: bool, previous
     if label == "" || label.len() > 256 || label.contains("\n") { return Reply { error: "Use a short label" } }
     if h.project == project { return Reply { data: "{\"changed\":false}" } }
     let n = h.previous.len()
-    let join = controller && previous != 0 && previous == h.generation && h.document != h.checkpoint && n > 0 && h.previous[n-1].controller && h.future.is_empty()
+    let join = controller && previous != 0 && previous == h.generation && h.document != h.checkpoint && n > 0 && h.previous[n-1].controller && h.future.is_empty() && h.version.checkpoint == ""
     let step = if join { h.previous[n-1].clone() } else { host_checkpoint(h,label,"") }
     step.controller = controller
     let old = if join { std.json.decode<HostIndex>(step.project) ?? HostIndex {} } else { h.index.clone() }
@@ -204,49 +208,17 @@ fn host_change(mut h: Host, project: str, label: str, controller: bool, previous
     if installed.error != "" { return installed }
     phrase_detach(mut h,old)
     step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)
-    let answer = "{\"changed\":true,\"undo\":${step.entry}}"
+    let answer = "{\"changed\":true,\"undo\":${step.entry},\"version\":${h.generation+1}}"
     if join { let _ = h.previous.pop() ?? HostStep {} }
     host_push(mut h,step)
     Reply { data: answer }
 }
 
 fn host_travel(mut h: Host, undo: bool) -> Reply needs { HostIO } {
-    let pending = host_pending(h)
-    if pending != "" { return Reply { error: pending } }
-    if undo && h.previous.len() == 0 { return Reply { error: "Nothing to undo" } }
-    if !undo && h.future.len() == 0 { return Reply { error: "Nothing to redo" } }
-    let step = if undo { h.previous.pop() ?? HostStep {} } else { h.future.pop() ?? HostStep {} }
-    let back = if step.switches_song { host_song_step(h,step.label,step.entry) } else { host_checkpoint(h,step.label,step.entry) }
-    let path = h.path.clone()
-    if step.switches_song {
-        h.storage.media = step.media.clone()
-        h.storage.offline = step.offline.clone()
-        path = ""
-    }
-    let installed = host_install(mut h,step.project,path,false)
-    if installed.error != "" {
-        if step.switches_song {
-            h.storage.media = move back.media
-            h.storage.offline = move back.offline
-        }
-        if undo { h.previous.push(move step) } else { h.future.push(move step) }
-        return installed
-    }
-    if undo { h.future.push(move back) } else { h.previous.push(move back) }
-    if step.switches_song {
-        h.storage.stamp = ""
-        h.storage.link = StorageState {}.link
-        h.storage.due = 0
-        h.storage.warning = ""
-        h.wave_media = move step.waves
-        h.checkpoint = 0
-        host_reset_song(mut h)
-    } else { h.links = step.links.clone() }
-    h.document = step.document
-    h.generation += 1
-    host_history_label(mut h)
-    let what = if undo { "Undo" } else { "Redo" }
-    Reply { data: "{\"label\":${j_quote(step.label)}}", message: "${what} · ${step.label}" }
+    if undo && h.version.parent == 0 { return Reply { error: "Nothing to undo" } }
+    if !undo && h.version.preferred == 0 { return Reply { error: "Nothing to redo" } }
+    if undo { return host_checkout(mut h,h.version.parent,"undo") }
+    host_checkout(mut h,h.version.preferred,"redo")
 }
 
 pub fn host_side(h: Host, side: str) -> str {
@@ -259,76 +231,9 @@ pub fn host_original(h: Host) -> str { host_side(h,"a") }
 pub fn host_alternative(h: Host) -> str { host_side(h,"b") }
 
 pub fn host_stage(mut h: Host, project: str, label: str, agent: bool) -> Reply needs { HostIO } {
-    let pending = host_pending(h)
-    if pending != "" { return Reply { error: pending } }
-    if label == "" || label.len() > 256 || label.contains("\n") { return Reply { error: "Use a short label" } }
-    if project == h.project { return Reply { error: "Take B is identical to A" } }
-    let focus = host_capture_focus(h)
-    let original = h.project.clone()
-    let path = h.path.clone()
-    let installed = host_install(mut h,project,path,true)
-    if installed.error != "" { return installed }
-    h.other = move original
-    h.other_focus = move focus
-    h.generation += 1
-    h.side = "b"
-    h.take_label = label.clone()
-    h.proposal = label.clone()
-    h.take_agent = agent
-    h.cue = host_cue_span(h)
-    Reply { data: "{\"side\":\"b\",\"label\":${j_quote(label)}}" }
-}
-
-pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
-    if h.side == "" { return Reply { error: "No proposal to compare" } }
-    if side != "a" && side != "b" { return Reply { error: "Choose A or B" } }
-    if side != h.side {
-        let focus = host_capture_focus(h)
-        let original = h.project.clone()
-        let next = h.other.clone()
-        let path = h.path.clone()
-        let installed = host_install(mut h,next,path,true)
-        if installed.error != "" { return installed }
-        h.other = move original
-        host_swap_focus(mut h,focus)
-        h.side = side.clone()
-    }
-    Reply { data: "{\"side\":${j_quote(side)},\"beat\":${std.json.encode(h.beat)}}" }
-}
-
-fn host_end_take(mut h: Host) {
-    h.other = ""
-    h.other_focus = HostFocus {}
-    h.cue = HostCue {}
-    h.side = ""
-    h.take_label = ""
-    h.proposal = ""
-    h.take_agent = false
-    h.refresh = true
-}
-
-pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
-    let heard = host_compare(mut h,"b")
-    if heard.error != "" { return heard }
-    let restored = host_end_comparison(mut h)
-    if restored.error != "" { return restored }
-    let old = std.json.decode<HostIndex>(h.other) ?? HostIndex {}
-    let entry = host_entry(h.other,h.project,old,h.index,h.take_label,h.take_agent,h.generation+1)
-    let step = HostStep { project: h.other.clone(), label: h.take_label.clone(), links: h.links.clone(), document: h.document, entry }
-    host_push(mut h,step)
-    host_end_take(mut h)
-    phrase_detach(mut h,old)
-    agent_kept(mut h)
-    Reply { data: "{\"kept\":${j_quote(step.label)},\"undo\":${step.entry}}", message: "Kept · ${step.label}" }
-}
-
-pub fn host_discard(mut h: Host) -> Reply needs { HostIO } {
-    let heard = host_compare(mut h,"a")
-    if heard.error != "" { return heard }
-    let restored = host_end_comparison(mut h)
-    if restored.error != "" { return restored }
-    host_end_take(mut h)
-    h.generation += 1
-    imports_discard(mut h)
-    Reply { data: "{\"discarded\":true}", message: "Restored original" }
+    let prior = h.by_agent
+    h.by_agent = agent
+    let result = host_commit(mut h,project,label)
+    h.by_agent = prior
+    result
 }
