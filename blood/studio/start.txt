@@ -1,5 +1,5 @@
 Keep this folder together. On a modern x86-64 Linux desktop with AVX2, Vulkan,
-ALSA, libstdc++, libsndfile 1.2+ with MP3 support, Fontconfig and both X11
+ALSA, libstdc++, OpenSSL 3, libsndfile 1.2+ with MP3 support, Fontconfig and both X11
 and Wayland client libraries, run ./cadence-native. To open
 a session directly, run ./cadence-native "/path/to/Song.cadence". Use --silent
 before the filename to avoid opening sound hardware. This is a development

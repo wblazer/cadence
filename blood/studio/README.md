@@ -9,7 +9,7 @@ Do not edit the same song in two desktops at once.
 ## Run on Linux
 
 Use an x86-64-v3 machine with Vulkan, ALSA, libsndfile 1.2+ with MP3 support,
-Fontconfig, X11 and Wayland client libraries. The kit's `Start Here.txt`
+OpenSSL 3 (`libcrypto.so.3`), Fontconfig, X11 and Wayland client libraries. The kit's `Start Here.txt`
 lists required glibc and libstdc++ symbol versions. Extract the whole `Cadence-Native/` folder,
 then run these commands there. With Nix and flakes enabled, the same commands
 work at the source root, with a build on first use.
@@ -47,7 +47,7 @@ the shared window may expose actions the standalone engine cannot run yet.
 ## Build
 
 On Ubuntu 24.04 install a C/C++17 toolchain, Bash, Python 3, rsync,
-binutils and ALSA development files. The pinned Linux SDK is cached under
+binutils and ALSA and OpenSSL development files. The pinned Linux SDK is cached under
 `~/.cache/cadence-blood`; it does not install a system compiler. From the
 repository root:
 
@@ -71,7 +71,7 @@ Neither path builds a Cadence Rust crate or needs Cargo or rustc.
 ## Check
 
 The controller tests use the complete host package. Only use `--host-only`
-to reuse unchanged device and renderer archives in the same output folder.
+to reuse unchanged device and renderer archives and the isolated plug-in worker in the same output folder.
 The other checks use private temporary libraries and socket pairs or Unix
 sockets. Tests that exercise playback and recording use virtual ALSA
 devices, not speakers or a microphone.

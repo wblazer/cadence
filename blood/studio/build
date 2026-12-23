@@ -91,7 +91,7 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     if not args.host_only:
-        for name in ("renderer", "device"):
+        for name in ("renderer", "device", "plugins"):
             subprocess.run([blood / name / "build", out], check=True)
     sdk["base"].mkdir(parents=True, exist_ok=True)
     with (sdk["base"] / "lock").open("a") as lock:
