@@ -85,6 +85,8 @@ def discovery(mcp):
     assert "if_revision" in stretch["required"]
     assert set(stretch["properties"]["anchors"]["items"]["required"]) == {"seconds", "beat"}
     assert set(tools["cadence_cancel_stretch"]["inputSchema"]["required"]) == {"job", "if_revision"}
+    assert tools["cadence_takes"]["annotations"]["readOnlyHint"]
+    assert not any(key in name for name in tools for key in ("punch", "microphone", "start_capture"))
     mcp.rpc("tools/call", {"name": "cadence_approve_plugin"}, error=-32602)
     assert mcp.call("describe") == ctl("describe")
     assert mcp.call("describe", operation="track")["kind"] == "edit"
@@ -415,6 +417,9 @@ def comp(mcp, source):
     assert len(original["media"]) == 3 and original["media"][0]["sample"]["frame_count"] > 1000
     page = mcp.call("inspect", clip=153, offset=0, limit=1)["data"]
     assert page["take_lane_count"] == 2 and page["takes_next_offset"] == 1
+    stack = mcp.call("takes", clip=153, offset=1, limit=1)["data"]
+    assert stack["lane_count"] == 2 and stack["phrase_count"] == 4 and stack["next_offset"] == 2
+    assert "pcm_f32le" not in json.dumps(stack)
     pick = dict(op="comp", clip=153, action=dict(kind="pick", lane=2, start=4, end=6))
     mcp.call("edit", False, edits=[pick], if_revision=rev)
     take = mcp.call("propose", label="Ice keys", edits=[pick], if_revision=rev)
@@ -599,6 +604,34 @@ def score(mcp, desk):
     print("Score: proposal stayed out of shared text, editor Keep wrote, MCP Undo restored exact bytes, outside edit changed all eight repeats and invalidated old revision: OK")
 
 
+def draft(mcp, source):
+    from control import Feed
+    path = Path(root, "stack.cadence")
+    shutil.copyfile(source, path)
+    desk = Feed(EXE, Path(root), path)
+    try:
+        desk.pulse()
+        original = mcp.call("project")
+        stack = mcp.call("takes", clip=153)
+        desk.send("comp", do="open", clip=153)
+        desk.send("comp", do="revise", edit=dict(kind="blend", ms=19))
+        state = mcp.call("inspect")["data"]["take_editor"]
+        assert state["clip"] == 153 and state["draft"]
+        assert mcp.call("takes", clip=153) == stack
+        mcp.call("propose", False, if_revision=stack["revision"], label="Other", edits=[dict(op="tempo", bpm=91)])
+        mcp.call("select", False, clip=156)
+        mcp.call("panic")
+        assert mcp.call("project") == original
+        desk.send("comp", do="keep")
+        assert mcp.call("takes", clip=153)["data"]["blend_ms"] == 19
+        assert not mcp.call("inspect")["data"]["take_editor"]
+        mcp.call("undo", if_revision=desk.generation)
+        assert mcp.call("project")["data"] == original["data"]
+        print("Window comp: draft reported but private, remote mutations refused, saved takes readable, window Keep + MCP Undo exact: OK")
+    finally:
+        desk.close()
+
+
 def editor(mcp, source, sdk):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "studio/check"))
     from control import Feed
@@ -708,5 +741,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
         try:
             mcp.rpc("initialize", {"protocolVersion": "2025-11-25"})
             editor(mcp, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+            if len(sys.argv) > 4:
+                draft(mcp, sys.argv[4])
         finally:
             mcp.close()
