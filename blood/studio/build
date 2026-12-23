@@ -15,7 +15,7 @@ blood = here.parent
 platform = blood / "platform"
 sdk = runpy.run_path(str(platform / "dev"))
 work = sdk["work"]
-modules = ("studio", "model", "view", "agent", "storage", "device", "catalog", "imports", "midi", "takes", "plugins")
+modules = ("studio", "model", "view", "agent", "storage", "device", "catalog", "imports", "midi", "takes", "plugins", "exports")
 
 
 def stage(out, tests):

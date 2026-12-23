@@ -83,6 +83,7 @@ blood/studio/build --host-only --test "$out"
 python3 -B blood/agent/check.py "$exe"
 python3 -B blood/imports/check.py "$exe"
 python3 -B blood/imports/check_stretch.py "$exe"
+python3 -B blood/imports/check_relink.py "$exe"
 python3 -B blood/storage/check/linked.py "$exe"
 sessions="/path/to/Cadence Sessions"
 python3 -B blood/studio/check/control.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
@@ -90,10 +91,14 @@ python3 -B blood/model/check/editor.py "$exe" "$sessions/Low Tide/Low Tide.caden
 python3 -B blood/studio/check/sessions.py "$exe" "$sessions"
 python3 -B blood/studio/check/documents.py "$exe" "$sessions"
 python3 -B blood/studio/check/missing.py "$exe" "$sessions"
+python3 -B blood/studio/check/racks.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/studio/check/lossless.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
+python3 -B blood/takes/check/jam.py "$exe" "$sessions/Low Tide/Low Tide.cadence" "$sessions/Switchyard Live/Switchyard.cadence"
 ```
 
+The FLAC comparison uses FFmpeg only as an independent test decoder.
 `blood/studio/check/bounces.py EXE SESSIONS CATALOG REFERENCE` compares
 complete editor WAV exports to an independent manifest. Supply one line
 per Studio Session and factory song: `PASS STEM-RATE stereo_frames COUNT
@@ -113,11 +118,19 @@ the RIFF header.
   lifetime. A C++ adapter exposes the vendored Signalsmith Stretch library;
   Blood controls the transform and proposal. The editor uses
   third-party wgpu-native (Rust-based), font and windowing libraries.
+- Approving a CLAP or VST3 build requires the editor, the isolated
+  `cadence-plugin-worker`, OpenSSL 3 and Linux Landlock ABI 3 or newer.
+  The agent cannot approve plug-ins. Unavailable racks retain their
+  settings: live playback leaves effects dry and instruments silent;
+  offline audio rendering rejects incomplete mixes.
+- Jam monitors an editable launch arrangement. Enqueuing or extending a
+  performance can restart voices or effect tails. Finish and audition
+  the result as take B before keeping it.
 - The model and storage modules validate native projects and media.
   Undoing Open, New or Recover restores the prior music as a detached
   document. Use Save As to choose a fresh destination. That history step
   does not reconnect a previous score or grant permission to overwrite it.
   Agent imports use simple managed names, not arbitrary filesystem paths.
-  Export and file operations are not real-time tasks. A full WAV export can
+  Export and file operations are not real-time tasks. WAV and FLAC exports can
   occupy the control loop. No physical driver, latency or hardware
   compatibility guarantee is implied by the virtual-device checks.
