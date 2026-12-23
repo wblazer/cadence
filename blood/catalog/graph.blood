@@ -1,0 +1,266 @@
+namespace host
+
+priv struct CatalogError { reason: str }
+priv struct CatalogPort { key: str, source: u64 }
+priv struct CatalogNode {
+    id: u64
+    kind: str
+    ports: Vec<CatalogPort> = []
+    biased: bool = false
+}
+
+priv fn catalog_in(word: str, choices: str) -> bool {
+    !word.is_empty() && !word.contains(" ") && " $choices ".contains(" $word ")
+}
+
+priv fn catalog_keys(obj: str, allowed: str) fails { CatalogError } {
+    if !obj.starts_with("{") { fail CatalogError { reason: "expected an object" } }
+    for key in j_keys(obj) {
+        if !catalog_in(key,allowed) { fail CatalogError { reason: "unknown field '$key'" } }
+    }
+}
+
+priv fn catalog_choice(unit: str, key: str, choices: str, required: bool) fails { CatalogError } {
+    if !required && j_get(unit,key) == "" { return }
+    if !catalog_in(j_str(unit,key),choices) { fail CatalogError { reason: "$key must be one of: $choices" } }
+}
+
+priv fn catalog_uint(obj: str, key: str, lo: u64, hi: u64, fallback: u64) -> u64 fails { CatalogError } {
+    let raw = j_get(obj,key)
+    let value = if raw.is_empty() { fallback } else { std.json.decode<u64>(raw) ?? 65536u64 }
+    if value < lo || value > hi { fail CatalogError { reason: "$key must be an integer in $lo..$hi" } }
+    value
+}
+
+priv fn catalog_number(raw: str, key: str, lo: f32, hi: f32) -> f32 fails { CatalogError } {
+    let value = (std.json.decode<f64>(raw) ?? 65536.0).to_f32()
+    if !(value >= lo && value <= hi) { fail CatalogError { reason: "$key must be in $lo..$hi" } }
+    value
+}
+
+priv fn catalog_range(unit: str, key: str, lo: f32, hi: f32) fails { CatalogError } {
+    let raw = j_get(unit,key)
+    if raw != "" { let _ = catalog_number(raw,key,lo,hi)? }
+}
+
+priv fn catalog_port(mut node: CatalogNode, unit: str, key: str, optional: bool) fails { CatalogError } {
+    let raw = j_get(unit,key)
+    if optional && (raw == "" || raw == "null") { return }
+    let source = catalog_uint(unit,key,1,65535,0)?
+    node.ports.push(CatalogPort { key: key.clone(), source })
+}
+
+priv fn catalog_unit(id: u64, unit: str, fx: bool) -> CatalogNode fails { CatalogError } {
+    let kind = j_str(unit,"kind")
+    let node = CatalogNode { id, kind: kind.clone() }
+    if !fx && catalog_in(kind,"input beat") { fail CatalogError { reason: "$kind requires an FX circuit" } }
+    if fx && catalog_in(kind,"phase pulse lane") { fail CatalogError { reason: "$kind requires an instrument circuit" } }
+    if catalog_in(kind,"beat osc lfo") { catalog_choice(unit,"wave","sine triangle saw pulse",false)? }
+    if catalog_in(kind,"beat lfo phase") { catalog_range(unit,"offset",0.0,1.0)? }
+    if catalog_in(kind,"osc pulse") { catalog_range(unit,"width",0.05,0.95)? }
+    if catalog_in(kind,"osc resonate") { catalog_range(unit,"ratio",0.0625,32.0)? }
+    if catalog_in(kind,"follower scale filter shape resonate hold slew") { catalog_port(mut node,unit,"input",false)? }
+    if catalog_in(kind,"lane pulse") { catalog_port(mut node,unit,"phase",false)? }
+    if catalog_in(kind,"add multiply mix") {
+        catalog_port(mut node,unit,"a",false)?
+        catalog_port(mut node,unit,"b",false)?
+    }
+    if catalog_in(kind,"steps lane") {
+        let values = j_items(j_get(unit,"values"))
+        if values.len() != 8 { fail CatalogError { reason: "values must contain eight numbers" } }
+        for i in 0..8 { catalog_number(values[i],"values[$i]",-48.0,48.0)? }
+    }
+    let fields = match kind {
+        "input" => {
+            catalog_choice(unit,"channel","left right",true)?
+            "channel"
+        },
+        "beat" => {
+            catalog_range(unit,"beats",0.0625,64.0)?
+            "wave beats offset"
+        },
+        "follower" => {
+            catalog_range(unit,"attack",0.0001,2.0)?
+            catalog_range(unit,"release",0.0001,5.0)?
+            "input attack release"
+        },
+        "osc" => {
+            catalog_port(mut node,unit,"pitch",true)?
+            catalog_port(mut node,unit,"phase",true)?
+            catalog_range(unit,"detune",-100.0,100.0)?
+            catalog_range(unit,"index",-4.0,4.0)?
+            "wave ratio detune pitch phase index width"
+        },
+        "noise" => {
+            catalog_choice(unit,"color","white pink brown",false)?
+            "color"
+        },
+        "lfo" => {
+            catalog_range(unit,"hz",0.01,200.0)?
+            "wave hz offset"
+        },
+        "control" => {
+            let macros = "morph motion tone resonance width"
+            let sources = if fx { macros.clone() } else { "$macros velocity gate key random wheel pressure brightness expression bend" }
+            catalog_choice(unit,"source",sources,true)?
+            "source"
+        },
+        "envelope" => {
+            catalog_port(mut node,unit,"gate",true)?
+            for key in ["attack","decay","release"] { catalog_range(unit,key,0.0,20.0)? }
+            catalog_range(unit,"sustain",0.0,1.0)?
+            "attack decay sustain release gate"
+        },
+        "steps" => {
+            catalog_number(j_get(unit,"hz"),"hz",0.01,200.0)?
+            "hz values"
+        },
+        "phase" => {
+            catalog_choice(unit,"sync","song note bar",false)?
+            catalog_uint(unit,"cycles",1,32,1)?
+            catalog_uint(unit,"span",1,32,1)?
+            "sync cycles span offset"
+        },
+        "lane" => {
+            catalog_port(mut node,unit,"shift",true)?
+            catalog_choice(unit,"mode","hold slide",false)?
+            catalog_uint(unit,"length",1,8,8)?
+            "phase shift mode length values"
+        },
+        "pulse" => {
+            catalog_port(mut node,unit,"fill",true)?
+            let steps = catalog_uint(unit,"steps",1,32,8)?
+            catalog_uint(unit,"hits",0,steps,1)?
+            catalog_uint(unit,"rotate",0,steps-1,0)?
+            "phase fill steps hits rotate width"
+        },
+        "constant" => {
+            catalog_number(j_get(unit,"value"),"value",-64.0,64.0)?
+            "value"
+        },
+        "scale" => {
+            catalog_range(unit,"gain",-64.0,64.0)?
+            catalog_range(unit,"bias",-64.0,64.0)?
+            node.biased = j_f64(unit,"bias").to_f32() != 0.0
+            "input gain bias"
+        },
+        "add" | "multiply" => "a b",
+        "mix" => {
+            catalog_port(mut node,unit,"modulation",true)?
+            catalog_range(unit,"balance",0.0,1.0)?
+            catalog_range(unit,"depth",-2.0,2.0)?
+            "a b balance modulation depth"
+        },
+        "filter" => {
+            catalog_port(mut node,unit,"cutoff",true)?
+            catalog_choice(unit,"mode","lowpass highpass bandpass notch",false)?
+            catalog_range(unit,"hz",10.0,24000.0)?
+            catalog_range(unit,"resonance",0.0,1.0)?
+            catalog_range(unit,"octaves",-10.0,10.0)?
+            "input mode hz resonance cutoff octaves"
+        },
+        "shape" => {
+            catalog_choice(unit,"mode","soft fold clip crush",false)?
+            catalog_range(unit,"drive",0.1,16.0)?
+            "input mode drive"
+        },
+        "resonate" => {
+            catalog_range(unit,"decay",0.005,12.0)?
+            "input ratio decay"
+        },
+        "hold" => {
+            catalog_port(mut node,unit,"clock",false)?
+            "input clock"
+        },
+        "slew" => {
+            catalog_number(j_get(unit,"seconds"),"seconds",0.00001,10.0)?
+            "input seconds"
+        },
+        _ => { fail CatalogError { reason: "unknown unit kind '$kind'" } },
+    }
+    catalog_keys(unit,"kind $fields")?
+    node
+}
+
+priv fn catalog_audio(node: CatalogNode, audio: Set<u64>) -> bool {
+    match node.kind {
+        "input" => true,
+        "filter" | "shape" | "resonate" | "slew" | "scale" => !node.biased && audio.contains(node.ports[0].source),
+        "multiply" => audio.contains(node.ports[0].source) || audio.contains(node.ports[1].source),
+        "mix" | "add" => audio.contains(node.ports[0].source) && audio.contains(node.ports[1].source),
+        _ => false,
+    }
+}
+
+priv fn catalog_name(name: str) -> bool {
+    let visible = false
+    let pos = 0u64
+    let count = 0u64
+    while pos < name.len() {
+        let ch = std.text.scalar_at(name,pos)
+        if count == 64 || ch < 32 || (ch >= 127 && ch <= 159) { return false }
+        if !std.text.is_whitespace(std.text.Char(ch)) { visible = true }
+        count += 1
+        pos += std.text.scalar_len(name.byte(pos))
+    }
+    visible
+}
+
+priv fn catalog_validate(graph: str, fx: bool) fails { CatalogError } {
+    catalog_keys(graph,"name nodes left right")?
+    if j_get(graph,"name") != "" && !catalog_name(j_str(graph,"name")) {
+        fail CatalogError { reason: "name must be 1–64 printable characters" }
+    }
+    let list = j_items(j_get(graph,"nodes"))
+    if list.is_empty() || list.len() > 32 { fail CatalogError { reason: "expected 1–32 nodes" } }
+    let ids: Set<u64> = Set.new()
+    let nodes: Vec<CatalogNode> = []
+    for item in list {
+        catalog_keys(item,"id unit")?
+        let id = catalog_uint(item,"id",1,65535,0)?
+        if !ids.insert(id) { fail CatalogError { reason: "duplicate node id $id" } }
+        let node = catalog_unit(id,j_get(item,"unit"),fx) catch {
+            CatalogError { reason } => { fail CatalogError { reason: "node $id: $reason" } },
+        }
+        nodes.push(move node)
+    }
+    let done: Set<u64> = Set.new()
+    let audio: Set<u64> = Set.new()
+    while done.len() < nodes.len() {
+        let before = done.len()
+        let blocked = 0u64
+        for node in nodes {
+            if done.contains(node.id) { continue }
+            let ready = true
+            for port in node.ports {
+                if !ids.contains(port.source) {
+                    fail CatalogError { reason: "node ${node.id}.${port.key}: missing source ${port.source}" }
+                }
+                if !done.contains(port.source) { ready = false }
+            }
+            if !ready { blocked = node.id; continue }
+            done.insert(node.id)
+            if fx && catalog_audio(node,audio) { audio.insert(node.id) }
+        }
+        if before == done.len() { fail CatalogError { reason: "cycle in the inputs to node $blocked; remove feedback" } }
+    }
+    for side in ["left","right"] {
+        let raw = j_get(graph,side)
+        if side == "right" && (raw == "" || raw == "null") { continue }
+        let id = catalog_uint(graph,side,1,65535,0)?
+        if !ids.contains(id) { fail CatalogError { reason: "$side output: missing node $id" } }
+        if fx && !audio.contains(id) {
+            fail CatalogError { reason: "FX $side output $id must carry track Input. Route both Add/Mix signals from audio, use zero Scale bias or Multiply for modulation" }
+        }
+    }
+}
+
+pub fn catalog_graph_check(graph: str, fx: bool) -> str {
+    if !j_valid(graph) { return "Grid: invalid JSON or duplicate key" }
+    try {
+        catalog_validate(graph.trim(),fx)?
+        ""
+    } catch {
+        CatalogError { reason } => "Grid: $reason",
+    }
+}
