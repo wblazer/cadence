@@ -144,6 +144,7 @@ def live(mcp):
     revision = info["revision"]
     assert info["data"]["selection"]["clip"] == 2
     assert not info["data"]["dirty"]
+    assert info["data"]["melody_busy"] is False
     mcp.call("inspect", False, op_override="keep")
     mcp.call("inspect", False, command={"op": "keep"})
     mcp.call("inspect", False, track=1, clip=2)
@@ -176,6 +177,7 @@ def live(mcp):
     rev = take["revision"]
     assert take["data"]["review"]["title"] == "2 notes changed, plus mix", take
     b = mcp.call("variation", if_revision=rev)["data"]
+    assert "analysis" not in b
     assert b["review"]["changed"] == ["notes", "mix"]
     assert b["review"]["settings"][0]["changes"] == ["pan center → R25"]
     assert [row["text"] for row in b["review"]["clips"][0]["rows"]] == ["E4 → E3", "G4 → G3"]

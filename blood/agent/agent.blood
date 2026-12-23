@@ -59,6 +59,7 @@ pub fn agent_stage(mut h: Host, label: str, project: str, edits: str, created: s
     h.agent.edits = edits.clone()
     host_cue_edits(mut h,edits)
     h.agent.phrase = "null"
+    h.agent.analysis = "null"
     h.agent.pending_links = ""
     h.agent.entry = host_entry(host_original(h),project,prior,h.index,label,agent,h.generation)
     host_focus(mut h,created)
@@ -92,6 +93,7 @@ fn agent_variation(h: Host, cmd: str) -> Reply {
         if current {
             data = j_set(data,"edits",h.agent.edits)
             data = j_set(data,"created",h.agent.created)
+            if h.agent.analysis != "null" { data = j_set(data,"analysis",h.agent.analysis) }
         }
         data = j_set(data,"cue",agent_get(host_transport(h),"comparison","null"))
     }

@@ -47,6 +47,7 @@ pub struct AgentState {
     clients: Vec<AgentSocket> = []
     staged: u64 = 0
     pending_links: str = ""
+    analysis: str = "null"
     phrase: str = "null"
     created: str = "{\"tracks\":[],\"clips\":[],\"notes\":[]}"
     edits: str = "[]"
