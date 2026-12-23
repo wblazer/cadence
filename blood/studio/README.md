@@ -80,6 +80,12 @@ local variations. The music is saved, but links last only for this session.
 Review installed Cadenza tools in the window. An agent can inspect or
 check source and propose a run, not install a tool.
 
+Use Ideas → Form to rearrange sections as B. For a sung or played line,
+select a recording of up to 30 seconds and use Ideas → Write → Find the
+melody. Check the resulting notes by ear. This analyzes a single line,
+not a whole band. Analysis runs on the control thread, so the window
+and agent may briefly wait for it to finish.
+
 ## Build
 
 On Ubuntu 24.04 install a C/C++17 toolchain, Bash, Python 3, rsync,

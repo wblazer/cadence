@@ -75,7 +75,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if host_one_of(op,["extensions","extension","check_extension","run_extension"]) {
         return tools_command(mut h,command,agent)
     }
-    if host_one_of(op,["chord_palette","chords","idea"]) { return ideas_command(mut h,command,agent) }
+    if host_one_of(op,["chord_palette","chords","idea","form_chart","form","melody"]) { return ideas_command(mut h,command,agent) }
     if op == "history" { return Reply { data: host_history(h) } }
     if op == "library" { return host_library(mut h) }
     if op == "undo" || op == "redo" { return host_travel(mut h,op=="undo") }
