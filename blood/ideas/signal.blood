@@ -1,0 +1,102 @@
+namespace host
+
+priv struct IdeasStereo { left: Vec<f32> = [], right: Vec<f32> = [] }
+
+priv fn ideas_kernel(stride: f64, radius: u64) -> Vec<f32> {
+    let kernel: Vec<f32> = []
+    let pi = 3.141592653589793f64
+    for phase in 0u64..65 {
+        for tap in 0u64..(2*radius) {
+            let x = tap.to_f64()+1.0-radius.to_f64()-phase.to_f64()/64.0
+            let a = pi*x/radius.to_f64()
+            let window = 0.42f64+0.5*a.cos()+0.08*(2.0*a).cos()
+            let p = pi*x*0.75/stride
+            let sinc = if p == 0.0 { 1.0f64 } else { p.sin()/p }
+            kernel.push((0.75*sinc*window/stride).to_f32())
+        }
+    }
+    kernel
+}
+
+priv fn ideas_resample(data: [f32], position: f64, kernel: [f32], radius: u64, gain: f32) -> [f32;2] {
+    let i = position.to_u64()
+    let fraction = position-i.to_f64()
+    let output: [f32;2] = [0.0;2]
+    if radius == 0 {
+        let u = fraction.to_f32()
+        for ch in 0u64..2 {
+            let at = i*2+ch
+            let b = data[at]
+            let a = if i == 0 { b } else { data[at-2] }
+            let c = if at+2 < data.len { data[at+2] } else { 0.0f32 }
+            let d = if at+4 < data.len { data[at+4] } else { c }
+            let q = -a+3.0*b-3.0*c+d
+            let r = 2.0*a-5.0*b+4.0*c-d
+            output[ch] = b+0.5*u*(c-a+u*(r+u*q))
+        }
+    } else {
+        let phase = (fraction*64.0).round().to_u64()
+        let base = phase*2*radius
+        let center = i+1
+        let first = if center < radius { radius-center } else { 0u64 }
+        let last = imports_min(2*radius,data.len/2+radius-center)
+        for k in first..last {
+            let at = (center+k-radius)*2
+            let weight = kernel[base+k]
+            output[0] += weight*data[at]
+            output[1] += weight*data[at+1]
+        }
+    }
+    [output[0].max(-2.0).min(2.0)*gain,output[1].max(-2.0).min(2.0)*gain]
+}
+
+priv fn ideas_signal(h: Host, sample: str, a: ViewAudio, seconds: f64) -> IdeasStereo needs { HostIO } fails { IdeasError } {
+    let rate = j_u64(sample,"sample_rate").to_f64()
+    let first = (a.offset*rate).round().to_u64()
+    let last = ((a.offset+seconds*a.speed)*rate).round().to_u64()
+    ideas_require(first < last && last <= imports_frames(sample),"Trim inside the recording")?
+    let stride = rate*a.speed/12000.0
+    ideas_require(stride >= 0.16 && stride <= 64.0,"Unsupported audio playback rate")?
+    let source = ImportInput { first, last }
+    if j_u64(j_get(sample,"disk"),"frames") > 0 {
+        ideas_require(imports_disk_input(mut source,h.storage.media,sample) || imports_disk_input(mut source,"${h.storage.root}/media",sample),"Missing or changed recording")?
+    } else {
+        source.bytes = std.enc.base64_decode_vec(j_str(sample,"pcm_f32le"),.Standard) ?? []
+        ideas_require(source.bytes.len() >= last*8,"Incomplete embedded recording")?
+    }
+    defer { if source.fd >= 0 { StorageOS.close(source.fd) } }
+    let radius = if stride > 1.0 { (stride*5.0).ceil().to_u64() } else { 0u64 }
+    let kernel = ideas_kernel(stride,radius)
+    let count = (seconds*12000.0).round().to_u64()
+    let length = last-first
+    let limit = (length-1).to_f64()
+    let page = length
+    let offset = 0u64
+    let pcm: Vec<f32> = []
+    let signal = IdeasStereo { left: Vec.filled<f32>(count,0.0), right: Vec.filled<f32>(count,0.0) }
+    let dc: [f32;2] = [0.0;2]
+    for i in 0u64..count {
+        let time = i.to_f64()/12000.0
+        let advance = (i.to_f64()*stride).min(limit)
+        let pos = if a.reverse { limit-advance } else { advance }
+        let current = pos.to_u64()/16384
+        if page != current {
+            page = current
+            offset = if page == 0 { 0u64 } else { page*16384-322 }
+            let end = imports_min((page+1)*16384+322,length)
+            pcm = imports_read(source,offset,end-offset) catch {
+                ImportProblem { message } => { fail IdeasError { reason: move message } }
+            }
+        }
+        let frame = ideas_resample(pcm.view_of(),pos-offset.to_f64(),kernel.view_of(),radius,view_gain(a,time,seconds))
+        if i == 0 { dc = frame }
+        let l = frame[0]-dc[0]
+        let r = frame[1]-dc[1]
+        dc[0] += 0.025*l
+        dc[1] += 0.025*r
+        signal.left[i] = l
+        signal.right[i] = r
+    }
+    if source.fd >= 0 { ideas_require(imports_stamp(source.fd) == source.stamp,"Recording changed while finding the melody")? }
+    signal
+}

@@ -195,7 +195,10 @@ priv fn ideas_stage(mut h: Host, plan: IdeasPlan, agent: bool) -> Reply needs { 
     reply.data = j_set(reply.data,"start",std.json.encode(plan.start))
     reply.data = j_set(reply.data,"beats",std.json.encode(plan.beats))
     reply.data = j_set(reply.data,"cue",host_cue_status(h))
-    if plan.analysis != "" { reply.data = j_set(reply.data,"analysis",plan.analysis) }
+    if plan.analysis != "" {
+        reply.data = j_set(reply.data,"analysis",plan.analysis)
+        h.agent.analysis = plan.analysis.clone()
+    }
     reply
 }
 
@@ -233,6 +236,10 @@ priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostI
     if op == "idea" {
         if j_str(command,"kind") == "next" && (raw == "" || raw == "null") { id = 0 }
         let plan = ideas_develop(h,p,command,id)?
+        return ideas_stage(mut h,plan,agent)
+    }
+    if op == "melody" {
+        let plan = ideas_melody(h,p,command,id)?
         return ideas_stage(mut h,plan,agent)
     }
     fail IdeasError { reason: "Unknown Ideas command" }

@@ -1,0 +1,132 @@
+namespace host
+
+@derive(Copy)
+priv struct IdeasFrame { pitch: f32 = 0.0, clarity: f32 = 0.0, level: f32 = 0.0 }
+
+priv fn ideas_dot(x: [f32], y: [f32]) -> f32 {
+    let sums = std.simd.f32x8.splat(0.0)
+    let i = 0u64
+    while i+8 <= x.len {
+        sums += std.simd.f32x8.load_slice(x,i)*std.simd.f32x8.load_slice(y,i)
+        i += 8
+    }
+    let total = 0.0f32
+    for v in sums.to_array() { total += v }
+    let rest = 0.0f32
+    while i < x.len { rest += x[i]*y[i]; i += 1 }
+    total+rest
+}
+
+priv fn ideas_sine(phase: f32) -> f32 {
+    let turn = phase+0.25
+    let x = (0.25f32-(turn-turn.floor()-0.5).abs())*6.283185307179586
+    let z = x*x
+    x*(1.0+z*(-0.16666667+z*(0.008333331+z*(-0.000198409+z*(2.7526e-6-z*2.388e-8)))))
+}
+
+priv fn ideas_partial(cycles: [f32], period: f32, scale: f32, harmonic: f32) -> f32 {
+    let i = 0.0f32
+    let q = 0.0f32
+    for j in 0u64..cycles.len {
+        let phase = j.to_f32()*harmonic/period
+        i += cycles[j]*ideas_sine(phase)
+        q += cycles[j]*ideas_sine(phase+0.25)
+    }
+    (i*i+q*q)*scale
+}
+
+priv fn ideas_fundamental(x: [f32]) -> (f32,f32) {
+    let similarity: [f32;194] = [0.0;194]
+    let energy = 2.0f32*ideas_dot(x,x)
+    for lag in 1u64..194 {
+        let end = x.len-lag
+        energy -= x[end]*x[end]+x[lag-1]*x[lag-1]
+        similarity[lag] = 2.0*ideas_dot(x[0..end],x[lag..x.len])/energy.max(1e-12)
+    }
+    let periods: [f32;96] = [0.0;96]
+    let heights: [f32;96] = [0.0;96]
+    let count = 0u64
+    let best = 0.0f32
+    for lag in 2u64..193 {
+        let a = similarity[lag-1]
+        let b = similarity[lag]
+        let c = similarity[lag+1]
+        if b <= 0.5 || a >= b || c > b { continue }
+        let offset = 0.0f32
+        let height = 0.0f32
+        if lag <= 12 && (a+c).abs() < 1.98*b {
+            let angle = ((a+c)/(2.0*b)).acos()
+            let side = (c-a)/(2.0*angle.sin())
+            offset = side.atan2(b)/angle
+            height = b.hypot(side)
+        } else {
+            offset = 0.5*(a-c)/(a-2.0*b+c)
+            height = b+0.25*(c-a)*offset
+        }
+        periods[count] = lag.to_f32()+offset
+        heights[count] = height.min(1.0)
+        best = best.max(heights[count])
+        count += 1
+    }
+    let threshold = (best*0.94).max(0.71)
+    let at = 0u64
+    while at < count && heights[at] < threshold { at += 1 }
+    if at == count { return (0.0,0.0) }
+    let period = periods[at]
+    let frequency = 12000.0f32/period
+    if frequency < 64.0 || frequency > 2130.0 { return (0.0,0.0) }
+    let n = ((x.len.to_f32()/period).floor()*period).round().to_u64()
+    let start = (x.len-n)/2
+    let cycles = x[start..start+n]
+    let scale = 2.0f32/(n.to_f32()*ideas_dot(cycles,cycles)).max(1e-12)
+    let support = ideas_partial(cycles,period,scale,1.0)
+    if support < 0.004 {
+        for h in [2.0f32,3.0,4.0] { if ideas_partial(cycles,period,scale,h) <= 0.025 { return (0.0,0.0) } }
+    }
+    (69.0+12.0*(frequency/440.0).log2(),heights[at]*(0.72+(support*2.0).min(0.28)))
+}
+
+priv fn ideas_same_wave(a: [f32], b: [f32]) -> bool {
+    for i in 0u64..a.len { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn ideas_analyze(left: [f32], right: [f32]) -> (Vec<IdeasFrame>,f32) fails { IdeasError } {
+    let levels: Vec<(f32,f32)> = []
+    let peaks: Vec<f32> = []
+    for i in 0u64..((left.len+119)/120) {
+        let start = i*120
+        let end = imports_min(start+120,left.len)
+        let l = left[start..end]
+        let r = right[start..end]
+        let a = (ideas_dot(l,l)/l.len.to_f32()).sqrt()
+        let b = (ideas_dot(r,r)/r.len.to_f32()).sqrt()
+        levels.push((a,b))
+        peaks.push(a.max(b))
+    }
+    peaks.sort_by(|a: f32,b: f32| -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let peak = peaks[peaks.len()-1]
+    ideas_require(peak >= 0.0005,"This clip is too quiet. Raise its gain or try a louder phrase")?
+    let reference = peaks[peaks.len()*95/100].max(peak*0.12)
+    let gate = (reference*0.025).max(0.0002)
+    let frames: Vec<IdeasFrame> = []
+    for i in 0u64..levels.len() {
+        let (a,b) = levels[i]
+        let frame = IdeasFrame { level: a.max(b) }
+        if frame.level >= gate {
+            let start = if i < 2 { 0u64 } else { imports_min(i*120-240,left.len-600) }
+            let x = left[start..start+600]
+            let y = right[start..start+600]
+            let (pitch,clarity) = if b > a { ideas_fundamental(y) } else { ideas_fundamental(x) }
+            frame.pitch = pitch
+            frame.clarity = clarity
+            if a.min(b) >= gate.max(frame.level*0.18) && !ideas_same_wave(x,y) {
+                let (other,q) = if b > a { ideas_fundamental(x) } else { ideas_fundamental(y) }
+                if clarity > 0.0 && q > 0.0 && (pitch-other).abs() > 0.85 { frame.clarity = 0.0 }
+                else if q > clarity { frame.pitch = other; frame.clarity = q }
+            }
+        }
+        frames.push(frame)
+    }
+    (move frames,reference)
+}

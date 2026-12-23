@@ -1,0 +1,80 @@
+namespace host
+
+priv fn ideas_align(mut notes: Vec<IdeasNote>, clock: str, swing: f32, c: IdeasClip, snap: bool) fails { IdeasError } {
+    let until = c.length
+    let next_sound = c.length
+    let origin = model_seconds_at(clock,c.start)
+    let i = notes.len()
+    while i > 0 {
+        i -= 1
+        let at = model_beat_at(clock,origin+notes[i].start)-c.start
+        let grid = (4.0*(c.start+at)).round()*0.25-c.start
+        let shift = 0.0f64
+        if snap {
+            let t = model_seconds_at(clock,c.start+at)
+            shift = ((grid-at)*0.55).max(model_beat_at(clock,t-0.025)-(c.start+at)).min(model_beat_at(clock,t+0.025)-(c.start+at))
+        }
+        let start = (at+shift).max(0.0)
+        let beat = c.start+start
+        let sound = ideas_onset(beat,swing)-c.start
+        let t = model_seconds_at(clock,beat)
+        let length = (model_beat_at(clock,t+notes[i].length)-beat).min(until-start).min(next_sound-sound)
+        ideas_require(length >= (model_beat_at(clock,t+0.025)-beat).max(1.0/3840.0),"Lower Swing so every note can play in this phrase")?
+        until = start
+        next_sound = sound
+        notes[i].start = start
+        notes[i].length = length
+    }
+}
+
+priv fn ideas_melody(h: Host, p: IdeasSong, command: str, id: u64) -> IdeasPlan needs { HostIO } fails { IdeasError } {
+    ideas_require(h.now >= h.hand_until && !h.previewing,"Finish your hand edit before finding a melody.")?
+    ideas_require(id != 0,"Select an audio clip first")?
+    let raw = j_get(command,"snap")
+    ideas_require(raw == "" || raw == "true" || raw == "false","Snap must be true or false")?
+    let snap = raw == "true"
+    let (i,k) = ideas_target(p,id)?
+    let c = p.tracks[i].clips[k]
+    ideas_require(c.takes == "null","Print the comp before extracting Melody")?
+    let audio = std.json.decode<ViewAudio>(c.audio) catch {
+        std.json.Bad { .. } => { fail IdeasError { reason: "Select an audio clip with a single voice, whistle or lead." } }
+    }
+    let seconds = model_seconds_at(h.clock,c.start+c.length)-model_seconds_at(h.clock,c.start)
+    ideas_require(seconds >= 0.1-1e-8,"Choose a longer phrase (at least 100 ms)")?
+    ideas_require(seconds <= 30.0+1e-8,"Split or trim this clip to a phrase of 30 seconds or less")?
+    ideas_require(p.master > 0.0,"Raise the master gain to hear the melody")?
+    let sample = imports_sample(h.project,c.audio)
+    ideas_require(sample != "" && !storage_offline(h,sample),"Relink this recording before extracting Melody")?
+    let signal = ideas_signal(h,sample,audio,seconds)?
+    let (frames,reference) = ideas_analyze(signal.left.view_of(),signal.right.view_of())?
+    let trace = ideas_trace(frames.view_of(),reference)?
+    ideas_align(mut trace.notes,h.clock,p.swing,c,snap)?
+    let pitches: Vec<u64> = []
+    for n in trace.notes { pitches.push(n.pitch) }
+    let count = pitches.len()
+    let warnings: Vec<str> = []
+    if !trace.uncertain.is_empty() { warnings.push("Check the less certain notes by ear.") }
+    if trace.coverage < 0.75 { warnings.push("Some of the sound had no clear pitch and was skipped.") }
+    let audible = ideas_audible(p)
+    if c.muted || !audible[i] { warnings.push("The source is silent in A. The new instrument plays in B.") }
+    if p.swing > 0.0 { warnings.push("Song swing can delay notes; audio plays straight.") }
+    let warning = if warnings.is_empty() { "null" } else { j_quote(std.text.join(warnings," ")) }
+    let source = "\"source_clip\":$id,\"region\":${c.audio},\"sample_rate\":${j_u64(sample,"sample_rate")},\"before_track_fx\":true"
+    let span = "\"start\":${std.json.encode(c.start)},\"beats\":${std.json.encode(c.length)},\"seconds\":${std.json.encode(seconds)},\"snap\":$snap,\"swing\":${std.json.encode(p.swing)}"
+    let result = "\"notes\":$count,\"pitches\":${std.json.encode(pitches)},\"confidence\":${std.json.encode(trace.confidence)},\"uncertain\":${std.json.encode(trace.uncertain)},\"voiced_seconds\":${std.json.encode(trace.voiced.min(seconds))}"
+    let plan = IdeasPlan { label: "Melody · Sugar Reed", start: c.start, beats: c.length,
+        analysis: "{$source,$span,$result,\"preset\":\"Sugar Reed\",\"warning\":$warning}" }
+    plan.edits.push("{\"op\":\"clip\",\"clip\":$id,\"muted\":true}")
+    ideas_voice(mut plan.edits,h.next_id,plan.label,"Sugar Reed",8,[1.04,-0.1,0.19,0.08],ideas_solo(p),false)
+    let end = 0u64
+    for j in 0u64..55 {
+        if end == c.name.len() { break }
+        end += std.text.scalar_len(c.name.byte(end))
+    }
+    plan.edits.push(ideas_clip(h.next_id,c.start,c.length,"${c.name[0..end]} · Melody",trace.notes))
+    let plural = if count == 1 { "" } else { "s" }
+    plan.summary = "$count note$plural on Sugar Reed"
+    if !trace.uncertain.is_empty() { plan.summary.push(" · Check ${trace.uncertain.len()} by ear") }
+    else if trace.coverage < 0.75 { plan.summary.push(" · Some sound skipped") }
+    plan
+}

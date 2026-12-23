@@ -1,0 +1,146 @@
+namespace host
+
+priv struct IdeasTrace {
+    notes: Vec<IdeasNote> = []
+    uncertain: Vec<u64> = []
+    confidence: f32 = 0.0
+    voiced: f64 = 0.0
+    coverage: f32 = 0.0
+}
+
+priv fn ideas_path(frames: [IdeasFrame]) -> Vec<u64> {
+    let scores: [f32;61] = [0.0;61]
+    let path = Vec.filled<u8>(frames.len*61,0)
+    let best = 0u64
+    for i in 0u64..frames.len {
+        let f = frames[i]
+        let change = scores[best]+5.2
+        let next = 0u64
+        for k in 0u64..61 {
+            let cost = scores[k]
+            let from = k
+            if cost > change { cost = change; from = best }
+            if f.clarity > 0.0 {
+                let distance = f.pitch-(36+k).to_f32()
+                cost += (distance*distance).min(1.5)
+            }
+            scores[k] = cost
+            if cost < scores[next] { next = k }
+            path[i*61+k] = from.to_u8()
+        }
+        best = next
+    }
+    let keys = Vec.filled<u64>(frames.len,0)
+    let i = frames.len
+    while i > 0 {
+        i -= 1
+        keys[i] = best+36
+        best = path[i*61+best].to_u64()
+    }
+    keys
+}
+
+priv fn ideas_slides(frames: [IdeasFrame], mut keys: Vec<u64>) -> bool {
+    let first = 0u64
+    let held = 0u64
+    for end in 1u64..(keys.len()+1) {
+        if end < keys.len() && keys[end] == keys[first] { continue }
+        let initial = 0.0f32
+        let last = 0.0f32
+        let travel = 0.0f32
+        for j in first..end {
+            let f = frames[j]
+            if f.clarity <= 0.0 { continue }
+            if initial == 0.0 { initial = f.pitch } else { travel += (f.pitch-last).abs() }
+            last = f.pitch
+        }
+        let delta = (last-initial).abs()
+        let sliding = end-first < 24 && delta > 0.65 && delta > 0.8*travel
+        if end-first >= 7 && !sliding {
+            let middle = if held == 0 { 0u64 } else { (held+first)/2 }
+            if middle > held {
+                let previous = keys[held-1]
+                for k in held..middle { keys[k] = previous }
+            }
+            let key = keys[first]
+            for k in middle..first { keys[k] = key }
+            held = end
+        }
+        first = end
+    }
+    if held == 0 { return keys.len() < 24 }
+    let last = keys[held-1]
+    for i in held..keys.len() { keys[i] = last }
+    true
+}
+
+priv fn ideas_segment(mut trace: IdeasTrace, frames: [IdeasFrame], offset: u64, reference: f32) {
+    if frames.len < 7 { return }
+    let keys = ideas_path(frames)
+    if !ideas_slides(frames,mut keys) { return }
+    let first = 0u64
+    for end in 1u64..(frames.len+1) {
+        if end < frames.len && keys[end] == keys[first] { continue }
+        let key = keys[first]
+        let count = end-first
+        let start = (offset+first).to_f64()*0.01
+        let support = 0u64
+        let energy = 0.0f32
+        let clarity = 0.0f32
+        let detune = 0.0f32
+        for i in first..end {
+            let f = frames[i]
+            let error = f.pitch-key.to_f32()
+            if error.abs() >= 0.8 || f.clarity <= 0.0 { continue }
+            support += 1
+            energy += f.level*f.level
+            clarity += f.clarity
+            detune += error
+        }
+        first = end
+        if support < 6 || count < 7 || support*2 < count { continue }
+        let level = (energy/support.to_f32()).sqrt()/reference
+        let seconds = support.to_f64()*0.01
+        let bend = (detune/support.to_f32()).abs().min(0.5)
+        let score = clarity/count.to_f32()*(1.0-bend*0.55)
+        if score < 0.8 || support < 11 { trace.uncertain.push(trace.notes.len()) }
+        trace.confidence += seconds.to_f32()*score
+        trace.voiced += seconds
+        trace.notes.push(IdeasNote { start, length: count.to_f64()*0.01, pitch: key, velocity: 0.3+0.58*level.min(1.0).sqrt() })
+    }
+}
+
+priv fn ideas_reattack(frames: [IdeasFrame], end: u64, i: u64) -> bool {
+    let dip = frames[end-1].level
+    for j in end..i { dip = dip.min(frames[j].level) }
+    if frames[i].level <= dip || (end == i && (i < 2 || frames[i-2].level < dip)) { return false }
+    let start = if i >= 6 { i-6 } else { 0u64 }
+    let prior = false
+    for j in start..i { if frames[j].level > 2.8*dip { prior = true; break } }
+    if !prior { return false }
+    for j in i..imports_min(i+6,frames.len) { if frames[j].level > 2.8*dip { return true } }
+    false
+}
+
+priv fn ideas_trace(frames: [IdeasFrame], reference: f32) -> IdeasTrace fails { IdeasError } {
+    let trace = IdeasTrace {}
+    let start = 0u64
+    let end = 0u64
+    let active = 0u64
+    for i in 0u64..frames.len {
+        if frames[i].level >= reference*0.10 { active += 1 }
+        if frames[i].clarity == 0.0 { continue }
+        if end == 0 || i >= end+3 || ideas_reattack(frames,end,i) {
+            ideas_segment(mut trace,frames[start..end],start,reference)
+            start = i
+        }
+        end = i+1
+    }
+    ideas_segment(mut trace,frames[start..end],start,reference)
+    trace.coverage = (trace.voiced/(active.to_f64().max(1.0)*0.01)).min(1.0).to_f32()
+    trace.confidence /= trace.voiced.max(0.01).to_f32()
+    trace.confidence = (trace.confidence*(0.5+0.5*trace.coverage)).min(1.0)
+    ideas_require(trace.voiced >= 0.08 && trace.coverage >= 0.35 && trace.confidence >= 0.52,
+        "No clear melody. Try a single voice or whistle, one note at a time, without backing or drums")?
+    trace
+}
