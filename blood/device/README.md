@@ -62,3 +62,9 @@ the complete prefix. Never pass a descriptor or a file path to UI or agents.
 renderer and driver on a self-contained song with audible content. It uses
 only a private ALSA file/null configuration. Supply any extra libraries
 needed by the renderer after the project argument.
+
+`python3 blood/device/check/interrupt.py OUT/cadence-studio blood/catalog/assets/apricot-radio.cadence`
+checks the running host with isolated ALSA file output. A playback underrun
+can surface on write or while waiting for space. Both count as an xrun and
+retry the unwritten audio after preparing the stream. A disconnected device
+or failed prepare requires Reconnect. Capture overruns still interrupt the take.

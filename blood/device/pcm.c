@@ -178,10 +178,11 @@ uint64_t cadence_device_preview(float *samples, size_t n) {
 }
 
 static int recover(snd_pcm_t *p, int rc) {
-    if (rc == -EAGAIN) return snd_pcm_wait(p, 20) >= 0;
-    if (rc == -EINTR) return 1;
+    if (rc == -EAGAIN) rc = snd_pcm_wait(p, 20);
+    if (rc >= 0 || rc == -EINTR || rc == -EAGAIN) return 1;
+    if (rc != -EPIPE || snd_pcm_stream(p) != SND_PCM_STREAM_PLAYBACK) return 0;
     xruns++;
-    return rc == -EPIPE && snd_pcm_prepare(p) >= 0;
+    return snd_pcm_prepare(p) >= 0;
 }
 
 static _Thread_local struct timespec deadline;
@@ -388,7 +389,7 @@ int32_t cadence_device_read(float *samples, size_t n) {
             if (snd_pcm_type(source) == SND_PCM_TYPE_NULL || snd_pcm_type(source) == SND_PCM_TYPE_FILE) pace(rc);
             return (int32_t)rc;
         }
-        if (rc == -EPIPE || !recover(source, rc ? (int)rc : -EAGAIN)) return -1;
+        if (!recover(source, rc ? (int)rc : -EAGAIN)) return -1;
     }
     return 0;
 }
