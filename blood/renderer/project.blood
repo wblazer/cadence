@@ -116,7 +116,7 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8
                 n.notes += count(clip, "notes")
                 n.gestures += count(clip, "performance")
                 if clip.get("audio") is Option.Some(audio) {
-                    if !audio.is_null() && !truth(clip, "muted") {
+                    if !audio.is_null() {
                         n.regions += 1
                         if clip.get("takes") is .Some(stack) {
                             n.takes += count(stack, "lanes")

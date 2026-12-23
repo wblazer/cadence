@@ -48,6 +48,7 @@ priv fn prefetch_window(mut stream: StreamState, mut pages: [Page], w: Window, e
 }
 
 priv fn prefetch_region(mut stream: StreamState, mut pages: [Page], r: Region, takes: [Take], picks: [Pick], position: f64) needs { PageQueue } {
+    if r.muted != 0 { return }
     let at = position.max(r.start).min(r.end)
     prefetch_window(mut stream, mut pages, r.audio, (at - r.origin) * r.seconds, false)
     if r.picks == 0 { return }

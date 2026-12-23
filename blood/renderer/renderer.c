@@ -189,6 +189,28 @@ int cadence_renderer_isolate(CadenceRenderer *r, uint64_t track_id) {
     return r && cadence_audio_isolate(&r->session, 1, r->tracks, r->layout.tracks, track_id);
 }
 uint64_t cadence_renderer_media_holds(const CadenceRenderer *r) { return r->session.stream.misses; }
+static int await_media(CadenceRenderer *r, size_t done, unsigned *idle) {
+    if (done) *idle = 0;
+    if (++*idle > 20000) { r->session.stream.failed = 1; return 0; }
+    nanosleep(&(struct timespec){ .tv_nsec = 250000 }, NULL);
+    return 1;
+}
+int cadence_renderer_comp(CadenceRenderer *r, uint64_t clip, uint64_t offset_frames, float *stereo, size_t frames) {
+    if (!r || !r->session.offline || r->session.playing || r->session.tick || !stereo || !frames ||
+        frames > SIZE_MAX / (2 * sizeof(float)) || cadence_renderer_failed(r)) return 0;
+    unsigned idle = 0;
+    for (;;) {
+        size_t done = cadence_audio_comp(&r->session, 1, r->regions, r->layout.regions, r->pcm, r->layout.samples,
+                                         r->pages, r->layout.pages, r->takes, r->layout.takes, r->picks, r->layout.picks,
+                                         clip, offset_frames, stereo, frames * 2);
+        if (cadence_renderer_failed(r)) return 0;
+        if (done == frames) return 1;
+        if (cadence_renderer_media_status(r) != 0 || !await_media(r, done, &idle)) return 0;
+        offset_frames += done;
+        stereo += done * 2;
+        frames -= done;
+    }
+}
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames) {
     if (!frames || frames > SIZE_MAX / (2 * sizeof(float))) return;
     unsigned idle = 0;
@@ -196,11 +218,9 @@ void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames) {
         cadence_audio_block(STORAGE(r), stereo, frames * 2, 0, 0, 0, 0);
         if (!r->session.offline || cadence_renderer_media_status(r) != 0) return;
         size_t done = r->session.stream.rendered;
-        if (done) idle = 0;
-        if (++idle > 20000) { r->session.stream.failed = 1; return; }
+        if (!await_media(r, done, &idle)) return;
         frames -= done;
         stereo += done * 2;
-        nanosleep(&(struct timespec){ .tv_nsec = 250000 }, NULL);
     }
 }
 void cadence_renderer_meters(const CadenceRenderer *r, float master[2], float *tracks, size_t count) {

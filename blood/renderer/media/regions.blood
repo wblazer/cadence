@@ -22,6 +22,11 @@ pub struct Window {
 @repr(C)
 @derive(Copy)
 pub struct Region {
+    id: u64 = 0
+    duration: f64 = 0.0
+    clip_lo: u64 = 0
+    clip_hi: u64 = 0
+    muted: u8 = 0
     track: u64 = 0
     start: f64 = 0.0
     end: f64 = 0.0
@@ -132,20 +137,23 @@ priv fn media_prepare_regions(rows: std.json.DocNode, s: Session, tempi: [Tempo]
             let it = clips.elems()
             while it.next(clips) is .Some(clip) {
                 let Option.Some(audio) = clip.get("audio") else { continue }
-                if audio.is_null() || truth(clip, "muted") { continue }
+                if audio.is_null() { continue }
                 let start = number(clip, "start", 0.0)
                 let length = number(clip, "length", 16.0)
                 let a = if fixed { start } else { to_seconds(tempi, start) }
                 let b = if fixed { start + length } else { to_seconds(tempi, start + length) }
                 let duration = if fixed { length * 60.0 / tempi[0].bpm } else { b - a }
                 let spb = if fixed { 60.0 / tempi[0].bpm } else { 1.0 }
-                let r = Region { track: idx, start: a, end: b, origin: a, seconds: spb, order: ri }
+                let r = Region { id: unsigned(clip, "id", 0), track: idx, start: a, end: b, origin: a, seconds: spb,
+                    duration: duration, order: ri, muted: flag(truth(clip, "muted")) }
                 if !media_window(mut r.audio, audio, sources, duration, s.sr.to_f64(), false) { return false }
+                r.clip_lo = r.audio.lo
+                r.clip_hi = r.audio.hi
                 if clip.get("takes") is .Some(stack) {
                     if !comp_prepare(mut r, stack, s.sr.to_f64(), sources, mut takes, mut picks, mut ti, mut pi) { return false }
                 }
                 let w = r.audio
-                if r.picks == 0 && w.printed == w.hi && w.hi < w.source.frames &&
+                if r.muted == 0 && r.picks == 0 && w.printed == w.hi && w.hi < w.source.frames &&
                     (start + length - s.length).abs() < 1e-8 && w.reverse == 0 && w.speed == 1.0 && w.fade_out == 0.0 {
                     r.tail = w.lo + 1
                 }
@@ -167,6 +175,7 @@ priv fn media_prepare_regions(rows: std.json.DocNode, s: Session, tempi: [Tempo]
 priv fn join_windows(mut regions: [Region]) {
     for i in 0..regions.len() {
         let a = regions[i]
+        if a.muted != 0 { continue }
         let lo = i + 1
         let hi = regions.len()
         while lo < hi {
@@ -176,6 +185,7 @@ priv fn join_windows(mut regions: [Region]) {
         for j in lo..regions.len() {
             let b = regions[j]
             if b.start > a.end + 1e-9 { break }
+            if b.muted != 0 { continue }
             if b.origin < b.start || a.track != b.track || a.audio.source.id != b.audio.source.id ||
                 a.audio.reverse != b.audio.reverse || a.audio.speed != b.audio.speed || a.audio.gain != b.audio.gain { continue }
             let left = if a.audio.reverse == 0 { a } else { b }
@@ -281,6 +291,7 @@ priv fn comp_sound(r: Region, pcm: [f32], mut stream: StreamState, mut pages: [P
 }
 
 priv fn region_sound(r: Region, pcm: [f32], mut stream: StreamState, mut pages: [Page], takes: [Take], picks: [Pick], mut lanes: [MixLane], position: f64, until: f64) -> bool needs { PageQueue } {
+    if r.muted != 0 { return false }
     if (if r.joined != 0 { position } else { until }) >= r.end { return false }
     if position < r.start && r.origin < r.start { return true }
     let elapsed = (position - r.origin).max(0.0) * r.seconds
@@ -294,6 +305,36 @@ priv fn region_sound(r: Region, pcm: [f32], mut stream: StreamState, mut pages: 
     }
     for i in 0..2 { lanes[r.track].input[i] += signal[i] }
     true
+}
+
+@export("cadence_audio_comp")
+pub fn print_comp(mut session: [Session], regions: [Region], pcm: [f32], mut pages: [Page], takes: [Take], picks: [Pick], id: u64, offset: u64, mut stereo: [f32]) -> u64 needs { PageQueue } {
+    let n = stereo.len() / 2
+    if session.len() != 1 || session[0].offline == 0 || session[0].playing != 0 || session[0].tick != 0 || id == 0 { return 0 }
+    let sr = session[0].sr.to_f64()
+    for i in 0..regions.len() {
+        let r = regions[i]
+        if r.id != id { continue }
+        let count = (r.duration * sr).ceil().to_u64()
+        if offset > count || n > count - offset { return 0 }
+        r.audio.lo = r.clip_lo
+        r.audio.hi = r.clip_hi
+        r.audio.printed = 0
+        session[0].stream.hold = 0
+        for j in 0..n {
+            let t = (offset + j).to_f64() / sr
+            let gain = media_gain(r.audio, t, r.duration - t)
+            let distance = if r.audio.reverse != 0 { r.duration - t } else { t }
+            let x = r.audio.offset + distance * r.audio.speed
+            let frame = comp_sound(r, pcm, mut session[0].stream, mut pages, takes, picks, x, t, gain)
+            if session[0].stream.failed != 0 || session[0].stream.hold != 0 { return j }
+            stereo[2 * j] = frame[0]
+            stereo[2 * j + 1] = frame[1]
+            session[0].stream.tick += 1
+        }
+        return n
+    }
+    0
 }
 
 priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut lanes: [MixLane], position: f64, until: f64) needs { PageQueue } {
