@@ -1,0 +1,176 @@
+namespace host
+
+@derive(std.Json, Copy, std.Eq)
+struct MidiExpression {
+    bend: i32 = 0
+    modulation: u8 = 0
+    expression: u8 = 127
+    brightness: u8 = 64
+    pressure: u8 = 0
+}
+
+@derive(Copy)
+struct MidiVoice {
+    track: u64
+    pitch: u8
+    velocity: f32
+    down: u64
+    pressed: u64
+    sustained: u64
+}
+
+fn midi_owns(h: Host, v: MidiVoice) -> bool {
+    for held in h.held {
+        if held.track == v.track && held.pitch == v.pitch && held.down == v.down && held.until == 0 { return true }
+    }
+    false
+}
+
+priv fn midi_monitor(track: u64, s: MidiExpression) needs { DeviceIO } {
+    device_expression(track,s.bend,s.modulation,s.expression,s.brightness,s.pressure)
+}
+
+priv fn midi_release(mut h: Host, mask: u64, key: u8, lift: bool, silence: bool) needs { HostIO } {
+    if lift { h.midi.pedals = h.midi.pedals & (65535u64 ^ mask) }
+    let i = h.midi.voices.len()
+    while i > 0 {
+        i -= 1
+        let v = h.midi.voices[i]
+        if !midi_owns(h,v) { let _ = h.midi.voices.remove(i) ?? v; continue }
+        if !lift && v.pitch != key { continue }
+        let keep = 65535u64 ^ mask
+        if lift { v.sustained = v.sustained & keep }
+        if !lift || silence {
+            v.sustained = v.sustained | (v.pressed & mask & h.midi.pedals)
+            v.pressed = v.pressed & keep
+        }
+        if (v.sustained | v.pressed) == 0 {
+            let _ = h.midi.voices.remove(i) ?? v
+            let _ = host_key(mut h,v.track,v.pitch.to_u64(),0.0,0)
+        } else { h.midi.voices[i] = v }
+    }
+}
+
+fn midi_reset_input(mut h: Host) needs { HostIO } {
+    for v in h.midi.voices { midi_monitor(v.track,MidiExpression {}) }
+    midi_release(mut h,65535,0,true,true)
+    h.midi.channels = [MidiExpression {};16]
+    h.midi.learn = ""
+    h.midi.controls.positions.clear()
+}
+
+priv fn midi_down(mut h: Host, ch: u64, pitch: u8, raw: u8) needs { HostIO } {
+    let track = midi_track(h)
+    if track == 0 { h.midi.activity = "Select a track to play"; return }
+    let mask = 1u64 << (ch-1)
+    let velocity = raw.to_f64()/127.0
+    let next = MidiVoice { track,pitch,velocity: velocity.to_f32(),down: h.now,pressed: mask,sustained: 0 }
+    let i = h.midi.voices.len()
+    while i > 0 {
+        i -= 1
+        let v = h.midi.voices[i]
+        if !midi_owns(h,v) { let _ = h.midi.voices.remove(i) ?? v; continue }
+        if v.pitch != pitch { continue }
+        v.pressed = v.pressed & (65535u64 ^ mask)
+        v.sustained = v.sustained & (65535u64 ^ mask)
+        if v.track == track {
+            next.pressed = next.pressed | v.pressed
+            next.sustained = v.sustained
+            let _ = h.midi.voices.remove(i) ?? v
+        } else if (v.sustained | v.pressed) == 0 {
+            let _ = h.midi.voices.remove(i) ?? v
+            let _ = host_key(mut h,v.track,v.pitch.to_u64(),0.0,0)
+        } else { h.midi.voices[i] = v }
+    }
+    let result = host_key(mut h,track,pitch.to_u64(),velocity,0)
+    if result.error != "" { h.midi.activity = result.error.clone(); return }
+    h.midi.voices.push(next)
+    midi_monitor(track,h.midi.channels[ch-1])
+    h.midi.activity = "Ch $ch · Note $pitch · Velocity $raw"
+}
+
+priv fn midi_capture(mut take: HostRecording, at: f64, s: MidiExpression) {
+    let beat = at-take.start
+    if beat < 0.0 { beat = 0.0 }
+    if beat >= take.length { beat = take.length-1.0/3840.0 }
+    let lo: u64 = 0
+    let hi = take.points.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if j_f64(take.points[mid],"beat") < beat { lo = mid+1 } else { hi = mid }
+    }
+    let state = std.json.encode(s)
+    let point = "{\"beat\":${std.json.encode(beat)},\"state\":$state}"
+    if lo < take.points.len() && j_f64(take.points[lo],"beat") == beat { take.points[lo] = point }
+    else if lo == 0 || j_get(take.points[lo-1],"state") != state { take.points.insert(lo,point) ?? () }
+}
+
+priv fn midi_change(mut h: Host, ch: u64, s: MidiExpression, accepted: bool, record: bool) needs { HostIO } {
+    h.midi.channels[ch-1] = s
+    let mask = 1u64 << (ch-1)
+    let last: u64 = 0
+    for v in h.midi.voices {
+        if v.track != last && ((v.pressed | v.sustained) & mask) != 0 && midi_owns(h,v) {
+            midi_monitor(v.track,s)
+            last = v.track
+        }
+    }
+    if !accepted { return }
+    let track = midi_track(h)
+    if track != 0 && track == h.midi.player.track && h.midi.player.thru {
+        midi_express(mut h.midi.player,s)
+    }
+    if h.recording && record { midi_capture(mut h.take,h.beat,s) }
+}
+
+fn midi_packet(mut h: Host, status: u8, a: u8, b: u8, len: i32) needs { HostIO } {
+    if status == 255 && len == 1 { midi_reset_input(mut h); return }
+    let kind = status >> 4
+    if (kind == 13 && len != 2) || (kind != 13 && len != 3) || a >= 128 || (len == 3 && b >= 128) { return }
+    let ch = (status & 15).to_u64()+1
+    let mask = 1u64 << (ch-1)
+    if kind == 11 && a < 120 && a != 64 && midi_control(mut h,ch,a,b) { return }
+    let filter = j_u64(h.midi.setup,"channel")
+    let accepted = filter == 0 || filter == ch
+    if kind == 8 || (kind == 9 && b == 0) {
+        midi_release(mut h,mask,a,false,false)
+        return
+    }
+    if kind == 11 && (a == 120 || a >= 123) {
+        midi_change(mut h,ch,MidiExpression {},accepted,false)
+        midi_release(mut h,mask,0,true,true)
+        return
+    }
+    if kind == 11 && a == 121 {
+        midi_change(mut h,ch,MidiExpression {},accepted,true)
+        midi_release(mut h,mask,0,true,false)
+        return
+    }
+    if kind == 11 && a == 64 && b < 64 {
+        midi_release(mut h,mask,0,true,false)
+        h.midi.activity = "Ch $ch · Sustain off"
+        return
+    }
+    if !accepted { h.midi.activity = "Ch $ch · Filtered"; return }
+    if kind == 9 { midi_down(mut h,ch,a,b); return }
+    let s = h.midi.channels[ch-1]
+    if kind == 14 {
+        s.bend = a.to_i32()+128*b.to_i32()-8192
+        h.midi.activity = "Ch $ch · Pitch ${s.bend}"
+    } else if kind == 13 {
+        s.pressure = a
+        h.midi.activity = "Ch $ch · Pressure $a"
+    } else if kind == 11 {
+        h.midi.activity = "Ch $ch · CC $a · $b"
+        if a == 64 {
+            h.midi.pedals = h.midi.pedals | mask
+            h.midi.activity = "Ch $ch · Sustain on"
+            return
+        }
+        if a == 1 { s.modulation = b }
+        else if a == 11 { s.expression = b }
+        else if a == 74 { s.brightness = b }
+        else { return }
+    } else { return }
+    midi_change(mut h,ch,s,true,true)
+}

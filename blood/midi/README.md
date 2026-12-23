@@ -1,0 +1,13 @@
+# MIDI & Learn — native Linux studio
+
+The window remains the ordinary Blood MIDI panel. The studio stages this directory's top-level Blood files in the same `host` unit as the project, history, device and agent modules. No MIDI or port state is maintained by a second application.
+
+* `ports.blood` owns explicit device actions, generation guards, panel/agent locking state, port selection, endpoint lifetime and device/status frames. Opening a project or the panel does **not** open the sequencer. Find requests list ports only. Input, output channel and track, Live thru, Learn arming, and held keys are session-only. Project replacement drops both links. Only the route, mappings, notes and performance points belong in the project.
+* `input.blood` owns packet interpretation, per-channel filter, pedal/pressed key ownership, gestures and clip-relative performance capture. Note messages enter the same `host_key`/take path as the editor. Live expression uses `device_expression`; expression for a take joins the same model transaction as its notes.
+* `controls.blood` gives Learn and assigned CCs priority over the performance filter. It edits only unautomated controls, requires soft pickup and uses `host_controller` for live grouped undo. Manual assignment, Forget, routing and Clear expression are normal model edits.
+* `output.blood` schedules the selected track in transport beats, follows note overlap, swing, mute/solo and signal paths, chases state, and emits notes, controller changes and Panic on one chosen channel. Thru defaults off. Use a dedicated channel and avoid hardware loops. If the link disappears, the destination may need its own Panic.
+* `sequencer.c` is the only native bridge: nonblocking ALSA sequencer handles, discovery cursor, endpoint identity checks, one explicit subscription per direction, ALSA event/byte codec and direct packet I/O. No timeline, project parsing, gestures, musical rules or scheduling in C. Uses the studio's existing `libasound`. No background scan or auto-reconnect.
+
+Input polling and output dispatch follow the studio control loop, not a sample-accurate hardware MIDI clock. One live key per track and pitch; expression is per live track and one lane per recorded clip. No MIDI clock, MPE, relative encoders, SysEx, program changes, or automatic hardware discovery. SMF files belong to the import/export modules.
+
+`check/replay.py STUDIO TIDE_WHEEL FIXTURE_SO` exercises the real editor socket, native saves/history and synthetic ALSA packet I/O using the studio's existing isolated `Feed` harness. It requires a disposable VM without `/dev/snd`, the Tide Wheel example and the private ALSA sequencer fixture with sender address 55:0. No fixture or test driver is linked into the application.

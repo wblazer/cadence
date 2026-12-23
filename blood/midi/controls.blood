@@ -1,0 +1,159 @@
+namespace host
+
+struct MidiPosition {
+    source: u64
+    track: u64
+    param: str
+    target: u64
+    previous: u64 = 128
+    automated: bool = false
+    pending: bool = false
+}
+
+struct MidiControls {
+    positions: Vec<MidiPosition> = []
+    last: u64 = 0
+    revision: u64 = 0
+    source: u64 = 0
+    pending: bool = false
+}
+
+fn midi_can_control(h: Host) -> bool {
+    !h.recording && !h.previewing && h.side == "" && h.device.phase == "" && h.hand_until <= h.now
+}
+
+pub fn midi_busy(h: Host) -> bool {
+    let c = h.midi.controls
+    h.midi.panel || c.pending || (c.revision == h.generation && c.last > 0 && h.now < c.last+480)
+}
+
+priv fn midi_channel_control(param: str) -> bool {
+    param == "gain" || param == "pan" || param == "delay" || param == "reverb"
+}
+
+priv fn midi_target_value(param: str, v: f64) -> u64 {
+    let x = if param == "gain" { v*0.5 } else if param == "pan" { (v+1.0)*0.5 } else { v }
+    (x*127.0).round().to_u64()
+}
+
+priv fn midi_position(project: str, link: str, source: u64) -> MidiPosition {
+    let id = j_u64(link,"track")
+    let param = j_str(link,"param")
+    let track = j_find(j_get(project,"tracks"),id)
+    let value = if midi_channel_control(param) { j_f64(track,param) } else { j_f64(j_get(track,"patch"),param) }
+    let p = MidiPosition { source, track: id, param: param.clone(), target: midi_target_value(param,value) }
+    for lane in j_items(j_get(track,"automation")) {
+        if j_str(lane,"param") == param && j_items(j_get(lane,"points")).len() > 0 { p.automated = true; break }
+    }
+    p
+}
+
+priv fn midi_control_edit(p: MidiPosition) -> str {
+    let unit = p.previous.to_f64()/127.0
+    let value = if p.param == "gain" { 2.0*unit } else if p.param == "pan" { 2.0*unit-1.0 } else { unit }
+    let field = "${j_quote(p.param)}:${std.json.encode(value.to_f32())}"
+    if midi_channel_control(p.param) { return "{\"op\":\"track\",\"track\":${p.track},$field}" }
+    "{\"op\":\"patch\",\"track\":${p.track},\"patch\":{$field}}"
+}
+
+priv fn midi_learn(mut h: Host, channel: u64, cc: u8, raw: u64) needs { HostIO } {
+    let param = h.midi.learn.clone()
+    h.midi.learn = ""
+    if !h.midi.panel || !midi_can_control(h) { h.midi.activity = "Editing or recording has priority"; return }
+    let source = channel*128+cc.to_u64()
+    let link = "{\"channel\":$channel,\"cc\":$cc,\"track\":${h.midi.target},\"param\":${j_quote(param)}}"
+    let edit = j_set(link,"op","\"midi_learn\"")
+    let next = model_edit(h.project,h.next_id,"[$edit]")
+    if next.error != "" { host_report(mut h,next); return }
+    let result = host_commit(mut h,next.data,"Learn CC $cc · $param")
+    if result.error != "" { host_report(mut h,result); return }
+    midi_sync(mut h)
+    let p = midi_position(h.project,link,source)
+    p.previous = raw
+    h.midi.controls = MidiControls {}
+    h.midi.controls.positions.push(p)
+    h.midi.activity = "Ch $channel · CC $cc → $param"
+}
+
+fn midi_control(mut h: Host, channel: u64, cc: u8, value: u8) -> bool needs { HostIO } {
+    let raw = value.to_u64()
+    if h.midi.learn != "" { midi_learn(mut h,channel,cc,raw); return true }
+    let source = channel*128+cc.to_u64()
+    let i: u64 = 0
+    while i < h.midi.controls.positions.len() && h.midi.controls.positions[i].source != source { i += 1 }
+    if i == h.midi.controls.positions.len() {
+        for link in j_items(j_get(h.midi.setup,"mappings")) {
+            if j_u64(link,"channel") == channel && j_u64(link,"cc") == cc.to_u64() {
+                let p = midi_position(h.project,link,source)
+                h.midi.controls.positions.push(p)
+                break
+            }
+        }
+        if i == h.midi.controls.positions.len() { return false }
+    }
+    let p = h.midi.controls.positions[i].clone()
+    if !midi_can_control(h) || p.automated {
+        let cause = if p.automated { "Automation" } else { "Editing or recording" }
+        h.midi.activity = "CC $cc · $cause has priority"
+        return true
+    }
+    let old = p.previous
+    let target = p.target
+    p.previous = raw
+    let crosses = old < 128 && ((old <= target && raw >= target) || (old >= target && raw <= target))
+    if p.pending || crosses || (raw <= target+1 && target <= raw+1) {
+        p.pending = true
+        h.midi.controls.pending = true
+        h.midi.activity = "CC $cc · ${p.param} $raw"
+    } else {
+        h.midi.activity = "CC $cc · Pick up ${p.param} at $target (now $raw)"
+    }
+    h.midi.controls.positions[i] = move p
+    true
+}
+
+priv fn midi_commit_controls(mut h: Host) -> Reply needs { HostIO } {
+    if !h.midi.controls.pending { return Reply {} }
+    if !midi_can_control(h) || h.generation != h.midi.revision || h.side != h.midi.side {
+        h.midi.controls = MidiControls {}
+        return Reply {}
+    }
+    let edits: Vec<str> = []
+    let c = h.midi.controls.clone()
+    h.midi.controls = MidiControls {}
+    let source: u64 = 0
+    for i in 0u64..c.positions.len() {
+        if !c.positions[i].pending { continue }
+        edits.push(midi_control_edit(c.positions[i]))
+        source = c.positions[i].source
+        c.positions[i].pending = false
+        c.positions[i].target = c.positions[i].previous
+    }
+    if edits.len() == 0 { return Reply {} }
+    let next = model_edit(h.project,h.next_id,j_array(edits))
+    if next.error != "" { return next }
+    let previous = if edits.len() == 1 && source == c.source && h.now < c.last+480 && h.generation == c.revision { c.revision } else { 0u64 }
+    let result = host_controller(mut h,next.data,previous)
+    if result.error != "" { return result }
+    c.source = if edits.len() == 1 { source } else { 0u64 }
+    c.revision = h.generation
+    c.last = h.now
+    c.pending = false
+    h.midi.controls = move c
+    h.midi.revision = h.generation
+    Reply {}
+}
+
+fn midi_controls_tick(mut h: Host) needs { HostIO } {
+    if h.midi.controls.pending && h.now >= h.midi.controls.last+16 {
+        let result = midi_commit_controls(mut h)
+        host_report(mut h,result)
+    }
+}
+
+pub fn midi_flush(mut h: Host) -> Reply needs { HostIO } {
+    let reply = midi_commit_controls(mut h)
+    h.midi.controls.revision = 0
+    h.midi.controls.last = 0
+    reply
+}
