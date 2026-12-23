@@ -163,16 +163,62 @@ fn phrase_drop(mut book: PhraseBook, id: u64) {
     }
 }
 
+priv fn phrase_conflict(book: PhraseBook, link: PhraseLink) -> bool {
+    if book.links.is_empty() { return false }
+    for r in link.repeats {
+        if phrase_claim(book,r.clip,r.start,link.beats) != 0 { return true }
+    }
+    phrase_claimed(book,link)
+}
+
+priv fn phrase_trace(mut link: PhraseLink, mut absent: Set<u64>, project: str) {
+    let tracks = std.json.decode<Vec<HostTrack>>(j_get(project,"tracks")) ?? []
+    let present: Set<u64> = Set.new()
+    for t in tracks {
+        for c in t.clips { for n in c.notes { present.insert(n.id) } }
+    }
+    for i in 0..link.repeats.len() {
+        for k in 0..link.repeats[i].notes.len() {
+            let id = link.repeats[i].notes[k]
+            if id == 0 { continue }
+            if !present.contains(id) { absent.insert(id) }
+            else if absent.contains(id) { link.repeats[i].notes[k] = 0 }
+        }
+    }
+}
+
 fn phrase_history(mut steps: Vec<HostStep>, link: PhraseLink, add: bool) {
+    let traced = link.clone()
+    let absent: Set<u64> = Set.new()
     for i in 0..steps.len() {
         let k = steps.len()-1-i
         if steps[k].switches_song { break }
         let book = phrase_book(steps[k].links)
         if add {
             book.last = link.id
-            book.links.push(link.clone())
+            phrase_trace(mut traced,mut absent,steps[k].project)
+            if book.links.len() < 64 && !phrase_conflict(book,traced) { book.links.push(traced.clone()) }
         } else { phrase_drop(mut book,link.id) }
         steps[k].links = std.json.encode(book)
+    }
+}
+
+fn phrase_catch_up(mut future: Vec<HostStep>, prior: PhraseLink, next: PhraseLink) {
+    let old = std.json.encode(prior)
+    for i in 0..future.len() {
+        let k = future.len()-1-i
+        if future[k].switches_song { break }
+        let book = phrase_book(future[k].links)
+        let changed = false
+        for j in 0..book.links.len() {
+            if book.links[j].id != prior.id { continue }
+            if std.json.encode(book.links[j]) != old { return }
+            book.links[j] = next.clone()
+            changed = true
+            break
+        }
+        if !changed { break }
+        future[k].links = std.json.encode(book)
     }
 }
 
