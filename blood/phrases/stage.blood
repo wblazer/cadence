@@ -8,7 +8,7 @@ struct PhrasePlan {
     free: u64 = 0
 }
 
-fn phrase_stage(mut h: Host, book: PhraseBook, plan: PhrasePlan, label: str, agent: bool) -> Reply needs { HostIO } {
+fn phrase_commit(mut h: Host, book: PhraseBook, plan: PhrasePlan, label: str, agent: bool) -> Reply needs { HostIO } {
     let reply = agent_propose(mut h,label,j_array(plan.edits),agent)
     if reply.error != "" { return reply }
     let lines: Vec<str> = []
@@ -24,9 +24,7 @@ fn phrase_stage(mut h: Host, book: PhraseBook, plan: PhrasePlan, label: str, age
     if more > 0 { lines.push("$more more like these") }
     let kept = j_array(plan.kept)
     let notes = std.json.encode(lines)
-    h.agent.pending_links = std.json.encode(book)
-    h.agent.phrase = "{\"label\":${j_quote(label)},\"kept\":$kept,\"lines\":$notes}"
-    reply.data = j_set(reply.data,"staged","true")
+    if j_bool(reply.data,"committed") { h.links = std.json.encode(book) }
     reply.data = j_set(reply.data,"repeats","${plan.repeats}")
     reply.data = j_set(reply.data,"kept",kept)
     reply.data = j_set(reply.data,"lines",notes)
@@ -105,5 +103,7 @@ fn phrase_copy(mut h: Host, index: PhraseIndex, book: PhraseBook, link: PhraseLi
     next.id = pending.last
     pending.links.push(move next)
     let label = if count == 1 { "1 linked copy" } else { "$count linked copies" }
-    phrase_stage(mut h,pending,plan,label,agent)
+    let reply = phrase_commit(mut h,pending,plan,label,agent)
+    if reply.error == "" && j_bool(reply.data,"committed") { reply.data = j_set(reply.data,"phrase","${pending.last}") }
+    reply
 }
