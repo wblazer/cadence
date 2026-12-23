@@ -17,6 +17,7 @@ pub struct MixState {
     release: f32 = 0.0
     envelope: f32 = 0.0
     guard_input: f32 = 0.0
+    returns: [f32; 4] = [0.0; 4]
 }
 
 priv fn mix_kind(node: std.json.DocNode) -> u8 {

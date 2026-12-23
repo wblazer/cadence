@@ -234,6 +234,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
     let frame = 0u64
     while frame < out.len() / 2 {
         if s.playing == 0 && s.active == 0 && s.tail_frame == 0 && s.quiet > s.sr.to_u64() * 3 {
+            mix_clear_taps(mut mix[0], mut lanes)
             for i in frame * 2..out.len() { out[i] = 0.0 }
             return
         }
@@ -276,6 +277,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
                 s.stream.rendered = frame
                 s.stream.control = flag(control)
                 if s.offline == 0 { s.stream.misses += 1 }
+                mix_clear_taps(mut mix[0], mut lanes)
                 for j in frame * 2..out.len() { out[j] = 0.0 }
                 return
             }
@@ -340,6 +342,7 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
         if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length) {
             plugins_reset(mut session[0], mut racks)
             mix_reset(mut mix[0], mut strips, mut effects)
+            mix_clear_taps(mut mix[0], mut lanes)
             for i in 0..grid.len() { grid_reset(mut grid[i]) }
         }
         transport(mut session[0], tracks, mut lanes, notes, tempi, meters, points, mut voices, cmd, id, key, value)

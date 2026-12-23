@@ -241,3 +241,6 @@ float cadence_renderer_last(const CadenceRenderer *r, float *tracks, float *duck
     }
     return r->mix.guard_input;
 }
+void cadence_renderer_returns(const CadenceRenderer *r, float stereo[4]) {
+    memcpy(stereo, r->mix.returns, 4 * sizeof(float));
+}

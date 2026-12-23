@@ -39,4 +39,5 @@ void cadence_renderer_meters(const CadenceRenderer *r, float master[2], float *t
 double cadence_renderer_seconds_at(const CadenceRenderer *r, double beat);
 double cadence_renderer_beat_at(const CadenceRenderer *r, double seconds);
 float cadence_renderer_last(const CadenceRenderer *r, float *tracks, float *duck, size_t count);
+void cadence_renderer_returns(const CadenceRenderer *r, float stereo[4]);
 #endif

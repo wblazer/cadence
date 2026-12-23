@@ -82,6 +82,12 @@ priv fn mix_guard(mut state: MixState, input: [f32; 2]) -> [f32; 2] {
     x
 }
 
+fn mix_clear_taps(mut state: MixState, mut lanes: [MixLane]) {
+    state.returns = [0.0; 4]
+    state.guard_input = 0.0
+    for i in 0..lanes.len() { lanes[i].last = [0.0; 2] }
+}
+
 fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut lanes: [MixLane], mut grid: [GridInsert], beat: f64, bpm: f32, control: bool, snap: bool, click: f32, master: f32) -> [f32; 2] needs { Math, MixMath } {
     let sr = state.sr
     let smooth = state.smooth
@@ -138,7 +144,12 @@ fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffec
     let echo = mix_insert(mut state.echo, mut mem, delay, 0.0, sr, glide)
     for c in 0u64..2u64 { reverb[c] += echo[c] * 0.24 }
     let space = mix_insert(mut state.space, mut mem, reverb, 0.0, sr, glide)
-    for c in 0u64..2u64 { main[c] += echo[c] * 0.58; main[c] += space[c] * 0.67 }
+    for c in 0u64..2u64 {
+        state.returns[c] = echo[c] * 0.58
+        state.returns[c + 2] = space[c] * 0.67
+        main[c] += state.returns[c]
+        main[c] += state.returns[c + 2]
+    }
     let end = effects.len()
     main = mix_rack(mut effects, mut mem, state.master_begin, end, main, beat, sr, glide)
     state.gain = if snap { master } else { lerp(state.gain, master, smooth) }
