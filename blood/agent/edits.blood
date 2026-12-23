@@ -1,7 +1,7 @@
 namespace host
 
 fn agent_edit_names() -> Vec<str> {
-    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track track add_clip add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
+    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track track add_clip remove_clip duplicate_clip clip split arrange midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
 }
 
 priv fn agent_edit_fields(op: str) -> str {
@@ -26,6 +26,9 @@ priv fn agent_edit_fields(op: str) -> str {
         "preset" => "!track:u !name:s",
         "inserts" => "track:u !effects:list",
         "automate" => "!track:u !param:s !points:list",
+        "arrange" => "!clips:ids !action:obj",
+        "midi_route" => "channel:u track:u clip:u",
+        "midi_learn" => "!channel:u !cc:u track:u param:s",
         "performance" => "!clip:u !points:list",
         "performance_range" => "!clip:u !controller:s !start:n !end:n !points:list",
         "add_clip" => "!track:u id:u name:s !start:n !length:n notes:list",

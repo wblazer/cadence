@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Integration test. Runs the supplied Blood studio in an isolated, silent profile."""
 
+import base64
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +13,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import wave
 
 EXE = str(Path(sys.argv[1]).resolve())
 
@@ -140,6 +144,44 @@ def live(mcp):
     print("MCP and CLI: atomic failure, paging, proposal, review, stale conflict, compare, Keep on A, Discard, Undo and Redo: OK")
 
 
+def listen(mcp):
+    info = mcp.call("inspect")
+    mcp.call("listen", False, side="b")
+    mcp.call("listen", False, start=-1)
+    proposal = mcp.call("propose", label="Mute", if_revision=info["revision"],
+                        edits=[{"op": "track", "track": 1, "muted": True}])
+    revision = proposal["revision"]
+    ask = dict(start=0, beats=4, if_revision=revision)
+    a = mcp.call("listen", side="a", **ask)
+    b = mcp.call("listen", side="b", **ask)
+    for side, reply in [("a", a), ("b", b)]:
+        assert reply["data"]["revision"] == reply["revision"] == revision
+        assert reply["data"]["variation"] == {"side": side, "label": "Mute"}
+        analysis = reply["data"]["analysis"]
+        assert analysis["silent"] == (side == "b")
+        assert analysis["frames"] == round(48000 * 60 * 4 / 112)
+        assert analysis["clipped_samples"] == 0 and analysis["preview"] is None
+        assert len(analysis["tracks"]) == 1
+    assert a["data"]["analysis"]["tracks"][0]["rms_dbfs"] > -100
+    assert mcp.call("inspect")["data"]["variation"]["side"] == "b"
+    args = dict(name="cadence_listen", arguments=dict(**ask, side="a", audio=True))
+    result = mcp.rpc("tools/call", args)
+    text, audio = result["content"]
+    assert text["type"] == "text" and "wav_base64" not in text["text"]
+    assert audio["mimeType"] == "audio/wav" and audio["type"] == "audio"
+    wav = base64.b64decode(audio["data"], validate=True)
+    assert wav == sp.check_output([EXE, "ctl", "listen", "start=0", "beats=4", "side=a", "--wav"], env=env)
+    with wave.open(io.BytesIO(wav)) as reader:
+        assert reader.getframerate() == 24000 and reader.getnchannels() == 1 and reader.getsampwidth() == 2
+        assert reader.getnframes() == (analysis["frames"] + 1) // 2
+        assert any(reader.readframes(reader.getnframes()))
+    mcp.rpc("initialize", {"protocolVersion": "2024-11-05"})
+    assert mcp.rpc("tools/call", args)["isError"]
+    mcp.rpc("initialize", {"protocolVersion": "2025-11-25"})
+    mcp.call("discard", if_revision=revision)
+    print(f"Offline A/B: {analysis['frames']} frames, side A audible, B silent; WAV {len(wav)} bytes, MCP and ctl sha256 {hashlib.sha256(wav).hexdigest()}")
+
+
 with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
     address = Path(root, "private", "live.sock")
     address.parent.mkdir(mode=0o700)
@@ -162,6 +204,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                     stream.sendall(b'{"command":{"op":"keep","op":"status"}}\n')
                     assert "Err" in json.loads(stream.recv(4096))
                 live(mcp)
+                listen(mcp)
             finally:
                 server.terminate()
     finally:
