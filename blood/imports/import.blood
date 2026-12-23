@@ -1,0 +1,261 @@
+namespace host
+
+struct ImportBatch {
+    clock: str
+    tracks: Vec<str>
+    media: Vec<str>
+    next: u64
+    budget: u64
+    fresh: bool
+    clips: u64
+    notes: u64
+    label: str = ""
+    end: f64 = 0.0
+    created: Vec<u64> = []
+    parts: Vec<u64> = []
+    peaks: Vec<ViewDiskPeaks> = []
+}
+
+fn imports_title(raw: str, fallback: str) -> str {
+    let text = raw.trim()
+    let result = ""
+    let pos = 0u64
+    let count = 0u64
+    while pos < text.len() && count < 52 {
+        let ch = std.text.scalar_at(text,pos)
+        let next = pos+std.text.scalar_len(text.byte(pos))
+        if ch >= 32 && (ch < 127 || ch > 159) { result.push(text[pos..next]); count += 1 }
+        pos = next
+    }
+    if result.trim().is_empty() { fallback.clone() } else { result }
+}
+
+fn imports_track(id: u64, title: str, index: u64, instrument: str, clip: str, sample: str) -> str {
+    let t = j_find(j_get(model_new("Import"),"tracks"),1)
+    t = j_set(j_set(j_set(t,"id","$id"),"name",j_quote(title)),"color","${index%10}")
+    let patch = j_set(j_get(t,"patch"),"instrument",j_quote(instrument))
+    if instrument == "sampler" {
+        t = j_set(j_set(t,"gain","0.8"),"reverb","0.0")
+        for key in ["attack","decay","fm","motion"] { patch = j_set(patch,key,"0.0") }
+        for key in ["tone","sustain","width"] { patch = j_set(patch,key,"1.0") }
+        patch = j_set(patch,"release","0.01")
+        if sample != "" { patch = j_set(patch,"sample",sample) }
+    }
+    j_set(j_set(t,"clips","[$clip]"),"patch",patch)
+}
+
+fn imports_num(x: f64) -> str { std.json.encode<f64>(x) }
+
+fn imports_extend(project: str, clock: str, end: f64) -> str {
+    let length = j_f64(project,"length")
+    if end <= length+1e-8 { return project.clone() }
+    let span = imports_num(model_bar_start(clock,model_bars_until(clock,end)).min(16384.0))
+    let next = j_set(project,"length",span)
+    if j_f64(project,"loop_start") == 0.0 && j_f64(project,"loop_end") == length { next = j_set(next,"loop_end",span) }
+    next
+}
+
+priv fn imports_place(mut batch: ImportBatch, sample: str, title: str, seconds: f64, beat: f64, track: u64, sampler: bool) fails { ImportProblem } {
+    let id = batch.next
+    let cid = if track == 0 { id+1 } else { id }
+    let span = if sampler { (16384.0-beat).min(16.0) } else { model_beat_at(batch.clock,model_seconds_at(batch.clock,beat)+seconds)-beat }
+    imports_require(span >= 1.0/3840.0 && beat+span <= 16384.0+1e-8,"Recording is too short or runs past the end of the song")?
+    let clip = "{\"id\":$cid,\"name\":${j_quote(title)},\"start\":${imports_num(beat)},\"length\":${imports_num(span)},\"muted\":false,\"notes\":[]}"
+    if !sampler {
+        let audio = "{\"source\":${cid+1},\"offset\":0.0,\"speed\":1.0,\"gain\":1.0,\"reverse\":false,\"fade_in\":0.0,\"fade_out\":0.0}"
+        clip = j_set(clip,"audio",audio)
+        batch.media.push("{\"id\":${cid+1},\"sample\":$sample}")
+    }
+    if track == 0 {
+        let row = imports_track(id,title,batch.tracks.len(),"sampler",clip,if sampler { sample.clone() } else { "" })
+        batch.tracks.push(move row)
+        batch.created.push(id)
+    } else {
+        let row = 0u64
+        while row < batch.tracks.len() && j_u64(batch.tracks[row],"id") != track { row += 1 }
+        imports_require(row < batch.tracks.len(),"No such track")?
+        let t = batch.tracks[row].clone()
+        let clips = j_items(j_get(t,"clips"))
+        let at = 0u64
+        while at < clips.len() && j_f64(clips[at],"start") <= beat { at += 1 }
+        let old = if clips.is_empty() { 0u64 } else { j_u64(j_get(clips[0],"audio"),"source") }
+        let patch = j_get(t,"patch")
+        if old != 0 && at == 0 && j_u64(t,"sample_source") == 0 && j_str(patch,"instrument") == "sampler" && j_get(patch,"sample") == "" {
+            t = j_set(t,"sample_source","$old")
+        }
+        clips.insert(at,move clip) catch { std.NotFound { .. } => { fail ImportProblem { message: "Cannot insert clip" } } }
+        batch.tracks[row] = j_set(t,"clips",j_array(clips))
+    }
+    batch.parts.push(cid)
+    batch.next = if sampler { cid+1 } else { cid+2 }
+    batch.end = batch.end.max(beat+span)
+}
+
+priv fn imports_spec(fd: i32, ext: str, format: u64, size: u64) needs { ImportsIO } fails { ImportProblem } {
+    let kind = format & 0xfff0000
+    let subtype = format & 0xffff
+    let ok = match ext {
+        "wav" | "wave" => (kind == 0x10000 || kind == 0x130000) && subtype >= 1 && subtype <= 6,
+        "aif" | "aiff" | "aifc" => kind == 0x20000,
+        "flac" => kind == 0x170000,
+        "ogg" | "oga" => kind == 0x200000 && subtype == 0x60,
+        "mp3" => kind == 0x230000 && subtype == 0x82,
+        _ => false,
+    }
+    imports_require(ok,"Unsupported codec or mismatched file extension")?
+    if kind == 0x10000 || kind == 0x130000 || kind == 0x20000 {
+        let header: [u8;12] = [0u8;12]
+        imports_pread(fd,0,mut header)?
+        let big = kind == 0x20000 || header[3] == 'X'
+        let length = if big { std.bytes.load_u32_be(header,4) } else { std.bytes.load_u32_le(header,4) }
+        imports_require(length.to_u64()+8 <= size,"Incomplete WAV or AIFF")?
+    }
+}
+
+priv fn imports_audio(mut batch: ImportBatch, fd: i32, size: u64, ext: str, cache: str, title: str, beat: f64, track: u64, sampler: bool) needs { HostIO } fails { ImportProblem } {
+    let info: [i64;5] = [0i64;5]
+    let decoder = ImportsIO.decoder(fd,mut info)
+    imports_require(decoder != 0,"Cannot decode $title. Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI.")?
+    defer { ImportsIO.close(decoder) }
+    imports_spec(fd,ext,info[3].to_u64(),size)?
+    imports_require(info[2] == 1 || info[2] == 2,"${info[2]} channels · Use mono or stereo")?
+    imports_require(info[0] > 0 && info[1] > 0 && info[4] == 1,"Empty or incomplete recording")?
+    let rate = info[1].to_u64()
+    let frames = info[0].to_u64()
+    let sink = ImportSink {}
+    defer { imports_clean(mut sink) }
+    imports_begin(mut sink,cache,rate,frames,batch.budget)?
+    let buf = std.bytes.Bytes.zeroed(262144)
+    while sink.count < frames {
+        let count = imports_min(frames-sink.count,32768)
+        let data = buf.slice_mut(0,count*8)
+        imports_require(ImportsIO.decode(decoder,mut data,count) == count.to_i64(),"Damaged or incomplete $title")?
+        if info[2] == 1 {
+            let i = count
+            while i > 0 {
+                i -= 1
+                for j in 0u64..4 {
+                    let x = data[i*4+j]
+                    data[i*8+j] = x
+                    data[i*8+4+j] = x
+                }
+            }
+        }
+        imports_append(mut sink,data)?
+    }
+    let extra: [u8;8] = [0u8;8]
+    imports_require(ImportsIO.decode(decoder,mut extra,1) == 0,"Recording length changed")?
+    let sample = imports_finish(mut sink,cache,title,mut batch.peaks)?
+    if sink.fd < 0 { batch.budget -= frames }
+    imports_place(mut batch,sample,title,frames.to_f64()/rate.to_f64(),beat,track,sampler)?
+}
+
+priv fn imports_one(mut batch: ImportBatch, root: str, file: str, chosen: bool, stacked: bool, beat: f64, track: u64, sampler: bool) needs { HostIO } fails { ImportProblem } {
+    let parent = "$root/imports"
+    let base = file.clone()
+    if chosen {
+        imports_require(file.starts_with("/"),"Choose an absolute file path")?
+        let i = file.len()
+        while i > 1 && file.byte(i-1) != '/' { i -= 1 }
+        parent = if i == 1 { "/" } else { file[0..i-1].clone() }
+        base = file[i..file.len()].clone()
+    } else {
+        imports_require(!file.starts_with(".") && !file.contains("/") && !file.contains("\\") && !file.contains(":"),"Use a name from Imports, not a path")?
+        let i = 0u64
+        while i < file.len() {
+            let c = std.text.scalar_at(file,i)
+            imports_require(c >= 32 && (c < 127 || c > 159),"Use a printable filename")?
+            i += std.text.scalar_len(file.byte(i))
+        }
+    }
+    let split = base.len()
+    while split > 0 && base.byte(split-1) != '.' { split -= 1 }
+    imports_require(split > 1 && split < base.len(),"Choose an audio or MIDI file")?
+    let ext = std.text.lower(base[split..base.len()])
+    let title = imports_title(base[0..split-1],"Imported")
+    let midi = ext == "mid" || ext == "midi"
+    imports_require(midi || " wav wave flac aif aiff aifc ogg oga mp3 ".contains(" $ext ") && !ext.contains(" "),"Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI")?
+    imports_require(!midi || (!stacked && track == 0 && !sampler),"Import MIDI separately onto new tracks")?
+    let dir = StorageOS.dir(parent,0)
+    imports_require(dir >= 0,"Cannot open the source folder")?
+    defer { StorageOS.close(dir) }
+    let fd = StorageOS.open(dir,base,0)
+    imports_require(fd >= 0,"Cannot open $base. Choose a regular file, not a link.")?
+    defer { StorageOS.close(fd) }
+    let stamp = imports_stamp(fd)
+    let size = StorageOS.size(fd)
+    imports_require(stamp != "" && size > 0 && size <= 4294967296i64,"Choose a non-empty file up to 4 GiB")?
+    if !stacked { batch.label = if sampler { "Sampler · $title" } else { "Import $title" } }
+    if midi {
+        imports_require(size <= 16777216,"MIDI file exceeds 16 MiB")?
+        let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+        let dst = bytes.slice_mut(0,size.to_u64())
+        imports_pread(fd,0,mut dst)?
+        imports_smf(mut batch,bytes.view_of(),beat)?
+    } else {
+        imports_audio(mut batch,fd,size.to_u64(),ext,"$root/media",title,beat,track,sampler)?
+    }
+    imports_require(stamp == imports_stamp(fd),"Source changed during import")?
+}
+
+priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { HostIO } fails { ImportProblem } {
+    let pending = host_pending(h)
+    imports_require(pending.is_empty(),pending)?
+    imports_require(h.storage.root.starts_with("/"),"Media library is unavailable")?
+    imports_require(chosen || j_get(request,"path") == "","Use a name from Imports, not a path")?
+    let name = j_str(request,if chosen { "path" } else { "name" })
+    let beat = if j_get(request,"beat") == "" || j_get(request,"beat") == "null" { 0.0 } else { std.json.decode<f64>(j_get(request,"beat")) ?? -1.0 }
+    imports_require(beat >= 0.0 && beat < 16384.0,"Choose a beat inside the song")?
+    let track = j_u64(request,"track")
+    let sampler = j_bool(request,"sampler")
+    imports_require(track != 0 || j_get(request,"track") == "" || j_get(request,"track") == "null","Invalid track ID")?
+    imports_require(j_get(request,"sampler") == "" || j_get(request,"sampler") == "true" || j_get(request,"sampler") == "false","Invalid sampler flag")?
+    imports_require(track == 0 || !sampler,"Sampler creates a new track. Omit track.")?
+    let others: Vec<str> = []
+    if j_get(request,"alongside") != "" {
+        others = std.json.decode<Vec<str>>(j_get(request,"alongside")) catch {
+            std.json.Bad { .. } => { fail ImportProblem { message: "Choose a list of audio names" } },
+        }
+    }
+    let stacked = !others.is_empty()
+    imports_require(!stacked || (!chosen && track == 0 && !sampler),"Stack managed audio on new tracks only")?
+    let clips = 0u64
+    let notes = 0u64
+    for t in h.index.tracks {
+        clips += t.clips.len()
+        for c in t.clips { notes += c.notes.len() }
+    }
+    imports_require(others.len()+clips < 4096,"The song can hold up to 4096 clips")?
+    let sources = j_items(j_get(h.project,"media"))
+    let fresh = sources.is_empty() && notes == 0
+    let batch = ImportBatch { clock: h.clock.clone(), tracks: j_items(j_get(h.project,"tracks")), media: move sources, next: h.next_id, budget: imports_budget(h.project), fresh, clips, notes }
+    let cache = "${h.storage.root}/media"
+    defer { imports_remove(cache,batch.peaks) }
+    if stacked { batch.label = "Stack ${others.len()+1} tracks" }
+    imports_one(mut batch,h.storage.root,name,chosen,stacked,beat,track,sampler)?
+    for item in others { imports_one(mut batch,h.storage.root,item,false,true,beat,0,false)? }
+    let next = imports_extend(h.project,batch.clock,batch.end)
+    if batch.clock != h.clock {
+        next = j_set(j_set(next,"bpm",j_get(batch.clock,"bpm")),"conductor",j_get(batch.clock,"conductor"))
+    }
+    if fresh && j_f64(h.project,"loop_start") == 0.0 && j_f64(h.project,"loop_end") == 16.0 && batch.end > 16.0 {
+        next = j_set(next,"loop_end",imports_num(batch.end))
+    }
+    if !batch.media.is_empty() { next = j_set(next,"media",j_array(batch.media)) }
+    next = j_set(next,"tracks",j_array(batch.tracks))
+    let created = "{\"tracks\":${std.json.encode(batch.created)},\"clips\":${std.json.encode(batch.parts)},\"notes\":[]}"
+    let result = host_commit(mut h,next,batch.label)
+    if result.error != "" { return result }
+    imports_publish(mut h,mut batch.peaks)
+    host_focus(mut h,created)
+    result.data = j_set(result.data,"created",created)
+    result.message = batch.label.clone()
+    result
+}
+
+pub fn imports_run(mut h: Host, request: str, chosen: bool, agent: bool) -> Reply needs { HostIO } {
+    if chosen && agent { return Reply { error: "Only the editor can choose a file path" } }
+    try { imports_apply(mut h,request,chosen)? } catch {
+        ImportProblem { message } => Reply { error: message },
+    }
+}
