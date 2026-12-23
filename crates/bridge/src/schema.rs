@@ -242,10 +242,10 @@ fn description(op: &str) -> &'static str {
             "Read what the pending proposal changes before Keep or Discard. review compares A with B whichever side is heard: title and lines in musical words, changed and unchanged parts of the song, note rows by stable ID and setting changes. If review.complete is false, review.omitted names what is not itemized. Pass clip with offset and limit (1–256) for more of its rows, or offset alone for more clips."
         }
         "phrases" => {
-            "Read linked repeats: where each one is and what it does differently from the notes they share. Pass phrase for note IDs. Or pass clip with start and beats (clip beats, default the whole clip) to count repeats before linking. Links last for this session only and are never saved."
+            "Read linked repeats and local differences. Pass phrase for shared notes and matching IDs in each repeat's notes (same order, 0 means unpaired). Use cadence_phrase pitch to propose a new shared pitch, carry for an existing edit. Or pass clip with start and beats (clip beats, default the whole clip) to count repeats before linking. Links last for this session only and are never saved."
         }
         "phrase" => {
-            "Link repeats of a phrase, make linked copies, or carry one repeat's change to the others. copy and carry stage B. A repeat that already changed the same thing keeps its own; read kept and lines and tell the musician. Edit notes with the usual tools first, then carry."
+            "Link repeats or stage B: copy makes linked copies; pitch proposes one new MIDI pitch across linked repeats including the original, without a prior edit; carry shares an existing edit with the others. For pitch pass phrase and a live note ID from cadence_phrases. Check repeats, kept and lines for local exceptions before Keep."
         }
         "new" => "Replace the active song with a blank project. Ask first.",
         "song" => "Open a built-in song by library name, replacing the active song. Ask first.",
@@ -407,12 +407,13 @@ pub(crate) fn describe(op: Option<&str>) -> Result<Value> {
                 {"op":"phrase","action":{"kind":"link","clip":2,"start":0,"beats":4}},
                 {"op":"phrase","action":{"kind":"link","clip":2,"clips":[5,8]}},
                 {"op":"phrase","action":{"kind":"copy","clip":2,"start":0,"beats":4,"copies":3}},
+                {"op":"phrase","action":{"kind":"pitch","phrase":1,"note":5,"pitch":71}},
                 {"op":"phrase","action":{"kind":"carry","phrase":1,"repeat":1}},
                 {"op":"phrase","action":{"kind":"carry","phrase":1,"repeat":1,"only":[{"note":12,"field":"pitch"}]}},
                 {"op":"phrase","action":{"kind":"unlink","phrase":1}}
             ]);
             result["scope"] = json!(
-                "Repeats start on multiples of beats, in the clip or in each of clips. With a whole clip and no clips, other clips on its track are searched. For copy omit beats to duplicate the clip including expression, or pass beats to repeat notes inside it. Linking pairs notes once by place and pitch; after that only note IDs count. Inspect the pairing before carrying. carry without only takes everything different in that repeat. A direct edit reaches one repeat only. Links end when another song opens; link again to resume."
+                "Repeats start on multiples of beats, in the clip or in each of clips. With a whole clip and no clips, other clips on its track are searched. For copy omit beats to duplicate the clip including expression, or pass beats to repeat notes inside it. Linking pairs notes once by place and pitch; after that only note IDs count. Inspect the pairing first. pitch (0–127) targets the matched position, not all notes of that pitch. Local pitch changes, missing notes and collisions stay untouched. Keep updates the shared pitch; one Undo restores notes and links. carry without only takes everything different in that repeat; the earlier edit stays separate. Links end when another song opens; link again to resume."
             );
         }
         "conductor" => {

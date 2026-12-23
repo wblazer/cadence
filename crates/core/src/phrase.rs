@@ -71,6 +71,12 @@ pub enum PhraseAction {
         repeat: usize,
         only: Option<Vec<Pick>>,
     },
+    Pitch {
+        phrase: u64,
+        note: u64,
+        #[schemars(range(max = 127))]
+        pitch: u8,
+    },
     Unlink {
         phrase: u64,
     },
@@ -731,6 +737,18 @@ struct Plan {
     repeats: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Revision<'a> {
+    Carry {
+        repeat: usize,
+        only: Option<&'a [Pick]>,
+    },
+    Pitch {
+        note: u64,
+        pitch: u8,
+    },
+}
+
 /// One note of one repeat on its way to a new shape.
 struct Move {
     slot: usize,
@@ -754,15 +772,13 @@ impl Phrase {
         live.map(|(_, state)| state)
     }
 
-    fn carry(
+    fn carry_changes(
         &self,
-        project: &Project,
+        index: &Index,
         state: &State,
         from: usize,
         only: Option<&[Pick]>,
-        next_id: u64,
-    ) -> Result<Plan> {
-        let index = Index::new(project);
+    ) -> Result<Vec<Difference>> {
         match index.presence(state, from) {
             Presence::Here => {}
             Presence::Gone => bail!("Repeat {} is deleted", from + 1),
@@ -795,8 +811,60 @@ impl Phrase {
             "Repeat {} matches what the others share, so there is nothing to carry",
             from + 1
         );
+        Ok(chosen)
+    }
+
+    fn revise(
+        &self,
+        project: &Project,
+        state: &State,
+        revision: Revision,
+        next_id: u64,
+    ) -> Result<Plan> {
+        let index = Index::new(project);
+        let (from, chosen, pitch) = match revision {
+            Revision::Carry { repeat, only } => {
+                ensure!(
+                    (1..=state.repeats.len()).contains(&repeat),
+                    "Choose repeat 1–{}",
+                    state.repeats.len()
+                );
+                let from = repeat - 1;
+                (from, self.carry_changes(&index, state, from, only)?, None)
+            }
+            Revision::Pitch { note, pitch } => {
+                ensure!(pitch <= 127, "Pitch must be 0–127");
+                let (slot, from) = state
+                    .slots
+                    .iter()
+                    .find_map(|slot| {
+                        let i = slot.notes.iter().position(|&n| n == Some(note))?;
+                        Some((slot, i))
+                    })
+                    .with_context(|| format!("Note {note} is not linked to phrase {}", self.id))?;
+                ensure!(
+                    index.notes.contains_key(&note)
+                        && index.presence(state, from) == Presence::Here,
+                    "Note {note} is missing or its repeat was split · Choose a live linked note"
+                );
+                let clip = state.repeats[from].clip;
+                let old = index.name(clip, slot.shape.pitch);
+                ensure!(
+                    pitch != slot.shape.pitch,
+                    "The shared pitch is already {old}"
+                );
+                let change = Difference {
+                    note,
+                    field: Field::Pitch,
+                    text: format!("{old} → {}", index.name(clip, pitch)),
+                };
+                (from, vec![change], Some(pitch))
+            }
+        };
         let targets: Vec<_> = (0..state.repeats.len())
-            .filter(|&i| i != from && index.presence(state, i) == Presence::Here)
+            .filter(|&i| {
+                (pitch.is_some() || i != from) && index.presence(state, i) == Presence::Here
+            })
             .collect();
         ensure!(!targets.is_empty(), "No other repeats are left to carry to");
 
@@ -823,9 +891,13 @@ impl Phrase {
 
         let mut next = state.clone();
         for (&k, fields) in &changes {
-            let source = index.shape(state, k, from).unwrap();
-            for &f in fields {
-                next.slots[k].shape.set(&source, f);
+            if let Some(pitch) = pitch {
+                next.slots[k].shape.pitch = pitch;
+            } else {
+                let source = index.shape(state, k, from).unwrap();
+                for &f in fields {
+                    next.slots[k].shape.set(&source, f);
+                }
             }
         }
         for (id, shape) in &added {
@@ -881,6 +953,7 @@ impl Phrase {
                     && s.start + repeat.at + s.length <= clip.length + 1e-8
             };
             let mut moves: Vec<Move> = vec![];
+            let mut local = vec![];
             for (&k, fields) in &changes {
                 let shared = state.slots[k].shape;
                 let new = next.slots[k].shape;
@@ -909,13 +982,7 @@ impl Phrase {
                         m.want.set(&new, f);
                         m.fields.push(f);
                     } else {
-                        let own = property(f);
-                        keep(
-                            Some(m.note),
-                            f,
-                            was.start,
-                            format!("{name} keeps its own {own}"),
-                        );
+                        local.push((m.note, was, f));
                     }
                 }
                 let placed = [Field::Start, Field::Length];
@@ -978,7 +1045,8 @@ impl Phrase {
                     m.want.covers(other)
                         && !m.was.is_some_and(|w| w.covers(other))
                         && known.is_none_or(|&(r, k)| {
-                            r != i
+                            pitch.is_some()
+                                || r != i
                                 || !matches!(
                                     (index.shape(&next, m.slot, from), index.shape(state, k, from)),
                                     (Some(a), Some(b)) if a.covers(&b)
@@ -1003,7 +1071,14 @@ impl Phrase {
                 keep(id, m.fields[0], m.want.start, text);
             }
 
-            for m in moves {
+            let result = |id, was| moves.iter().find(|m| m.note == id).map_or(was, |m| m.want);
+            for (note, was, field) in local {
+                let now = result(note, was);
+                let name = index.name(repeat.clip, now.pitch);
+                let text = format!("{name} keeps its own {}", property(field));
+                keep(Some(note), field, now.start, text);
+            }
+            for m in &moves {
                 let start = (repeat.at + m.want.start).max(0.);
                 if m.was.is_none() {
                     next.slots[m.slot].notes[i] = Some(m.note);
@@ -1052,10 +1127,11 @@ impl Phrase {
                     .map(|f| property(f).to_string())
                     .collect();
                 if !mine.is_empty() {
+                    let actual = result(slot.notes[i].unwrap(), now);
                     own.push(format!(
                         "{} · {} keeps its own {}",
-                        index.stamp(repeat, now.start),
-                        index.name(repeat.clip, slot.shape.pitch),
+                        index.stamp(repeat, actual.start),
+                        index.name(repeat.clip, actual.pitch),
                         words::list(&mine)
                     ));
                 }
@@ -1078,7 +1154,12 @@ impl Phrase {
             [one] => one.text.clone(),
             many => format!("{} changes", many.len()),
         };
-        let label = format!("{what} in {}", words::count(touched, "more repeat"));
+        let unit = if pitch.is_some() {
+            "repeat"
+        } else {
+            "more repeat"
+        };
+        let label = format!("{what} in {}", words::count(touched, unit));
         let mut lines: Vec<_> = kept
             .iter()
             .map(|k| format!("{} · {}", k.at, k.text))
@@ -1113,7 +1194,7 @@ fn property(field: Field) -> &'static str {
 fn copies(project: &Project, span: &Span, whole: bool, count: usize, next_id: u64) -> Result<Plan> {
     let n = span.notes.len();
     ensure!(
-        count >= 1 && count < MAX_REPEATS && (count + 1) * n <= MAX_LINKED,
+        (1..MAX_REPEATS).contains(&count) && (count + 1) * n <= MAX_LINKED,
         "Make 1–{} copies",
         (MAX_LINKED / n - 1).min(MAX_REPEATS - 1)
     );
@@ -1520,6 +1601,14 @@ impl Session {
         only: Option<&[Pick]>,
         author: Author,
     ) -> Result<usize> {
+        self.revise_phrase(id, Revision::Carry { repeat, only }, author)
+    }
+
+    pub fn pitch_phrase(&mut self, id: u64, note: u64, pitch: u8, author: Author) -> Result<usize> {
+        self.revise_phrase(id, Revision::Pitch { note, pitch }, author)
+    }
+
+    fn revise_phrase(&mut self, id: u64, revision: Revision, author: Author) -> Result<usize> {
         ensure!(
             self.variation().is_none(),
             "Keep or discard the current take first"
@@ -1528,17 +1617,23 @@ impl Session {
         let phrase = self.phrases.list.iter().find(|p| p.id == id);
         let phrase = phrase.with_context(|| format!("No linked phrase {id}"))?;
         let state = phrase.state(&undone).context("Those copies are undone")?;
-        ensure!(
-            (1..=state.repeats.len()).contains(&repeat),
-            "Choose repeat 1–{}",
-            state.repeats.len()
-        );
         let document = self.original().clone();
         let next = self.next_id().max(document.next_id());
-        let plan = phrase.carry(&document, state, repeat - 1, only, next)?;
+        let plan = phrase.revise(&document, state, revision, next)?;
         let mut phrase = phrase.clone();
         phrase.steps.clear();
         if plan.edits.is_empty() {
+            if matches!(revision, Revision::Pitch { .. }) {
+                if plan.kept.is_empty() {
+                    bail!(
+                        "All linked notes already have that pitch · Use carry to update the link"
+                    );
+                }
+                bail!(
+                    "No linked notes can change pitch here: {}",
+                    words::few(&plan.lines, 3, "; ")
+                );
+            }
             ensure!(
                 plan.kept.is_empty(),
                 "Every other repeat keeps its own here: {}",

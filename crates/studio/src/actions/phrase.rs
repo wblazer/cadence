@@ -75,6 +75,11 @@ impl Studio {
             } => self
                 .session
                 .carry_phrase(phrase, repeat, only.as_deref(), author)?,
+            PhraseAction::Pitch {
+                phrase,
+                note,
+                pitch,
+            } => self.session.pitch_phrase(phrase, note, pitch, author)?,
         };
         let Some(take) = self.session.variation() else {
             self.message(format!("{who}Every repeat already matches"));

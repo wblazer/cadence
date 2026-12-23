@@ -103,6 +103,125 @@ fn texts(s: &Session, repeat: usize) -> Vec<String> {
 }
 
 #[test]
+fn one_pitch_take_includes_the_original_and_undo_restores_every_exception() {
+    let mut s = song(8);
+    let phrase = link(&mut s);
+    nudge(&mut s, id(6, 2), 21.75, 0.743);
+    pitch(&mut s, id(3, 4), 76);
+    let hand = s.project().clone();
+    let links = s.phrases(Some(phrase));
+    let mut expected = (*hand).clone();
+    for n in &mut expected.tracks[0].clips[0].notes {
+        if (1..=8).any(|bar| n.id == id(bar, 2)) {
+            n.pitch = 71;
+        }
+    }
+    assert_eq!(
+        s.pitch_phrase(phrase, id(6, 2), 71, Author::Agent).unwrap(),
+        8
+    );
+    let b = s.phrases(Some(phrase));
+    let pending = b.pending.unwrap();
+    assert_eq!(pending.label, "D5 → B4 in 8 repeats");
+    assert_eq!(
+        pending.lines,
+        [
+            "03.4.1 · E5 keeps its own pitch",
+            "06.2.4 · B4 keeps its own timing and dynamics",
+        ]
+    );
+    assert!(pending.kept.is_empty());
+    assert_eq!(**s.project(), expected);
+    assert_eq!(b.phrases[0].shared[2].pitch, 71);
+    assert_eq!(texts(&s, 6), ["B4 0.25 later", "B4 60% → 74%"]);
+    assert_eq!(texts(&s, 3), ["D5 → E5"]);
+    s.compare(Side::A).unwrap();
+    assert_eq!(s.project(), &hand);
+    assert_eq!(s.phrases(Some(phrase)).phrases, links.phrases);
+    assert!(s.pitch_phrase(phrase, id(1, 2), 72, Author::Agent).is_err());
+    s.keep().unwrap();
+    assert_eq!(**s.project(), expected);
+    assert_eq!(s.phrases(Some(phrase)).phrases, b.phrases);
+    s.undo().unwrap();
+    assert_eq!(s.project(), &hand);
+    assert_eq!(s.phrases(Some(phrase)), links);
+    s.redo().unwrap();
+    assert_eq!(**s.project(), expected);
+    assert_eq!(s.phrases(Some(phrase)).phrases, b.phrases);
+}
+
+#[test]
+fn pitch_respects_a_local_anchor_a_collision_and_a_missing_match() {
+    let mut s = song(4);
+    let phrase = link(&mut s);
+    pitch(&mut s, id(1, 2), 72);
+    pitch(&mut s, id(2, 3), 71);
+    nudge(&mut s, id(2, 2), 5.75, 0.9);
+    edit(
+        &mut s,
+        vec![Edit::RemoveNotes {
+            clip: 2,
+            notes: vec![id(3, 2)],
+        }],
+    );
+    let hand = s.project().clone();
+    let links = s.phrases(Some(phrase));
+    for (note, pitch) in [
+        (0, 71),
+        (999, 71),
+        (id(3, 2), 71),
+        (id(4, 2), 128),
+        (id(4, 2), 74),
+    ] {
+        assert!(s.pitch_phrase(phrase, note, pitch, Author::Agent).is_err());
+        assert_eq!(s.phrases(Some(phrase)), links);
+        assert_eq!(s.project(), &hand);
+    }
+    assert_eq!(
+        s.pitch_phrase(phrase, id(1, 2), 71, Author::Agent).unwrap(),
+        1
+    );
+    let pending = s.phrases(None).pending.unwrap();
+    assert_eq!(pending.kept.len(), 3);
+    assert_eq!(pending.kept[0].text, "C5 keeps its own pitch");
+    assert_eq!(pending.kept[1].text, "B4 already plays here");
+    assert!(
+        pending
+            .lines
+            .contains(&"02.2.4 · D5 keeps its own timing and dynamics".into())
+    );
+    assert_eq!(note(&s, id(1, 2)).unwrap().pitch, 72);
+    assert_eq!(note(&s, id(2, 2)).unwrap().pitch, 74);
+    assert!(note(&s, id(3, 2)).is_none());
+    assert_eq!(note(&s, id(4, 2)).unwrap().pitch, 71);
+    s.discard().unwrap();
+    assert_eq!(s.project(), &hand);
+    assert_eq!(s.phrases(Some(phrase)), links);
+    pitch(&mut s, id(4, 2), 70);
+    let links = s.phrases(Some(phrase));
+    let err = s
+        .pitch_phrase(phrase, id(1, 2), 71, Author::Agent)
+        .unwrap_err();
+    assert!(err.to_string().contains("No linked notes can change pitch"));
+    assert_eq!(s.phrases(Some(phrase)), links);
+}
+
+#[test]
+fn carry_names_a_timing_conflict_by_the_pitch_that_lands() {
+    let mut s = song(2);
+    link(&mut s);
+    nudge(&mut s, id(1, 2), 1.625, 0.6);
+    pitch(&mut s, id(1, 2), 71);
+    nudge(&mut s, id(2, 2), 5.75, 0.6);
+    assert_eq!(carry(&mut s, 1).unwrap(), 1);
+    let pending = s.phrases(None).pending.unwrap();
+    assert_eq!(pending.lines, ["02.2.4 · B4 keeps its own timing"]);
+    assert_eq!(pending.kept[0].note, Some(id(2, 2)));
+    let actual = note(&s, id(2, 2)).unwrap();
+    assert_eq!((actual.pitch, actual.start), (71, 5.75));
+}
+
+#[test]
 fn eight_bars_take_a_new_note_and_keep_one_nudge() {
     let mut s = song(8);
     assert_eq!(link(&mut s), 1);
@@ -120,7 +239,7 @@ fn eight_bars_take_a_new_note_and_keep_one_nudge() {
     assert!(pending.kept.is_empty());
     assert_eq!(
         pending.lines,
-        ["05.2.3 · D5 keeps its own timing and dynamics"]
+        ["05.2.3 · B4 keeps its own timing and dynamics"]
     );
     for bar in 1..=8 {
         assert_eq!(note(&s, id(bar, 2)).unwrap().pitch, 71);
@@ -187,7 +306,7 @@ fn a_repeat_with_its_own_pitch_is_named_and_kept() {
     let kept = s.phrases(None).pending.unwrap().kept;
     assert_eq!(kept.len(), 1);
     assert_eq!((kept[0].repeat, kept[0].field), (3, Field::Pitch));
-    assert_eq!(kept[0].text, "D5 keeps its own pitch");
+    assert_eq!(kept[0].text, "C5 keeps its own pitch");
     s.keep().unwrap();
     assert_eq!(note(&s, id(3, 2)).unwrap().pitch, 72);
     assert_eq!(texts(&s, 3), ["B4 → C5"]);
