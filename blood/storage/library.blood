@@ -68,7 +68,7 @@ priv fn storage_named(dir: str, name: str, ext: str) -> str {
 pub fn storage_resource(file: str) -> Reply needs { StorageOS, std.sys.Env } {
     let root = storage_env("CADENCE_CATALOG")
     if !root.starts_with("/") || !storage_simple(file) { return Reply { error: "Check the Cadence catalog location." } }
-    let read = storage_read("$root/$file",STORAGE_LIMIT)
+    let read = storage_read_file("$root/$file",STORAGE_LIMIT,3)
     if read.error != "" { return Reply { error: read.error.clone() } }
     Reply { data: move read.text }
 }

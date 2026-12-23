@@ -1,0 +1,82 @@
+namespace host
+
+@derive(std.Json)
+priv struct StoragePast {
+    text: str
+    hand: bool
+}
+
+@derive(std.Json)
+priv struct StorageMemory {
+    path: str = ""
+    now: str = ""
+    past: Vec<StoragePast> = []
+}
+
+@overflow(wrap)
+priv fn storage_memory_path(root: str, path: str) -> str {
+    let hash: u64 = 0xcbf29ce484222325
+    for i in 0..path.len() { hash = (hash ^ path.byte(i).to_u64()) * 0x100000001b3 }
+    let name = std.bytes.Bytes.new()
+    name.push_hex(hash,16,.Lower)
+    "$root/scores/${name.into_str() ?? ""}.json"
+}
+
+priv fn storage_recall(root: str, path: str) -> (StorageMemory,str) needs { StorageOS } {
+    let file = storage_read(storage_memory_path(root,path),16777216)
+    if file.error != "" { return (StorageMemory {},"") }
+    let history = std.json.decode<StorageMemory>(file.text) ?? StorageMemory {}
+    if history.path != path || history.now.len() > STORAGE_SCORE_LIMIT || history.past.len() > 32 { return (StorageMemory {},"") }
+    (history,file.stamp.clone())
+}
+
+priv fn storage_remember(mut h: Host, hand: bool) needs { StorageOS } {
+    let text = h.storage.link.page.text
+    let old = h.storage.link.history
+    if text.is_empty() || text == old.now || h.score_path == "" { return }
+    if !storage_directory("${h.storage.root}/scores") { return }
+    let path = storage_memory_path(h.storage.root,h.score_path)
+    let history = StorageMemory { path: h.score_path.clone(), now: text.clone() }
+    let size = text.len() + old.now.len()
+    if old.now != "" && size <= 4194304 {
+        history.past.push(StoragePast { text: old.now.clone(), hand: hand })
+        for step in old.past {
+            if size + step.text.len() > 4194304 || history.past.len() == 32 { break }
+            size += step.text.len()
+            history.past.push(step.clone())
+        }
+    }
+    let saved = storage_atomic(path,std.json.encode(history),h.storage.link.memory_stamp)
+    if saved.error != "" { return }
+    h.storage.link.memory_stamp = move saved.stamp
+    h.storage.link.history = move history
+}
+
+priv fn storage_remembered(memory: StorageMemory, reference: StoragePage, base: str, next: u64) -> StoragePage needs { StorageOS, std.sys.Env } fails { StorageProblem } {
+    storage_require(memory.now != "" && memory.now != reference.text && !memory.past.is_empty() && memory.past[0].hand,"No earlier studio edit.")?
+    let now = storage_page(memory.now,base,next)?
+    for key in ["studio","name"] {
+        storage_require(j_get(now.score,key) == j_get(reference.score,key),"This is a different score.")?
+    }
+    now
+}
+
+priv fn storage_resume(mut h: Host, page: StoragePage, base: str, next: u64, path: str, move peaks: Vec<ViewDiskPeaks>) -> bool needs { HostIO } fails { StorageProblem } {
+    let (memory,stamp) = storage_recall(h.storage.root,path)
+    let latest = storage_remembered(memory,page,base,next) catch { StorageProblem { .. } => return false }
+    let previous = storage_page(memory.past[0].text,latest.music.project,next) catch { StorageProblem { .. } => return false }
+    let incoming = storage_page(page.text,latest.music.project,next)?
+    let restored = storage_merge(previous.music.project,latest.music.project,incoming.music.project) ?? ""
+    if restored == incoming.music.project && page.text != previous.text { return false }
+    let result = storage_replace(mut h,latest.music.project,"","$path.cadence","",false,move peaks)
+    storage_require(result.error == "",result.error)?
+    h.score_path = path.clone()
+    h.storage.link.memory_stamp = stamp.clone()
+    h.storage.link.history = move memory
+    latest.companion = page.companion.clone()
+    latest.stamp = ""
+    storage_record(mut h,latest,"Reopened score",true)
+    h.storage.link.blocked = page.stamp.clone()
+    storage_status(mut h,"The file may have been saved from an older copy. Choose the file or the last studio edit.",true,true)
+    true
+}

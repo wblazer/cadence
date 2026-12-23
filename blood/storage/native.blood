@@ -14,7 +14,7 @@ priv fn storage_replace(mut h: Host, project: str, path: str, media: str, stamp:
 }
 
 priv fn storage_load(mut h: Host, path: str, copy: bool) -> Reply needs { HostIO } {
-    if !path.starts_with("/") || !std.text.ascii_lower_str(path).ends_with(".cadence") { return Reply { error: "Choose an absolute .cadence project path." } }
+    if !path.starts_with("/") || path.contains("/../") || !std.text.ascii_lower_str(path).ends_with(".cadence") { return Reply { error: "Choose an absolute .cadence project path." } }
     let file = storage_read(path,STORAGE_LIMIT)
     if file.error != "" { return Reply { error: move file.error } }
     if !j_valid(file.text) || j_get(file.text,"version") != "1" || !j_get(file.text,"tracks").starts_with("[") {
@@ -29,14 +29,15 @@ priv fn storage_load(mut h: Host, path: str, copy: bool) -> Reply needs { HostIO
 }
 
 priv fn storage_save(mut h: Host, path: str, overwrite: bool) -> Reply needs { StorageOS } {
-    if !path.starts_with("/") || !std.text.ascii_lower_str(path).ends_with(".cadence") {
+    if !path.starts_with("/") || path.contains("/../") || !std.text.ascii_lower_str(path).ends_with(".cadence") {
         return Reply { error: "Choose an absolute .cadence project path." }
     }
-    if path.ends_with(".score.cadence") { return Reply { error: "This name is reserved for a linked score. Use Save As with another name." } }
+    if std.text.ascii_lower_str(path).ends_with(".score.cadence") { return Reply { error: "This name is reserved for a linked score. Use Save As with another name." } }
     let lock = storage_lock(h.storage.root,".save.lock")
     if lock < 0 { return Reply { error: "Cannot lock the library for saving. Try again in a moment." } }
     defer { storage_release(lock) }
     let existing = storage_current(path)
+    if existing == "" && !storage_unused(path) { return Reply { error: "Use a writable folder and a regular file, not a link." } }
     if path == h.path && (existing == "" || existing != h.storage.stamp) { return Reply { error: "File changed on disk. Save a copy with Ctrl Shift S." } }
     if existing != "" && !overwrite { return Reply { error: "File already exists: $path" } }
     let valid = model_validate(h.project)
@@ -66,7 +67,11 @@ priv fn storage_factory(mut h: Host, name: str) -> Reply needs { HostIO } {
     for row in storage_index() {
         if std.text.ascii_lower_str(j_str(row,"name")) != std.text.ascii_lower_str(name) { continue }
         let file = j_str(row,"file")
-        if storage_simple(file) { return storage_load(mut h,"${storage_env("CADENCE_CATALOG")}/$file",true) }
+        if storage_simple(file) {
+            let song = storage_resource(file)
+            if song.error != "" { return song }
+            return storage_replace(mut h,song.data,"","","",false,[])
+        }
     }
     Reply { error: "No such factory song: $name. Check the Cadence catalog." }
 }

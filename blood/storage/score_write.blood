@@ -20,6 +20,9 @@ priv struct StorageLink {
     push: u64 = 0
     observed: u64 = 0
     checkpoint: u64 = 0
+    pushed: bool = false
+    history: StorageMemory = StorageMemory {}
+    memory_stamp: str = ""
 }
 
 priv fn storage_mark() -> str needs { StorageOS } {

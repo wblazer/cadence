@@ -51,6 +51,16 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     storage_time(mut h)
     assert storage_read(path,STORAGE_SCORE_LIMIT).text == original.text
     std.sys.Stdio.eprintln("PASS open 40 notes; recording gate; outside edit preserves ID; Undo exact")
+    storage_change(mut h,id,"\"pitch\":74")
+    storage_time(mut h)
+    storage_check_result(host_travel(mut h,true))
+    storage_time(mut h)
+    storage_outside(path,std.text.replace(original.text,"D5 E5!","D5 A#4!"))
+    storage_time(mut h)
+    assert !h.score_trouble && j_u64(storage_example_note(h),"pitch") == 70
+    storage_check_result(host_travel(mut h,true))
+    storage_time(mut h)
+    std.sys.Stdio.eprintln("PASS fresh file edit after Undo is not mistaken for a stale hand edit")
     storage_change(mut h,id,"\"pitch\":73")
     storage_time(mut h)
     let hand = storage_read(path,STORAGE_SCORE_LIMIT)
@@ -89,6 +99,25 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     storage_check_result(storage_action(mut h,"unlink_score","{}"))
     assert h.score_path == "" && h.dirty
     std.sys.Stdio.eprintln("PASS keep Cadence, external text set aside, unlink restores native dirty state")
+    storage_outside(path,original.text)
+    storage_check_result(storage_action(mut h,"open",ask))
+    assert h.score_conflict && j_u64(storage_example_note(h),"pitch") == 79
+    storage_check_result(storage_action(mut h,"resolve_score","{\"keep\":\"file\"}"))
+    assert !h.score_conflict && j_u64(storage_example_note(h),"pitch") == 76
+    std.sys.Stdio.eprintln("PASS reopen recognizes stale score using persistent editor history")
+    let first = j_u64(storage_example_note(h),"id")
+    storage_change(mut h,first,"\"pitch\":73")
+    storage_time(mut h)
+    let stale = std.text.replace(original.text,"D5 B4 G4","D5 A4 G4")
+    storage_outside(path,stale)
+    storage_time(mut h)
+    assert !h.score_trouble && j_u64(storage_example_note(h),"pitch") == 73
+    let joined_text = storage_read(path,STORAGE_SCORE_LIMIT).text
+    assert joined_text.contains("D5 A4 G4") && joined_text.contains("D5 C#5!")
+    storage_outside(path,std.text.replace(stale,"D5 E5!","D5 F5!"))
+    storage_time(mut h)
+    assert h.score_trouble && h.score_conflict
+    std.sys.Stdio.eprintln("PASS stale outside copy preserves a separate hand edit and asks on conflicting pitch")
 }
 
 pub fn storage_check_pair(mut h: Host, file: str) needs { HostIO } {

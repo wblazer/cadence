@@ -99,3 +99,26 @@ priv fn storage_merge(base: str, here: str, file: str) -> str fails { StoragePro
     let tracks = storage_join(j_get(base,"tracks"),j_get(here,"tracks"),j_get(file,"tracks"),"Track")?
     j_set(body,"tracks",tracks)
 }
+
+priv fn storage_reconcile(h: Host, incoming: StoragePage) -> str fails { StorageProblem } {
+    let link = h.storage.link
+    let before = link.page.music.project
+    let outside = incoming.music.project.clone()
+    if link.trail.len() > 0 && incoming.text != link.page.text {
+        let last = link.trail.len() - 1
+        let previous = link.trail[last]
+        if incoming.text != previous.text {
+            for page in link.trail {
+                storage_require(page.text != incoming.text,"The file matches an older score. Choose the file or Cadence.")?
+            }
+            if link.pushed && before != previous.music.project {
+                let retained = storage_merge(previous.music.project,before,outside)?
+                if retained == before && outside != before {
+                    fail StorageProblem { message: "This copy would undo a recent studio edit. Choose the file or Cadence." }
+                }
+                outside = move retained
+            }
+        }
+    }
+    storage_merge(before,h.project,outside)?
+}
