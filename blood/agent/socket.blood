@@ -169,8 +169,10 @@ fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs {
         if reply.error.is_empty() && opened {
             reply.data = agent_status(h)
         }
-        if reply.error.is_empty() && h.generation != before && !h.previous.is_empty() && !host_one_of(op,["undo","redo","restore","checkpoint"]) {
-            reply.data = agent_committed(reply.data,h.previous[h.previous.len()-1].entry,h.generation)
+        if reply.error.is_empty() && h.generation != before && !host_one_of(op,["undo","redo","restore","checkpoint"]) {
+            reply.data = agent_committed(reply.data,h.version.entry,h.generation,h.document)
+        } else if reply.error.is_empty() && op == "edit" {
+            reply.data = agent_receipt(reply.data)
         }
         if reply.error.is_empty() && op == "export" { reply.data = agent_export_receipt(h,reply.data) }
     }

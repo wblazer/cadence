@@ -202,11 +202,11 @@ pub fn agent_status(h: Host) -> str {
     out.push(",\"save_name\":${j_quote(name)},\"save_bound\":${!h.path.is_empty()},\"seconds\":${agent_number(model_seconds_at(head,length))},\"bars\":${model_bars_until(head,length)},\"tempo_changes\":${j_items(j_get(map,"tempos")).len()},\"meter_changes\":${j_items(j_get(map,"meters")).len()},\"next_id\":${h.next_id}")
     let dragging = h.now < h.hand_until || (!h.midi.panel && midi_busy(h))
     out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty}")
-    out.push(",\"stretch\":${imports_status(h)}")
+    out.push(",\"version\":${h.document},\"stretch\":${imports_status(h)}")
     out.push(",\"take_editor\":${takes_status(h)}")
     let printed = plugins_status(h)
     if j_str(printed,"state") == "ready" && j_u64(printed,"revision") == h.generation {
-        printed = agent_committed(printed,undo,h.generation)
+        printed = agent_committed(printed,undo,h.generation,h.document)
         printed = j_set(printed,"created","{\"tracks\":[${j_u64(printed,"track")}],\"clips\":[${j_u64(printed,"clip")}],\"notes\":[]}")
     }
     out.push(",\"print\":$printed")

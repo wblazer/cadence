@@ -57,8 +57,9 @@ fn agent_receipt(data: str) -> str {
     out
 }
 
-fn agent_committed(data: str, undo: str, revision: u64) -> str {
+fn agent_committed(data: str, undo: str, revision: u64, version: u64) -> str {
     if j_u64(undo,"revision") != revision || j_get(undo,"label") == "" { return data.clone() }
     let out = if data.starts_with("{") { data.clone() } else { "{}" }
+    out = j_set(out,"version","$version")
     agent_receipt(j_set(j_set(out,"undo",undo),"changed","true"))
 }

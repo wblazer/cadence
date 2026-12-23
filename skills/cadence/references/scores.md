@@ -2,19 +2,19 @@
 
 `cadence_inspect` returns `score` when the open song follows a text file: `path`, `status`, `trouble`, `conflict`. Then phrases and structure can be edited as text. Without `score`, use MCP. Never create or link a score unless asked.
 
-**A saved score is live at once.** It is one step in Undo, not a take. For an idea the musician should compare first, use `propose`.
+**A saved score is live at once.** One Undo restores the previous version.
 
-For a new melodic layer in Blood, `cadence_sketch` stages a B directly
-from score cells, **with or without a linked file**. Don’t save a draft.
+For a new melodic layer, `cadence_sketch` writes an editable clip directly
+from score cells, **with or without a linked file**.
 Pass just the pattern body (`E3+B3:2!0.65 . G3`), a zero-based project
 `start`, optional total `repeats` and the current `if_revision`.
 Cells default to a beat: `+` joins a chord, `.` rests, `:1/2` takes half a
 beat, `~0.4` shortens a hold, `!0.65` sets velocity, `>0.02` nudges late.
 `|` is visual only. Fit the notes and holds inside the sketch and the
 sketch inside the song. This adds an independent track and clip, not a
-pattern definition or a link between repeats. Keep is the musician’s call.
+pattern definition or a link between repeats.
 
-**A score sync is not a native save.** If `cadence_inspect` shows `save_bound`, `dirty` still refers to that `.cadence` project. The studio's Save writes it even while the score is linked. With only a score, Save reports its automatic save status. Unlinking never writes the native project. Don't call `cadence_save` to force a score sync: it saves a native project. Overwrite only with approval and the current `if_revision`.
+**A score sync is not a native save.** When `save_bound` is true, `dirty` refers to the `.cadence` project. Saving a linked score does not save the native project. `cadence_save` writes a native project; it does not force score sync. Pin the revision and use `overwrite:true` only for the intended replacement.
 
 1. Read the file fresh. The studio writes hand edits into it, so an old copy is stale.
 2. Change only the lines you mean to. Keep IDs, comments and spacing. Never rewrite the whole file from memory.

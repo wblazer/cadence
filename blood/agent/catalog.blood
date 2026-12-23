@@ -304,7 +304,13 @@ fn agent_check_request(line: str) -> str {
             if !agent_local_name(std.json.decode<str>(raw) ?? "") { return "Use a local file name, not a path. List files first." }
         }
     }
-    if op == "edit" { return agent_check_edits(j_get(cmd,"edits")) }
+    if op == "edit" {
+        let label = j_str(cmd,"label")
+        if j_get(cmd,"label") != "" && (label.trim().is_empty() || label.len() > 256 || label.contains("\n") || label.contains("\r")) {
+            return "Use a short label"
+        }
+        return agent_check_edits(j_get(cmd,"edits"))
+    }
     if op == "stretch" {
         let targets = 0u64
         for key in ["bars","beats","seconds"] { if j_get(cmd,key) != "" { targets += 1 } }
