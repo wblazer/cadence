@@ -1,0 +1,75 @@
+namespace host
+
+fn agent_edit_names() -> Vec<str> {
+    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track track add_clip add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
+}
+
+priv fn agent_edit_fields(op: str) -> str {
+    match op {
+        "tempo" => "!bpm:n",
+        "tempo_point" => "!beat:n !bpm:n ramp:b from:n",
+        "remove_tempo" | "remove_meter" => "!beat:n",
+        "meter" => "!beat:n !numerator:u !denominator:u from:n",
+        "time_map" => "!bpm:n !map:obj",
+        "rename" => "!name:s",
+        "length" => "!beats:n",
+        "loop" => "start:n end:n enabled:b",
+        "swing" => "!amount:n",
+        "metronome" => "!enabled:b",
+        "master" => "!gain:n",
+        "add_track" => "id:u name:s instrument:s color:u",
+        "remove_track" => "!track:u",
+        "duplicate_track" => "!track:u id:u",
+        "move_track" => "!track:u !index:u",
+        "track" => "!track:u name:s color:u muted:b solo:b gain:n pan:n reverb:n delay:n",
+        "patch" => "!track:u !patch:obj",
+        "preset" => "!track:u !name:s",
+        "inserts" => "track:u !effects:list",
+        "automate" => "!track:u !param:s !points:list",
+        "performance" => "!clip:u !points:list",
+        "performance_range" => "!clip:u !controller:s !start:n !end:n !points:list",
+        "add_clip" => "!track:u id:u name:s !start:n !length:n notes:list",
+        "remove_clip" => "!clip:u",
+        "duplicate_clip" => "!clip:u id:u start:n track:u",
+        "clip" => "!clip:u track:u name:s start:n length:n muted:b audio:obj",
+        "split" => "!clip:u !beat:n id:u",
+        "add_notes" | "replace_notes" => "!clip:u !notes:list",
+        "remove_notes" => "!clip:u !notes:ids",
+        "note" => "!clip:u !note:u start:n length:n pitch:u velocity:n",
+        "transpose" => "!clip:u notes:ids !semitones:i",
+        "quantize" => "!clip:u notes:ids !grid:n strength:n",
+        "humanize" => "!clip:u notes:ids !timing:n !velocity:n seed:u",
+        "reverse" => "!clip:u notes:ids",
+        "velocity" => "!clip:u notes:ids !velocity:n",
+        _ => "",
+    }
+}
+
+fn agent_describe_edit(op: str, exact: bool) -> Reply {
+    let schema = agent_fields_schema(agent_edit_fields(op), op, true)
+    if exact { return Reply { data: schema } }
+    let help = match op {
+        "add_clip" | "add_notes" | "replace_notes" => "Use notes like [{\"start\":0,\"length\":0.5,\"pitch\":60,\"velocity\":0.8}]. Note starts are clip-relative. Omit id for allocation.",
+        "note" => "Change one note by stable note and clip ID. Supply only fields that should change.",
+        "patch" => "Update a track's sound, e.g. patch: {\"tone\":0.55}. Read track first. Only change the requested fields.",
+        "track" => "Change mix or track label. Pan goes from -1 (left) to 1 (right). Omit fields to preserve them.",
+        "tempo_point" => "Insert a BPM change. ramp:true glides from the previous point; from moves an existing marker.",
+        "performance_range" => "Change one controller in [start,end) in clip-relative beats. points is a list of {beat,value}.",
+        _ => "Use inside edit or propose. IDs are live project IDs. Time units are quarter-note beats.",
+    }
+    Reply { data: "{\"kind\":\"edit\",\"description\":${j_quote(help)},\"schema\":$schema}" }
+}
+
+fn agent_check_edits(raw: str, staged: bool) -> str {
+    let edits = j_items(raw)
+    if edits.is_empty() || edits.len() > 1024 { return "Supply 1–1024 edits; use describe for examples" }
+    let valid = agent_edit_names()
+    for i in 0u64..edits.len() {
+        let op = j_str(edits[i],"op")
+        if !valid.contains(op) { return "edits[$i]: Unknown edit $op; use describe for supported edits" }
+        if op == "comp" && !staged { return "Use propose to audition a comp before keeping it" }
+        let problem = agent_check_fields(edits[i],agent_edit_fields(op),op)
+        if !problem.is_empty() { return "edits[$i]: $problem" }
+    }
+    ""
+}

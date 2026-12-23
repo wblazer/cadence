@@ -1,0 +1,146 @@
+namespace host
+
+pub extern service AgentIO {
+    fn uid() -> u32 = "cadence_agent_uid"
+    fn now() -> u64 = "cadence_agent_now"
+    fn connect(path: [u8]) -> i32 = "cadence_agent_connect"
+    fn listen(path: [u8]) -> i32 = "cadence_agent_listen"
+    fn accept() -> i32 = "cadence_agent_accept"
+    fn connected(fd: i32) -> i32 = "cadence_agent_connected"
+    fn close(fd: i32) = "cadence_agent_close"
+    fn stop() = "cadence_agent_stop"
+    fn wait(fd: i32, writing: i32, ms: i32) -> i32 = "cadence_agent_wait"
+    fn read(fd: i32, mut dst: [u8]) -> i32 = "cadence_agent_read"
+    fn send(fd: i32, data: [u8]) -> i32 = "cadence_agent_send"
+    fn write(fd: i32, data: [u8]) -> i32 = "cadence_agent_write"
+    fn tty() -> i32 = "cadence_agent_tty"
+}
+
+const AGENT_INPUT: u64 = 1048576
+const AGENT_OUTPUT: u64 = 8388608
+const AGENT_BUSY: str = "Studio busy; wait for an outstanding call"
+const AGENT_LOST: str = "Studio reply lost; check the live revision before retrying any edit"
+
+struct AgentSocket {
+    fd: i32
+    deadline: u64
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    output: str = ""
+    sent: u64 = 0
+}
+
+pub struct AgentState {
+    clients: Vec<AgentSocket> = []
+    staged: u64 = 0
+    pending_links: str = ""
+    phrase: str = "null"
+    created: str = "{\"tracks\":[],\"clips\":[],\"notes\":[]}"
+    edits: str = "[]"
+    entry: str = "null"
+}
+
+fn agent_path() -> str needs { AgentIO, std.sys.Env } {
+    if std.sys.Env.var("CADENCE_SOCKET") is .Some(path) { return path }
+    let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let root = if runtime.starts_with("/") { runtime.clone() } else { "/tmp" }
+    "$root/cadence-${AgentIO.uid()}/studio.sock"
+}
+
+pub fn agent_start(mut h: Host) -> Reply needs { AgentIO, std.sys.Env } {
+        let path = agent_path()
+        let code = AgentIO.listen(path)
+        if code == 0 { h.socket = path; return Reply {} }
+        h.socket = ""
+        if code == -1 { return Reply { error: "CADENCE_SOCKET must be a short absolute socket path" } }
+        if code == -2 { return Reply { error: "Use a private directory you own (mode 0700) for CADENCE_SOCKET" } }
+        if code == -3 { return Reply { error: "Socket in use or unsafe; choose another CADENCE_SOCKET" } }
+        Reply { error: "Could not bind local studio control" }
+}
+
+pub fn agent_stop(mut h: Host) needs { AgentIO } {
+        for c in h.agent.clients { AgentIO.close(c.fd) }
+        h.agent.clients.clear()
+        AgentIO.stop()
+        h.socket = ""
+}
+
+fn agent_transmit(mut c: AgentSocket) -> i32 needs { AgentIO } {
+    let bytes: [u8] = c.output
+    let n = AgentIO.send(c.fd, bytes[c.sent..])
+    if n < 0 { return -1 }
+    c.sent += n.to_u64()
+    if c.sent == bytes.len { 1 } else { 0 }
+}
+
+fn agent_receive(mut c: AgentSocket, cap: u64) -> i32 needs { AgentIO } {
+    let buffer: [u8; 16384] = [0u8; 16384]
+    loop {
+        let n = AgentIO.read(c.fd, mut buffer)
+        if n <= 0 { return n }
+        let count = n.to_u64()
+        let end = std.bytes.find_byte(buffer, 0, count, 10u8)
+        if c.input.len() + end > cap { return -2 }
+        c.input.push_bytes(buffer[0..end])
+        if end < count { return if end+1 == count { 1 } else { -3 } }
+    }
+}
+
+fn agent_frame(value: str) -> str {
+    if value.contains("\n") || value.contains("\r") { return "${value.replace("\r"," ").replace("\n"," ")}\n" }
+    "$value\n"
+}
+
+fn agent_wire_error(reason: str) -> str { "{\"Err\":${j_quote(reason)}}" }
+
+fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs { HostIO } {
+    if !j_valid(line) { return agent_wire_error("Invalid JSON request") }
+    let problem = agent_check_request(line)
+    if !problem.is_empty() { return agent_wire_error(problem) }
+    if AgentIO.now() >= deadline || AgentIO.connected(fd) != 1 { return "" }
+    let revision = j_get(line, "if_revision")
+    let reply = Reply {}
+    if !revision.is_empty() && revision != "null" && j_u64(line, "if_revision") != h.generation {
+        reply.error = "Stale revision $revision; now ${h.generation}. Inspect status and rebuild the change."
+    } else {
+        reply = host_command(mut h, j_get(line, "command"), true)
+    }
+    let ok = reply.error.is_empty()
+    let error = if ok { "null" } else { j_quote(reply.error) }
+    let data = if ok { reply.data.clone() } else { "null" }
+    let result = "{\"Ok\":{\"ok\":$ok,\"revision\":${h.generation},\"data\":$data,\"error\":$error}}"
+    if result.len() > AGENT_OUTPUT { return agent_wire_error("Reply exceeds 8 MiB; inspect a smaller section or track") }
+    result
+}
+
+pub fn agent_tick(mut h: Host) needs { HostIO } {
+    if h.socket.is_empty() { return }
+        for _ in 0u64..8u64 {
+            let fd = AgentIO.accept()
+            if fd < 0 { break }
+            if h.agent.clients.len() >= 8 {
+                let _ = AgentIO.send(fd, agent_frame(agent_wire_error(AGENT_BUSY)))
+                AgentIO.close(fd)
+            } else {
+                h.agent.clients.push(AgentSocket { fd, deadline: AgentIO.now()+5000 })
+            }
+        }
+        let n = h.agent.clients.len()
+        for _ in 0u64..n {
+            if h.agent.clients.try_remove(0) is .Some(client) {
+                let c = move client
+                if AgentIO.now() >= c.deadline { AgentIO.close(c.fd); continue }
+                if c.output.is_empty() {
+                    let state = agent_receive(mut c, AGENT_INPUT)
+                    if state == 0 { h.agent.clients.push(move c); continue }
+                    if state == -1 || state == -3 { AgentIO.close(c.fd); continue }
+                    let result = if state == -2 { agent_wire_error("Message exceeds 1 MiB") }
+                        else { agent_dispatch(mut h, c.input.to_str() ?? "", c.fd, c.deadline) }
+                    if result.is_empty() { AgentIO.close(c.fd); continue }
+                    c.output = agent_frame(result)
+                    c.deadline = AgentIO.now()+5000
+                }
+                if agent_transmit(mut c) == 0 { h.agent.clients.push(move c) }
+                else { AgentIO.close(c.fd) }
+            }
+        }
+}

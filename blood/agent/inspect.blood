@@ -1,0 +1,254 @@
+namespace host
+
+fn agent_number(v: f64) -> str { std.json.encode<f64>(v) }
+
+fn agent_limit(command: str, fallback: u64) -> u64 {
+    if j_get(command,"limit").is_empty() { fallback } else { j_u64(command,"limit") }
+}
+
+fn agent_head(project: str) -> str {
+    let head = j_set(project,"media","")
+    j_set(head,"tracks","")
+}
+
+fn agent_measure(head: str, at: f64) -> str {
+    let index = model_bars_until(head,at)
+    if index > 0 && model_bar_start(head,index) > at+1e-9 { index -= 1 }
+    let start = model_bar_start(head,index)
+    let end = model_bar_start(head,index+1)
+    let n: u64 = 4
+    let d: u64 = 4
+    for m in j_items(j_get(j_get(head,"conductor"),"meters")) {
+        if j_f64(m,"beat") > at+1e-9 { break }
+        n = j_u64(m,"numerator")
+        d = j_u64(m,"denominator")
+    }
+    "{\"index\":$index,\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"numerator\":$n,\"denominator\":$d}"
+}
+
+fn agent_stamp(head: str, beat: f64) -> str {
+    let measure = agent_measure(head,beat)
+    let pulse = ((beat-j_f64(measure,"start")).max(0.0)*j_u64(measure,"denominator").to_f64()+1e-7).floor().to_u64()
+    let bar = j_u64(measure,"index")+1
+    let pad = if bar < 10 { "0" } else { "" }
+    "${pad}${bar}.${pulse/4+1}.${pulse%4+1}"
+}
+
+fn agent_conductor(h: Host, cmd: str) -> Reply {
+    let head = agent_head(h.project)
+    let rate = j_u64(host_transport(h),"sample_rate")
+    if rate == 0 { rate = 48000 }
+    if !j_get(cmd,"sample_rate").is_empty() { rate = j_u64(cmd,"sample_rate") }
+    if rate < 8000 || rate > 192000 { return Reply { error: "Use a sample rate of 8000–192000 Hz" } }
+    let at = h.beat
+    let seen = false
+    for field in ["beat","seconds","sample","bar"] {
+        if j_get(cmd,field).is_empty() { continue }
+        if seen { return Reply { error: "Specify only one of beat, seconds, sample or bar" } }
+        seen = true
+        let number = j_f64(cmd,field)
+        if number < 0.0 { return Reply { error: "Position must be nonnegative" } }
+        if field == "bar" {
+            let bar = j_u64(cmd,"bar")
+            if bar == 0 || bar > 262145 { return Reply { error: "Bar numbers start at 1 and must fit the timeline" } }
+            at = model_bar_start(head,bar-1)
+        } else if field == "sample" { at = model_beat_at(head,number/rate.to_f64()) }
+        else if field == "seconds" { at = model_beat_at(head,number) }
+        else { at = number }
+    }
+    if !(at >= 0.0 && at <= 16384.0) { return Reply { error: "Position must be within project bounds" } }
+    let map = j_get(head,"conductor")
+    let tempos = j_items(j_get(map,"tempos"))
+    let meters = j_items(j_get(map,"meters"))
+    let total = if tempos.len() > meters.len() { tempos.len() } else { meters.len() }
+    let from = j_u64(cmd,"offset")
+    let size = agent_limit(cmd,64)
+    if size == 0 || size > 256 { return Reply { error: "limit must be 1–256" } }
+    let seconds = model_seconds_at(head,at)
+    let measure = agent_measure(head,at)
+    let sample = (seconds*rate.to_f64()).round().to_u64()
+    let length = j_f64(head,"length")
+    let data = "{\"beat\":${agent_number(at)},\"bpm\":${agent_number(model_bpm_at(head,at))},\"seconds\":${agent_number(seconds)},\"sample\":$sample,\"sample_rate\":$rate,\"bar\":${j_u64(measure,"index")+1},\"measure\":$measure,\"position\":${j_quote(agent_stamp(head,at))}"
+    data.push(",\"opening_bpm\":${j_get(head,"bpm")},\"duration\":${agent_number(model_seconds_at(head,length))},\"bars\":${model_bars_until(head,length)},\"tempos\":${j_array(agent_page(tempos,from,size))},\"meters\":${j_array(agent_page(meters,from,size))},\"next_offset\":${agent_next(total,from,size)}}")
+    Reply { data }
+}
+
+priv fn agent_sample(raw: str) -> str {
+    if !raw.starts_with("{") { return "null" }
+    let rate = j_u64(raw,"sample_rate")
+    let disk = j_get(raw,"disk")
+    let frames = j_u64(disk,"frames")
+    let extra = ""
+    if disk.starts_with("{") {
+        let file = "${j_str(disk,"id")}.wav"
+        if frames <= 2305843009213693945u64 {
+            extra = ",\"disk\":{\"file\":${j_quote(file)},\"bytes\":${44+frames*8}}"
+        }
+    } else {
+        let encoded = j_str(raw,"pcm_f32le")
+        let bytes = encoded.len()/4*3
+        if bytes >= 3 && encoded.ends_with("=") { bytes -= 1 }
+        if bytes >= 2 && encoded.ends_with("==") { bytes -= 1 }
+        frames = bytes/8
+    }
+    let seconds = if rate == 0 { "null" } else { agent_number(frames.to_f64()/rate.to_f64()) }
+    "{\"name\":${j_quote(j_str(raw,"name"))},\"sample_rate\":$rate,\"frame_count\":$frames,\"seconds\":$seconds$extra}"
+}
+
+priv fn agent_media(project: str) -> str {
+    let items: Vec<str> = []
+    for row in j_items(j_get(project,"media")) {
+        items.push("{\"id\":${j_u64(row,"id")},\"sample\":${agent_sample(j_get(row,"sample"))}}")
+    }
+    j_array(items)
+}
+
+priv fn agent_media_id(media: str, id: u64) -> str {
+    if id == 0 { return "" }
+    let item = j_find(media,id)
+    if item.is_empty() { return "" }
+    j_set(j_get(item,"sample"),"id","$id")
+}
+
+priv fn agent_read_track(track: str, media: str) -> str {
+    let patch = j_get(track,"patch")
+    let sample = j_get(patch,"sample")
+    if sample.starts_with("{") { patch = j_set(patch,"sample",agent_sample(sample)) }
+    else {
+        let id = j_u64(track,"sample_source")
+        if id == 0 && media != "[]" {
+            for c in j_items(j_get(track,"clips")) {
+                id = j_u64(j_get(c,"audio"),"source")
+                if id != 0 { break }
+            }
+        }
+        if id != 0 { patch = j_set(patch,"sample",agent_media_id(media,id)) }
+    }
+    j_set(track,"patch",patch)
+}
+
+priv fn agent_slice(obj: str, field: str, offset: u64, size: u64, prefix: str) -> str {
+    let rows = j_items(j_get(obj,field))
+    let out = j_set(obj,field,j_array(agent_page(rows,offset,size)))
+    out = j_set(out,"${prefix}total","${rows.len()}")
+    j_set(out,"${prefix}next_offset",agent_next(rows.len(),offset,size))
+}
+
+priv fn agent_read_clip(project: str, track: u64, clip: str, cmd: str) -> Reply {
+    let out = j_set(clip,"track","$track")
+    let source = j_u64(j_get(clip,"audio"),"source")
+    if source != 0 { out = j_set(out,"media",agent_media_id(agent_media(project),source)) }
+    if !j_get(cmd,"offset").is_empty() || !j_get(cmd,"limit").is_empty() {
+        let offset = j_u64(cmd,"offset")
+        let size = agent_limit(cmd,48)
+        if size < 1 || size > 256 { return Reply { error: "limit must be 1–256" } }
+        out = agent_slice(out,"notes",offset,size,"")
+        if !j_get(clip,"performance").is_empty() { out = agent_slice(out,"performance",offset,size,"performance_") }
+        let takes = j_get(clip,"takes")
+        if takes.starts_with("{") {
+            let lanes = j_items(j_get(takes,"lanes"))
+            let picks = j_items(j_get(takes,"picks"))
+            let count = if lanes.len() > picks.len() { lanes.len() } else { picks.len() }
+            takes = j_set(takes,"lanes",j_array(agent_page(lanes,offset,size)))
+            takes = j_set(takes,"picks",j_array(agent_page(picks,offset,size)))
+            out = j_set(out,"takes",takes)
+            out = j_set(out,"take_lane_count","${lanes.len()}")
+            out = j_set(out,"take_phrase_count","${picks.len()}")
+            out = j_set(out,"takes_next_offset",agent_next(count,offset,size))
+        }
+    }
+    Reply { data: out }
+}
+
+priv fn agent_track_row(track: str, clips: u64) -> str {
+    let out = agent_pick(track,"id name muted solo gain pan")
+    out = j_set(out,"instrument",j_get(j_get(track,"patch"),"instrument"))
+    j_set(out,"clip_count","$clips")
+}
+
+fn agent_variation_info(h: Host) -> str {
+    if h.side.is_empty() { return "null" }
+    let author = if h.take_agent { "agent" } else { "you" }
+    "{\"label\":${j_quote(h.take_label)},\"side\":${j_quote(h.side)},\"author\":\"$author\"}"
+}
+
+pub fn agent_status(h: Host) -> str {
+    let head = agent_head(h.project)
+    let map = j_get(head,"conductor")
+    let length = j_f64(head,"length")
+    let rows: Vec<str> = []
+    for t in j_items(j_get(h.project,"tracks")) {
+        let clips = j_items(j_get(t,"clips"))
+        let items: Vec<str> = []
+        for c in clips {
+            if items.len() < 16 || j_u64(c,"id") == h.clip { items.push(agent_clip_summary(c)) }
+        }
+        rows.push(j_set(agent_track_row(t,clips.len()),"clips",j_array(items)))
+    }
+    let selection = host_selection(h)
+    if h.notes.len() > 256 { selection = j_set(selection,"notes",j_array(agent_page(j_items(j_get(selection,"notes")),0,256))) }
+    let history = host_history(h)
+    let edits = j_items(j_get(history,"edits"))
+    let undo = if edits.is_empty() { "null" } else { edits[0].clone() }
+    let name = j_str(head,"name")
+    if !h.path.is_empty() {
+        let parts = h.path.split("/")
+        if parts.len() > 0 { name = parts[parts.len()-1].clone() }
+        if name.ends_with(".cadence") { name = name[0..name.len()-8].clone() }
+    }
+    let out = agent_pick(head,"name bpm length swing looping loop_start loop_end master metronome")
+    out = out[0..out.len()-1].clone()
+    out.push(",\"save_name\":${j_quote(name)},\"save_bound\":${!h.path.is_empty()},\"seconds\":${agent_number(model_seconds_at(head,length))},\"bars\":${model_bars_until(head,length)},\"tempo_changes\":${j_items(j_get(map,"tempos")).len()},\"meter_changes\":${j_items(j_get(map,"meters")).len()},\"next_id\":${h.next_id}")
+    out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":${h.now < h.hand_until},\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
+    if !h.score_path.is_empty() {
+        out.push(",\"score\":{\"path\":${j_quote(h.score_path)},\"status\":${j_quote(h.score_status)},\"trouble\":${h.score_trouble},\"conflict\":${h.score_conflict}}")
+    }
+    out.push(",\"tracks\":${j_array(rows)}}")
+    out
+}
+
+fn agent_inspect(h: Host, command: str, op: str) -> Reply {
+    if op == "status" { return Reply { data: agent_status(h) } }
+    if op == "conductor" { return agent_conductor(h,command) }
+    let tracks = j_get(h.project,"tracks")
+    if op == "track" {
+        let track = j_find(tracks,j_u64(command,"track"))
+        if track.is_empty() { return Reply { error: "No such track" } }
+        return Reply { data: agent_read_track(track,agent_media(h.project)) }
+    }
+    if op == "clip" {
+        for t in j_items(tracks) {
+            let c = j_find(j_get(t,"clips"),j_u64(command,"clip"))
+            if !c.is_empty() { return agent_read_clip(h.project,j_u64(t,"id"),c,command) }
+        }
+        return Reply { error: "No such clip" }
+    }
+    if op == "project" {
+        let media = agent_media(h.project)
+        let out = agent_head(h.project)
+        if media != "[]" { out = j_set(out,"media",media) }
+        let parts: Vec<str> = []
+        for t in j_items(tracks) { parts.push(agent_read_track(t,media)) }
+        return Reply { data: j_set(out,"tracks",j_array(parts)) }
+    }
+    if op != "tracks" { return Reply { error: "Unknown read command" } }
+    let offset = j_u64(command,"offset")
+    let size = agent_limit(command,48)
+    if size == 0 || size > 256 { return Reply { error: "limit must be 1–256" } }
+    let channels = j_items(tracks)
+    let peaks = j_items(j_get(host_transport(h),"track_peaks"))
+    let rows: Vec<str> = []
+    for t in agent_page(channels,offset,size) {
+        let index = offset+rows.len()
+        let routing = j_get(t,"routing")
+        let row = agent_track_row(t,j_items(j_get(t,"clips")).len())
+        row = j_set(row,"index","$index")
+        row = j_set(row,"output",agent_get(routing,"output","null"))
+        row = j_set(row,"send_count","${j_items(j_get(routing,"sends")).len()}")
+        row = j_set(row,"duck_source",agent_get(j_get(routing,"duck"),"source","null"))
+        row = j_set(row,"print_source",agent_get(t,"print_source","null"))
+        row = j_set(row,"peak",if index < peaks.len() { peaks[index].clone() } else { "null" })
+        rows.push(row)
+    }
+    Reply { data: "{\"total\":${channels.len()},\"offset\":$offset,\"tracks\":${j_array(rows)},\"next_offset\":${agent_next(channels.len(),offset,size)},\"next_id\":${h.next_id}}" }
+}

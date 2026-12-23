@@ -1,0 +1,342 @@
+namespace host
+
+@derive(std.Json)
+struct AgentCounts {
+    before: u64 = 0
+    after: u64 = 0
+    edited: u64 = 0
+    added: u64 = 0
+    removed: u64 = 0
+    moved_in: u64 = 0
+    moved_out: u64 = 0
+    renumbered: u64 = 0
+    untouched: u64 = 0
+}
+
+struct AgentIndex {
+    head: str
+    tracks: Map<u64,str> = Map.new()
+    parts: Map<u64,str> = Map.new()
+    parents: Map<u64,u64> = Map.new()
+    owners: Map<u64,u64> = Map.new()
+    notes: Map<u64,str> = Map.new()
+    order: Vec<u64> = []
+    clips: Vec<u64> = []
+}
+
+struct AgentReview {
+    domains: Set<str> = Set.new()
+    notes: AgentCounts = AgentCounts {}
+    lines: Vec<str> = []
+    settings: Vec<str> = []
+    clips: Vec<str> = []
+    total: u64 = 0
+    target: u64 = 0
+    offset: u64 = 0
+    limit: u64 = 48
+    shown: u64 = 0
+    omitted: Vec<str> = []
+}
+
+priv fn agent_index(project: str) -> AgentIndex {
+    let idx = AgentIndex { head: agent_head(project) }
+    for t in j_items(j_get(project,"tracks")) {
+        let track = j_u64(t,"id")
+        idx.tracks.insert(track,j_set(t,"clips",""))
+        idx.order.push(track)
+        for c in j_items(j_get(t,"clips")) {
+            let clip = j_u64(c,"id")
+            idx.parents.insert(clip,track)
+            idx.parts.insert(clip,c.clone())
+            idx.clips.push(clip)
+            for note in j_items(j_get(c,"notes")) {
+                let id = j_u64(note,"id")
+                idx.owners.insert(id,clip)
+                idx.notes.insert(id,note.clone())
+            }
+        }
+    }
+    idx
+}
+
+fn agent_same(a: str, b: str) -> bool {
+    if a == b { return true }
+    if a.is_empty() || b.is_empty() { return false }
+    if a.starts_with("{") && b.starts_with("{") {
+        let names = j_keys(a)
+        if names.len() != j_keys(b).len() { return false }
+        for name in names { if !agent_same(j_get(a,name),j_get(b,name)) { return false } }
+        return true
+    }
+    if a.starts_with("[") && b.starts_with("[") {
+        let x = j_items(a)
+        let y = j_items(b)
+        if x.len() != y.len() { return false }
+        for i in 0u64..x.len() { if !agent_same(x[i],y[i]) { return false } }
+        return true
+    }
+    if a.starts_with("\"") && b.starts_with("\"") { return (std.json.decode<str>(a) ?? "") == (std.json.decode<str>(b) ?? "") }
+    (std.num.parse_f64(a) ?? std.f64.INFINITY) == (std.num.parse_f64(b) ?? -std.f64.INFINITY)
+}
+
+fn agent_union(a: Vec<u64>, b: Vec<u64>) -> Vec<u64> {
+    let out = b.clone()
+    let seen: Set<u64> = Set.new()
+    for id in b { seen.insert(id) }
+    for id in a { if !seen.contains(id) { out.push(id) } }
+    out
+}
+
+priv fn agent_plain(x: f64) -> str {
+    if x.abs() < 1e12 && x == x.round() { return "${x.to_i64()}" }
+    agent_number(x)
+}
+
+priv fn agent_pan(v: f64) -> str {
+    if v == 0.0 { return "center" }
+    let side = if v < 0.0 { "L" } else { "R" }
+    "$side${agent_plain((v.abs()*10000.0).round()/100.0)}"
+}
+
+priv fn agent_setting(mut d: AgentReview, changes: Vec<str>, track: u64, name: str) {
+    if changes.is_empty() { return }
+    let id = if track == 0 { "" } else { "\"track\":$track," }
+    d.settings.push("{$id\"name\":${j_quote(name)},\"changes\":${std.json.encode(changes)}}")
+    let label = if track == 0 { "" } else { "$name · " }
+    d.lines.push("$label${std.text.join(changes,", ")}")
+}
+
+priv fn agent_settings(mut d: AgentReview, x: str, y: str, track: u64) {
+    if x == y { return }
+    let changes: Vec<str> = []
+    let name = if track == 0 { "Song" } else if y.is_empty() { j_str(x,"name") } else { j_str(y,"name") }
+    if x.is_empty() || y.is_empty() {
+        d.domains.insert("tracks")
+        changes.push(if x.is_empty() { "track added" } else { "track removed" })
+    }
+    let keys = j_keys(x)
+    for k in j_keys(y) { if !keys.contains(k) { keys.push(k.clone()) } }
+    for key in keys {
+        let before = j_get(x,key)
+        let after = j_get(y,key)
+        if agent_same(before,after) { continue }
+        let domain = match key {
+            "bpm" | "conductor" | "swing" => "tempo",
+            "patch" | "sample_source" => "sound",
+            "inserts" | "plugins" => "effects",
+            "automation" => "automation",
+            "routing" | "gain" | "pan" | "reverb" | "delay" | "muted" | "solo" | "master" => "mix",
+            "midi" | "midi_routes" | "midi_learn" => "midi",
+            _ => if track == 0 { "song" } else { "tracks" },
+        }
+        if x.is_empty() || y.is_empty() {
+            if domain == "sound" || (domain == "effects" && before != "[]" && after != "[]") { d.domains.insert(domain) }
+            continue
+        }
+        d.domains.insert(domain)
+        if key == "bpm" { changes.push("Opening tempo ${agent_plain(j_f64(x,key))} → ${agent_plain(j_f64(y,key))} BPM") }
+        else if key == "pan" { changes.push("pan ${agent_pan(j_f64(x,key))} → ${agent_pan(j_f64(y,key))}") }
+        else if before.len() <= 64 && after.len() <= 64 && !before.starts_with("[") && !before.starts_with("{") && !after.starts_with("[") && !after.starts_with("{") {
+            changes.push("$key ${agent_get(x,key,"unset")} → ${agent_get(y,key,"unset")}")
+        } else {
+            changes.push("$key changed")
+            if d.omitted.len() < 24 { d.omitted.push("$name: inspect $key on each side for details.") }
+        }
+    }
+    agent_setting(mut d,changes,track,name)
+}
+
+priv fn agent_pitch(n: u64) -> str {
+    let letters: Vec<str> = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"]
+    "${letters[n%12]}${(n/12).to_i64()-1}"
+}
+
+priv fn agent_row(a: AgentIndex, b: AgentIndex, id: u64, kind: str) -> str {
+    let x = a.notes.get(id) ?? ""
+    let y = b.notes.get(id) ?? ""
+    let removed = y.is_empty()
+    let n = if removed { x.clone() } else { y.clone() }
+    let old = a.owners.get(id) ?? 0u64
+    let current = b.owners.get(id) ?? 0u64
+    let clip = if removed { a.parts.get(old) ?? "" } else { b.parts.get(current) ?? "" }
+    let beat = j_f64(n,"start")
+    let at = beat + j_f64(clip,"start")
+    let stamp = if removed { agent_stamp(a.head,at) } else { agent_stamp(b.head,at) }
+    let row = "{\"note\":$id,\"change\":\"$kind\",\"beat\":${agent_number(beat)},\"song_beat\":${agent_number(at)},\"at\":${j_quote(stamp)}}"
+    let parts: Vec<str> = []
+    if kind != "edited" {
+        if !x.is_empty() { row = j_set(row,"was",j_set(x,"id","")) }
+        if !y.is_empty() { row = j_set(row,"now",j_set(y,"id","")) }
+        if kind == "moved" { row = j_set(row,"from_clip","$old") }
+        parts.push("$kind ${agent_pitch(j_u64(n,"pitch"))}")
+    } else {
+        for field in ["pitch","start","length","velocity"] {
+            let from = j_f64(x,field)
+            let to = j_f64(y,field)
+            if from == to { continue }
+            row = j_set(row,field,"[${j_get(x,field)},${j_get(y,field)}]")
+            if field == "pitch" { parts.push("${agent_pitch(from.to_u64())} → ${agent_pitch(to.to_u64())}") }
+            else { parts.push("$field ${agent_plain(from)} → ${agent_plain(to)}") }
+        }
+    }
+    j_set(row,"text",j_quote(std.text.join(parts,", ")))
+}
+
+priv fn agent_total(mut all: AgentCounts, n: AgentCounts) {
+    all.before += n.before
+    all.after += n.after
+    all.edited += n.edited
+    all.removed += n.removed
+    all.added += n.added
+    all.moved_in += n.moved_in
+    all.moved_out += n.moved_out
+    all.untouched += n.untouched
+}
+
+priv fn agent_clip_diff(mut d: AgentReview, a: AgentIndex, b: AgentIndex, clip: u64) {
+    let x = a.parts.get(clip) ?? ""
+    let y = b.parts.get(clip) ?? ""
+    let old = a.parents.get(clip) ?? 0u64
+    let current = b.parents.get(clip) ?? 0u64
+    if x == y && old == current && clip != d.target {
+        let count = j_items(j_get(x,"notes")).len()
+        d.notes.before += count
+        d.notes.after += count
+        d.notes.untouched += count
+        return
+    }
+    let c = if y.is_empty() { x.clone() } else { y.clone() }
+    let track = if y.is_empty() { old } else { current }
+    let name = j_str(c,"name")
+    let title = j_str(if y.is_empty() { a.tracks.get(old) ?? "" } else { b.tracks.get(current) ?? "" },"name")
+    let start = j_f64(c,"start")
+    let stamp = if y.is_empty() { agent_stamp(a.head,start) } else { agent_stamp(b.head,start) }
+    let changes: Vec<str> = []
+    let details: Vec<str> = []
+    if old != current {
+        d.domains.insert("clips")
+        changes.push(if old == 0 { "clip added" } else if current == 0 { "clip removed" } else { "track $old → $current" })
+    }
+    if !x.is_empty() && !y.is_empty() {
+        for k in ["start","length","name","muted"] {
+            if agent_same(j_get(x,k),j_get(y,k)) { continue }
+            d.domains.insert("clips")
+            changes.push("$k ${j_get(x,k)} → ${j_get(y,k)}")
+        }
+    }
+    for k in ["audio","takes"] {
+        if !agent_same(j_get(x,k),j_get(y,k)) {
+            d.domains.insert("audio")
+            changes.push("$k changed")
+            if d.omitted.len() < 24 { d.omitted.push("Inspect clip $clip for $k detail.") }
+        }
+    }
+    let ex = agent_get(x,"performance","[]")
+    let ey = agent_get(y,"performance","[]")
+    let expression = !agent_same(ex,ey)
+    if expression {
+        d.domains.insert("expression")
+        details.push("expression changed")
+        if d.omitted.len() < 24 { d.omitted.push("Inspect clip $clip for expression points.") }
+    }
+    let n = AgentCounts {}
+    let rows: Vec<str> = []
+    let count: u64 = 0
+    let take = if d.target > 0 { d.target == clip } else { d.total >= d.offset && d.clips.len() < 16 }
+    let from = if d.target > 0 { d.offset } else { 0u64 }
+    let delta: i64 = 0
+    let pitch_only = true
+    for note in j_items(j_get(x,"notes")) {
+        let id = j_u64(note,"id")
+        n.before += 1
+        if b.owners.contains(id) {
+            if (b.owners.get(id) ?? 0) != clip { n.moved_out += 1 }
+            continue
+        }
+        n.removed += 1
+        if take && count >= from && d.shown < d.limit { rows.push(agent_row(a,b,id,"removed")); d.shown += 1 }
+        count += 1
+    }
+    for note in j_items(j_get(y,"notes")) {
+        let id = j_u64(note,"id")
+        n.after += 1
+        let kind = "added"
+        let before = a.notes.get(id) ?? ""
+        if before.is_empty() { n.added += 1 }
+        else if (a.owners.get(id) ?? 0) != clip { kind = "moved"; n.moved_in += 1 }
+        else if agent_same(before,note) { n.untouched += 1; continue }
+        else {
+            kind = "edited"
+            let shift = j_u64(note,"pitch").to_i64()-j_u64(before,"pitch").to_i64()
+            if n.edited == 0 { delta = shift }
+            if delta != shift || shift == 0 { pitch_only = false }
+            for k in ["start","length","velocity"] { if j_f64(before,k) != j_f64(note,k) { pitch_only = false } }
+            n.edited += 1
+        }
+        if take && count >= from && d.shown < d.limit { rows.push(agent_row(a,b,id,kind)); d.shown += 1 }
+        count += 1
+    }
+    agent_total(mut d.notes,n)
+    let changed = count > 0 || n.moved_out > 0 || expression || !changes.is_empty()
+    if !changed && clip != d.target { return }
+    if count > 0 || n.moved_out > 0 { d.domains.insert("notes") }
+    if n.edited > 0 {
+        let summary = "${n.edited} of ${n.before} notes changed"
+        if pitch_only {
+            let shift = if delta == -12 { "down an octave" } else if delta == 12 { "up an octave" } else { "shifted $delta semitones" }
+            summary = "${n.edited} of ${n.before} notes $shift, same start, length and velocity"
+        }
+        details.push(summary)
+    }
+    if n.added > 0 { details.push("${n.added} notes added") }
+    if n.removed > 0 { details.push("${n.removed} notes removed") }
+    if n.moved_in > 0 { details.push("${n.moved_in} notes moved in") }
+    if n.moved_out > 0 { details.push("${n.moved_out} notes moved out") }
+    for detail in changes { details.push(detail.clone()) }
+    if changed {
+        d.total += 1
+        d.lines.push("$stamp · $title · ${std.text.join(details,", ")}")
+    }
+    if !take { return }
+    if rows.len() < count && d.omitted.len() < 24 { d.omitted.push("Page variation with clip $clip, offset and limit for all $count note changes.") }
+    let kind = if x.is_empty() { "added" } else if y.is_empty() { "removed" } else if !changed { "unchanged" } else { "edited" }
+    let body = "{\"clip\":$clip,\"track\":$track,\"name\":${j_quote(name)},\"track_name\":${j_quote(title)},\"start\":${agent_number(start)},\"at\":${j_quote(stamp)},\"change\":\"$kind\",\"changes\":${std.json.encode(changes)},\"notes\":${std.json.encode(n)}"
+    body.push(",\"expression\":{\"before\":${j_items(ex).len()},\"after\":${j_items(ey).len()},\"changed\":$expression},\"rows\":${j_array(rows)},\"rows_total\":$count,\"next_offset\":${agent_next(count,from,rows.len())}}")
+    d.clips.push(body)
+}
+
+fn agent_diff(original: str, alternative: str, cmd: str) -> Reply {
+    let d = AgentReview { target: j_u64(cmd,"clip"), offset: j_u64(cmd,"offset"), limit: agent_limit(cmd,48) }
+    if d.limit == 0 || d.limit > 256 { return Reply { error: "limit must be 1–256" } }
+    let a = agent_index(original)
+    let b = agent_index(alternative)
+    if !j_get(cmd,"clip").is_empty() && !a.parts.contains(d.target) && !b.parts.contains(d.target) {
+        return Reply { error: "No clip ${d.target} on either side" }
+    }
+    for clip in agent_union(a.clips,b.clips) { agent_clip_diff(mut d,a,b,clip) }
+    agent_settings(mut d,a.head,b.head,0)
+    if a.order != b.order {
+        d.domains.insert("tracks")
+        if a.order.len() == b.order.len() { d.lines.push("Track order changed") }
+    }
+    for track in agent_union(a.order,b.order) { agent_settings(mut d,a.tracks.get(track) ?? "",b.tracks.get(track) ?? "",track) }
+    if !agent_same(j_get(original,"media"),j_get(alternative,"media")) { d.domains.insert("audio"); d.lines.push("Audio sources changed") }
+    let changed: Vec<str> = []
+    let unchanged: Vec<str> = []
+    for domain in std.text.split_whitespace("notes expression clips audio tracks sound effects automation mix tempo song midi") {
+        if d.domains.contains(domain) { changed.push(domain.clone()) } else { unchanged.push(domain.clone()) }
+    }
+    let title = "No musical changes"
+    if !changed.is_empty() { title = "Changed: ${std.text.join(changed,", ")}" }
+    if d.notes.edited > 0 && d.notes.added+d.notes.removed+d.notes.moved_in == 0 {
+        title = if d.notes.edited == 1 { "1 note changed" } else { "${d.notes.edited} notes changed" }
+        if changed.len() > 1 { title.push(", plus ${std.text.join(agent_page(changed,1,changed.len()),", ")}") }
+    }
+    if d.clips.len() < d.total { d.omitted.push("Page variation by offset for all ${d.total} changed clips.") }
+    if d.settings.len() > 160 { d.omitted.push("Inspect individual tracks to see the remaining settings.") }
+    let lines = agent_page(d.lines,0,12)
+    let next = if d.target == 0 { agent_next(d.total,d.offset,d.clips.len()) } else { "null" }
+    let raw = "{\"title\":${j_quote(title)},\"lines\":${std.json.encode(lines)},\"lines_omitted\":${d.lines.len()-lines.len()},\"changed\":${std.json.encode(changed)},\"unchanged\":${std.json.encode(unchanged)},\"notes\":${std.json.encode(d.notes)}"
+    raw.push(",\"complete\":${d.omitted.is_empty()},\"omitted\":${std.json.encode(d.omitted)},\"clips\":${j_array(d.clips)},\"clips_total\":${d.total},\"next_offset\":$next,\"settings\":${j_array(agent_page(d.settings,0,160))},\"settings_total\":${d.settings.len()}}")
+    Reply { data: raw }
+}
