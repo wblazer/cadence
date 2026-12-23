@@ -5,6 +5,6 @@ Package {
         Batch { name: "renderer", include: ["blood/sound/*.blood"] }
     ]
     ffi: Ffi {
-        symbols: ["cadence_grid_check_v1", "cadence_grid_run_v1", "cadence_grid_tick_v1", "cadence_audio_*", "sinf", "cosf", "exp2f", "expf", "tanf", "powf", "sqrtf", "log1p", "expm1", "exp2"]
+        symbols: ["cadence_grid_check_v1", "cadence_grid_run_v1", "cadence_grid_tick_v1", "cadence_audio_*", "cadence_plugins_*", "sinf", "cosf", "exp2f", "expf", "tanf", "powf", "sqrtf", "log1p", "expm1", "exp2"]
     }
 }

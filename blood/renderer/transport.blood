@@ -3,6 +3,7 @@ namespace cadence_sound
 @repr(C)
 @derive(Copy)
 pub struct Session {
+    plugins: PluginsClock = PluginsClock {}
     stream: StreamState = StreamState {}
     sr: f32 = 48000.0
     offline: u8 = 0
@@ -32,6 +33,7 @@ pub struct Session {
     tail_position: f64 = 0.0
     tick: u64 = 0
     beat: f64 = 0.0
+    audible_beat: f64 = 0.0
     fx_beat: f64 = 0.0
     seconds: f64 = 0.0
     error: f64 = 0.0
@@ -123,7 +125,7 @@ priv fn priority(v: Player, tracks: [Track]) -> f32 {
 priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [Player], hit: Note, elapsed: f64, live: bool) needs { Math, Dsp } {
     let t = tracks[hit.track]
     if t.active == 0 { return }
-    if t.instrument == 9 && hat(hit.key) {
+    if t.external == 0 && t.instrument == 9 && hat(hit.key) {
         for i in 0..s.active {
             if voices[i].hit.track == hit.track && hat(voices[i].hit.key) {
                 voices[i].voice.released = 1
@@ -140,7 +142,11 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
         if t.active == 0 && tracks[voices[slot].hit.track].active != 0 { return }
         declick(mut s)
     }
-    start_voice(mut voices[slot], hit, t, lanes[hit.track], s.sr, elapsed, live)
+    if t.external != 0 {
+        voices[slot] = Player { hit: hit, live: flag(live) }
+    } else {
+        start_voice(mut voices[slot], hit, t, lanes[hit.track], s.sr, elapsed, live)
+    }
     s.quiet = 0
 }
 
@@ -162,7 +168,7 @@ priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [No
         lo -= 1
         let e = notes[lo]
         if e.last_off <= beat { break }
-        if e.off <= beat || tracks[e.track].instrument == 9 { continue }
+        if e.off <= beat || (tracks[e.track].external == 0 && tracks[e.track].instrument == 9) { continue }
         let elapsed = if tempi.len() == 1 { (beat - e.start) * 60.0 / tempi[0].bpm } else { to_seconds(tempi, beat) - to_seconds(tempi, e.start) }
         strike(mut s, tracks, lanes, mut voices, e, elapsed, false)
     }

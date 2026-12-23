@@ -57,6 +57,7 @@ pub struct Track {
     route_count: u64 = 0
     curves: [Curve; 9] = [Curve {}; 9]
     active: u8 = 1
+    external: u8 = 0
 }
 
 @repr(C)
@@ -252,15 +253,15 @@ priv fn value_at(curve: Curve, points: [Point], beat: f64) -> f32 {
     lerp(a.value, b.value, ((beat - a.beat) / (b.beat - a.beat)).to_f32())
 }
 
-priv fn controls(t: Track, mut lane: MixLane, points: [Point], beat: f64) needs { Dsp } {
-    let gain = value_at(t.curves[0], points, beat)
-    let pan = clamp(value_at(t.curves[1], points, beat), -1.0, 1.0)
+priv fn controls(t: Track, mut lane: MixLane, points: [Point], beat: f64, delayed: f64) needs { Dsp } {
+    let gain = value_at(t.curves[0], points, delayed)
+    let pan = clamp(value_at(t.curves[1], points, delayed), -1.0, 1.0)
     lane.level = [gain * Dsp.sqrt(1.0 - pan), gain * Dsp.sqrt(1.0 + pan)]
     lane.tone = value_at(t.curves[2], points, beat)
     lane.resonance = value_at(t.curves[3], points, beat)
     lane.morph = value_at(t.curves[4], points, beat)
     lane.motion = value_at(t.curves[5], points, beat)
     lane.width = value_at(t.curves[6], points, beat)
-    lane.reverb = value_at(t.curves[7], points, beat)
-    lane.delay = value_at(t.curves[8], points, beat)
+    lane.reverb = value_at(t.curves[7], points, delayed)
+    lane.delay = value_at(t.curves[8], points, delayed)
 }

@@ -44,6 +44,8 @@ priv fn count(node: std.json.DocNode, key: str) -> u64 {
 @repr(C)
 @derive(Copy)
 pub struct Layout {
+    racks: u64 = 0
+    alignment: u64 = 0
     tracks: u64 = 0
     notes: u64 = 0
     tempos: u64 = 1
@@ -73,7 +75,7 @@ priv fn sample_layout(mut n: Layout, sample: std.json.DocNode) {
 }
 
 @export("cadence_audio_layout")
-pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8) -> u32 {
+pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8) -> u32 needs { RackIO } {
     if out.len() != 1 || sr < 8000 || sr > 192000 { return 0 }
     let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
     let root = doc.root()
@@ -135,6 +137,7 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8
     if n.notes > BASE_VOICES { n.voices = std.num.min(MAX_VOICES, n.notes + BASE_VOICES) }
     n.wires = mix_wires(root)
     n.delay = mix_storage(root, sr.to_f32())
+    if !plugins_layout(tracks, sr, mut n) { return 0 }
     out[0] = n
     1
 }

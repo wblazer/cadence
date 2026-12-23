@@ -13,7 +13,7 @@ sdk=$("$dev" path)
 mkdir -p "$tmp/blood/sound"
 cp -R "$sdk/std" "$tmp/"
 cp "$root"/blood/sound/grid.blood "$root"/blood/sound/modules.blood "$root"/blood/sound/rhythm.blood "$tmp/blood/sound/"
-cp "$src"/*.blood "$tmp/blood/sound/"
+cp "$src"/*.blood "$root"/blood/plugins/render/*.blood "$tmp/blood/sound/"
 for d in mixer grid media; do
   if [ -d "$src/$d" ]; then cp "$src/$d"/*.blood "$tmp/blood/sound/"; fi
 done
@@ -24,8 +24,9 @@ cd "$tmp"
 ${CC:-cc} -std=c11 -fPIC -O3 -Wall -Wextra -Werror -I"$tmp" -c "$src/renderer.c" -o renderer.o
 ${CC:-cc} -std=c11 -fPIC -O3 -Wall -Wextra -Werror -c "$src/media/files.c" -o files.o
 ${CC:-cc} -std=c11 -fPIC -O3 -Wall -Wextra -Werror -c "$src/media/worker.c" -o worker.o
-ld -r --force-group-allocation --whole-archive libcadence_renderer.a renderer.o files.o worker.o -o renderer-all.o
-objcopy -w -G 'cadence_renderer_*' -G cadence_media_load_pcm renderer-all.o renderer-local.o
+${CC:-cc} -std=c11 -fPIC -O3 -Wall -Wextra -Werror -c "$root/blood/plugins/render/ipc.c" -o ipc.o
+ld -r --force-group-allocation --whole-archive libcadence_renderer.a renderer.o files.o worker.o ipc.o -o renderer-all.o
+objcopy -w -G 'cadence_renderer_*' -G 'cadence_plugins_*' -G cadence_media_load_pcm renderer-all.o renderer-local.o
 rm libcadence_renderer.a
 ar rcs libcadence_renderer.a renderer-local.o
 cp libcadence_renderer.a "$src/renderer.h" "$out/"

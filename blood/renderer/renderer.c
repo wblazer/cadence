@@ -20,6 +20,7 @@ int cadence_media_load_pcm(const char *media_dir, const char *cache_dir, const u
 }
 
 #define ARRAY_FIELDS(X) \
+    X(PluginRack, racks, racks) \
     X(Track, tracks, tracks) \
     X(MixLane, lanes, tracks) \
     X(Note, notes, notes) \
@@ -41,6 +42,7 @@ struct CadenceRenderer {
     cadence_sound_Layout layout;
     cadence_sound_Session session;
     cadence_sound_MixState mix;
+    float *alignment;
     float *delay;
     float *pcm;
     uintptr_t reader;
@@ -59,12 +61,14 @@ extern uint32_t cadence_audio_block(
     cadence_sound_MixWire *, size_t, float *, size_t, cadence_sound_GridInsert *, size_t,
     cadence_sound_Region *, size_t, const cadence_sound_Take *, size_t,
     const cadence_sound_Pick *, size_t, const float *, size_t,
-    cadence_sound_Page *, size_t,
+    cadence_sound_Page *, size_t, cadence_sound_PluginRack *, size_t, float *, size_t,
     float *, size_t, uint32_t, uint64_t, uint8_t, double);
 
 void cadence_renderer_free(CadenceRenderer *r) {
     if (!r) return;
     cadence_audio_reader_free(r->reader);
+    if (r->racks) cadence_audio_plugins_free(r->racks, r->layout.racks);
+    free(r->alignment);
 #define RELEASE(type, name, n) free(r->name);
     ARRAY_FIELDS(RELEASE)
 #undef RELEASE
@@ -80,7 +84,8 @@ void cadence_renderer_free(CadenceRenderer *r) {
     &(r)->mix, 1, (r)->strips, (r)->layout.tracks, (r)->effects, (r)->layout.effects, \
     (r)->wires, (r)->layout.wires, (r)->delay, (r)->layout.delay, (r)->grid, (r)->layout.tracks, \
     (r)->regions, (r)->layout.regions, (r)->takes, (r)->layout.takes, (r)->picks, (r)->layout.picks, \
-    (r)->pcm, (r)->layout.samples, (r)->pages, (r)->layout.pages
+    (r)->pcm, (r)->layout.samples, (r)->pages, (r)->layout.pages, \
+    (r)->racks, (r)->layout.racks, (r)->alignment, (r)->layout.alignment
 
 static void *storage(size_t *budget, size_t n, size_t width) {
     if (!n) n = 1;
@@ -110,6 +115,7 @@ CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t l
     r->name = storage(&remaining, r->layout.n, sizeof(*r->name)); \
     if (!r->name) goto failed;
     ARRAY_FIELDS(ALLOCATE)
+    ALLOCATE(float, alignment, alignment)
     ALLOCATE(float, delay, delay)
     ALLOCATE(float, pcm, samples)
 #undef ALLOCATE
@@ -130,7 +136,7 @@ CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t l
     if (result == 1) return r;
     if (result == 2) reason = "Invalid Grid patch, cable or effect path";
     if (result == 3) reason = "Missing or invalid source audio, region or take";
-    if (result == 4) reason = "Live plug-in processing is unavailable";
+    if (result == 4) reason = "Active plug-in is unavailable, unapproved, changed or failed isolation";
 failed:
     if (error && cap) snprintf(error, cap, "%s", reason);
     cadence_renderer_free(r);
@@ -154,7 +160,7 @@ uint64_t cadence_renderer_release_at(CadenceRenderer *r, double end_beat) {
     return cadence_audio_release(&r->session, 1, r->tempi, r->layout.tempos, end_beat);
 }
 size_t cadence_renderer_tracks(const CadenceRenderer *r) { return r->layout.tracks; }
-double cadence_renderer_beat(const CadenceRenderer *r) { return r->session.beat; }
+double cadence_renderer_beat(const CadenceRenderer *r) { return r->session.audible_beat; }
 int cadence_renderer_playing(const CadenceRenderer *r) { return r->session.playing; }
 double cadence_renderer_seconds_at(const CadenceRenderer *r, double beat) {
     return cadence_audio_seconds(r->tempi, r->layout.tempos, beat);
@@ -184,7 +190,7 @@ void cadence_renderer_expression(CadenceRenderer *r, uint64_t track, int32_t ben
 int cadence_renderer_media_status(const CadenceRenderer *r) {
     return r->session.stream.failed ? -1 : r->session.stream.hold ? 0 : 1;
 }
-int cadence_renderer_failed(const CadenceRenderer *r) { return r->session.stream.failed != 0; }
+int cadence_renderer_failed(const CadenceRenderer *r) { return r->session.stream.failed != 0 || r->session.plugins.failed != 0; }
 int cadence_renderer_isolate(CadenceRenderer *r, uint64_t track_id) {
     return r && cadence_audio_isolate(&r->session, 1, r->tracks, r->layout.tracks, track_id);
 }
