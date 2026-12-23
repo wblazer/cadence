@@ -248,6 +248,10 @@ priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { 
     if result.error != "" { return result }
     imports_publish(mut h,mut batch.peaks)
     host_focus(mut h,created)
+    if !chosen {
+        let summary = agent_status(h)
+        result.data = j_set(j_set(summary,"changed",j_get(result.data,"changed")),"undo",j_get(result.data,"undo"))
+    }
     result.data = j_set(result.data,"created",created)
     result.message = batch.label.clone()
     result

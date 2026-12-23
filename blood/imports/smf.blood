@@ -189,6 +189,7 @@ priv fn smf_conductor(mut song: SmfSong, mut batch: ImportBatch) fails { ImportP
     let old = j_get(batch.clock,"conductor")
     if !batch.fresh || song.beat != 0.0 || !j_items(j_get(old,"tempos")).is_empty() || !j_items(j_get(old,"meters")).is_empty() { return }
     if song.changes.is_empty() && song.signatures.is_empty() { return }
+    if song.tpq == 960.0 && song.native != "" && smf_native(song.native,song.tempos,song.meters,mut batch) { return }
     song.changes.sort_by { a,b => a.cmp(b) }
     song.signatures.sort_by { a,b => a.cmp(b) }
     let bpm = 120.0
