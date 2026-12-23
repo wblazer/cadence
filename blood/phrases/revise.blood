@@ -1,0 +1,144 @@
+namespace host
+
+struct PhraseRevision {
+    pitch: bool = false
+    source: u64 = 0
+    chosen: Vec<PhraseDifference> = []
+    fields: Vec<Vec<str>> = []
+    removed: Vec<u64> = []
+}
+
+fn phrase_set(mut shape: PhraseShape, from: PhraseShape, field: str) {
+    if field == "pitch" { shape.pitch = from.pitch }
+    if field == "start" { shape.start = from.start }
+    if field == "length" { shape.length = from.length }
+    if field == "velocity" { shape.velocity = from.velocity }
+}
+
+priv fn phrase_pick(index: PhraseIndex, link: PhraseLink, a: str) -> PhraseRevision fails { PhraseError } {
+    let rev = PhraseRevision {}
+    if j_str(a,"kind") == "pitch" {
+        let id = j_u64(a,"note")
+        let to = j_u64(a,"pitch")
+        rev.pitch = true
+        for i in 0..link.repeats.len() {
+            let r = link.repeats[i]
+            for k in 0..r.notes.len() {
+                if id == 0 || r.notes[k] != id { continue }
+                phrase_require(index.notes.contains(id) && phrase_presence(index,r) == "here","Note $id is missing or its repeat was split · Choose a live linked note")?
+                let old = phrase_pitch(index,r.clip,link.shared[k].pitch)
+                phrase_require(to != link.shared[k].pitch,"The shared pitch is already $old")?
+                rev.source = i
+                rev.chosen.push(PhraseDifference { note: id, field: "pitch", text: "$old → ${phrase_pitch(index,r.clip,to)}" })
+                return rev
+            }
+        }
+        fail PhraseError { reason: "Note $id is not linked to phrase ${link.id}" }
+    }
+    let repeat = j_u64(a,"repeat")
+    phrase_require(repeat > 0 && repeat <= link.repeats.len(),"Choose repeat 1–${link.repeats.len()}")?
+    rev.source = repeat-1
+    let r = link.repeats[rev.source]
+    let state = phrase_presence(index,r)
+    phrase_require(state != "gone","Repeat $repeat is deleted")?
+    phrase_require(state != "apart","Repeat $repeat was split into another clip · Unlink, then link the phrase again")?
+    let differences = phrase_differences(index,link,r,phrase_owned(link))
+    if phrase_has(a,"only") {
+        let available: Set<str> = Set.new()
+        let picked: Set<str> = Set.new()
+        for d in differences { available.insert("${d.note}:${d.field}") }
+        for pick in j_items(j_get(a,"only")) {
+            phrase_fields(pick,"note field")?
+            let note = j_u64(pick,"note")
+            let key = "$note:${j_str(pick,"field")}"
+            phrase_require(available.contains(key),"Note $note has no such change in repeat $repeat")?
+            picked.insert(key.clone())
+        }
+        for d in differences {
+            if picked.contains("${d.note}:${d.field}") { rev.chosen.push(d.clone()) }
+        }
+    } else { rev.chosen = move differences }
+    phrase_require(!rev.chosen.is_empty(),"Repeat $repeat matches what the others share, so there is nothing to carry")?
+    rev
+}
+
+priv fn phrase_define(index: PhraseIndex, mut next: PhraseLink, mut rev: PhraseRevision, pitch: u64) fails { PhraseError } {
+    let origin = next.repeats[rev.source].start
+    let slots: Map<u64,u64> = Map.new()
+    for k in 0..next.shared.len() {
+        slots.insert(next.repeats[rev.source].notes[k],k)
+        rev.fields.push([])
+    }
+    let added: Vec<u64> = []
+    for d in rev.chosen {
+        if d.field == "added" { added.push(d.note); continue }
+        let slot = slots.get(d.note) ?? next.shared.len()
+        phrase_require(slot < next.shared.len(),"That note is no longer linked")?
+        if d.field == "removed" { rev.removed.push(slot); continue }
+        rev.fields[slot].push(d.field.clone())
+        if rev.pitch { next.shared[slot].pitch = pitch }
+        else {
+            let n = index.notes.get(d.note) ?? PhraseNote {}
+            phrase_set(mut next.shared[slot],phrase_shape(n,origin),d.field)
+        }
+    }
+    let count = next.shared.len()+added.len()-rev.removed.len()
+    phrase_require(count <= 256 && count*next.repeats.len() <= 8192,"A phrase holds up to 256 notes and 8192 linked positions")?
+    for id in added {
+        let n = index.notes.get(id) ?? PhraseNote {}
+        next.shared.push(phrase_shape(n,origin))
+        for i in 0..next.repeats.len() {
+            next.repeats[i].notes.push(if i == rev.source { id } else { 0u64 })
+        }
+    }
+}
+
+priv fn phrase_blocked(plan: PhrasePlan) -> str {
+    let lines: Vec<str> = []
+    for item in plan.kept {
+        if lines.len() == 3 { break }
+        lines.push("${j_str(item,"at")} · ${j_str(item,"text")}")
+    }
+    if plan.kept.len() > 3 { lines.push("${plan.kept.len()-3} more") }
+    std.text.join(lines,"; ")
+}
+
+fn phrase_revise(mut h: Host, book: PhraseBook, pos: u64, a: str, agent: bool) -> Reply needs { HostIO } fails { PhraseError } {
+    let index = phrase_index(h.project)?
+    let link = book.links[pos]
+    let rev = phrase_pick(index,link,a)?
+    let pending = book.clone()
+    phrase_define(index,mut pending.links[pos],mut rev,j_u64(a,"pitch"))?
+    phrase_require(!phrase_claimed(book,pending.links[pos]),"Some of these notes are already linked · Unlink them first")?
+    let plan = PhrasePlan { free: h.next_id }
+    let targets: u64 = 0
+    for i in 0..link.repeats.len() {
+        if !rev.pitch && i == rev.source { continue }
+        if phrase_presence(index,link.repeats[i]) != "here" { continue }
+        targets += 1
+        phrase_target(index,link,mut pending.links[pos],rev,i,mut plan)
+        phrase_require(plan.edits.len() <= 1024,"One take holds 1024 note changes · Carry fewer at once")?
+    }
+    phrase_require(targets > 0,"No other repeats are left to carry to")?
+    for n in 0..rev.removed.len() {
+        let k = rev.removed[rev.removed.len()-1-n]
+        let _ = pending.links[pos].shared.remove(k) ?? PhraseShape {}
+        for i in 0..link.repeats.len() {
+            let _ = pending.links[pos].repeats[i].notes.remove(k) ?? 0u64
+        }
+    }
+    if plan.edits.is_empty() {
+        if rev.pitch {
+            phrase_require(!plan.kept.is_empty(),"All linked notes already have that pitch · Use carry to update the link")?
+            fail PhraseError { reason: "No linked notes can change pitch here: ${phrase_blocked(plan)}" }
+        }
+        phrase_require(plan.kept.is_empty(),"Every other repeat keeps its own here: ${phrase_blocked(plan)}")?
+        phrase_changed(mut h,pending)
+        return Reply { data: "{\"staged\":false,\"repeats\":0}", message: "Every repeat already matches" }
+    }
+    let what = if rev.chosen.len() == 1 { rev.chosen[0].text.clone() } else { "${rev.chosen.len()} changes" }
+    let unit = if rev.pitch { "repeat" } else { "more repeat" }
+    let suffix = if plan.repeats == 1 { "" } else { "s" }
+    let label = "$what in ${plan.repeats} $unit$suffix"
+    phrase_stage(mut h,pending,plan,label,agent)
+}

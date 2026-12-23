@@ -1,0 +1,200 @@
+namespace host
+
+priv struct PhraseMove {
+    slot: u64 = 0
+    note: u64 = 0
+    was: PhraseShape = PhraseShape {}
+    want: PhraseShape = PhraseShape {}
+    fields: Vec<str> = []
+}
+
+priv struct PhraseTarget {
+    i: u64
+    at: f64
+    length: f64
+    slots: Map<u64,u64> = Map.new()
+    moves: Vec<PhraseMove> = []
+    drop: Vec<u64> = []
+    local: Vec<PhraseDifference> = []
+    kept: Set<str> = Set.new()
+}
+
+priv fn phrase_property(field: str) -> str {
+    match field {
+        "pitch" => "pitch", "start" => "timing", "length" => "length", "velocity" => "dynamics", _ => "notes"
+    }
+}
+
+priv fn phrase_keep(index: PhraseIndex, link: PhraseLink, mut target: PhraseTarget, mut plan: PhrasePlan, id: u64, field: str, start: f64, text: str) {
+    let note = if id == 0 { "null" } else { "$id" }
+    let at = phrase_stamp(index,link.repeats[target.i],start)
+    plan.kept.push("{\"repeat\":${target.i+1},\"note\":$note,\"field\":\"$field\",\"at\":\"$at\",\"text\":${j_quote(text)}}")
+    let _ = target.kept.insert("$id:$field")
+}
+
+priv fn phrase_fits(target: PhraseTarget, shape: PhraseShape) -> bool {
+    let start = target.at+shape.start
+    start >= -PHRASE_SAME && shape.length >= 1.0/3840.0 && start+shape.length <= target.length+1e-8
+}
+
+priv fn phrase_moves(index: PhraseIndex, link: PhraseLink, next: PhraseLink, rev: PhraseRevision, mut target: PhraseTarget, mut plan: PhrasePlan) {
+    let r = link.repeats[target.i]
+    for k in 0..link.shared.len() {
+        let id = r.notes[k]
+        if id != 0 { target.slots.insert(id,k) }
+        let fields = rev.fields[k]
+        if fields.is_empty() { continue }
+        let old = link.shared[k]
+        let new = next.shared[k]
+        let name = phrase_pitch(index,r.clip,old.pitch)
+        let note = index.notes.get(id) ?? PhraseNote {}
+        if note.id == 0 {
+            phrase_keep(index,link,mut target,mut plan,0,fields[0],old.start,"$name is left out here")
+            continue
+        }
+        let was = phrase_shape(note,r.start)
+        let m = PhraseMove { slot: k, note: id, was, want: was }
+        for f in fields {
+            if phrase_same(was,new,f) { continue }
+            if phrase_same(was,old,f) {
+                phrase_set(mut m.want,new,f)
+                m.fields.push(f.clone())
+            } else {
+                target.local.push(PhraseDifference { note: id, field: f.clone(), text: "" })
+            }
+        }
+        if !phrase_fits(target,m.want) {
+            let valid: Vec<str> = []
+            for f in m.fields {
+                if f == "start" || f == "length" {
+                    phrase_keep(index,link,mut target,mut plan,id,f,was.start,"$name would run outside the clip")
+                    phrase_set(mut m.want,was,f)
+                } else { valid.push(f.clone()) }
+            }
+            m.fields = move valid
+        }
+        if !m.fields.is_empty() { target.moves.push(move m) }
+    }
+    for k in link.shared.len()..next.shared.len() {
+        let shape = next.shared[k]
+        if !phrase_fits(target,shape) {
+            let name = phrase_pitch(index,r.clip,shape.pitch)
+            phrase_keep(index,link,mut target,mut plan,0,"added",shape.start,"$name would run outside the clip")
+        } else {
+            target.moves.push(PhraseMove { slot: k, note: plan.free, want: shape, fields: ["added"] })
+            plan.free += 1
+        }
+    }
+    for k in rev.removed {
+        let id = r.notes[k]
+        let note = index.notes.get(id) ?? PhraseNote {}
+        if note.id == 0 { continue }
+        let was = phrase_shape(note,r.start)
+        let changed = false
+        for f in std.text.split_whitespace(PHRASE_FIELDS) {
+            if !phrase_same(was,link.shared[k],f) { changed = true; break }
+        }
+        if changed {
+            let name = phrase_pitch(index,r.clip,was.pitch)
+            phrase_keep(index,link,mut target,mut plan,id,"removed",was.start,"$name was changed here, so it stays")
+        } else { target.drop.push(id) }
+    }
+}
+
+priv fn phrase_covers(a: PhraseShape, b: PhraseShape) -> bool {
+    a.pitch == b.pitch && a.start < b.start+b.length-PHRASE_SAME && b.start < a.start+a.length-PHRASE_SAME
+}
+
+priv fn phrase_clash(index: PhraseIndex, next: PhraseLink, rev: PhraseRevision, target: PhraseTarget, m: PhraseMove, id: u64, other: PhraseShape) -> bool {
+    if id == m.note || !phrase_covers(m.want,other) { return false }
+    if m.was.length > 0.0 && phrase_covers(m.was,other) { return false }
+    if rev.pitch || !target.slots.contains(id) { return true }
+    let k = target.slots.get(id) ?? 0u64
+    let source = next.repeats[rev.source]
+    let a = index.notes.get(source.notes[m.slot]) ?? PhraseNote {}
+    let b = index.notes.get(source.notes[k]) ?? PhraseNote {}
+    a.id == 0 || b.id == 0 || !phrase_covers(phrase_shape(a,source.start),phrase_shape(b,source.start))
+}
+
+priv fn phrase_collision(index: PhraseIndex, next: PhraseLink, rev: PhraseRevision, target: PhraseTarget, clip: PhraseClip) -> u64 {
+    let moving: Set<u64> = Set.new()
+    for m in target.moves { moving.insert(m.note) }
+    for j in 0..target.moves.len() {
+        let m = target.moves[j]
+        if m.fields.len() == 1 && m.fields[0] == "velocity" { continue }
+        for n in clip.notes {
+            if n.pitch != m.want.pitch || moving.contains(n.id) || target.drop.contains(n.id) { continue }
+            if phrase_clash(index,next,rev,target,m,n.id,phrase_shape(n,target.at)) { return j }
+        }
+        for other in target.moves {
+            if other.was.length > 0.0 && phrase_clash(index,next,rev,target,m,other.note,other.want) { return j }
+        }
+    }
+    target.moves.len()
+}
+
+priv fn phrase_result(index: PhraseIndex, target: PhraseTarget, id: u64) -> PhraseShape {
+    for m in target.moves { if m.note == id { return m.want } }
+    phrase_shape(index.notes.get(id) ?? PhraseNote {},target.at)
+}
+
+priv fn phrase_report(index: PhraseIndex, link: PhraseLink, next: PhraseLink, mut target: PhraseTarget, mut plan: PhrasePlan) {
+    let r = link.repeats[target.i]
+    for i in 0..target.local.len() {
+        let id = target.local[i].note
+        let f = target.local[i].field.clone()
+        let actual = phrase_result(index,target,id)
+        let name = phrase_pitch(index,r.clip,actual.pitch)
+        phrase_keep(index,link,mut target,mut plan,id,f,actual.start,"$name keeps its own ${phrase_property(f)}")
+    }
+    for k in 0..link.shared.len() {
+        let id = r.notes[k]
+        let note = index.notes.get(id) ?? PhraseNote {}
+        if note.id == 0 { continue }
+        let now = phrase_shape(note,r.start)
+        let mine: Vec<str> = []
+        for f in std.text.split_whitespace(PHRASE_FIELDS) {
+            if !phrase_same(now,link.shared[k],f) && !phrase_same(now,next.shared[k],f) && !target.kept.contains("$id:$f") {
+                mine.push(phrase_property(f))
+            }
+        }
+        if mine.is_empty() { continue }
+        let actual = phrase_result(index,target,id)
+        let name = phrase_pitch(index,r.clip,actual.pitch)
+        let at = phrase_stamp(index,r,actual.start)
+        let what = mine.pop() ?? ""
+        if !mine.is_empty() { what = "${std.text.join(mine,", ")} and $what" }
+        plan.own.push("$at · $name keeps its own $what")
+    }
+}
+
+fn phrase_target(index: PhraseIndex, link: PhraseLink, mut next: PhraseLink, rev: PhraseRevision, i: u64, mut plan: PhrasePlan) {
+    let r = link.repeats[i]
+    let clip = index.clips[index.rows.get(r.clip) ?? index.clips.len()]
+    let t = PhraseTarget { i, at: r.start, length: clip.length }
+    phrase_moves(index,link,next,rev,mut t,mut plan)
+    while !t.moves.is_empty() {
+        let hit = phrase_collision(index,next,rev,t,clip)
+        if hit == t.moves.len() { break }
+        let m = t.moves.remove(hit) ?? PhraseMove {}
+        let name = phrase_pitch(index,r.clip,m.want.pitch)
+        let id = if m.was.length > 0.0 { m.note } else { 0u64 }
+        phrase_keep(index,link,mut t,mut plan,id,m.fields[0],m.want.start,"$name already plays here")
+    }
+    phrase_report(index,link,next,mut t,mut plan)
+    if !t.moves.is_empty() || !t.drop.is_empty() { plan.repeats += 1 }
+    for m in t.moves {
+        let note = std.json.encode(phrase_input(m.note,r.start,m.want))
+        if m.was.length == 0.0 {
+            next.repeats[i].notes[m.slot] = m.note
+            plan.edits.push("{\"op\":\"add_notes\",\"clip\":${r.clip},\"notes\":[$note]}")
+        } else {
+            let edit = "{\"op\":\"note\",\"clip\":${r.clip},\"note\":${m.note}}"
+            for f in m.fields { edit = j_set(edit,f,j_get(note,f)) }
+            plan.edits.push(move edit)
+        }
+    }
+    if !t.drop.is_empty() {
+        plan.edits.push("{\"op\":\"remove_notes\",\"clip\":${r.clip},\"notes\":${std.json.encode(t.drop)}}")
+    }
+}

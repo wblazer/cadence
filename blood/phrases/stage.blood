@@ -1,0 +1,109 @@
+namespace host
+
+struct PhrasePlan {
+    edits: Vec<str> = []
+    kept: Vec<str> = []
+    own: Vec<str> = []
+    repeats: u64 = 0
+    free: u64 = 0
+}
+
+fn phrase_stage(mut h: Host, book: PhraseBook, plan: PhrasePlan, label: str, agent: bool) -> Reply needs { HostIO } {
+    let reply = agent_propose(mut h,label,j_array(plan.edits),agent)
+    if reply.error != "" { return reply }
+    let lines: Vec<str> = []
+    for item in plan.kept {
+        if lines.len() == 12 { break }
+        lines.push("${j_str(item,"at")} · ${j_str(item,"text")}")
+    }
+    for text in plan.own {
+        if lines.len() == 12 { break }
+        lines.push(text.clone())
+    }
+    let more = plan.kept.len()+plan.own.len()-lines.len()
+    if more > 0 { lines.push("$more more like these") }
+    let kept = j_array(plan.kept)
+    let notes = std.json.encode(lines)
+    h.agent.pending_links = std.json.encode(book)
+    h.agent.phrase = "{\"label\":${j_quote(label)},\"kept\":$kept,\"lines\":$notes}"
+    reply.data = j_set(reply.data,"staged","true")
+    reply.data = j_set(reply.data,"repeats","${plan.repeats}")
+    reply.data = j_set(reply.data,"kept",kept)
+    reply.data = j_set(reply.data,"lines",notes)
+    reply
+}
+
+fn phrase_input(id: u64, at: f64, shape: PhraseShape) -> PhraseNote {
+    PhraseNote { id, start: (at+shape.start).max(0.0), length: shape.length, pitch: shape.pitch, velocity: shape.velocity }
+}
+
+fn phrase_copy(mut h: Host, index: PhraseIndex, book: PhraseBook, link: PhraseLink, action: str, agent: bool) -> Reply needs { HostIO } fails { PhraseError } {
+    let count = j_u64(action,"copies")
+    let limit = 8192u64/link.shared.len()-1
+    let max_count = if limit < 127 { limit } else { 127u64 }
+    phrase_require(count > 0 && count <= max_count,"Make 1–$max_count copies")?
+    let id = link.repeats[0].clip
+    let start = link.repeats[0].start
+    let c = index.clips[index.rows.get(id) ?? index.clips.len()]
+    let track = index.tracks.get(id) ?? 0u64
+    let whole = !phrase_has(action,"beats") && phrase_whole(link,c)
+    let end = start+(count+1).to_f64()*link.beats
+    let reach = if whole { c.start+c.length*(count+1).to_f64() } else { c.start+end }
+    phrase_require(reach <= 16384.0,"Those copies would pass the longest song")?
+    for other in index.clips {
+        if other.id != id && (index.tracks.get(other.id) ?? 0u64) == track && other.start < reach-PHRASE_SAME && other.start+other.length > c.start+c.length+PHRASE_SAME {
+            let stamp = agent_stamp(index.clock,other.start)
+            fail PhraseError { reason: "“${other.name}” at $stamp is in the way · Move it or make fewer copies" }
+        }
+    }
+    let plan = PhrasePlan { repeats: count, free: h.next_id }
+    let length = c.length
+    let expression = !j_items(c.performance).is_empty()
+    if !whole {
+        for n in c.notes {
+            if n.start >= start+link.beats-PHRASE_SAME && n.start < end-PHRASE_SAME {
+                let stamp = agent_stamp(index.clock,c.start+n.start)
+                fail PhraseError { reason: "There are already notes at $stamp · Clear them, or link them instead" }
+            }
+        }
+        for point in j_items(c.performance) {
+            let beat = j_f64(point,"beat")
+            phrase_require(beat < start || beat >= end,"This phrase has wheel or touch data · Give the phrase its own clip and copy that")?
+        }
+        phrase_require(phrase_claim(book,id,start,end-start) == 0,"A linked repeat is in the way · Unlink it first")?
+        if end > length+PHRASE_SAME {
+            length = end
+            plan.edits.push("{\"op\":\"clip\",\"clip\":$id,\"length\":${std.json.encode(length)}}")
+        }
+    }
+    let next = link.clone()
+    for k in 1..(count+1) {
+        let at = if whole { 0.0 } else { start+k.to_f64()*link.beats }
+        let into = if whole { plan.free } else { id }
+        if whole { plan.free += 1 }
+        let r = PhraseRepeat { clip: into, start: at }
+        let notes: Vec<PhraseNote> = []
+        for shape in link.shared {
+            let n = phrase_input(plan.free,at,shape)
+            n.start = at+shape.start.max(0.0)
+            n.length = n.length.min(length-n.start)
+            r.notes.push(n.id)
+            notes.push(n)
+            plan.free += 1
+        }
+        next.repeats.push(move r)
+        let raw = std.json.encode(notes)
+        if whole {
+            let position = std.json.encode(c.start+c.length*k.to_f64())
+            plan.edits.push("{\"op\":\"add_clip\",\"track\":$track,\"id\":$into,\"name\":${j_quote(c.name)},\"start\":$position,\"length\":${std.json.encode(length)},\"notes\":$raw}")
+            if expression { plan.edits.push("{\"op\":\"performance\",\"clip\":$into,\"points\":${c.performance}}") }
+            if c.muted { plan.edits.push("{\"op\":\"clip\",\"clip\":$into,\"muted\":true}") }
+        } else { plan.edits.push("{\"op\":\"add_notes\",\"clip\":$id,\"notes\":$raw}") }
+    }
+    let pending = book.clone()
+    pending.last += 1
+    next.id = pending.last
+    pending.links.push(move next)
+    let label = if count == 1 { "1 linked copy" } else { "$count linked copies" }
+    phrase_stage(mut h,pending,plan,label,agent)
+}

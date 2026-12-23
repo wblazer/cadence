@@ -1,0 +1,228 @@
+namespace host
+
+const PHRASE_SAME: f64 = 1e-6
+const PHRASE_FIELDS: str = "pitch start length velocity"
+
+struct PhraseError { reason: str }
+
+fn phrase_require(ok: bool, reason: str) fails { PhraseError } {
+    if !ok { fail PhraseError { reason: reason.clone() } }
+}
+
+@derive(std.Json, Copy)
+struct PhraseShape {
+    start: f64 = 0.0
+    length: f64 = 0.0
+    pitch: u64 = 0
+    velocity: f64 = 0.0
+}
+
+@derive(std.Json)
+struct PhraseRepeat {
+    clip: u64
+    start: f64
+    notes: Vec<u64> = []
+}
+
+@derive(std.Json)
+struct PhraseLink {
+    id: u64 = 0
+    name: str = ""
+    author: str = "you"
+    beats: f64 = 0.0
+    shared: Vec<PhraseShape> = []
+    repeats: Vec<PhraseRepeat> = []
+}
+
+@derive(std.Json)
+struct PhraseBook {
+    last: u64 = 0
+    links: Vec<PhraseLink> = []
+}
+
+@derive(std.Json, Copy)
+struct PhraseNote {
+    id: u64 = 0
+    start: f64 = 0.0
+    length: f64 = 0.0
+    pitch: u64 = 0
+    velocity: f64 = 0.8
+}
+
+@derive(std.Json)
+struct PhraseClip {
+    id: u64
+    name: str
+    start: f64
+    length: f64
+    notes: Vec<PhraseNote> = []
+    muted: bool = false
+    @std.Json(raw: true) audio: str = "null"
+    @std.Json(raw: true) performance: str = "[]"
+}
+
+struct PhraseIndex {
+    clock: str = "{}"
+    clips: Vec<PhraseClip> = []
+    rows: Map<u64,u64> = Map.new()
+    tracks: Map<u64,u64> = Map.new()
+    kit: Set<u64> = Set.new()
+    notes: Map<u64,PhraseNote> = Map.new()
+    owners: Map<u64,u64> = Map.new()
+}
+
+fn phrase_index(project: str) -> PhraseIndex fails { PhraseError } {
+    let index = PhraseIndex {}
+    let conductor = j_get(project,"conductor")
+    if conductor != "" { index.clock = "{\"conductor\":$conductor}" }
+    for track in j_items(j_get(project,"tracks")) {
+        let id = j_u64(track,"id")
+        let kit = j_str(j_get(track,"patch"),"instrument") == "kit"
+        let raw = j_get(track,"clips")
+        if raw == "" { continue }
+        let clips = std.json.decode<Vec<PhraseClip>>(raw) catch {
+            std.json.Bad { expected, .. } => { fail PhraseError { reason: "Cannot read clip: $expected" } }
+        }
+        for c in clips {
+            index.rows.insert(c.id,index.clips.len())
+            index.tracks.insert(c.id,id)
+            if kit { index.kit.insert(c.id) }
+            for n in c.notes {
+                index.notes.insert(n.id,n)
+                index.owners.insert(n.id,c.id)
+            }
+            index.clips.push(c.clone())
+        }
+    }
+    index
+}
+
+fn phrase_book(raw: str) -> PhraseBook {
+    if raw.is_empty() { return PhraseBook {} }
+    std.json.decode<PhraseBook>(raw) ?? PhraseBook {}
+}
+
+fn phrase_shape(n: PhraseNote, at: f64) -> PhraseShape {
+    PhraseShape { start: n.start-at, length: n.length, pitch: n.pitch, velocity: n.velocity }
+}
+
+fn phrase_same(a: PhraseShape, b: PhraseShape, field: str) -> bool {
+    match field {
+        "pitch" => a.pitch == b.pitch,
+        "start" => (a.start-b.start).abs() < PHRASE_SAME,
+        "length" => (a.length-b.length).abs() < PHRASE_SAME,
+        "velocity" => (a.velocity.to_f32()-b.velocity.to_f32()).abs() < 1e-5,
+        _ => true
+    }
+}
+
+fn phrase_presence(index: PhraseIndex, r: PhraseRepeat) -> str {
+    let here = false
+    for id in r.notes {
+        let clip = index.owners.get(id) ?? 0u64
+        if clip != 0 && clip != r.clip { return "apart" }
+        if clip == r.clip { here = true }
+    }
+    if here { "here" } else { "gone" }
+}
+
+fn phrase_owned(link: PhraseLink) -> Set<u64> {
+    let ids: Set<u64> = Set.new()
+    for r in link.repeats {
+        for id in r.notes { if id != 0 { ids.insert(id) } }
+    }
+    ids
+}
+
+fn phrase_claim(book: PhraseBook, clip: u64, start: f64, beats: f64) -> u64 {
+    for p in book.links {
+        for r in p.repeats {
+            if r.clip == clip && r.start < start+beats-PHRASE_SAME && start < r.start+p.beats-PHRASE_SAME { return p.id }
+        }
+    }
+    0
+}
+
+fn phrase_claimed(book: PhraseBook, link: PhraseLink) -> bool {
+    let ids = phrase_owned(link)
+    for p in book.links {
+        if link.id != 0 && p.id == link.id { continue }
+        for r in p.repeats {
+            for id in r.notes { if ids.contains(id) { return true } }
+        }
+    }
+    false
+}
+
+fn phrase_drop(mut book: PhraseBook, id: u64) {
+    for i in 0..book.links.len() {
+        if book.links[i].id == id {
+            let _ = book.links.remove(i) ?? PhraseLink {}
+            return
+        }
+    }
+}
+
+fn phrase_history(mut steps: Vec<HostStep>, link: PhraseLink, add: bool) {
+    for i in 0..steps.len() {
+        let k = steps.len()-1-i
+        if steps[k].switches_song { break }
+        let book = phrase_book(steps[k].links)
+        if add {
+            book.last = link.id
+            book.links.push(link.clone())
+        } else { phrase_drop(mut book,link.id) }
+        steps[k].links = std.json.encode(book)
+    }
+}
+
+fn phrase_changed(mut h: Host, book: PhraseBook) {
+    h.links = std.json.encode(book)
+    h.generation += 1
+    h.refresh = true
+}
+
+pub fn phrase_reset(mut h: Host) {
+    let last = phrase_book(h.links).last
+    let clean = if last == 0 { "" } else { std.json.encode(PhraseBook { last }) }
+    h.links = clean.clone()
+    for i in 0..h.previous.len() { h.previous[i].links = clean.clone() }
+    for i in 0..h.future.len() { h.future[i].links = clean.clone() }
+}
+
+pub fn phrase_detach(mut h: Host, before: HostIndex) {
+    if h.document == h.generation && h.agent.staged+1 == h.generation && !h.agent.pending_links.is_empty() {
+        let pending = phrase_book(h.agent.pending_links)
+        if pending.last > phrase_book(h.links).last {
+            for i in 0..h.previous.len() {
+                let prior = phrase_book(h.previous[i].links)
+                prior.last = pending.last
+                h.previous[i].links = std.json.encode(prior)
+            }
+        }
+    }
+    if h.links == "" { return }
+    let book = phrase_book(h.links)
+    if book.links.is_empty() { return }
+    let old: Set<u64> = Set.new()
+    for t in before.tracks {
+        for c in t.clips { for n in c.notes { old.insert(n.id) } }
+    }
+    let added: Set<u64> = Set.new()
+    for t in h.index.tracks {
+        for c in t.clips { for n in c.notes { if !old.contains(n.id) { added.insert(n.id) } } }
+    }
+    if added.is_empty() { return }
+    let changed = false
+    for p in 0..book.links.len() {
+        for i in 0..book.links[p].repeats.len() {
+            for k in 0..book.links[p].repeats[i].notes.len() {
+                if added.contains(book.links[p].repeats[i].notes[k]) {
+                    book.links[p].repeats[i].notes[k] = 0
+                    changed = true
+                }
+            }
+        }
+    }
+    if changed { h.links = std.json.encode(book) }
+}
