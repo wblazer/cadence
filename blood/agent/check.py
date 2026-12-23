@@ -95,6 +95,13 @@ def discovery(mcp):
     assert {e["action"]["kind"] for e in actions} == {"link", "unlink", "pitch", "carry", "copy"}
     assert set(tools["cadence_launch"]["inputSchema"]["required"]) == {"generation", "action", "if_revision"}
     assert tools["cadence_plugins"]["annotations"]["readOnlyHint"]
+    for op in ["extensions", "extension", "check_extension", "chord_palette"]:
+        assert tools[f"cadence_{op}"]["annotations"]["readOnlyHint"]
+    required = tools["cadence_run_extension"]["inputSchema"]["required"]
+    assert set(required) == {"id", "generation", "clip", "notes", "if_revision"}
+    assert set(tools["cadence_chords"]["inputSchema"]["required"]) == {"degrees", "if_revision"}
+    assert set(tools["cadence_idea"]["inputSchema"]["required"]) == {"kind", "if_revision"}
+    assert mcp.call("describe", operation="cadenza") == ctl("describe", "cadenza")
     export = tools["cadence_export"]["inputSchema"]["properties"]
     assert set(export["format"]["enum"]) == {"wav", "flac", "midi", "stems"}
     assert export["max_zip_bytes"] == {"type": "integer", "minimum": 0}
@@ -153,6 +160,16 @@ def live(mcp):
     assert page["total"] == 4 and page["next_offset"] == 3
     assert page["notes"][0][0] == second
     original = mcp.call("project")["data"]
+    source = mcp.call("describe", operation="cadenza")["example"]
+    checked = mcp.call("check_extension", source=source, params={"shift": 5}, seed=42)
+    assert checked["revision"] == add["revision"] and not checked["data"]["staged"]
+    assert checked["data"]["summary"]["added"] == 4 and checked["data"]["writes"] == ["add_notes"]
+    mcp.call("check_extension", False, source=source, install=True)
+    mcp.call("check_extension", False, source=source, seed=2**32)
+    mcp.call("check_extension", False, source=source, params={"shift": "5"})
+    mcp.call("extension", False, id="jam.reply")
+    assert mcp.call("variation")["data"] is None and mcp.call("project")["data"] == original
+    print("Cadenza guide: live dry run, no implicit install, parameter type and seed bounds, no score or take change: OK")
     changes = [{"op": "transpose", "clip": 2, "notes": [first, second], "semitones": -12},
                {"op": "track", "track": 1, "pan": 0.25}]
     take = mcp.call("propose", label="Lower", edits=changes, if_revision=add["revision"])
@@ -383,12 +400,53 @@ def phrases(mcp, clip, revision):
     return revision
 
 
+def ideas(mcp, revision):
+    fresh = mcp.call("new", if_revision=revision)
+    original = mcp.call("project")["data"]
+    rev = fresh["revision"]
+    clip = fresh["data"]["selection"]["clip"]
+    palette = mcp.call("chord_palette", key="F#m", clip=clip)
+    assert palette["revision"] == rev and palette["data"]["chords"][0]["notes"] == ["F#", "A", "C#"]
+    mcp.call("chords", False, degrees=[8], if_revision=rev)
+    for op, args, equivalent in [
+        ("idea", dict(kind="start", style="pocket", seed=17), ["idea", "start", "style=pocket", "seed=17"]),
+        ("chords", dict(key="F#m", degrees=[1, 6, 3, 7], feel="ripple"),
+         ["chords", "key=F#m", "degrees=[1,6,3,7]", "feel=ripple"]),
+    ]:
+        mcp.call(op, False, **args)
+        take = mcp.call(op, if_revision=rev, **args)
+        mcp.call(op, False, if_revision=take["revision"], **args)
+        assert not mcp.call("listen", side="b", beats=4)["data"]["analysis"]["silent"]
+        assert mcp.call("listen", side="a", beats=4)["data"]["analysis"]["silent"]
+        before = mcp.call("project")["data"]
+        rev = mcp.call("discard", if_revision=take["revision"])["revision"]
+        assert mcp.call("project")["data"] == original
+        replay = ctl(*equivalent, "--if-revision", str(rev))
+        after = mcp.call("project")["data"]
+        old, new = take["data"]["created"], replay["data"]["created"]
+        for field in ["notes", "clips", "tracks"]:
+            assert set(old[field]).isdisjoint(new[field])
+        for document in [before, after]:
+            for track in document["tracks"]:
+                track.pop("id")
+                for part in track["clips"]:
+                    part.pop("id")
+                    for note in part["notes"]:
+                        note.pop("id")
+        assert before == after
+        kept = mcp.call("keep", if_revision=replay["revision"])
+        rev = mcp.call("undo", if_revision=kept["revision"])["revision"]
+        assert mcp.call("project")["data"] == original
+    print("Start and Ripple: same music through MCP/CLI, fresh IDs after Discard, audible B, silent A, Keep and exact Undo: OK")
+    return rev
+
+
 def catalog(mcp):
     library = mcp.call("library")["data"]
     assert [len(library[k]) for k in ["songs", "presets", "graphs", "fx_graphs"]] == [6, 64, 7, 4]
     assert "pcm_f32le" not in json.dumps(library)
     mcp.call("save", name="Before")
-    rev = mcp.call("inspect")["revision"]
+    rev = ideas(mcp, mcp.call("inspect")["revision"])
     song = mcp.call("song", name="Moth Atlas", if_revision=rev)
     project = mcp.call("project")["data"]
     assert project["name"] == "Moth Atlas"
