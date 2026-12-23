@@ -85,9 +85,7 @@ priv fn imports_stage(mut h: Host, plan: ImportPlan, sample: str, agent: bool, l
             if j_f64(audio,key) > plan.seconds { audio = j_set(audio,key,imports_num(plan.seconds)) }
         }
     }
-    let patch = j_get(tracks[row],"patch")
-    if j_u64(tracks[row],"sample_source") == 0 && j_get(patch,"sample") == "" &&
-        (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler") {
+    if imports_follows_audio(tracks[row]) {
         let first = 0u64
         let notes = false
         for c in clips {

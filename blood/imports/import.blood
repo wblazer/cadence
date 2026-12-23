@@ -9,6 +9,8 @@ struct ImportBatch {
     fresh: bool
     clips: u64
     notes: u64
+    offline: bool
+    relinked: u64 = 0
     label: str = ""
     end: f64 = 0.0
     created: Vec<u64> = []
@@ -46,6 +48,13 @@ fn imports_track(id: u64, title: str, index: u64, instrument: str, clip: str, sa
 
 fn imports_num(x: f64) -> str { std.json.encode<f64>(x) }
 
+fn imports_follows_audio(track: str) -> bool {
+    let patch = j_get(track,"patch")
+    let sample = j_get(patch,"sample")
+    j_u64(track,"sample_source") == 0 && (sample == "" || sample == "null") &&
+        (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler")
+}
+
 fn imports_extend(project: str, clock: str, end: f64) -> str {
     let length = j_f64(project,"length")
     if end <= length+1e-8 { return project.clone() }
@@ -78,10 +87,13 @@ priv fn imports_place(mut batch: ImportBatch, sample: str, title: str, seconds: 
         let clips = j_items(j_get(t,"clips"))
         let at = 0u64
         while at < clips.len() && j_f64(clips[at],"start") <= beat { at += 1 }
-        let old = if clips.is_empty() { 0u64 } else { j_u64(j_get(clips[0],"audio"),"source") }
-        let patch = j_get(t,"patch")
-        if old != 0 && at == 0 && j_u64(t,"sample_source") == 0 && j_str(patch,"instrument") == "sampler" && j_get(patch,"sample") == "" {
-            t = j_set(t,"sample_source","$old")
+        if imports_follows_audio(t) {
+            for i in 0u64..clips.len() {
+                let old = j_u64(j_get(clips[i],"audio"),"source")
+                if old == 0 { continue }
+                if at <= i { t = j_set(t,"sample_source","$old") }
+                break
+            }
         }
         clips.insert(at,move clip) catch { std.NotFound { .. } => { fail ImportProblem { message: "Cannot insert clip" } } }
         batch.tracks[row] = j_set(t,"clips",j_array(clips))
@@ -207,8 +219,8 @@ pub fn imports_abandon_recording(mut h: Host, sample: str) needs { HostIO } {
     }
 }
 
-priv fn imports_one(mut batch: ImportBatch, root: str, file: str, chosen: bool, stacked: bool, beat: f64, track: u64, sampler: bool) needs { HostIO } fails { ImportProblem } {
-    let parent = "$root/imports"
+priv fn imports_one(h: Host, mut batch: ImportBatch, file: str, chosen: bool, stacked: bool, beat: f64, track: u64, sampler: bool) needs { HostIO } fails { ImportProblem } {
+    let parent = "${h.storage.root}/imports"
     let base = file.clone()
     if chosen {
         let (folder,name) = imports_path(file)?
@@ -244,7 +256,8 @@ priv fn imports_one(mut batch: ImportBatch, root: str, file: str, chosen: bool, 
         imports_smf(mut batch,bytes.view_of(),beat)?
         imports_require(stamp == imports_stamp(fd),"Source changed during import")?
     } else {
-        let (sample,seconds) = imports_audio(parent,base,ext,"$root/media",title,mut batch.budget,mut batch.peaks)?
+        let (sample,seconds) = imports_audio(parent,base,ext,"${h.storage.root}/media",title,mut batch.budget,mut batch.peaks)?
+        if batch.offline { imports_relink(h,mut batch,sample)?; return }
         imports_place(mut batch,sample,title,seconds,beat,track,sampler)?
     }
 }
@@ -276,15 +289,18 @@ priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { 
         clips += t.clips.len()
         for c in t.clips { notes += c.notes.len() }
     }
-    imports_require(others.len()+clips < 4096,"The song can hold up to 4096 clips")?
+    let offline = storage_missing(h,h.project) != "[]"
+    imports_require(!offline || (!stacked && !sampler),"Relink missing recordings one at a time before adding a sampler or stack")?
+    imports_require(offline || others.len()+clips < 4096,"The song can hold up to 4096 clips")?
     let sources = j_items(j_get(h.project,"media"))
     let fresh = sources.is_empty() && notes == 0
-    let batch = ImportBatch { clock: h.clock.clone(), tracks: j_items(j_get(h.project,"tracks")), media: move sources, next: h.next_id, budget: imports_budget(h.project), fresh, clips, notes }
+    let budget = if offline { 0u64 } else { imports_budget(h.project) }
+    let batch = ImportBatch { clock: h.clock.clone(), tracks: j_items(j_get(h.project,"tracks")), media: move sources, next: h.next_id, budget, fresh, clips, notes, offline }
     let cache = "${h.storage.root}/media"
     defer { imports_remove(cache,batch.peaks) }
     if stacked { batch.label = "Stack ${others.len()+1} tracks" }
-    imports_one(mut batch,h.storage.root,name,chosen,stacked,beat,track,sampler)?
-    for item in others { imports_one(mut batch,h.storage.root,item,false,true,beat,0,false)? }
+    imports_one(h,mut batch,name,chosen,stacked,beat,track,sampler)?
+    for item in others { imports_one(h,mut batch,item,false,true,beat,0,false)? }
     let next = imports_extend(h.project,batch.clock,batch.end)
     if batch.clock != h.clock {
         next = j_set(j_set(next,"bpm",j_get(batch.clock,"bpm")),"conductor",j_get(batch.clock,"conductor"))
@@ -298,13 +314,18 @@ priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { 
     let result = host_commit(mut h,next,batch.label)
     if result.error != "" { return result }
     imports_publish(mut h,mut batch.peaks)
-    host_focus(mut h,created)
+    if batch.relinked == 0 { host_focus(mut h,created) }
     if !chosen {
         let summary = agent_status(h)
         result.data = j_set(j_set(summary,"changed",j_get(result.data,"changed")),"undo",j_get(result.data,"undo"))
     }
     result.data = j_set(result.data,"created",created)
     result.message = batch.label.clone()
+    if batch.relinked > 0 {
+        let remaining = j_items(storage_missing(h,h.project)).len()
+        result.data = j_set(j_set(result.data,"relinked","${batch.relinked}"),"remaining","$remaining")
+        result.message = if remaining == 0 { "Audio restored · Save As to collect a complete copy" } else { "Relinked ${batch.relinked} · $remaining missing" }
+    }
     result
 }
 

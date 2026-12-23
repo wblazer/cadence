@@ -1,0 +1,31 @@
+namespace host
+
+priv fn imports_match(h: Host, old: str, replacement: str) -> bool {
+    if !storage_offline(h,old) || j_u64(old,"sample_rate") != j_u64(replacement,"sample_rate") { return false }
+    let source = j_get(old,"disk")
+    let disk = j_get(replacement,"disk")
+    j_u64(source,"frames") == j_u64(disk,"frames") && j_get(source,"crc32") == j_get(disk,"crc32")
+}
+
+fn imports_relink(h: Host, mut batch: ImportBatch, replacement: str) fails { ImportProblem } {
+    let disk = j_get(replacement,"disk")
+    imports_require(j_str(disk,"id") != "" && j_u64(disk,"frames") > 0,"Replacement needs verified disk media")?
+    for i in 0u64..batch.media.len() {
+        let sample = j_get(batch.media[i],"sample")
+        if imports_match(h,sample,replacement) {
+            batch.media[i] = j_set(batch.media[i],"sample",j_set(sample,"disk",disk))
+            batch.relinked += 1
+        }
+    }
+    for i in 0u64..batch.tracks.len() {
+        let patch = j_get(batch.tracks[i],"patch")
+        let sample = j_get(patch,"sample")
+        if sample != "" && sample != "null" && imports_match(h,sample,replacement) {
+            let next = j_set(patch,"sample",j_set(sample,"disk",disk))
+            batch.tracks[i] = j_set(batch.tracks[i],"patch",next)
+            batch.relinked += 1
+        }
+    }
+    imports_require(batch.relinked > 0,"That file does not match the missing audio. Choose the original recording or its collected WAV.")?
+    batch.label = "Relink audio"
+}

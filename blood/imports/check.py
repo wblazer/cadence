@@ -203,6 +203,52 @@ def codecs(s):
     print("Stack: one history revision; managed sampler: live PCM peak", peak["left"])
     s.send("undo")
     s.send("undo")
+    first = s.agent("import",name="Room.AIFF",beat=4)
+    track = first["created"]["tracks"][0]
+    s.send("edit",edits=[{"op":"add_clip","track":track,"name":"Keys","start":0,"length":1,
+                           "notes":[{"start":0,"pitch":60,"length":1}]}])
+    _, before = s.saved()
+    old = before["tracks"][-1]["clips"][1]["audio"]["source"]
+    s.agent("import",name="Room.FLAC",track=track,beat=2)
+    _, after = s.saved()
+    t = after["tracks"][-1]
+    assert t["sample_source"] == old != t["clips"][1]["audio"]["source"]
+    assert t["patch"] == before["tracks"][-1]["patch"]
+    s.send("undo")
+    assert s.saved()[1] == before
+    s.send("undo")
+    s.send("undo")
+    print("An earlier region leaves the original sampler key source intact behind a leading note clip")
+
+
+def precision(s):
+    path = s.imports / "precision.wav"
+    def riff(kind, bits, body):
+        width = bits//8 * 2
+        return (b"RIFF" + struct.pack("<I",36+len(body)) + b"WAVEfmt " +
+                struct.pack("<IHHIIHH",16,kind,2,48000,48000*width,width,bits) +
+                b"data" + struct.pack("<I",len(body)) + body)
+    for width in (1,2,3,4):
+        scale = 1 << (width*8-1)
+        values = [-scale, scale-1, 1, -1, 0, scale//4] * 128
+        body = b"".join((x+128 if width == 1 else x).to_bytes(width,"little",signed=width>1) for x in values)
+        path.write_bytes(riff(1,width*8,body))
+        s.agent("import",name=path.name)
+        doc = s.saved()[1]
+        raw = base64.b64decode(doc["media"][-1]["sample"]["pcm_f32le"])
+        assert raw == b"".join(struct.pack("<f",x/scale) for x in values)
+        s.send("undo")
+    raw = struct.pack("<ffff", .123456, -.98765, -1.25, 1.125) * 256
+    path.write_bytes(riff(3,32,raw))
+    s.agent("import",name=path.name)
+    assert base64.b64decode(s.saved()[1]["media"][-1]["sample"]["pcm_f32le"]) == raw
+    s.send("undo")
+    for bad in (4.01, math.nan, math.inf):
+        path.write_bytes(riff(3,32,raw+struct.pack("<ff",bad,0)))
+        s.agent("import",name=path.name,ok=False)
+    path.write_bytes(riff(3,32,raw)[:-8])
+    s.send("import",path=str(path),ok=False)
+    print("PCM WAV 8/16/24/32-bit and float32 bit-exact stereo; NaN, infinity, excess headroom and short file rejected")
 
 
 def disk(s):
@@ -279,4 +325,4 @@ def run(exe, tests):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], [midi, native_map, codecs, disk, microphone])
+    run(sys.argv[1], [midi, native_map, codecs, precision, disk, microphone])

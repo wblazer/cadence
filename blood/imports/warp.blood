@@ -125,6 +125,7 @@ fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem
     imports_require(j_get(c,"takes") == "" || j_get(c,"takes") == "null","Print the comp before stretching or restoring it")?
     let audio = j_get(c,"audio")
     imports_require(j_u64(audio,"source") != 0,"Stretch needs an audio clip")?
+    imports_require(!storage_offline(h,imports_sample(h.project,audio)),"Relink this recording before stretching or restoring")?
     imports_require(ask.mode == "music" || ask.mode == "drums","Choose music or drums mode")?
     imports_require(ask.semitones.abs() <= 24.0,"Pitch must be within ±24 semitones")?
     let start = j_f64(c,"start")
@@ -132,6 +133,9 @@ fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem
     let before = model_seconds_at(h.clock,start+j_f64(c,"length"))-offset
     let original = j_get(audio,"original")
     let prior = original != "" && original != "null"
+    if prior {
+        imports_require(!storage_offline(h,imports_sample(h.project,original)),"Relink the original recording before stretching or restoring")?
+    }
     if !prior {
         original = j_set(j_set(j_set(audio,"original",""),"seconds",imports_num(before)),"linear_pitch","0")
         for key in ["fade_in_range","fade_out_range"] {
