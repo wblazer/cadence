@@ -1,0 +1,153 @@
+namespace host
+
+struct AgentCall {
+    channel: AgentSocket
+    id: str = ""
+    modern: bool = false
+    audio: bool = false
+    inspect: str = ""
+}
+
+fn agent_get(obj: str, key: str, fallback: str) -> str {
+    let raw = j_get(obj,key)
+    if raw.is_empty() { fallback.clone() } else { raw }
+}
+
+fn agent_page(rows: Vec<str>, offset: u64, size: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = offset
+    while i < rows.len() && out.len() < size {
+        out.push(rows[i].clone())
+        i += 1
+    }
+    out
+}
+
+fn agent_next(total: u64, offset: u64, size: u64) -> str {
+    if offset >= total || size >= total-offset { "null" } else { "${offset+size}" }
+}
+
+fn agent_pick(obj: str, fields: str) -> str {
+    let out = "{}"
+    for name in std.text.split_whitespace(fields) { out = j_set(out,name,j_get(obj,name)) }
+    out
+}
+
+fn agent_clip_summary(clip: str) -> str {
+    let row = agent_pick(clip,"id name start length muted audio")
+    row = j_set(row,"notes","${j_items(j_get(clip,"notes")).len()}")
+    let points = j_items(j_get(clip,"performance")).len()
+    if points > 0 { row = j_set(row,"performance_points","$points") }
+    let takes = j_get(clip,"takes")
+    if takes.starts_with("{") {
+        row = j_set(row,"take_count","${j_items(j_get(takes,"lanes")).len()}")
+        row = j_set(row,"phrase_count","${j_items(j_get(takes,"picks")).len()}")
+    }
+    row
+}
+
+priv fn agent_compact(data: str, ask: str) -> str {
+    let out = data.clone()
+    if !j_get(ask,"clip").is_empty() {
+        let notes: Vec<str> = []
+        for n in j_items(j_get(data,"notes")) {
+            notes.push("[${j_get(n,"id")},${j_get(n,"start")},${j_get(n,"length")},${j_get(n,"pitch")},${j_get(n,"velocity")}]")
+        }
+        out = j_set(out,"notes",j_array(notes))
+        return j_set(out,"columns","[\"id\",\"start\",\"length\",\"pitch\",\"velocity\"]")
+    }
+    if !j_get(ask,"track").is_empty() {
+        let clips = j_items(j_get(data,"clips"))
+        let offset = j_u64(ask,"offset")
+        let size = if j_u64(ask,"limit") == 0 { 48u64 } else { j_u64(ask,"limit") }
+        let page: Vec<str> = []
+        for c in agent_page(clips,offset,size) { page.push(agent_clip_summary(c)) }
+        out = j_set(out,"clips",j_array(page))
+        out = j_set(out,"total","${clips.len()}")
+        out = j_set(out,"next_offset",agent_next(clips.len(),offset,size))
+        if j_get(data,"automation").starts_with("[") {
+            let automation: Vec<str> = []
+            for a in j_items(j_get(data,"automation")) { automation.push(j_set(a,"points","${j_items(j_get(a,"points")).len()}")) }
+            out = j_set(out,"automation",j_array(automation))
+        }
+        return out
+    }
+    let selection = j_get(data,"selection")
+    let tracks = j_get(data,"tracks")
+    let track = j_find(tracks,j_u64(selection,"track"))
+    out = j_set(out,"tracks","")
+    out = j_set(out,"track_count","${j_items(tracks).len()}")
+    if !track.is_empty() {
+        out = j_set(out,"selected_track",agent_pick(track,"id name instrument"))
+        out = j_set(out,"selected_clip",j_find(j_get(track,"clips"),j_u64(selection,"clip")))
+    }
+    let transport = j_get(data,"transport")
+    if transport.starts_with("{") { out = j_set(out,"transport",j_set(transport,"track_peaks","")) }
+    out
+}
+
+fn agent_prepare(input: str) -> Reply {
+    if !input.trim_start().starts_with("{") || !j_valid(input) { return Reply { error: "Expected a JSON command object" } }
+    let line = input.clone()
+    let inspect = ""
+    if j_get(line,"command").is_empty() {
+        let rev = agent_get(input,"if_revision","null")
+        let cmd = j_set(input,"if_revision","")
+        if j_str(cmd,"op") == "inspect" {
+            let err = agent_check_fields(cmd,agent_lookup("inspect").fields,"inspect")
+            if !err.is_empty() { return Reply { error: err } }
+            inspect = cmd.clone()
+            let clip = j_get(cmd,"clip")
+            let track = j_get(cmd,"track")
+            if !clip.is_empty() && !track.is_empty() { return Reply { error: "Choose one track or clip, not both" } }
+            if !clip.is_empty() {
+                cmd = "{\"op\":\"clip\",\"clip\":$clip,\"offset\":${j_u64(cmd,"offset")},\"limit\":${agent_get(cmd,"limit","48")}}"
+            } else if !track.is_empty() {
+                cmd = "{\"op\":\"track\",\"track\":$track}"
+            } else {
+                if !j_get(cmd,"offset").is_empty() || !j_get(cmd,"limit").is_empty() { return Reply { error: "Choose a track or clip to page" } }
+                cmd = "{\"op\":\"status\"}"
+            }
+        }
+        line = "{\"if_revision\":$rev,\"command\":$cmd}"
+    }
+    if line.len() > AGENT_INPUT { return Reply { error: "Message exceeds 1 MiB" } }
+    Reply { error: agent_check_request(line), data: line, message: inspect }
+}
+
+fn agent_connection_problem(path: str) -> str {
+    "Cannot reach the live studio at $path. Launch Cadence first and use the same CADENCE_SOCKET in both processes (private directory, mode 0700)."
+}
+
+fn agent_connect(path: str, prepared: Reply, id: str, modern: bool) -> AgentCall needs { AgentIO } {
+    let fd = AgentIO.connect(path)
+    let cmd = j_get(prepared.data,"command")
+    let channel = AgentSocket { fd, deadline: AgentIO.now()+5000, output: agent_frame(prepared.data) }
+    AgentCall { channel, id: id.clone(), modern, audio: j_str(cmd,"op") == "listen" && j_bool(cmd,"audio"), inspect: prepared.message.clone() }
+}
+
+fn agent_pump(mut call: AgentCall) -> Reply needs { AgentIO } {
+    if AgentIO.now() >= call.channel.deadline { return Reply { error: AGENT_LOST } }
+    if !call.channel.output.is_empty() {
+        let n = agent_transmit(mut call.channel)
+        if n < 0 { return Reply { error: AGENT_LOST } }
+        if n == 0 { return Reply {} }
+        call.channel.output = ""
+        call.channel.deadline = AgentIO.now()+185000
+    }
+    let n = agent_receive(mut call.channel, AGENT_OUTPUT)
+    if n == 0 { return Reply {} }
+    if n < 0 { return Reply { error: AGENT_LOST } }
+    let frame = call.channel.input.to_str() ?? ""
+    if !j_valid(frame) { return Reply { error: AGENT_LOST } }
+    let reason = j_str(frame,"Err")
+    if !reason.is_empty() { return Reply { error: reason } }
+    let value = j_get(frame,"Ok")
+    if !agent_type_ok(j_get(value,"ok"),"b") || !agent_type_ok(j_get(value,"revision"),"u") { return Reply { error: AGENT_LOST } }
+    if j_bool(value,"ok") && !call.inspect.is_empty() {
+        let compact = agent_compact(j_get(value,"data"),call.inspect)
+        if !j_valid(compact) { return Reply { error: "Invalid studio snapshot" } }
+        value = j_set(value,"data",compact)
+    }
+    Reply { data: value }
+}

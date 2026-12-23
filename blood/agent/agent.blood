@@ -1,0 +1,73 @@
+namespace host
+
+pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    let op = j_str(command,"op")
+    if op == "variation" { return agent_variation(h,command) }
+    if op == "propose" { return agent_propose(mut h,j_str(command,"label"),j_get(command,"edits"),agent) }
+    if op == "sketch" {
+        if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
+        let cells = j_str(command,"cells")
+        if cells.trim().is_empty() || cells.len() > 120 { return Reply { error: "Use up to 120 bytes of score cells" } }
+        let sketch = storage_sketch(h,command)
+        if !sketch.error.is_empty() { return sketch }
+        let data = sketch.data
+        let reply = agent_propose(mut h,j_str(data,"label"),j_get(data,"edits"),agent)
+        if !reply.error.is_empty() { return reply }
+        for field in ["start","beats","summary"] { reply.data = j_set(reply.data,field,j_get(data,field)) }
+        return reply
+    }
+    agent_inspect(h,command,op)
+}
+
+pub fn agent_propose(mut h: Host, label: str, edits: str, agent: bool) -> Reply needs { HostIO } {
+    if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
+    let change = model_apply(h.project,h.next_id,edits)
+    if !change.error.is_empty() { return Reply { error: change.error } }
+    agent_stage(mut h,label,change.data,edits,change.created,agent)
+}
+
+pub fn agent_stage(mut h: Host, label: str, project: str, edits: str, created: str, agent: bool) -> Reply needs { HostIO } {
+    if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
+    if label.trim().is_empty() || label.len() > 256 || label.contains("\n") || label.contains("\r") { return Reply { error: "Use a short label" } }
+    let prior = h.index.clone()
+    let result = host_stage(mut h,project,label,agent)
+    if !result.error.is_empty() { return result }
+    h.agent.staged = h.generation
+    h.agent.created = created.clone()
+    h.agent.edits = edits.clone()
+    h.agent.phrase = "null"
+    h.agent.pending_links = ""
+    h.agent.entry = host_entry(host_original(h),project,prior,h.index,label,agent,h.generation)
+    host_focus(mut h,created)
+    let brief = agent_pick(agent_review(h),"title lines lines_omitted changed unchanged")
+    let cue = agent_get(host_transport(h),"comparison","null")
+    Reply { data: "{\"label\":${j_quote(label)},\"side\":\"b\",\"created\":$created,\"cue\":$cue,\"review\":$brief}", message: "B · $label" }
+}
+
+pub fn agent_kept(mut h: Host) {
+    if h.agent.staged+1 == h.generation && !h.agent.pending_links.is_empty() { h.links = h.agent.pending_links.clone() }
+    h.agent.pending_links = ""
+    h.agent.phrase = "null"
+}
+
+pub fn agent_review(h: Host) -> str {
+    if h.side.is_empty() { return "null" }
+    agent_diff(host_original(h),host_alternative(h),"{}").data
+}
+
+fn agent_variation(h: Host, cmd: str) -> Reply {
+    if h.side.is_empty() { return Reply {} }
+    let diff = agent_diff(host_original(h),host_alternative(h),cmd)
+    if !diff.error.is_empty() { return diff }
+    let current = h.agent.staged == h.generation
+    let entry = if current { h.agent.entry.clone() } else { j_set(j_set(agent_variation_info(h),"side",""),"revision","${h.generation}") }
+    let data = "{\"entry\":$entry,\"side\":${j_quote(h.side)},\"review\":${diff.data}}"
+    if j_get(cmd,"clip").is_empty() && j_get(cmd,"offset").is_empty() {
+        if current {
+            data = j_set(data,"edits",h.agent.edits)
+            data = j_set(data,"created",h.agent.created)
+        }
+        data = j_set(data,"cue",agent_get(host_transport(h),"comparison","null"))
+    }
+    Reply { data }
+}

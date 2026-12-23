@@ -1,0 +1,170 @@
+namespace host
+
+priv const AGENT_MODERN: str = "2026-07-28"
+priv const AGENT_SERVER: str = "{\"name\":\"cadence\",\"version\":\"0.2.0\"}"
+
+priv struct AgentRpc {
+    path: str
+    legacy: str = ""
+    live: Vec<AgentCall> = []
+}
+
+priv fn agent_error(id: str, code: i32, reason: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${j_quote(reason)}}}"
+}
+
+priv fn agent_success(id: str, data: str, modern: bool) -> str {
+    let result = if modern { j_set(data,"resultType","\"complete\"") } else { data.clone() }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
+}
+
+priv fn agent_block(text: str, error: bool, wav: str) -> str {
+    let extra = if wav.is_empty() { "" } else { ",{\"type\":\"audio\",\"mimeType\":\"audio/wav\",\"data\":${j_quote(wav)}}" }
+    "{\"isError\":$error,\"content\":[{\"type\":\"text\",\"text\":${j_quote(text)}}$extra]}"
+}
+
+priv fn agent_tool_error(id: str, msg: str, modern: bool) -> str {
+    agent_success(id,agent_block("{\"ok\":false,\"error\":${j_quote(msg)}}",true,""),modern)
+}
+
+priv fn agent_finish(call: AgentCall, reply: Reply) -> str {
+    if !reply.error.is_empty() { return agent_tool_error(call.id,reply.error,call.modern) }
+    let data = j_get(reply.data,"data")
+    let ok = j_bool(reply.data,"ok")
+    let wav = if call.audio && ok { j_str(data,"wav_base64") } else { "" }
+    if call.audio && ok && wav.is_empty() { return agent_tool_error(call.id,"Studio did not supply an audio preview",call.modern) }
+    let text = if !j_get(data,"wav_base64").is_empty() { j_set(reply.data,"data",j_set(data,"wav_base64","")) } else { reply.data.clone() }
+    agent_success(call.id,agent_block(text,!ok,wav),call.modern)
+}
+
+priv fn agent_id(raw: str) -> str {
+    if raw.starts_with("\"") { return j_quote(std.json.decode<str>(raw) ?? "") }
+    if agent_type_ok(raw,"i") || agent_type_ok(raw,"u") { return raw.clone() }
+    ""
+}
+
+priv fn agent_rpc(mut s: AgentRpc, line: str) -> str needs { AgentIO } {
+    if line.trim().is_empty() { return "" }
+    if !j_valid(line) { return agent_error("null",-32700,"Parse error") }
+    let raw = j_get(line,"id")
+    let id = agent_id(raw)
+    let method = j_str(line,"method")
+    if j_str(line,"jsonrpc") != "2.0" || !j_get(line,"method").starts_with("\"") || (!raw.is_empty() && id.is_empty()) {
+        return agent_error("null",-32600,"Invalid Request")
+    }
+    let params = agent_get(line,"params","{}")
+    if raw.is_empty() {
+        if method == "notifications/cancelled" {
+            let cancel = agent_id(j_get(params,"requestId"))
+            for i in 0u64..s.live.len() {
+                if s.live[i].id == cancel {
+                    AgentIO.close(s.live[i].channel.fd)
+                    let _ = s.live.try_remove(i)
+                    break
+                }
+            }
+        }
+        return ""
+    }
+    for call in s.live { if call.id == id { return agent_error(id,-32600,"Duplicate in-flight ID") } }
+    if !params.starts_with("{") { return agent_error(id,-32602,"Expected a params object") }
+    let version = j_get(j_get(params,"_meta"),"io.modelcontextprotocol/protocolVersion")
+    let modern = !version.is_empty()
+    if modern && version != j_quote(AGENT_MODERN) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32022,\"message\":\"Unsupported protocol version\",\"data\":{\"supported\":[\"$AGENT_MODERN\"],\"requested\":$version}}}"
+    }
+    if method == "ping" { return agent_success(id,"{}",modern) }
+    let common = "\"capabilities\":{\"tools\":{}},\"instructions\":${j_quote(AGENT_WELCOME)}"
+    if modern && method == "server/discover" {
+        return agent_success(id,"{$common,\"supportedVersions\":[\"$AGENT_MODERN\"],\"_meta\":{\"io.modelcontextprotocol/serverInfo\":$AGENT_SERVER}}",true)
+    }
+    if !modern && method == "initialize" {
+        if !j_get(params,"protocolVersion").starts_with("\"") { return agent_error(id,-32602,"Expected protocolVersion") }
+        let requested = j_str(params,"protocolVersion")
+        s.legacy = match requested {
+            "2025-06-18" | "2025-03-26" | "2024-11-05" => requested.clone(),
+            _ => "2025-11-25",
+        }
+        return agent_success(id,"{$common,\"protocolVersion\":\"${s.legacy}\",\"serverInfo\":$AGENT_SERVER}",false)
+    }
+    if !modern && s.legacy.is_empty() { return agent_error(id,-32600,"Initialize first or supply per-request MCP protocol metadata") }
+    if method == "tools/list" {
+        if !j_get(params,"cursor").is_empty() { return agent_error(id,-32602,"No more tools; omit cursor") }
+        return agent_success(id,agent_tools(),modern)
+    }
+    if method != "tools/call" { return agent_error(id,-32601,"Method not found") }
+    let name = j_str(params,"name")
+    if !name.starts_with("cadence_") { return agent_error(id,-32602,"Expected a Cadence tool name; use tools/list") }
+    let op = name[8..].clone()
+    if agent_lookup(op).name.is_empty() { return agent_error(id,-32602,"Unknown tool; use tools/list") }
+    let args = agent_get(params,"arguments","{}")
+    if !args.starts_with("{") { return agent_tool_error(id,"Expected an arguments object",modern) }
+    if !j_get(args,"op").is_empty() || !j_get(args,"command").is_empty() {
+        return agent_tool_error(id,"Tool arguments are the fields only, not an op or command envelope",modern)
+    }
+    if op == "describe" {
+        let err = agent_check_fields(args,"operation:s","describe")
+        if !err.is_empty() { return agent_tool_error(id,err,modern) }
+        let reference = agent_describe(j_str(args,"operation"),false)
+        if !reference.error.is_empty() { return agent_tool_error(id,reference.error,modern) }
+        return agent_success(id,agent_block(reference.data,false,""),modern)
+    }
+    let prepared = agent_prepare(j_set(args,"op",j_quote(op)))
+    if !prepared.error.is_empty() { return agent_tool_error(id,prepared.error,modern) }
+    if op == "listen" && j_bool(args,"audio") && !modern && s.legacy == "2024-11-05" {
+        return agent_tool_error(id,"Audio content requires MCP 2025-03-26 or later. Omit audio for metrics.",false)
+    }
+    if s.live.len() >= 8 { return agent_tool_error(id,AGENT_BUSY,modern) }
+    let call = agent_connect(s.path,prepared,id,modern)
+    if call.channel.fd < 0 { return agent_tool_error(id,agent_connection_problem(s.path),modern) }
+    s.live.push(move call)
+    ""
+}
+
+priv fn agent_write_rpc(text: str) -> bool needs { AgentIO } {
+    text.is_empty() || AgentIO.write(1,agent_frame(text)) == 0
+}
+
+fn agent_mcp(path: str) -> i32 needs { AgentIO } {
+    let rpc = AgentRpc { path: path.clone() }
+    let input = std.bytes.Bytes.new()
+    let buf: [u8; 16384] = [0u8; 16384]
+    let oversize = false
+    let eof = false
+    while !eof || !rpc.live.is_empty() {
+        let delay: i32 = if rpc.live.is_empty() { -1 } else { 2 }
+        let ready = AgentIO.wait(if eof { -1 } else { 0 },0,delay)
+        if !eof && ready > 0 {
+            let got = AgentIO.read(0,mut buf)
+            eof = got < 0
+            let len = if eof { 0u64 } else { got.to_u64() }
+            let i: u64 = 0
+            while i < len || eof {
+                let end = std.bytes.find_byte(buf,i,len,10u8)
+                if input.len()+end-i > AGENT_INPUT { oversize = true }
+                if !oversize { input.push_bytes(buf[i..end]) }
+                if !eof && end == len { break }
+                let text = if oversize { agent_error("null",-32600,"Message exceeds 1 MiB") }
+                    else { agent_rpc(mut rpc,input.to_str() ?? "?") }
+                if !agent_write_rpc(text) { return 1 }
+                input.clear()
+                oversize = false
+                if eof { break }
+                i = end+1
+            }
+        }
+        let count = rpc.live.len()
+        for _ in 0u64..count {
+            if rpc.live.try_remove(0) is .Some(next) {
+                let call = move next
+                let reply = agent_pump(mut call)
+                if reply.error.is_empty() && reply.data == "null" { rpc.live.push(move call) }
+                else {
+                    AgentIO.close(call.channel.fd)
+                    if !agent_write_rpc(agent_finish(call,reply)) { return 1 }
+                }
+            }
+        }
+    }
+    0
+}

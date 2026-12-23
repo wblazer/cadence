@@ -1,0 +1,144 @@
+namespace host
+
+priv const AGENT_CTL_HELP: str = "Cadence • control your open studio\n  cadence ctl inspect [track=ID | clip=ID] [--pretty]\n  cadence ctl describe [edit | cadence_command]\n  cadence ctl propose --if-revision N --label Lift tempo bpm=118\n  cadence ctl variation\n  cadence ctl compare side=a\n  cadence ctl keep --if-revision N\n  cadence ctl -                 read a JSON command from stdin\n  cadence mcp                   serve a trusted MCP client over stdio\nUse key=value fields, JSON objects or edit arrays. Re-read after conflicts."
+
+priv fn agent_cli_fail(msg: str) -> i32 needs { AgentIO } {
+    let _ = AgentIO.write(2,"$msg\n")
+    1
+}
+
+priv fn agent_cli_value(token: str) -> str needs { AgentIO } {
+    if token != "-" { return token.trim() }
+    let input = std.bytes.Bytes.new()
+    let buf: [u8; 16384] = [0u8; 16384]
+    loop {
+        let n = AgentIO.read(0,mut buf)
+        if n < 0 { break }
+        if input.len()+n.to_u64() > AGENT_INPUT { return "" }
+        input.push_bytes(buf[0..n.to_u64()])
+    }
+    (input.to_str() ?? "").trim()
+}
+
+priv fn agent_assign(obj: str, key: str, value: str) -> str {
+    if key.is_empty() || obj.is_empty() || !j_get(obj,key).is_empty() { return "" }
+    j_set(obj,key,value)
+}
+
+priv fn agent_parse_words(words: Vec<str>, flags: str) -> Reply needs { AgentIO } {
+    let op = words[0].trim()
+    let cmd = "{\"op\":${j_quote(op)}}"
+    if op == "-" || op.starts_with("{") {
+        if words.len() != 1 { return Reply { error: "Unexpected arguments after JSON command" } }
+        cmd = agent_cli_value(op)
+        if !cmd.starts_with("{") || !j_valid(cmd) { return Reply { error: "Expected one JSON command object up to 1 MiB" } }
+    } else if words.len() > 1 {
+        let head = words[1].trim()
+        let batch = op == "propose" || op == "edit"
+        if words.len() == 2 && (head == "-" || head.starts_with("[") || head.starts_with("{")) {
+            let data = agent_cli_value(head)
+            if !j_valid(data) { return Reply { error: "Invalid JSON or message exceeds 1 MiB" } }
+            if batch && data.starts_with("[") { cmd = j_set(cmd,"edits",data) }
+            else if data.starts_with("{") {
+                for k in j_keys(data) { cmd = agent_assign(cmd,k,j_get(data,k)) }
+            } else { return Reply { error: "Expected an arguments object or edit array" } }
+        } else {
+            let shorthand = batch && !head.contains("=")
+            let idea = op == "idea" && !head.contains("=")
+            let obj = if shorthand { "{\"op\":${j_quote(head)}}" } else { cmd.clone() }
+            if idea { obj = j_set(obj,"kind",j_quote(head)) }
+            let first = if shorthand || idea { 2u64 } else { 1u64 }
+            for i in first..words.len() {
+                let at = words[i].find("=") ?? 0u64
+                if at == 0 { return Reply { error: "Expected key=value: ${words[i]}" } }
+                let value = words[i][at+1..].clone()
+                obj = agent_assign(obj,words[i][0..at].clone(),if j_valid(value) { value.clone() } else { j_quote(value) })
+            }
+            if obj.is_empty() { return Reply { error: "Duplicate argument" } }
+            cmd = if shorthand { j_set(cmd,"edits","[$obj]") } else { obj.clone() }
+        }
+    }
+    for k in j_keys(flags) { cmd = agent_assign(cmd,k,j_get(flags,k)) }
+    if cmd.is_empty() { return Reply { error: "Duplicate argument" } }
+    agent_prepare(cmd)
+}
+
+priv fn agent_cli_wav(data: str) -> i32 needs { AgentIO } {
+    let src = j_str(data,"wav_base64")
+    let bytes = std.enc.base64_decode_vec(src,.Standard) ?? []
+    let b = bytes.view_of()
+    if b.len < 44 || !std.bytes.eq(b[0..4],"RIFF") || !std.bytes.eq(b[8..12],"WAVE") {
+        return agent_cli_fail("Invalid WAV from studio")
+    }
+    if AgentIO.write(1,b) == 0 { 0 } else { 1 }
+}
+
+priv fn agent_cli(path: str, args: Vec<str>) -> i32 needs { AgentIO } {
+    let pretty = false
+    let wav = false
+    let flags = "{}"
+    let words: Vec<str> = []
+    let i: u64 = 1
+    while i < args.len() {
+        let opt = args[i].clone()
+        if opt == "-h" || opt == "--help" { let _ = AgentIO.write(1,"$AGENT_CTL_HELP\n"); return 0 }
+        if opt == "--pretty" { pretty = true }
+        else if opt == "--wav" { wav = true }
+        else if opt == "--if-revision" || opt == "--label" {
+            i += 1
+            if i == args.len() { return agent_cli_fail("$opt needs a value") }
+            if opt == "--label" { flags = agent_assign(flags,"label",j_quote(args[i])) }
+            else {
+                if !agent_type_ok(args[i],"u") || !j_valid(args[i]) { return agent_cli_fail("Invalid revision") }
+                flags = agent_assign(flags,"if_revision",args[i])
+            }
+            if flags.is_empty() { return agent_cli_fail("Duplicate $opt") }
+        } else if opt.starts_with("--") { return agent_cli_fail("Unknown option $opt") }
+        else { words.push(opt) }
+        i += 1
+    }
+    if words.is_empty() || (words.len() == 1 && words[0] == "help") {
+        if flags != "{}" || wav { return agent_cli_fail("Missing command") }
+        let _ = AgentIO.write(1,"$AGENT_CTL_HELP\n")
+        return 0
+    }
+    let name = words[0].clone()
+    if wav {
+        if name != "listen" || pretty { return agent_cli_fail("Use --wav only with listen and without --pretty") }
+        if AgentIO.tty() == 1 { return agent_cli_fail("Redirect listen --wav to a file or pipe") }
+        flags = j_set(flags,"audio","true")
+    }
+    let local = name == "describe" || name == "schema" || name == "help"
+    let reply = Reply {}
+    if local {
+        if words.len() > 2 || flags != "{}" { return agent_cli_fail("Usage: cadence ctl $name [operation]") }
+        reply = agent_describe(if words.len() == 2 { words[1].clone() } else { "" },name == "schema")
+    } else {
+        let prepared = agent_parse_words(words,flags)
+        if !prepared.error.is_empty() { return agent_cli_fail(prepared.error) }
+        let call = agent_connect(path,prepared,"",false)
+        if call.channel.fd < 0 { return agent_cli_fail(agent_connection_problem(path)) }
+        loop {
+            reply = agent_pump(mut call)
+            if !reply.error.is_empty() || reply.data != "null" { break }
+            let _ = AgentIO.wait(call.channel.fd,if call.channel.output.is_empty() { 0 } else { 1 },100)
+        }
+        AgentIO.close(call.channel.fd)
+    }
+    if !reply.error.is_empty() { return agent_cli_fail(reply.error) }
+    let failed = !local && !j_bool(reply.data,"ok")
+    if wav {
+        if failed { return agent_cli_fail(j_str(reply.data,"error")) }
+        return agent_cli_wav(j_get(reply.data,"data"))
+    }
+    let output = if pretty { std.json.format_pretty(reply.data) ?? reply.data.clone() } else { reply.data.clone() }
+    if AgentIO.write(1,"$output\n") != 0 { return 1 }
+    if failed { agent_cli_fail(j_str(reply.data,"error")) } else { 0 }
+}
+
+pub fn agent_main() -> i32 needs { AgentIO, std.sys.Env } {
+    let args = std.os.args()
+    if !args.is_empty() && args[0] == "ctl" { return agent_cli(agent_path(),args) }
+    if args.len() == 1 && (args[0] == "mcp" || args[0] == "--mcp") { return agent_mcp(agent_path()) }
+    agent_cli_fail(AGENT_CTL_HELP)
+}
