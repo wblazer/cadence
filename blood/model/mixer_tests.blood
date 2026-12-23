@@ -1,0 +1,39 @@
+namespace host
+
+test "bus insertion preserves the shared parent and removal cleans sends and MIDI" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let req = "[{\"op\":\"duplicate_track\",\"track\":1,\"id\":3},{\"op\":\"add_bus\",\"tracks\":[1,3],\"id\":4},{\"op\":\"add_bus\",\"tracks\":[1,3],\"id\":5},{\"op\":\"midi_route\",\"track\":5},{\"op\":\"send\",\"track\":1,\"target\":4,\"db\":-12}]"
+        let start = model_edit(model_new("Mixer"),1,req)
+        assert start.error.is_empty()
+        let rows = j_get(start.data,"tracks")
+        assert j_u64(j_get(j_find(rows,5),"routing"),"output") == 4
+        let r = model_edit(start.data,7,"[{\"op\":\"remove_track\",\"track\":5}]")
+        assert r.error.is_empty() && j_get(r.data,"midi") == ""
+        let route = j_get(j_find(j_get(r.data,"tracks"),1),"routing")
+        assert j_u64(route,"output") == 4 && j_get(route,"sends") == ""
+    }
+}
+
+test "reject feedback through duck, repeated paths and invalid automation" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_edit(model_new("Graph"),3,"[{\"op\":\"add_track\",\"id\":3},{\"op\":\"output\",\"track\":1,\"target\":3}]")
+        assert p.error.is_empty()
+        for edit in ["{\"op\":\"duck\",\"track\":1,\"sidechain\":{\"source\":3}}","{\"op\":\"send\",\"track\":1,\"target\":3,\"db\":-8}","{\"op\":\"automate\",\"track\":1,\"param\":\"pan\",\"points\":[{\"beat\":4,\"value\":1},{\"beat\":3,\"value\":0}]}","{\"op\":\"patch\",\"track\":1,\"patch\":{\"sample_start\":0.85,\"sample_end\":0.1}}"] {
+            let r = model_apply(p.data,4,"[$edit]")
+            assert !r.error.is_empty() && r.data == "null"
+        }
+    }
+}
+
+test "patch edits and changing an automation lane preserve unaddressed fields" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = j_set(model_new("Preserve"),"extra","{\"opaque\":1.23400}")
+        let r = model_edit(p,3,"[{\"op\":\"patch\",\"track\":1,\"patch\":{\"instrument\":\"lead\",\"layer\":\"pad\",\"attack\":0.1}},{\"op\":\"automate\",\"track\":1,\"param\":\"pan\",\"points\":[{\"beat\":0,\"value\":-1}]},{\"op\":\"add_bus\",\"tracks\":[1],\"return_fx\":\"tape\"}]")
+        assert r.error.is_empty() && j_get(r.data,"extra") == "{\"opaque\":1.23400}"
+        let track = j_find(j_get(r.data,"tracks"),1)
+        assert j_str(j_get(track,"patch"),"layer") == "pad"
+        assert j_items(j_get(track,"automation")).len() == 1
+        let sends = j_items(j_get(j_get(track,"routing"),"sends"))
+        assert sends.len() == 1 && j_f64(sends[0],"db") == -12.0
+    }
+}

@@ -189,6 +189,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     model_bool(p,"metronome")?
     model_range(p,"swing",0.0,1.0)?
     model_range(p,"master",0.0,2.0)?
+    let _ = model_inserts(p,"inserts",false)?
     model_midi_check(doc)?
     let seen: Set<u64> = Set.new()
     let next: u64 = 1
@@ -213,8 +214,10 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         model_range(t.body,"reverb",0.0,1.0)?
         model_bool(t.body,"muted")?
         model_bool(t.body,"solo")?
-        model_assert(model_in(j_str(j_get(t.body,"patch"),"instrument"),MODEL_INSTRUMENTS),"Unknown instrument")?
+        let _ = model_inserts(t.body,"inserts",false)?
+        model_automation_check(t.body,length)?
         let patch = j_get(t.body,"patch")
+        model_patch_check(patch)?
         if model_some(patch,"sample") {
             let sample = model_sample(j_get(patch,"sample"))?
             if !sample.linked { frames += sample.frames }
@@ -259,6 +262,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         }
     }
     model_assert(frames <= 9600000,"Samples exceed 9600000 frames")?
+    model_routing_check(doc)?
     for m in sources { model_assert(used.contains(j_u64(m,"id")),"Unreferenced audio source")? }
     next
 }
