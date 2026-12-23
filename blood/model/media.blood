@@ -20,12 +20,19 @@ priv fn model_pcm(bytes: [u8]) -> u64 fails { ModelError } {
 }
 
 priv fn model_sample(raw: str) -> ModelSample fails { ModelError } {
-    model_name(j_str(raw,"name"))?
-    let rate = model_integer(raw,"sample_rate")?
+    try { model_sample_value(std.json.Cursor.new(raw))? } catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Malformed sample" } },
+        ModelError { reason } => { fail ModelError { reason } },
+    }
+}
+
+priv fn model_sample_value(sample: std.json.Cursor) -> ModelSample fails { std.json.Bad, ModelError } {
+    model_name(sample.field("name")?.as_str()?)?
+    let rate = sample.field("sample_rate")?.as_u64()?
     model_assert(rate >= 8000 && rate <= 192000,"Unsupported audio source rate")?
-    let disk = j_get(raw,"disk")
-    if disk != "" && disk != "null" {
-        model_assert(j_get(raw,"pcm_f32le") == "","Audio cannot be both embedded and linked")?
+    if sample.opt_field("disk")? is .Some {
+        let disk = std.text.from_utf8_slice(sample.field("disk")?.raw()?) ?? ""
+        model_assert(sample.get_field("pcm_f32le")? is .None,"Audio cannot be both embedded and linked")?
         let id = j_str(disk,"id")
         model_assert(id.len() == 32,"Invalid media ID")?
         for i in 0..id.len() {
@@ -36,7 +43,9 @@ priv fn model_sample(raw: str) -> ModelSample fails { ModelError } {
         model_assert(frames > 0 && frames <= 536870906 && model_integer(disk,"crc32")? <= 4294967295,"Invalid disk media")?
         return ModelSample { rate, frames, linked: true }
     }
-    let frames = model_pcm(j_str(raw,"pcm_f32le"))?
+    let payload = sample.field("pcm_f32le")?
+    let encoded = payload.as_str_raw()?
+    let frames = if std.bytes.find_byte_opt(encoded,'\\') is .Some { model_pcm(payload.as_str()?)? } else { model_pcm(encoded)? }
     ModelSample { rate, frames, linked: false }
 }
 
@@ -117,12 +126,13 @@ priv fn model_reconcile(mut doc: ModelDoc, pins: Map<u64,u64>) {
         if source != 0 { used.insert(source) }
         if old != source { doc.tracks[i].body = j_set(t.body,"sample_source",if source == 0 { "" } else { "$source" }) }
     }
+    let retained: Vec<u64> = []
+    for id in doc.sources { if used.contains(id) { retained.push(id) } }
+    if retained.len() == doc.sources.len() { return }
     let keep: Vec<str> = []
-    let sources = j_items(doc.media)
-    for m in sources {
+    for m in j_items(doc.media) {
         if used.contains(j_u64(m,"id")) { keep.push(m.clone()) }
     }
-    if keep.len() != sources.len() {
-        doc.media = if keep.is_empty() { "" } else { j_array(keep) }
-    }
+    doc.sources = retained
+    doc.media = if keep.is_empty() { "" } else { j_array(keep) }
 }

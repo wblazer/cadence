@@ -46,6 +46,7 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "send" => "track target db pre",
         "duck" => "track sidechain",
         "patch" => "track patch",
+        "plugin_rack" => "track plugins",
         "preset" => "track name",
         "inserts" => "track effects",
         "automate" => "track param points",
@@ -60,6 +61,8 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "clip" => "clip track name start length muted audio",
         "split" => "clip beat id",
         "arrange" => "clips action",
+        "comp" => "clip action",
+        "launch_take" => "runs end",
         "add_notes" | "replace_notes" | "remove_notes" | "reverse" => "clip notes",
         "note" => "clip note start length pitch velocity",
         "transpose" => "clip notes semitones",
@@ -120,17 +123,25 @@ priv fn model_add(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) fail
     model_add_clip(mut doc,row,clip)?
 }
 
-pub fn model_preset(name: str) -> str needs { StorageOS, std.sys.Env } {
+priv fn model_bank() -> Vec<str> needs { StorageOS, std.sys.Env } {
     let result = storage_resource("presets.json")
-    if !result.error.is_empty() || !j_valid(result.data) { return "" }
+    if !result.error.is_empty() || !j_valid(result.data) { return [] }
+    j_items(result.data)
+}
+
+priv fn model_patch_lookup(bank: Vec<str>, name: str) -> str {
     let wanted = std.text.ascii_lower_str(name)
-    for row in j_items(result.data) {
+    for row in bank {
         if std.text.ascii_lower_str(j_str(row,"name")) == wanted { return j_get(row,"patch") }
     }
     ""
 }
 
-priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) needs { StorageOS, std.sys.Env } fails { ModelError } {
+pub fn model_preset(name: str) -> str needs { StorageOS, std.sys.Env } {
+    model_patch_lookup(model_bank(),name)
+}
+
+priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str, bank: Vec<str>) fails { ModelError } {
     match op {
         "tempo" | "time_map" | "tempo_point" | "meter" | "remove_tempo" | "remove_meter" => model_conductor(mut doc,edit,op)?,
         "rename" => {
@@ -161,9 +172,16 @@ priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) need
         "add_track" | "add_clip" => model_add(mut doc,mut ids,edit,op)?,
         "add_bus" => model_bus(mut doc,mut ids,edit)?,
         "remove_track" | "move_track" | "duplicate_track" | "output" | "send" | "duck" => model_track_edit(mut doc,mut ids,edit,op)?,
-        "patch" | "preset" | "automate" | "inserts" => model_sound(mut doc,edit,op)?,
+        "patch" | "preset" | "automate" | "inserts" => model_sound(mut doc,edit,op,bank)?,
+        "plugin_rack" => {
+            let row = model_track_at(doc,j_u64(edit,"track"))?
+            let plugins = model_rack(j_get(edit,"plugins"),true)?
+            doc.tracks[row].body = model_store_list(doc.tracks[row].body,"plugins",plugins)
+        },
         "remove_clip" | "duplicate_clip" | "clip" | "split" => model_clip_edit(mut doc,mut ids,edit,op)?,
         "arrange" => model_arrange(mut doc,mut ids,edit)?,
+        "comp" => model_comp(mut doc,edit)?,
+        "launch_take" => model_launch(mut doc,mut ids,edit)?,
         "midi_route" | "midi_learn" => model_midi_edit(mut doc,edit,op)?,
         "performance" | "performance_range" => {
             let (i,j) = model_clip_at(doc,j_u64(edit,"clip"))?
@@ -183,11 +201,9 @@ priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) need
     }
 }
 
-pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs { StorageOS, std.sys.Env } {
+priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>) -> ModelChange {
     let index: u64 = 0
     try {
-        model_assert(j_valid(edits),"Invalid edits JSON or duplicate key")?
-        let batch = j_items(edits)
         model_assert(!batch.is_empty() && batch.len() <= 1024,"Use 1–1024 edits per change")?
         let doc = model_load(project)?
         let next = model_check(doc)?
@@ -197,6 +213,7 @@ pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs 
         for edit in batch {
             index += 1
             let op = model_wire(edit)?
+            model_assert(op != "launch_take" || batch.len() == 1,"Apply a launcher take on its own")?
             model_reserved(mut ids,edit)?
             if model_in(op,"add_clip add_notes replace_notes") {
                 for n in j_items(j_get(edit,"notes")) { model_reserved(mut ids,n)? }
@@ -205,7 +222,7 @@ pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs 
         }
         for i in 0..batch.len() {
             index = i+1
-            model_one(mut doc,mut ids,batch[i],ops[i])?
+            model_one(mut doc,mut ids,batch[i],ops[i],bank)?
         }
         model_sort(mut doc)
         model_reconcile(mut doc,pins)
@@ -214,6 +231,20 @@ pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs 
     } catch {
         ModelError { reason } => ModelChange { error: if index == 0 { reason } else { "Edit $index: $reason" } },
     }
+}
+
+pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs { StorageOS, std.sys.Env } {
+    if !j_valid(edits) { return ModelChange { error: "Invalid edits JSON or duplicate key" } }
+    let batch = j_items(edits)
+    for edit in batch {
+        if j_str(edit,"op") == "preset" { return model_batch(project,next_id,batch,model_bank()) }
+    }
+    model_batch(project,next_id,batch,[])
+}
+
+pub fn takes_edit(project: str, next_id: u64, edit: str) -> ModelChange {
+    if !j_valid(edit) || !model_in(j_str(edit,"op"),"comp launch_take") { return ModelChange { error: "Expected a comp or launch_take edit" } }
+    model_batch(project,next_id,[edit.clone()],[])
 }
 
 pub fn model_edit(project: str, next_id: u64, edits: str) -> Reply needs { StorageOS, std.sys.Env } {

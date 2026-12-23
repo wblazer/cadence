@@ -1,0 +1,122 @@
+namespace host
+
+priv fn model_cut_map(body: str, end: f64) -> str {
+    if end >= j_f64(body,"length") || !model_some(body,"conductor") { return body.clone() }
+    let map = j_get(body,"conductor")
+    let empty = true
+    for key in ["tempos","meters"] {
+        let points: Vec<str> = []
+        for p in j_items(j_get(map,key)) {
+            if j_f64(p,"beat") <= end { points.push(p.clone()); continue }
+            if key == "tempos" && j_bool(p,"ramp") && (points.is_empty() || j_f64(points[points.len()-1],"beat") < end) {
+                points.push("{\"beat\":${model_num(end)},\"bpm\":${model_num(model_bpm_at(body,end))},\"ramp\":true}")
+            }
+            break
+        }
+        if !points.is_empty() { empty = false }
+        map = j_set(map,key,j_array(points))
+    }
+    j_set(body,"conductor",if empty && j_keys(map).len() == 2 { "" } else { map })
+}
+
+priv fn model_cut_curves(body: str, end: f64) -> str {
+    let lanes = j_items(j_get(body,"automation"))
+    if lanes.is_empty() { return body.clone() }
+    for i in 0..lanes.len() {
+        let points: Vec<str> = []
+        for next in j_items(j_get(lanes[i],"points")) {
+            let beat = j_f64(next,"beat")
+            if beat <= end { points.push(next.clone()); continue }
+            let value = j_f64(next,"value").to_f32()
+            if !points.is_empty() {
+                let prev = points[points.len()-1]
+                let last = j_f64(prev,"beat")
+                if last == end { break }
+                let old = j_f64(prev,"value").to_f32()
+                value = old+(value-old)*((end-last)/(beat-last)).to_f32()
+            }
+            points.push("{\"beat\":${model_num(end)},\"value\":${std.json.encode<f32>(value)}}")
+            break
+        }
+        lanes[i] = j_set(lanes[i],"points",j_array(points))
+    }
+    j_set(body,"automation",j_array(lanes))
+}
+
+priv struct ModelRunTrack { clips: Vec<str> = [], end: f64 = 0.0 }
+
+priv fn model_launch(mut doc: ModelDoc, mut ids: ModelIds, edit: str) fails { ModelError } {
+    let runs = model_list(edit,"runs")?
+    let end = model_number(edit,"end")?
+    model_assert(end >= MODEL_MIN_BEAT && end <= 16384.0 && !runs.is_empty() && runs.len() <= 4096,"Choose a take with 1–4096 launches")?
+    let rows: Vec<ModelRunTrack> = []
+    for _ in doc.tracks { rows.push(ModelRunTrack {}) }
+    let beats = end.max(0.25)
+    let pinned = j_u64(j_get(doc.body,"midi"),"clip")
+    let pin: u64 = 0
+    let clips: u64 = 0
+    let notes: u64 = 0
+    let bytes: u64 = 0
+    for run in runs {
+        model_keys(run,"clip start end once")?
+        let id = model_integer(run,"clip")?
+        let (row,pos) = model_clip_at(doc,id)?
+        let source = doc.tracks[row].clips[pos]
+        model_assert(!model_some(source,"takes"),"Print the comp before launching it")?
+        model_assert(!j_bool(source,"muted"),"Unmute the source clip first")?
+        if j_get(run,"once") != "" { model_bool(run,"once")? }
+        let at = model_number(run,"start")?
+        let stop = model_number(run,"end")?
+        model_assert(at >= rows[row].end && stop > at && stop <= end,"Launch runs must be ordered per track and fit the take")?
+        rows[row].end = stop
+        let audio = model_some(source,"audio")
+        let length = j_f64(source,"length")
+        let duration = model_duration(doc.body,j_f64(source,"start"),length)
+        let count = j_items(j_get(source,"notes")).len()
+        let start = at
+        let cycle: u64 = 1
+        while start < stop {
+            let next = if audio { at+model_span(doc.body,at,duration*cycle.to_f64()) } else { at+length*cycle.to_f64() }
+            let cut = next.min(stop)
+            let span = cut-start
+            if span < MODEL_MIN_BEAT && stop < next { break }
+            model_assert(span+1e-10 >= MODEL_MIN_BEAT,"Audio loop too short at this tempo")?
+            notes += count
+            bytes += source.len()
+            model_assert(clips < 4096 && notes <= 65536 && bytes <= 167772160,"Take too long; use a shorter end beat")?
+            let piece = j_set(source,"start",model_num(start))
+            if audio {
+                piece = j_set(piece,"length",model_num(span.max(MODEL_MIN_BEAT)))
+                if cut < next {
+                    let segment = j_get(source,"audio")
+                    let seconds = model_duration(doc.body,start,span)
+                    let s = doc.samples.lookup(j_u64(segment,"source")) ?? ModelSample { rate: 0, frames: 0, linked: false }
+                    if seconds*j_f64(segment,"speed")*s.rate.to_f64() < 1.0-1e-8 { break }
+                    piece = j_set(piece,"audio",model_audio_slice(segment,0.0,seconds,duration))
+                }
+            } else { piece = model_trim(piece,span.max(MODEL_MIN_BEAT)) }
+            let copy = model_copy_clip(mut ids,piece,"{}")?
+            if pinned == id && pin == 0 { pin = j_u64(copy,"id") }
+            rows[row].clips.push(copy)
+            clips += 1
+            if j_bool(run,"once") { break }
+            start = cut
+            cycle += 1
+        }
+    }
+    model_assert(clips > 0,"Play a longer phrase before making a take")?
+    if pinned != 0 {
+        let midi = j_set(j_get(doc.body,"midi"),"clip",if pin == 0 { "null" } else { "$pin" })
+        model_midi_store(mut doc,midi)
+    }
+    doc.body = model_cut_map(doc.body,beats)
+    for i in 0..rows.len() {
+        doc.tracks[i].clips = rows[i].clips.clone()
+        doc.tracks[i].dirty = true
+        doc.tracks[i].body = model_cut_curves(doc.tracks[i].body,beats)
+    }
+    doc.body = j_set(doc.body,"length",model_num(beats))
+    doc.body = j_set(doc.body,"loop_start","0.0")
+    doc.body = j_set(doc.body,"loop_end",model_num(end.max(0.0625)))
+    doc.body = j_set(doc.body,"looping","false")
+}

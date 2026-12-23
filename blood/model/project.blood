@@ -19,6 +19,7 @@ priv struct ModelDoc {
     body: str = ""
     tracks: Vec<ModelTrack> = []
     media: str = ""
+    sources: Vec<u64> = []
     samples: Map<u64,ModelSample> = Map.new()
 }
 
@@ -118,35 +119,93 @@ pub fn model_new(name: str) -> str {
     "{\"version\":1,\"name\":${j_quote(title)},\"bpm\":112.0,\"length\":64.0,\"loop_start\":0.0,\"loop_end\":16.0,\"looping\":true,\"metronome\":false,\"swing\":0.0,\"master\":0.85,\"inserts\":[],\"tracks\":[$track]}"
 }
 
-priv fn model_load(project: str) -> ModelDoc fails { ModelError } {
-    model_assert(j_valid(project),"Invalid project JSON or duplicate key")?
+priv fn model_unpack(project: str) -> ModelDoc fails { std.json.Bad, ModelError } {
     let doc = ModelDoc {}
-    let tracks = model_list(project,"tracks")?
-    doc.body = j_set(project,"tracks","")
-    doc.media = j_get(doc.body,"media")
-    if !doc.media.is_empty() {
-        model_assert(doc.media.starts_with("["),"Expected media array")?
-        doc.body = j_set(doc.body,"media","")
-        let sources = j_items(doc.media)
-        model_assert(sources.len() <= 4096,"Too many audio sources")?
-        for m in sources {
-            let sample = model_sample(j_get(m,"sample"))?
-            doc.samples.insert(j_u64(m,"id"),sample)
+    let root = std.json.Cursor.new(project)
+    let header = std.text.Builder.new()
+    let tracks = false
+    header.push_byte('{')
+    loop {
+        match root.next_field()? {
+            .None => break,
+            .Some(field) => {
+                if field.key_eq("media") {
+                    let items = field.value
+                    loop {
+                        match items.next_elem()? {
+                            .None => break,
+                            .Some(source) => {
+                                model_assert(doc.sources.len() < 4096,"Too many audio sources")?
+                                let id = source.field("id")?.as_u64()?
+                                let sample = model_sample_value(source.field("sample")?)?
+                                doc.samples.insert(id,sample)
+                                doc.sources.push(id)
+                            },
+                        }
+                    }
+                    doc.media = std.text.from_utf8_slice(field.value.raw()?) ?? ""
+                } else if field.key_eq("tracks") {
+                    tracks = true
+                    let items = field.value
+                    loop {
+                        match items.next_elem()? {
+                            .None => break,
+                            .Some(t) => {
+                                let track = std.text.from_utf8_slice(t.raw()?) ?? ""
+                                let clips = model_list(track,"clips")?
+                                doc.tracks.push(ModelTrack { id: j_u64(track,"id"), body: j_set(track,"clips",""), clips })
+                            },
+                        }
+                    }
+                } else {
+                    if header.len() > 1 { header.push_byte(',') }
+                    header.push_str(j_quote(field.key_str()?))
+                    header.push_byte(':')
+                    header.push_str(std.text.from_utf8_slice(field.value.raw()?) ?? "")
+                }
+            },
         }
     }
-    for track in tracks {
-        let clips = model_list(track,"clips")?
-        doc.tracks.push(ModelTrack { id: j_u64(track,"id"), body: j_set(track,"clips",""), clips })
-    }
+    model_assert(tracks,"Missing tracks")?
+    header.push_byte('}')
+    doc.body = header.finish()
     doc
 }
 
+priv fn model_load(project: str) -> ModelDoc fails { ModelError } {
+    model_assert(project.len() <= 167772160 && j_valid(project),"Invalid project JSON, duplicate key or oversized project")?
+    try { model_unpack(project)? } catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Malformed project: check tracks, media and samples" } },
+        ModelError { reason } => { fail ModelError { reason } },
+    }
+}
+
 priv fn model_pack(doc: ModelDoc) -> str {
-    let rows: Vec<str> = []
-    for t in doc.tracks { rows.push(j_set(t.body,"clips",j_array(t.clips))) }
-    let body = j_set(doc.body,"tracks",j_array(rows))
-    if doc.media.is_empty() { return body }
-    j_set(body,"media",doc.media)
+    let capacity = doc.body.len()+doc.media.len()+64
+    for t in doc.tracks {
+        capacity += t.body.len()+16
+        for clip in t.clips { capacity += clip.len()+1 }
+    }
+    let out = std.text.Builder.with_capacity(capacity)
+    out.push_str_range(doc.body,0,doc.body.len()-1)
+    if !doc.media.is_empty() {
+        out.push_str(",\"media\":")
+        out.push_str(doc.media)
+    }
+    out.push_str(",\"tracks\":[")
+    for i in 0..doc.tracks.len() {
+        if i > 0 { out.push_byte(',') }
+        let t = doc.tracks[i]
+        out.push_str_range(t.body,0,t.body.len()-1)
+        out.push_str(",\"clips\":[")
+        for j in 0..t.clips.len() {
+            if j > 0 { out.push_byte(',') }
+            out.push_str(t.clips[j])
+        }
+        out.push_str("]}")
+    }
+    out.push_str("]}")
+    out.finish()
 }
 
 priv fn model_track_at(doc: ModelDoc, id: u64) -> u64 fails { ModelError } {
@@ -197,9 +256,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     let notes: u64 = 0
     let frames: u64 = 0
     let used: Set<u64> = Set.new()
-    let sources = j_items(doc.media)
-    for source in sources {
-        let id = j_u64(source,"id")
+    for id in doc.sources {
         model_register(mut seen,mut next,id)?
         let sample = doc.samples.lookup(id) ?? ModelSample { rate: 0, frames: 0, linked: false }
         if !sample.linked { frames += sample.frames }
@@ -215,6 +272,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         model_bool(t.body,"muted")?
         model_bool(t.body,"solo")?
         let _ = model_inserts(t.body,"inserts",false)?
+        if j_get(t.body,"plugins") != "" { let _ = model_rack(j_get(t.body,"plugins"),false)? }
         model_automation_check(t.body,length)?
         let patch = j_get(t.body,"patch")
         model_patch_check(patch)?
@@ -237,6 +295,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
             let start = model_number(clip,"start")?
             let span = model_number(clip,"length")?
             model_assert(start >= 0.0 && span >= MODEL_MIN_BEAT && start+span <= length+1e-8,"Clip must fit the song")?
+            if model_some(clip,"takes") { model_stack_check(doc.samples,clip)? }
             if model_some(clip,"audio") {
                 let audio = j_get(clip,"audio")
                 model_audio_check(audio,model_duration(p,start,span),doc.samples)?
@@ -263,7 +322,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     }
     model_assert(frames <= 9600000,"Samples exceed 9600000 frames")?
     model_routing_check(doc)?
-    for m in sources { model_assert(used.contains(j_u64(m,"id")),"Unreferenced audio source")? }
+    for id in doc.sources { model_assert(used.contains(id),"Unreferenced audio source")? }
     next
 }
 
