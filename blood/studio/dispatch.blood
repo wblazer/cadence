@@ -116,6 +116,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     }
     if action == "audition" { return host_control(mut h,action,request) }
     if action == "export" { return host_export(h,request,true) }
+    if action == "wave" { return view_wave(h,request) }
     if host_one_of(action,["play","pause","stop","seek","record","select","undo","redo","keep","discard"]) {
         return host_dispatch(mut h,action,request,false)
     }

@@ -94,6 +94,7 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
     h.previous.clear()
     h.future.clear()
     h.links = ""
+    h.wave_media.clear()
     h.score_path = ""
     h.score_status = ""
     h.score_trouble = false
@@ -189,11 +190,13 @@ pub fn host_stage(mut h: Host, project: str, label: str, agent: bool) -> Reply n
     if pending != "" { return Reply { error: pending } }
     if label == "" || label.len() > 256 || label.contains("\n") { return Reply { error: "Use a short label" } }
     if project == h.project { return Reply { error: "Take B is identical to A" } }
+    let focus = host_capture_focus(h)
     let original = h.project.clone()
     let path = h.path.clone()
     let installed = host_install(mut h,project,path)
     if installed.error != "" { return installed }
     h.other = move original
+    h.other_focus = move focus
     h.generation += 1
     h.side = "b"
     h.take_label = label.clone()
@@ -206,12 +209,14 @@ pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
     if h.side == "" { return Reply { error: "No proposal to compare" } }
     if side != "a" && side != "b" { return Reply { error: "Choose A or B" } }
     if side != h.side {
+        let focus = host_capture_focus(h)
         let original = h.project.clone()
         let next = h.other.clone()
         let path = h.path.clone()
         let installed = host_install(mut h,next,path)
         if installed.error != "" { return installed }
         h.other = move original
+        host_swap_focus(mut h,focus)
         h.side = side.clone()
     }
     Reply { data: "{\"side\":${j_quote(side)}}" }
@@ -219,6 +224,7 @@ pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
 
 fn host_end_take(mut h: Host) {
     h.other = ""
+    h.other_focus = HostFocus {}
     h.side = ""
     h.take_label = ""
     h.proposal = ""
@@ -235,7 +241,7 @@ pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
     host_push(mut h,step)
     host_end_take(mut h)
     agent_kept(mut h)
-    Reply { data: "{\"kept\":true,\"undo\":${step.entry}}", message: "Kept · ${step.label}" }
+    Reply { data: "{\"kept\":${j_quote(step.label)},\"undo\":${step.entry}}", message: "Kept · ${step.label}" }
 }
 
 pub fn host_discard(mut h: Host) -> Reply needs { HostIO } {
