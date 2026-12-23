@@ -1,0 +1,94 @@
+namespace cadence_sound
+
+priv extern service Dsp {
+    fn exponential(x: f32) -> f32 = "expf"
+    fn tangent(x: f32) -> f32 = "tanf"
+    fn sqrt(x: f32) -> f32 = "sqrtf"
+    fn log1p(x: f64) -> f64 = "log1p"
+    fn expm1(x: f64) -> f64 = "expm1"
+}
+
+priv fn number(node: std.json.DocNode, key: str, fallback: f64) -> f64 {
+    let Option.Some(x) = node.get(key) else { return fallback }
+    x.as_f64() ?? fallback
+}
+
+priv fn real(node: std.json.DocNode, key: str, fallback: f32) -> f32 {
+    number(node, key, fallback.to_f64()).to_f32()
+}
+
+priv fn unsigned(node: std.json.DocNode, key: str, fallback: u64) -> u64 {
+    let Option.Some(x) = node.get(key) else { return fallback }
+    x.as_u64() ?? fallback
+}
+
+priv fn truth(node: std.json.DocNode, key: str) -> bool {
+    let Option.Some(x) = node.get(key) else { return false }
+    x.as_bool() ?? false
+}
+
+priv fn word(node: std.json.DocNode, key: str, fallback: str) -> str {
+    let Option.Some(x) = node.get(key) else { return fallback.clone() }
+    x.as_str() ?? fallback.clone()
+}
+
+priv fn count(node: std.json.DocNode, key: str) -> u64 {
+    let Option.Some(x) = node.get(key) else { return 0 }
+    if x.is_array() { x.len() } else { 0 }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Layout {
+    tracks: u64 = 0
+    notes: u64 = 0
+    tempos: u64 = 1
+    meters: u64 = 1
+    points: u64 = 0
+    gestures: u64 = 0
+    voices: u64 = 96
+    wires: u64 = 0
+    effects: u64 = 0
+    regions: u64 = 0
+    samples: u64 = 0
+    delay: u64 = 0
+}
+
+@export("cadence_audio_layout")
+pub fn layout(bytes: [u8], mut out: [Layout], sr: u32) -> u32 {
+    if out.len() != 1 || sr < 8000 || sr > 192000 { return 0 }
+    let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
+    let root = doc.root()
+    if unsigned(root, "version", 1) != 1 { return 0 }
+    let Option.Some(tracks) = root.get("tracks") else { return 0 }
+    if !tracks.is_array() { return 0 }
+    let n = Layout { tracks: tracks.len(), effects: count(root, "inserts") }
+    if root.get("conductor") is Option.Some(conductor) {
+        n.tempos += count(conductor, "tempos")
+        n.meters += count(conductor, "meters")
+    }
+    let tr = tracks.elems()
+    while tr.next(tracks) is Option.Some(track) {
+        n.effects += count(track, "inserts")
+        if track.get("automation") is Option.Some(curves) {
+            let it = curves.elems()
+            while it.next(curves) is Option.Some(curve) { n.points += count(curve, "points") }
+        }
+        if track.get("clips") is Option.Some(clips) {
+            let it = clips.elems()
+            while it.next(clips) is Option.Some(clip) {
+                n.notes += count(clip, "notes")
+                n.gestures += count(clip, "performance")
+                if clip.get("audio") is Option.Some(audio) {
+                    if !audio.is_null() { n.regions += 1 }
+                }
+            }
+        }
+    }
+    if n.notes > 65536 { return 0 }
+    n.voices = std.num.min(1536u64, std.num.max(n.notes, 96u64))
+    n.wires = mix_wires(root)
+    n.delay = mix_storage(root, sr.to_f32())
+    out[0] = n
+    1
+}

@@ -1,0 +1,159 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct MixState {
+    sr: f32 = 0.0
+    smooth: f32 = 0.0
+    glide: f32 = 0.0
+    decay: f32 = 0.0
+    seconds: [f32; 9] = [0.0; 9]
+    master_begin: u64 = 0
+    gain: f32 = 0.0
+    echo: MixEffect = MixEffect {}
+    space: MixEffect = MixEffect {}
+    dc: [f32; 2] = [0.0; 2]
+    dc_cut: f32 = 0.0
+    release: f32 = 0.0
+    envelope: f32 = 0.0
+    guard_input: f32 = 0.0
+}
+
+priv fn mix_kind(node: std.json.DocNode) -> u8 {
+    if node.get("kind") is .Some(k) {
+        if k.as_str() is .Some(s) {
+            return match s {
+                "drive" => MIX_DRIVE,
+                "filter" => MIX_FILTER,
+                "compressor" => MIX_COMP,
+                "chorus" => MIX_CHORUS,
+                "delay" => MIX_DELAY,
+                "reverb" => MIX_SPACE,
+                "bell_eq" => MIX_BELL,
+                "low_cut" => MIX_CUT,
+                "tape" => MIX_TAPE,
+                "pump" => MIX_PUMP,
+                "auto_pan" => MIX_PAN,
+                "phaser" => MIX_PHASER,
+                _ => 0,
+            }
+        }
+    }
+    0
+}
+
+priv fn mix_defaults(kind: u8) -> [f32; 4] {
+    match kind {
+        MIX_BELL => [1.0, 0.5666667, 0.6666667, 0.4],
+        MIX_CUT => [1.0, 0.25, 0.2857143, 1.0],
+        MIX_TAPE => [1.0, 0.32, 0.68, 0.12],
+        MIX_PUMP => [1.0, 0.55, 0.5, 0.5],
+        MIX_PAN => [1.0, 0.58, 0.15, 0.5],
+        MIX_PHASER => [0.5, 0.45, 0.55, 0.45],
+        _ => [0.35, 0.4, 0.55, 0.5],
+    }
+}
+
+priv fn mix_effect_size(kind: u8, sr: f32) -> u64 {
+    let size = 0u64
+    for i in 0u64..12u64 { size += mix_length(kind, i, sr) }
+    size
+}
+
+priv fn mix_rack_size(node: std.json.DocNode, sr: f32) -> u64 {
+    let size = 0u64
+    if node.get("inserts") is .Some(rack) {
+        let list = rack.elems()
+        while list.next(rack) is .Some(e) { size += mix_effect_size(mix_kind(e), sr) }
+    }
+    size
+}
+
+fn mix_storage(root: std.json.DocNode, sr: f32) -> u64 {
+    if !(sr >= 8000.0 && sr <= 768000.0) { return 0 }
+    let size = mix_effect_size(MIX_DELAY, sr) + mix_effect_size(MIX_SPACE, sr) + mix_rack_size(root, sr)
+    if root.get("tracks") is .Some(tracks) {
+        let it = tracks.elems()
+        while it.next(tracks) is .Some(track) { size += mix_rack_size(track, sr) }
+    }
+    size
+}
+
+priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect], mut count: u64, mut offset: u64) -> bool needs { Math, MixMath } {
+    if node.get("inserts") is .Some(rack) {
+        if !rack.is_array() || rack.len() > 6 { return false }
+        let list = rack.elems()
+        while list.next(rack) is .Some(e) {
+            let kind = mix_kind(e)
+            if kind == 0 || count >= effects.len() { return false }
+            let p = mix_defaults(kind)
+            p[0] = mix_number(e, "mix", p[0])
+            p[1] = mix_number(e, "amount", p[1])
+            p[2] = mix_number(e, "tone", p[2])
+            p[3] = mix_number(e, "time", p[3])
+            for j in 0u64..4u64 { if !(p[j] >= 0.0 && p[j] <= 1.0) { return false } }
+            let bypass = mix_flag(e, "bypass", false)
+            if bypass > 1 { return false }
+            if bypass == 1 { p[0] = 0.0 }
+            offset = mix_init(mut effects[count], kind, p, sr, offset)
+            count += 1
+        }
+    }
+    true
+}
+
+fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mem_len: u64) -> bool needs { Math, MixMath } {
+    if !(sr >= 8000.0 && sr <= 768000.0) { return false }
+    let tracks = match root.get("tracks") { .Some(t) => t, .None => { return false } }
+    if !tracks.is_array() || tracks.len() != strips.len() { return false }
+    state.sr = sr
+    state.smooth = mix_coeff(0.003, sr)
+    state.glide = mix_coeff(0.009, sr)
+    state.decay = 1.0 - mix_coeff(0.31, sr)
+    state.dc_cut = mix_coeff(1.0 / (std.f32.TAU * 11.0), sr)
+    state.release = mix_coeff(0.13, sr)
+    let offset = mix_init(mut state.echo, MIX_DELAY, [1.0, 0.55, 0.63, 0.625], sr, 0)
+    offset = mix_init(mut state.space, MIX_SPACE, [1.0, 0.83, 0.61, 0.74], sr, offset)
+    let count = 0u64
+    let solo = false
+    let i = 0u64
+    let it = tracks.elems()
+    while it.next(tracks) is .Some(track) {
+        let node = match track.get("id") { .Some(v) => v, .None => { return false } }
+        let id = match node.as_u64() { .Some(v) => v, .None => { return false } }
+        let slot = mix_slot(strips, id)
+        if strips[slot / 2].slots[slot % 2] != 0 { return false }
+        strips[slot / 2].slots[slot % 2] = i + 1
+        strips[i].id = id
+        strips[i].muted = mix_flag(track, "muted", false)
+        strips[i].upstream = mix_flag(track, "solo", false)
+        if strips[i].muted > 1 || strips[i].upstream > 1 { return false }
+        solo = solo || strips[i].upstream != 0
+        strips[i].begin = count
+        if !mix_load_rack(track, sr, mut effects, mut count, mut offset) { return false }
+        strips[i].end = count
+        i += 1
+    }
+    state.master_begin = count
+    if !mix_load_rack(root, sr, mut effects, mut count, mut offset) { return false }
+    if count != effects.len() || offset > mem_len { return false }
+    if !mix_connections(tracks, mut strips, mut wires, sr) { return false }
+    if !mix_rank(mut strips, mut wires, solo) { return false }
+    mix_reset(mut state, mut strips, mut effects)
+    true
+}
+
+fn mix_reset(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect]) {
+    state.dc = [0.0; 2]
+    state.envelope = 0.0
+    state.guard_input = 0.0
+    mix_clear(mut state.echo)
+    mix_clear(mut state.space)
+    for i in 0..effects.len() { mix_clear(mut effects[i]) }
+    for i in 0..strips.len() {
+        strips[i].routed = [0.0; 2]
+        strips[i].key = 0.0
+        strips[i].envelope = 1.0
+        strips[i].duck_gain = 1.0
+    }
+}

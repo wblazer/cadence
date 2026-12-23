@@ -1,0 +1,249 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct Curve {
+    base: f32 = 0.0
+    first: u64 = 0
+    count: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Point {
+    beat: f64 = 0.0
+    value: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Gesture {
+    beat: f64 = 0.0
+    bend: i16 = 0
+    wheel: u8 = 0
+    expression: u8 = 127
+    brightness: u8 = 64
+    pressure: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ModRoute {
+    source: u32 = 0
+    target: u32 = 0
+    amount: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Track {
+    id: u64 = 0
+    instrument: u32 = 1
+    layer: u32 = 0
+    layer_mix: f32 = 0.35
+    semitones: i32 = 0
+    wave_a: u32 = 2
+    wave_b: u32 = 1
+    ratio: f32 = 1.0
+    fm: f32 = 0.08
+    attack: f32 = 0.004
+    decay: f32 = 0.35
+    sustain: f32 = 0.6
+    release: f32 = 0.32
+    lfo_rate: f32 = 2.0
+    mods: [ModRoute; 8] = [ModRoute {}; 8]
+    route_count: u64 = 0
+    curves: [Curve; 9] = [Curve {}; 9]
+    active: u8 = 1
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixLane {
+    input: [f32; 2] = [0.0; 2]
+    level: [f32; 2] = [0.0; 2]
+    delay: f32 = 0.0
+    reverb: f32 = 0.0
+    meter: [f32; 2] = [0.0; 2]
+    last: [f32; 2] = [0.0; 2]
+    tone: f32 = 0.0
+    morph: f32 = 0.0
+    resonance: f32 = 0.0
+    motion: f32 = 0.0
+    width: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Note {
+    id: u64 = 0
+    track: u64 = 0
+    start: f64 = 0.0
+    off: f64 = 0.0
+    last_off: f64 = 0.0
+    clip: f64 = 0.0
+    key: i32 = 0
+    velocity: f32 = 0.0
+    seed: u32 = 0
+    first: u64 = 0
+    gestures: u64 = 0
+}
+
+priv fn instrument(name: str) -> u32 {
+    match name {
+        "keys" => 1, "sub" => 2, "bass" => 3, "pluck" => 4,
+        "pad" => 5, "lead" => 6, "bell" => 7, "synth" => 8,
+        "kit" => 9, "sampler" => 10, _ => 0,
+    }
+}
+
+priv fn wave_id(name: str) -> u32 {
+    match name { "sine" => 0, "triangle" => 1, "saw" => 2, "pulse" => 3, _ => 4 }
+}
+
+priv fn parameter(name: str) -> u64 {
+    match name {
+        "gain" => 0, "pan" => 1, "tone" => 2, "resonance" => 3,
+        "morph" => 4, "motion" => 5, "width" => 6, "reverb" => 7, "delay" => 8, _ => 9,
+    }
+}
+
+priv fn parse_patch(mut t: Track, node: std.json.DocNode) -> bool needs { Math } {
+    t.instrument = instrument(word(node, "instrument", "keys"))
+    t.layer = instrument(word(node, "layer", ""))
+    t.semitones = number(node, "layer_semitones", 0.0).to_i32()
+    t.layer_mix = real(node, "layer_mix", 0.35)
+    t.wave_a = wave_id(word(node, "wave_a", "saw"))
+    t.wave_b = wave_id(word(node, "wave_b", "triangle"))
+    let interval = real(node, "interval", 0.0) + real(node, "detune", 7.0) * 0.01
+    t.ratio = Math.exp2(interval * (1.0 / 12.0))
+    t.fm = real(node, "fm", 0.08)
+    t.attack = real(node, "attack", 0.004)
+    t.decay = real(node, "decay", 0.35)
+    t.sustain = real(node, "sustain", 0.6)
+    t.release = real(node, "release", 0.32)
+    t.lfo_rate = real(node, "lfo_rate", 2.0)
+    t.curves[2].base = real(node, "tone", 0.65)
+    t.curves[3].base = real(node, "resonance", 0.12)
+    t.curves[4].base = real(node, "morph", 0.3)
+    t.curves[5].base = real(node, "motion", 0.15)
+    t.curves[6].base = real(node, "width", 0.35)
+    if node.get("mods") is Option.Some(mods) {
+        let it = mods.elems()
+        while it.next(mods) is Option.Some(route) {
+            if t.route_count == 8 { return false }
+            let source: u32 = match word(route, "source", "") {
+                "lfo" => 0, "velocity" => 1, "envelope" => 2, "key" => 3, _ => 4,
+            }
+            let target: u32 = match word(route, "target", "") {
+                "tone" => 0, "tune" => 1, "pan" => 2, "amplitude" => 3, _ => 4,
+            }
+            t.mods[t.route_count] = ModRoute { source: source, target: target, amount: real(route, "amount", 0.0) }
+            t.route_count += 1
+        }
+    }
+    t.instrument != 0 && t.semitones >= -127 && t.semitones <= 127 && t.release >= 0.0 && t.release < 100.0
+}
+
+priv fn parse_track(mut t: Track, n: std.json.DocNode, solo: bool, mut points: [Point], mut index: u64) -> bool needs { Math } {
+    t = Track { id: unsigned(n, "id", 0), active: flag(!truth(n, "muted") && (!solo || truth(n, "solo"))) }
+    t.curves[0].base = real(n, "gain", 0.7)
+    t.curves[1].base = real(n, "pan", 0.0)
+    t.curves[7].base = real(n, "reverb", 0.1)
+    t.curves[8].base = real(n, "delay", 0.0)
+    let patch = n.get("patch") ?? n
+    if !parse_patch(mut t, patch) { return false }
+    if n.get("automation") is Option.Some(curves) {
+        let it = curves.elems()
+        while it.next(curves) is Option.Some(curve) {
+            let k = parameter(word(curve, "param", ""))
+            if k >= 9 { return false }
+            let Option.Some(nodes) = curve.get("points") else { return false }
+            t.curves[k].first = index
+            let ps = nodes.elems()
+            while ps.next(nodes) is Option.Some(p) {
+                points[index] = Point { beat: number(p, "beat", 0.0), value: real(p, "value", 0.0) }
+                index += 1
+            }
+            t.curves[k].count = index - t.curves[k].first
+        }
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn seed_for(id: u64) -> u32 {
+    ((id * 0x9e3779b97f4a7c15u64) >> 32).to_u32()
+}
+
+priv fn score_track(n: std.json.DocNode, idx: u64, swing: f64, mut notes: [Note], mut used: u64, mut gestures: [Gesture], mut gi: u64) -> bool {
+    let Option.Some(clips) = n.get("clips") else { return true }
+    let it = clips.elems()
+    while it.next(clips) is Option.Some(clip) {
+        if truth(clip, "muted") { continue }
+        let start = number(clip, "start", 0.0)
+        let end = start + number(clip, "length", 16.0)
+        let first = gi
+        if clip.get("performance") is Option.Some(perf) {
+            let list = perf.elems()
+            while list.next(perf) is Option.Some(p) {
+                let Option.Some(e) = p.get("state") else { return false }
+                gestures[gi] = Gesture {
+                    beat: number(p, "beat", 0.0), bend: number(e, "bend", 0.0).to_i16(),
+                    expression: unsigned(e, "expression", 127).to_u8(), brightness: unsigned(e, "brightness", 64).to_u8(),
+                    pressure: unsigned(e, "pressure", 0).to_u8(), wheel: unsigned(e, "modulation", 0).to_u8(),
+                }
+                gi += 1
+            }
+        }
+        let Option.Some(hits) = clip.get("notes") else { continue }
+        let ns = hits.elems()
+        while ns.next(hits) is Option.Some(hit) {
+            let velocity = real(hit, "velocity", 0.0)
+            if velocity <= 0.0 { continue }
+            let id = unsigned(hit, "id", 0)
+            let at = start + number(hit, "start", 0.0)
+            let grid = (4.0 * at).round()
+            if (grid.to_i64() & 1) == 1 && (grid - 4.0 * at).abs() < 0.25 { at += swing * 0.15 }
+            let off = (at + number(hit, "length", 0.0)).min(end)
+            if off <= at { continue }
+            let key = unsigned(hit, "pitch", 128)
+            if key > 127 || velocity > 1.0 || at < 0.0 || at > 16384.0 { return false }
+            notes[used] = Note {
+                id: id, track: idx, start: at, off: off, clip: start, key: key.to_i32(),
+                velocity: velocity, seed: seed_for(id), first: first, gestures: gi - first,
+            }
+            used += 1
+        }
+    }
+    true
+}
+
+priv fn value_at(curve: Curve, points: [Point], beat: f64) -> f32 {
+    if curve.count == 0 { return curve.base }
+    let lo = curve.first
+    let end = lo + curve.count
+    let hi = end
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if points[mid].beat <= beat { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == curve.first { return points[lo].value }
+    let a = points[lo - 1]
+    if lo == end { return a.value }
+    let b = points[lo]
+    lerp(a.value, b.value, ((beat - a.beat) / (b.beat - a.beat)).to_f32())
+}
+
+priv fn controls(t: Track, mut lane: MixLane, points: [Point], beat: f64) needs { Dsp } {
+    let gain = value_at(t.curves[0], points, beat)
+    let pan = clamp(value_at(t.curves[1], points, beat), -1.0, 1.0)
+    lane.level = [gain * Dsp.sqrt(1.0 - pan), gain * Dsp.sqrt(1.0 + pan)]
+    lane.tone = value_at(t.curves[2], points, beat)
+    lane.resonance = value_at(t.curves[3], points, beat)
+    lane.morph = value_at(t.curves[4], points, beat)
+    lane.motion = value_at(t.curves[5], points, beat)
+    lane.width = value_at(t.curves[6], points, beat)
+    lane.reverb = value_at(t.curves[7], points, beat)
+    lane.delay = value_at(t.curves[8], points, beat)
+}

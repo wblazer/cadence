@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+[ $# = 1 ] || { echo "Usage: blood/renderer/check OUTPUT_DIR" >&2; exit 2; }
+root=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+out=$(CDPATH= cd -- "$1" && pwd)
+cc=${CC:-cc}
+lib="$out/libcadence_renderer.a"
+"$cc" -std=c11 -O3 -Wall -Wextra -Werror "$root/check.c" "$lib" -lm -lpthread -ldl -o "$out/check"
+set --
+for name in malloc realloc calloc free posix_memalign mmap munmap pthread_mutex_lock pthread_cond_wait read write; do
+    set -- "$@" "-Wl,--wrap=$name"
+done
+"$cc" -std=c11 -O3 -Wall -Wextra -Werror "$root/check_live.c" "$lib" "$@" -lm -lpthread -ldl -o "$out/check-live"

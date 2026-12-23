@@ -1,0 +1,153 @@
+namespace cadence_sound
+
+priv fn mix_tape(mut e: MixEffect, mut mem: [f32], x: [f32; 2], sr: f32) -> [f32; 2] {
+    let phase = e.h.phase.to_f32()
+    e.h.phase = (e.h.phase + e.cycle).fract()
+    let flutter = 0.70 * sine(phase) + 0.23 * sine(3.0 * phase + 0.19) + 0.07 * sine(17.0 * phase)
+    let lag = (0.5 + 0.5 * flutter) * sr * 0.003 * e.time
+    let bias = e.amount * 0.14
+    let offset = sat(bias)
+    let result = [0.0f32; 2]
+    for i in 0u64..2u64 {
+        let bump = mix_filter(mut e.h.filters[i], x[i], e.first)[1]
+        let driven = e.gain * (x[i] + 0.13 * bump)
+        let mid = sat(0.5 * (driven + e.h.low[i]) + bias) - offset
+        let now = sat(driven + bias) - offset
+        let y = (e.h.high[i] + 2.0 * mid + now) * 0.25 * e.makeup
+        e.h.high[i] = now
+        e.h.low[i] = driven
+        e.h.dc[i] = flush(lerp(e.h.dc[i], y, e.attack))
+        let rolled = mix_filter(mut e.h.filters[i + 2], y - e.h.dc[i], e.second)[0]
+        mix_write(mut e.lines[i], mut mem, rolled)
+        result[i] = mix_read(e.lines[i], mem, lag + 1.0)
+    }
+    result
+}
+
+priv fn mix_motion(mut e: MixEffect, input: [f32; 2], beat: f64) -> [f32; 2] {
+    let phase = (beat / e.cycle).fract()
+    let gain: [f32; 2] = if e.kind == MIX_PUMP {
+        let t = if phase < 0.0 { (phase + 1.0).to_f32() } else { phase.to_f32() }
+        let x = (t / 0.86).min(1.0)
+        let z = (1.0 - x) * (1.0 - x)
+        let release = lerp(x, 1.0 - z * z, e.tone)
+        let down = ((1.0 - t) / 0.02).min(1.0)
+        let value = release * down * down * (3.0 - 2.0 * down)
+        [lerp(e.gain, 1.0, value); 2]
+    } else {
+        let lfo = sine(phase.to_f32())
+        let pan = clamp(e.amount * lerp(lfo, sat(lfo * 5.0), e.tone), -1.0, 1.0)
+        [(1.0 - pan).sqrt(), (1.0 + pan).sqrt()]
+    }
+    if e.h.started == 0 {
+        e.h.started = 1
+        e.h.low = gain
+    } else {
+        for i in 0u64..2u64 { e.h.low[i] = lerp(e.h.low[i], gain[i], e.attack) }
+    }
+    [input[0] * e.h.low[0], input[1] * e.h.low[1]]
+}
+
+priv fn mix_phaser(mut e: MixEffect, x: [f32; 2], sr: f32) -> [f32; 2] needs { Math, MixMath } {
+    if e.h.count == 0 {
+        let ratios: [f32; 6] = [0.57, 0.74, 0.92, 1.1, 1.37, 1.76]
+        for i in 0u64..2u64 {
+            let sweep = 1.78 * sine(e.h.phase.to_f32() + 0.16 * i.to_f32())
+            let hz = 100.0 * Math.exp2(e.tone * 5.0 + sweep)
+            let g = MixMath.tan(std.f32.PI * (hz / sr).min(0.43))
+            for j in 0u64..6u64 {
+                let w = ratios[j] * g
+                e.h.poles[i * 6 + j] = (w - 1.0) / (w + 1.0)
+            }
+        }
+    }
+    e.h.count = (e.h.count + 1) & 15
+    e.h.phase = (e.h.phase + e.cycle).fract()
+    let feedback = e.amount * 0.8
+    let result = [0.0f32; 2]
+    for i in 0u64..2u64 {
+        let v = x[i] + feedback * sat(e.h.low[i])
+        for j in 0u64..6u64 {
+            let k = i * 6 + j
+            let a = e.h.poles[k]
+            let y = a * v + e.h.stages[k]
+            e.h.stages[k] = flush(v - a * y)
+            v = y
+        }
+        e.h.low[i] = flush(v)
+        result[i] = v * (1.0 - 0.38 * feedback)
+    }
+    result
+}
+
+priv fn mix_insert(mut e: MixEffect, mut mem: [f32], x: [f32; 2], beat: f64, sr: f32, smooth: f32) -> [f32; 2] needs { Math, MixMath } {
+    if e.wet == 0.0 { return x }
+    let a = e.amount
+    let d = e.time
+    let y = [0.0f32; 2]
+    match e.kind {
+        MIX_DRIVE => {
+            let bias = (d - 0.5) * 0.78
+            let gain = 1.0 + 32.0 * a * a
+            let offset = sat(bias)
+            let trim = 1.0 / (1.0 + 2.0 * a)
+            for i in 0u64..2u64 {
+                let v = (sat(gain * x[i] + bias) - offset) * trim
+                e.h.low[i] = flush(lerp(e.h.low[i], v, e.low))
+            }
+            y = e.h.low
+        },
+        MIX_FILTER | MIX_BELL | MIX_CUT => {
+            for i in 0u64..2u64 {
+                let bands = mix_filter(mut e.h.filters[i], x[i], e.first)
+                y[i] = if e.kind == MIX_BELL {
+                    x[i] + bands[1] * e.gain
+                } else if e.kind == MIX_CUT {
+                    let hp = mix_filter(mut e.h.filters[i + 2], bands[2], e.second)[2]
+                    lerp(bands[2], hp, d)
+                } else if d < 0.5 {
+                    lerp(bands[0], bands[1], d * 2.0)
+                } else {
+                    lerp(bands[1], bands[2], d * 2.0 - 1.0)
+                }
+            }
+        },
+        MIX_COMP => {
+            let level = mix_peak(x)
+            let k = if level > e.h.env { e.attack } else { e.release }
+            e.h.env = flush(lerp(e.h.env, level, k))
+            let v = 1.0 - a
+            let threshold = 0.048 + 0.78 * (v * v * v)
+            let reduction = threshold / e.h.env.max(threshold)
+            let gain = lerp(1.0, reduction, 0.55 + 0.4 * a) * (1.0 + 0.9 * a)
+            y = [x[0] * gain, x[1] * gain]
+        },
+        MIX_CHORUS => {
+            e.h.lfo = wrap(e.h.lfo + (0.075 + 2.2 * d * d) / sr)
+            for i in 0u64..2u64 {
+                let lfo = sine(e.h.lfo + i.to_f32() * 0.29)
+                let delay = (0.016 + (e.tone - 0.5) * 0.014 + lfo * (0.0008 + a * 0.006)) * sr
+                y[i] = mix_read(e.lines[i], mem, delay)
+                mix_write(mut e.lines[i], mut mem, x[i] + y[i] * 0.17 * a)
+            }
+        },
+        MIX_DELAY => {
+            e.delay = lerp(e.delay, e.target, smooth)
+            for i in 0u64..2u64 {
+                let tap = mix_read(e.lines[i], mem, e.delay)
+                e.h.low[i] = flush(lerp(e.h.low[i], tap, e.low))
+                e.h.high[i] = flush(lerp(e.h.high[i], e.h.low[i], 520.0 / sr))
+                y[i] = e.h.low[i] - e.h.high[i]
+            }
+            mix_write(mut e.lines[0], mut mem, 0.08 * x[0] + 0.26 * x[1] + y[1] * 0.87 * a)
+            mix_write(mut e.lines[1], mut mem, 0.37 * x[0] + 0.68 * x[1] + y[0] * 0.87 * a)
+        },
+        MIX_SPACE => { y = mix_space(mut e, mut mem, x) },
+        MIX_TAPE => { y = mix_tape(mut e, mut mem, x, sr) },
+        MIX_PUMP | MIX_PAN => { y = mix_motion(mut e, x, beat) },
+        MIX_PHASER => { y = mix_phaser(mut e, x, sr) },
+        _ => { return x },
+    }
+    for i in 0u64..2u64 { y[i] = bounded(lerp(x[i], y[i], e.wet), -16.0, 16.0) }
+    y
+}

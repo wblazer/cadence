@@ -1,0 +1,197 @@
+namespace cadence_sound
+
+priv extern service AudioEntry {
+    @c_symbol("cadence_audio_block")
+    fn keep() -> std.ffi.CFn<u64>
+}
+
+@export("cadence_audio_prepare")
+pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tracks: [Track], mut lanes: [MixLane], mut notes: [Note], mut tempi: [Tempo], mut meters: [Signature], mut points: [Point], mut gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert]) -> u32 needs { Math, Dsp, AudioEntry, MixMath } {
+    let _ = AudioEntry.keep()
+    if session.len() != 1 || voices.len() == 0 || tracks.len() != lanes.len() { return 0 }
+    let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
+    let root = doc.root()
+    let Option.Some(rows) = root.get("tracks") else { return 0 }
+    if rows.len() != tracks.len() || !prepare_time(root, sr.to_f64(), mut tempi, mut meters) { return 0 }
+    if !mem.is_empty() && grid.len() != tracks.len() { return 0 }
+    let rate = sr.to_f32()
+    let length = number(root, "length", 64.0)
+    let s = Session {
+        sr: rate, offline: offline, length: length, master: real(root, "master", 0.85),
+        loop_start: number(root, "loop_start", 0.0), loop_end: number(root, "loop_end", length),
+        looping: flag(truth(root, "looping")), metronome: flag(truth(root, "metronome")),
+        meter_decay: 1.0 - coeff(0.31, rate),
+    }
+    if length < 0.25 || length > 16384.0 || s.loop_start < 0.0 || s.loop_start >= s.loop_end || s.loop_end > length { return 0 }
+    if !mix_prepare(root, rate, mut mix[0], mut strips, mut effects, mut wires, mem.len()) { return 0 }
+    let muting = false
+    let scan = rows.elems()
+    while scan.next(rows) is Option.Some(r) {
+        if truth(r, "solo") { muting = true }
+    }
+    let tail = 4.0f64
+    let swing = real(root, "swing", 0.0).to_f64()
+    let pi = 0u64
+    let gi = 0u64
+    let index = 0u64
+    let it = rows.elems()
+    while it.next(rows) is Option.Some(r) {
+        if !parse_track(mut tracks[index], r, muting, mut points, mut pi) { return 0 }
+        tracks[index].active = strips[index].local
+        if r.get("patch") is .Some(patch) {
+            if patch.get("graph") is .Some(g) { if !g.is_null() { return 2 } }
+            if patch.get("fx_graph") is .Some(g) { if !g.is_null() { return 2 } }
+        }
+        if tracks[index].instrument == 10 || tracks[index].layer == 10 { return 3 }
+        if tracks[index].active != 0 {
+            if r.get("plugins") is .Some(plugins) {
+                let list = plugins.elems()
+                while list.next(plugins) is .Some(slot) { if !truth(slot, "bypass") { return 4 } }
+            }
+        }
+        if !score_track(r, index, swing, mut notes, mut s.events, mut gestures, mut gi) { return 0 }
+        tail = tail.max(tracks[index].release.to_f64() + 2.0)
+        lanes[index] = MixLane {}
+        controls(tracks[index], mut lanes[index], points, 0.0)
+        index += 1
+    }
+    std.slice.sort_by(mut notes[0..s.events], |a: Note, b: Note| -> std.Ordering {
+        if a.start < b.start { std.Ordering.Less } else if a.start > b.start { std.Ordering.Greater } else { a.id.cmp(b.id) }
+    })
+    let last = 0.0f64
+    for i in 0..s.events {
+        last = last.max(notes[i].off)
+        notes[i].last_off = last
+    }
+    s.frames = ((to_seconds(tempi, length) + tail) * sr.to_f64()).round().to_u64()
+    s.tail = tail
+    locate(mut s, tempi, 0.0)
+    session[0] = s
+    1
+}
+
+@export("cadence_audio_release")
+pub fn release_at(mut session: [Session], tempi: [Tempo], end: f64) -> u64 needs { Dsp } {
+    if session.len() != 1 || session[0].offline == 0 || session[0].tick != 0 || session[0].playing != 0 { return 0 }
+    if !end.is_finite() || end <= 0.0 || end > session[0].length { return 0 }
+    let seconds = to_seconds(tempi, end)
+    let rate = session[0].sr.to_f64()
+    let frame = (seconds * rate).round().to_u64()
+    if frame == 0 { return 0 }
+    session[0].stop = if end == session[0].length { 0.0 } else { end }
+    session[0].stop_frame = frame
+    session[0].frames = ((seconds + session[0].tail) * rate).round().to_u64()
+    session[0].frames
+}
+
+priv fn reset_audio(mut s: Session) {
+    declick(mut s)
+    s.active = 0
+    s.click_age = 1.0
+}
+
+@overflow(wrap)
+priv fn transport(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], mut voices: [Player], cmd: u32, id: u64, key: u8, value: f64) needs { Math, Dsp } {
+    if cmd == 1 || (cmd == 2 && s.playing == 0 && s.beat >= s.length) {
+        reset_audio(mut s)
+        let at = if cmd == 1 && value.is_finite() { value.max(0.0).min(s.length) } else { 0.0 }
+        locate(mut s, tempi, at)
+        s.error = 0.0
+        s.fx_beat = at
+        s.after_loop = flag(at >= s.loop_end)
+        s.snap = 1
+        if s.offline != 0 { s.tick = (s.seconds * s.sr.to_f64()).round().to_u64() }
+        for i in 0..tracks.len() { controls(tracks[i], mut lanes[i], points, at) }
+        reposition(mut s, tracks, lanes, notes, tempi, meters, mut voices, at)
+    }
+    if cmd == 2 && s.playing == 0 {
+        for i in 0..s.active {
+            if voices[i].live != 0 { voices[i].hit.start += s.beat - s.fx_beat }
+        }
+        s.playing = 1
+        reposition(mut s, tracks, lanes, notes, tempi, meters, mut voices, s.beat)
+    }
+    if cmd == 3 {
+        s.playing = 0
+        s.fx_beat = s.beat
+        reset_audio(mut s)
+    }
+    if cmd == 4 { reset_audio(mut s) }
+    if cmd == 5 {
+        for i in 0..s.active {
+            if voices[i].live != 0 && voices[i].hit.key == key.to_i32() && tracks[voices[i].hit.track].id == id {
+                voices[i].voice.released = 1
+            }
+        }
+        if !value.is_finite() || value <= 0.0 || key > 127 { return }
+        for i in 0..tracks.len() {
+            if tracks[i].id == id {
+                s.live_seed += 0x9e3779b9u32
+                let hit = Note { track: i, key: key.to_i32(), velocity: value.min(1.0).to_f32(), seed: s.live_seed,
+                    start: if s.playing != 0 { s.beat } else { s.fx_beat }, off: 1e30 }
+                strike(mut s, tracks, lanes, mut voices, hit, 0.0, true)
+                return
+            }
+        }
+    }
+}
+
+priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64) {
+    let fading = s.fade < 1.0
+    if fading { s.fade = (s.fade + 1.0 / (0.003 * s.sr)).min(1.0) }
+    let tail = 1.0f32
+    if s.offline != 0 {
+        tail = if s.tick >= s.frames { 0.0 } else { ((s.frames - s.tick - 1).to_f32() / (s.sr * 0.08)).min(1.0) }
+    }
+    for ch in 0..2 {
+        let x = if fading { lerp(s.edge[ch], mixed[ch], s.fade) } else { mixed[ch] }
+        s.last[ch] = x
+        s.meter[ch] = flush(x.abs().max(s.meter[ch] * s.meter_decay))
+        output[pos + ch] = x * tail
+    }
+    s.tick += 1
+}
+
+priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut out: [f32]) needs { Math, Dsp, MixMath } {
+    for frame in 0..out.len() / 2 {
+        let wrap_now = s.playing != 0 && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
+        let control = wrap_now || (s.tick & 31) == 0 || s.snap != 0
+        for i in 0..tracks.len() {
+            lanes[i].input = [0.0; 2]
+            if control { controls(tracks[i], mut lanes[i], points, s.beat) }
+        }
+        let retained = 0u64
+        let now = s.beat + s.step * 0.5
+        for i in 0..s.active {
+            let idx = voices[i].hit.track
+            if play_voice(mut voices[i], tracks[idx], mut lanes[idx], s.sr, gestures, s.beat, now) {
+                if i != retained { voices[retained] = voices[i] }
+                retained += 1
+            }
+        }
+        s.active = retained
+        let click = pulse_click(mut s, meters)
+        if control && tempi.len() > 1 {
+            let intervals: [f32; 9] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0]
+            let sec = to_seconds(tempi, s.beat)
+            for k in 0..9 { mix[0].seconds[k] = (sec - to_seconds(tempi, s.beat - intervals[k].to_f64())).min(2.0).to_f32() }
+        }
+        let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, mut lanes, mut grid, s.fx_beat, tempi[s.tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
+        finish(mut s, mixed, mut out, frame * 2)
+        s.snap = 0
+        advance(mut s, tempi)
+    }
+}
+
+@c_fn("cadence_audio_block", signal_safe: true)
+pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut out: [f32], cmd: u32, id: u64, key: u8, value: f64) -> u32 needs { Math, Dsp, MixMath } {
+    if cmd == 0 {
+        render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, mut grid, mut out)
+    } else {
+        if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length) {
+            mix_reset(mut mix[0], mut strips, mut effects)
+        }
+        transport(mut session[0], tracks, mut lanes, notes, tempi, meters, points, mut voices, cmd, id, key, value)
+    }
+    1
+}

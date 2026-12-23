@@ -1,0 +1,149 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct DrumFilter {
+    coeffs: [f32; 3] = [0.0; 3]
+    ic1: f32 = 0.0
+    ic2: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Drum {
+    kind: u32 = 0
+    phase: [f32; 6] = [0.0; 6]
+    amp: [f32; 3] = [1.0; 3]
+    rates: [f32; 3] = [0.0; 3]
+    body: f32 = 0.0
+    hp: DrumFilter = DrumFilter {}
+    band: DrumFilter = DrumFilter {}
+    age: u32 = 0
+    dt: f32 = 0.0
+    velocity: f32 = 0.0
+}
+
+priv fn coefficients(hz: f32, damping: f32, sr: f32) -> [f32; 3] needs { Dsp } {
+    let g = Dsp.tangent(std.f32.PI * clamp(hz / sr, 0.0001, 0.455))
+    let a = 1.0 / (1.0 + g * (g + damping))
+    let b = g * a
+    [a, b, b * g]
+}
+
+priv fn drum_filter(mut f: DrumFilter, x: f32, high: bool) -> f32 {
+    let diff = x - f.ic2
+    let bp = f.coeffs[0] * f.ic1 + f.coeffs[1] * diff
+    let lp = f.ic2 + f.coeffs[1] * f.ic1 + f.coeffs[2] * diff
+    f.ic1 = flush(2.0 * bp - f.ic1)
+    f.ic2 = flush(2.0 * lp - f.ic2)
+    if high { x - 1.15 * bp - lp } else { bp }
+}
+
+priv fn drum_new(key: i32, velocity: f32, lane: MixLane, sr: f32) -> Drum needs { Math, Dsp } {
+    let kind: u32 = match key {
+        35 | 36 => 1, 38 | 40 => 2, 39 => 3, 37 => 4, 41 | 43 | 45 | 47 | 48 | 50 => 5,
+        42 | 44 => 6, 46 => 7, 49 | 52 | 55 | 57 => 8, 51 | 53 | 59 => 9, 54 | 69 | 70 | 82 => 10,
+        56 => 11, _ => 12,
+    }
+    let p: [f32; 6] = match kind {
+        1 => [if key == 35 { 43.0 } else { 50.0 }, 0.124, 0.018, 0.0032, 1600.0, 3800.0],
+        2 => [if key == 40 { 215.0 } else { 176.0 }, 0.062, 0.084, 0.005, 1100.0, 3700.0],
+        3 => [0.0, 0.086, 0.016, 0.003, 700.0, 1230.0],
+        4 => [478.0, 0.019, 0.012, 0.0025, 900.0, 5200.0],
+        5 => [note_hz(key + 1), 0.135, 0.038, 0.005, 1800.0, 2600.0],
+        6 => [1.0, 0.029, 0.012, 0.004, 6100.0, 9400.0],
+        7 => [1.0, 0.156, 0.051, 0.009, 5100.0, 8000.0],
+        8 => [0.72, 0.465, 0.14, 0.004, 3500.0, 6900.0],
+        9 => [0.58, 0.39, 0.123, 0.011, 2800.0, 6900.0],
+        10 => [0.0, 0.036, 0.009, 0.003, 5400.0, 8300.0],
+        11 => [542.0, 0.09, 0.023, 0.009, 520.0, 1700.0],
+        _ => [note_hz(key), 0.041, 0.028, 0.003, 1200.0, 2800.0],
+    }
+    let bright = (0.45 + 0.78 * lane.tone) * (0.8 + 0.25 * velocity)
+    let length = (0.68 + 0.92 * lane.morph) * (0.86 + 0.19 * velocity)
+    let d = Drum {
+        kind: kind, velocity: velocity, dt: 1.0 / sr,
+        body: p[0] * (0.964 + 0.12 * lane.morph) * (1.0 + lane.motion * (velocity - 0.7) * 0.05),
+        hp: DrumFilter { coeffs: coefficients(p[4] * bright, 1.15, sr) },
+        band: DrumFilter { coeffs: coefficients(p[5] * bright, 0.65, sr) },
+    }
+    for i in 0..3 { d.rates[i] = Dsp.exponential(-1.0 / (sr * p[i + 1] * length)) }
+    d
+}
+
+priv fn drum_tick(mut d: Drum, n: f32, tone: f32, morph: f32, bend: f32) -> [f32; 2] {
+    let body = d.amp[0]
+    let wire = d.amp[1]
+    let strike = d.amp[2]
+    let t = d.age.to_f32() * d.dt
+    let f = d.body * bend
+    let v = d.velocity
+    let bright = drum_filter(mut d.hp, n, true)
+    let band = drum_filter(mut d.band, n, false)
+    let side = 0.0f32
+    let mono = match d.kind {
+        1 => {
+            let hz = f + (68.0 + 82.0 * v) * wire * wire + 135.0 * strike
+            d.phase[0] = wrap(d.phase[0] + hz * d.dt)
+            let thud = sine(d.phase[0]) + 0.18 * wire * sine(2.0 * d.phase[0])
+            let click = (band + 0.45 * bright) * strike * (0.1 + 0.3 * tone)
+            0.64 * sat((thud * body + click) * (1.65 + 0.95 * morph))
+        },
+        2 => {
+            d.phase[0] = wrap(d.phase[0] + f * (1.0 + 0.64 * strike) * d.dt)
+            d.phase[1] = wrap(d.phase[1] + f * 1.84 * d.dt)
+            let skin = sine(d.phase[0]) + 0.52 * sine(d.phase[1]) * body
+            let sizzle = (0.55 * bright + 0.6 * band) * (0.82 + 0.48 * tone)
+            side = band * wire * 0.08
+            0.47 * sat(body * skin + sizzle * (1.15 * wire + strike))
+        },
+        3 => {
+            let burst = if t < 0.032 {
+                let step = wrap(t * 94.0)
+                let x = 1.0 - step
+                x * x * x * (step * 17.0).min(1.0)
+            } else { body * 0.76 }
+            side = bright * burst * 0.09
+            0.4 * sat((1.85 * band + 0.55 * bright) * burst)
+        },
+        4 | 5 | 12 => {
+            let ratio: f32 = if d.kind == 5 { 1.52 } else { 2.87 }
+            d.phase[0] = wrap(d.phase[0] + f * (1.0 + 0.21 * wire) * d.dt)
+            d.phase[1] = wrap(d.phase[1] + f * ratio * d.dt)
+            let skin = sine(d.phase[0]) * body + (0.22 + tone * 0.48) * wire * sine(d.phase[1])
+            0.38 * sat(1.35 * skin + band * strike)
+        },
+        11 => {
+            let step = f * d.dt
+            d.phase[0] = wrap(d.phase[0] + step)
+            d.phase[1] = wrap(d.phase[1] + 1.48 * step)
+            0.155 * body * (square(d.phase[0], step, 0.5) + square(d.phase[1], 1.48 * step, 0.5))
+        },
+        10 => {
+            let sweep = (body - wire) * (1.0 + 0.21 * sine(t * 83.0))
+            side = sweep * band * 0.046
+            0.31 * sweep * (bright + band)
+        },
+        _ => {
+            let metal = 0.0f32
+            let hz: [f32; 6] = [3258.0, 4387.0, 5431.0, 6994.0, 8118.0, 10613.0]
+            for i in 0..6 {
+                let step = (hz[i] * f * d.dt).min(0.465)
+                d.phase[i] = wrap(d.phase[i] + step)
+                metal += square(d.phase[i], step, 0.46)
+            }
+            let cymbal = d.kind == 8 || d.kind == 9
+            let tip = if d.kind == 9 { sine(d.phase[1] + 0.25 * sine(d.phase[2])) * wire } else { 0.0 }
+            let air = bright * (0.68 + 0.28 * tone) + band * 0.54
+            let hiss = air * (body + 0.48 * strike)
+            let ring = metal * (0.11 + 0.19 * morph) * (body + wire)
+            side = (bright - band) * body * (if cymbal { 0.05 } else { 0.022 })
+            let level: f32 = if cymbal { 0.19 } else { 0.155 }
+            level * sat(hiss + ring + tip)
+        },
+    }
+    for i in 0..3 { d.amp[i] = flush(d.amp[i] * d.rates[i]) }
+    d.age += 1
+    let attack = (t * 2200.0).min(1.0)
+    [(mono - side) * attack, (mono + side) * attack]
+}

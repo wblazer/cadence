@@ -1,0 +1,200 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct Session {
+    sr: f32 = 48000.0
+    offline: u8 = 0
+    looping: u8 = 0
+    after_loop: u8 = 0
+    playing: u8 = 0
+    metronome: u8 = 0
+    snap: u8 = 1
+    master: f32 = 0.85
+    length: f64 = 64.0
+    loop_start: f64 = 0.0
+    loop_end: f64 = 64.0
+    frames: u64 = 0
+    tail: f64 = 0.0
+    stop: f64 = 0.0
+    stop_frame: u64 = 0
+    events: u64 = 0
+    active: u64 = 0
+    cursor: u64 = 0
+    tick: u64 = 0
+    beat: f64 = 0.0
+    fx_beat: f64 = 0.0
+    seconds: f64 = 0.0
+    error: f64 = 0.0
+    step: f64 = 0.0
+    tempo: u64 = 0
+    live_seed: u32 = 0x51cab0ba
+    click_at: f64 = 0.0
+    click_freq: f32 = 0.0
+    click_age: f32 = 1.0
+    last: [f32; 2] = [0.0; 2]
+    edge: [f32; 2] = [0.0; 2]
+    fade: f32 = 1.0
+    meter: [f32; 2] = [0.0; 2]
+    meter_decay: f32 = 0.0
+}
+
+priv fn time_step(mut s: Session, tempi: [Tempo]) needs { Dsp } {
+    let a = tempi[s.tempo]
+    let half = s.seconds + 0.5 / s.sr.to_f64()
+    if s.tempo + 1 < tempi.len() && half >= tempi[s.tempo + 1].origin {
+        s.step = (to_beat(tempi, half) - s.beat) * 2.0
+    } else {
+        s.step = (a.bpm / 60.0 + a.slope * (s.beat - a.beat)) * a.scale
+    }
+}
+
+priv fn locate(mut s: Session, tempi: [Tempo], beat: f64) needs { Dsp } {
+    s.seconds = to_seconds(tempi, beat)
+    s.beat = beat
+    s.tempo = tempo_index(tempi, beat, false)
+    if tempi.len() == 1 {
+        s.step = tempi[0].bpm / (60.0 * s.sr.to_f64())
+    } else { time_step(mut s, tempi) }
+}
+
+priv fn advance(mut s: Session, tempi: [Tempo]) needs { Dsp } {
+    if s.playing == 0 {
+        s.fx_beat += s.step
+    } else if tempi.len() == 1 {
+        let delta = s.step - s.error
+        let next = s.beat + delta
+        s.error = (next - s.beat) - delta
+        s.beat = next
+        s.seconds = s.beat * 60.0 / tempi[0].bpm
+    } else {
+        let delta = 1.0 / s.sr.to_f64() - s.error
+        let next = s.seconds + delta
+        s.error = (next - s.seconds) - delta
+        s.seconds = next
+        if s.tempo + 1 < tempi.len() && next >= tempi[s.tempo + 1].origin {
+            s.beat = to_beat(tempi, next)
+            s.tempo = tempo_index(tempi, s.beat, false)
+        } else {
+            let a = tempi[s.tempo]
+            let dt = next - a.origin
+            let distance = if a.slope == 0.0 { dt } else { Dsp.expm1(dt * a.slope) / a.slope }
+            s.beat = a.beat + a.bpm / 60.0 * distance
+        }
+        time_step(mut s, tempi)
+    }
+}
+
+priv fn pulse_click(mut s: Session, meters: [Signature]) -> f32 needs { Dsp } {
+    if s.metronome == 0 || s.playing == 0 || s.offline != 0 { return 0.0 }
+    if s.beat + 0.5 * s.step >= s.click_at {
+        let m = measure(meters, s.click_at)
+        s.click_freq = if s.click_at == m.beat { 1720.0 } else { 1150.0 }
+        s.click_at = (s.click_at + m.pulse).min(m.beat + m.width)
+        s.click_age = 0.0
+    }
+    if s.click_age >= 0.056 { return 0.0 }
+    let t = s.click_age
+    s.click_age += 1.0 / s.sr
+    0.145 * sine(t * s.click_freq) * Dsp.exponential(-98.0 * t) * (1400.0 * t).min(1.0)
+}
+
+priv fn declick(mut s: Session) {
+    s.edge = s.last
+    s.fade = if s.active == 0 && s.last[0].abs().max(s.last[1].abs()) < 1e-6 { 1.0 } else { 0.0 }
+}
+
+priv fn hat(key: i32) -> bool { key == 42 || key == 44 || key == 46 }
+
+priv fn priority(v: Player, tracks: [Track]) -> f32 {
+    if tracks[v.hit.track].active == 0 { return -1.0 }
+    v.voice.level + (if v.voice.released != 0 || v.a.kind == 9 { 0.0 } else { 0.5 })
+}
+
+priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [Player], hit: Note, elapsed: f64, live: bool) needs { Math, Dsp } {
+    let t = tracks[hit.track]
+    if t.active == 0 { return }
+    if t.instrument == 9 && hat(hit.key) {
+        for i in 0..s.active {
+            if voices[i].hit.track == hit.track && hat(voices[i].hit.key) {
+                voices[i].voice.released = 1
+                voices[i].target.choke = 1.0 / (0.004 * s.sr)
+            }
+        }
+    }
+    let slot = s.active
+    if slot < voices.len() { s.active += 1 } else {
+        slot = 0
+        for i in 1..s.active {
+            if priority(voices[i], tracks) < priority(voices[slot], tracks) { slot = i }
+        }
+        if t.active == 0 && tracks[voices[slot].hit.track].active != 0 { return }
+        declick(mut s)
+    }
+    start_voice(mut voices[slot], hit, t, lanes[hit.track], s.sr, elapsed, live)
+}
+
+priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player], beat: f64) needs { Math, Dsp } {
+    let lo = 0u64
+    let hi = s.events
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if notes[mid].start < beat { lo = mid + 1 } else { hi = mid }
+    }
+    s.cursor = lo
+    let m = measure(meters, beat)
+    s.click_at = (m.beat + ((beat - m.beat).max(0.0) / m.pulse).ceil() * m.pulse).min(m.beat + m.width)
+    if s.playing == 0 { return }
+    while lo > 0 && s.active < voices.len() {
+        lo -= 1
+        let e = notes[lo]
+        if e.last_off <= beat { break }
+        if e.off <= beat || tracks[e.track].instrument == 9 { continue }
+        let elapsed = if tempi.len() == 1 { (beat - e.start) * 60.0 / tempi[0].bpm } else { to_seconds(tempi, beat) - to_seconds(tempi, e.start) }
+        strike(mut s, tracks, lanes, mut voices, e, elapsed, false)
+    }
+}
+
+priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player]) -> bool needs { Math, Dsp } {
+    let looping = s.looping != 0 && s.offline == 0 && s.after_loop == 0
+    let end = if s.stop > 0.0 { s.stop } else if looping { s.loop_end } else { s.length }
+    let wrap_now = if s.stop > 0.0 { s.tick >= s.stop_frame } else { s.beat + 0.5 * s.step >= end }
+    if wrap_now {
+        for i in 0..s.active {
+            if voices[i].live == 0 { voices[i].voice.released = 1 }
+        }
+        if !looping {
+            s.playing = 0
+            s.beat = end
+            s.fx_beat = end
+            return false
+        }
+        if tempi.len() == 1 {
+            let carry = s.beat - end
+            s.beat = s.loop_start + (if carry.abs() <= s.step { carry } else { 0.0 })
+            s.seconds = s.beat * 60.0 / tempi[0].bpm
+        } else {
+            let carry = s.seconds - to_seconds(tempi, end)
+            s.seconds = to_seconds(tempi, s.loop_start)
+            if carry.abs() <= 0.5 / s.sr.to_f64() { s.seconds += carry }
+            s.beat = to_beat(tempi, s.seconds)
+            s.tempo = tempo_index(tempi, s.beat, false)
+            time_step(mut s, tempi)
+        }
+        for i in 0..s.active {
+            if voices[i].live != 0 { voices[i].hit.start += s.loop_start - end }
+        }
+        reposition(mut s, tracks, lanes, notes, tempi, meters, mut voices, s.loop_start)
+    }
+    s.fx_beat = s.beat
+    let now = s.beat + s.step * 0.5
+    let fired = 0u64
+    while s.cursor < s.events {
+        let hit = notes[s.cursor]
+        if hit.start > now || hit.start >= end { break }
+        if fired < voices.len() { strike(mut s, tracks, lanes, mut voices, hit, 0.0, false) }
+        s.cursor += 1
+        fired += 1
+    }
+    wrap_now
+}
