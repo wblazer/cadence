@@ -35,6 +35,7 @@ def check(desk, root, song):
         reject(desk, dict(command, name="../escaped"))
         reject(desk, dict(command, preview=True, path=str(chosen)))
         reject(desk, dict(command, preview=True, overwrite=True))
+        reject(desk, dict(command, preview=True, max_zip_bytes=1))
         reject(desk, dict(command, if_side="b"))
         if fmt == "stems":
             limit = preview["zip_upper_bytes"]
@@ -43,11 +44,13 @@ def check(desk, root, song):
             command["max_zip_bytes"] = limit
         if fmt == "midi":
             reject(desk, dict(command, tail="release"))
+        if fmt != "stems":
+            reject(desk, dict(command, max_zip_bytes=1))
         receipt = desk.command(**command)
         assert receipt["bounce"] == preview and Path(receipt["path"]) == managed
         assert receipt["bytes"] == managed.stat().st_size
         before = managed.read_bytes()
-        reject(desk, command)
+        assert "already exists" in reject(desk, command)["text"]
         chosen.symlink_to(managed)
         desk.send("export", ok=False, path=str(chosen), overwrite=True)
         assert chosen.is_symlink() and managed.read_bytes() == before

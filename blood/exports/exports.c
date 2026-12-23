@@ -35,21 +35,23 @@ static int text(char *dest, size_t limit, const uint8_t *s, size_t n) {
     return 1;
 }
 
-static int allowed(Output *out, int replace) {
+static int destination(Output *out, int replace) {
     struct stat st;
-    if (fstatat(out->dir, out->name, &st, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT;
-    return replace && S_ISREG(st.st_mode);
+    if (fstatat(out->dir, out->name, &st, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT ? 0 : -1;
+    if (!S_ISREG(st.st_mode)) return -1;
+    return replace ? 0 : -2;
 }
 
-uint64_t cadence_exports_create(const uint8_t *path, size_t len, int replace) {
+int64_t cadence_exports_create(const uint8_t *path, size_t len, int replace) {
     char copy[PATH_MAX];
     uint64_t salt;
     if (!text(copy, sizeof copy, path, len) || copy[0] != '/' ||
-        getrandom(&salt, sizeof salt, 0) != sizeof salt) return 0;
+        getrandom(&salt, sizeof salt, 0) != sizeof salt) return -1;
     char *base = strrchr(copy, '/') + 1;
-    if (!*base || strlen(base) > NAME_MAX) return 0;
+    if (!*base || strlen(base) > NAME_MAX) return -1;
     Output *out = calloc(1, sizeof *out);
-    if (!out) return 0;
+    if (!out) return -1;
+    int error = -1;
     strcpy(out->name, base);
     *base = 0;
     int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_PATH;
@@ -63,14 +65,16 @@ uint64_t cadence_exports_create(const uint8_t *path, size_t len, int replace) {
         close(out->dir);
         out->dir = next;
     }
-    if (!allowed(out, replace)) goto fail;
+    error = destination(out, replace);
+    if (error) goto fail;
     snprintf(out->tmp, sizeof out->tmp, ".cadence-%016llx", (unsigned long long)salt);
     out->fd = openat(out->dir, out->tmp, O_CREAT | O_EXCL | O_CLOEXEC | O_RDWR, 0600);
-    if (out->fd >= 0) return (uintptr_t)out;
+    if (out->fd >= 0) return (intptr_t)out;
+    error = -1;
 fail:
     close(out->dir);
     free(out);
-    return 0;
+    return error;
 }
 
 int cadence_exports_write(uint64_t handle, uint64_t offset, const uint8_t *data, size_t n) {
@@ -107,12 +111,13 @@ int64_t cadence_exports_finish(uint64_t handle, int commit, int replace) {
              !fstatat(out->dir, out->tmp, &tmp, AT_SYMLINK_NOFOLLOW) &&
              tmp.st_ino == st.st_ino && tmp.st_dev == st.st_dev;
     if (close(out->fd)) ok = 0;
-    if (ok) ok = allowed(out, replace) &&
-        !renameat2(out->dir, out->tmp, out->dir, out->name, replace ? 0 : RENAME_NOREPLACE);
-    if (!ok) unlinkat(out->dir, out->tmp, 0);
+    int error = ok ? destination(out, replace) : -1;
+    if (!error && renameat2(out->dir, out->tmp, out->dir, out->name, replace ? 0 : RENAME_NOREPLACE))
+        error = errno == EEXIST ? -2 : -1;
+    if (error) unlinkat(out->dir, out->tmp, 0);
     close(out->dir);
     free(out);
-    return ok ? st.st_size : -1;
+    return error ? error : st.st_size;
 }
 
 uint64_t cadence_exports_renderer(const uint8_t *project, size_t n, const uint8_t *media, size_t m,
