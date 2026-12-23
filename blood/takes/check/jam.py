@@ -66,11 +66,11 @@ def exercise(d, root):
     print("review", d.command("launcher")["phase"], "at", state["finish_beat"])
     assert d.generation == original
     launch("take", end=5, ok=False)
-    assert not launch("take")["active"]
+    receipt = launch("take")
+    assert not receipt["active"] and receipt["committed"]
+    assert receipt["undo"]["label"] == "Clip launcher" and receipt["undo"]["author"] == "you"
     assert d.generation == original + 1
-    d.command("compare", side="a")
-    d.command("compare", side="b")
-    d.send("keep")
+    assert d.command("versions")["current"] == receipt["version"]
     path = root / "Jam.cadence"
     d.send("save_as", path=str(path))
     take = json.loads(path.read_text())
@@ -90,7 +90,7 @@ def exercise(d, root):
     assert launch("finish", grid="now")["phase"] == "review"
     assert launch("restart")["events"] == 0
     assert not launch("back")["active"]
-    print("compare, keep, save, undo, redo, reopen, restart and return passed")
+    print("commit, save, undo, redo, reopen, restart and return passed")
 
 
 def audio(d, root, path):
@@ -115,8 +115,7 @@ def audio(d, root, path):
     launch("fire", clips=[101, 290], grid="pulse")
     d.wait(lambda m: m["kind"] == "pulse" and m["beat"] > 9.05 and m["peaks"][6] > 0)
     launch("finish", grid="now")
-    launch("take", end=9)
-    d.send("keep")
+    assert launch("take", end=9)["committed"]
     out = root / "Doppler.cadence"
     d.send("save_as", path=str(out))
     p = json.loads(out.read_text())

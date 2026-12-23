@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read full session copies, propose a shared pitch, Keep, save and Undo."""
+"""Read full session copies, change a shared pitch, save and Undo."""
 
 import hashlib
 import json
@@ -50,10 +50,9 @@ def check_project(exe, source):
         pitch = min((p for p in range(128) if p not in occupied), key=lambda p: abs(old-p))
         receipt = desk.command("phrase", action=dict(kind="pitch", phrase=link["phrase"], note=family[0], pitch=pitch))
         affected = [ident for ident in family if notes[ident]["pitch"] == old]
-        assert receipt["staged"] and receipt["repeats"] == len(affected)
+        assert receipt["committed"] and receipt["repeats"] == len(affected)
         for ident in affected:
             notes[ident]["pitch"] = pitch
-        desk.send("keep")
         kept = root / "kept.cadence"
         desk.send("save_as", path=str(kept))
         assert json.loads(kept.read_bytes()) == original
@@ -73,4 +72,4 @@ if __name__ == "__main__":
     assert projects
     for project in projects:
         check_project(studio, project)
-    print(f"{len(projects)} sessions: full native files verified after Keep and Undo; links restored")
+    print(f"{len(projects)} sessions: full native files verified after edit and Undo; links restored")
