@@ -19,9 +19,23 @@ static int name(char *buf, const uint8_t *p, size_t n) {
 
 int32_t cadence_storage_dir(const uint8_t *p, size_t n, int32_t create) {
     char buf[PATH_MAX];
-    if (!name(buf, p, n)) return -1;
-    if (create) mkdir(buf, 0700);
-    return open(buf, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (!name(buf, p, n) || buf[0] != '/') return -1;
+    int flags = O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    char *rest, *part = strtok_r(buf, "/", &rest);
+    int dir = open("/", flags | (part ? O_PATH : O_RDONLY));
+    while (part && dir >= 0) {
+        if (!strcmp(part, "..")) {
+            close(dir);
+            return -1;
+        }
+        char *next = strtok_r(NULL, "/", &rest);
+        if (!next && create) mkdirat(dir, part, 0700);
+        int child = openat(dir, part, flags | (next ? O_PATH : O_RDONLY));
+        close(dir);
+        dir = child;
+        part = next;
+    }
+    return dir;
 }
 
 int32_t cadence_storage_open(int32_t dir, const uint8_t *p, size_t n, int32_t flags) {

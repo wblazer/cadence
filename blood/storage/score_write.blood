@@ -15,6 +15,7 @@ priv struct StorageLink {
     page: StoragePage = StoragePage {}
     trail: Vec<StoragePage> = []
     poll: u64 = 0
+    verify: u64 = 0
     pending: str = ""
     blocked: str = ""
     push: u64 = 0
@@ -146,11 +147,17 @@ priv fn storage_note_count(project: str) -> u64 {
     count
 }
 
+priv fn storage_text_matches(path: str, page: StoragePage) -> bool needs { StorageOS } {
+    let file = storage_read(path,STORAGE_SCORE_LIMIT)
+    file.error == "" && file.stamp == page.stamp && file.text == page.text
+}
+
 priv fn storage_write_page(h: Host, path: str, before: StoragePage, mut page: StoragePage) needs { StorageOS } fails { StorageProblem } {
     let text = storage_current(path)
     let side = "$path.cadence"
     let stamp = storage_current(side)
-    storage_require(text == before.stamp && stamp == before.companion,"Score or studio file changed on disk. Check both files before saving.")?
+    storage_require(text == before.stamp && stamp == before.companion && (text == "" || storage_text_matches(path,before)),
+        "Score or studio file changed on disk. Check both files before saving.")?
     let mark = j_str(page.score,"studio")
     let previous = StorageFile {}
     if mark != "" {
@@ -169,8 +176,14 @@ priv fn storage_write_page(h: Host, path: str, before: StoragePage, mut page: St
     } else {
         storage_require(stamp == "","A studio file already exists here. Choose another name.")?
     }
-    if page.text == before.text && text == storage_current(path) { page.stamp = text.clone(); return }
-    let saved = storage_atomic(path,page.text,text)
+    let unchanged = text == "" || storage_text_matches(path,before)
+    if unchanged && page.text == before.text { page.stamp = text.clone(); return }
+    let saved = if unchanged { storage_atomic(path,page.text,text) } else { StorageFile { error: "The score changed during save. Check both files." } }
+    if saved.superseded {
+        storage_require(storage_current(path) != "",saved.error)?
+        page.stamp = ""
+        return
+    }
     if saved.error != "" {
         if page.companion != stamp {
             if stamp != "" {

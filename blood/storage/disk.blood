@@ -22,6 +22,7 @@ priv struct StorageFile {
     text: str = ""
     stamp: str = ""
     error: str = ""
+    superseded: bool = false
 }
 
 priv fn storage_base(path: str) -> str {
@@ -133,8 +134,11 @@ priv fn storage_install(dir: i32, tmp: str, fd: i32, file: str, expected: str, m
         if StorageOS.unlink(dir,tmp) != 0 { return StorageFile { error: "Check $file and previous copy $tmp before continuing." } }
     }
     let stamp = storage_stamp(fd,1)
-    if StorageOS.sync(dir) != 0 || stamp == "" || storage_at(dir,file,1) != stamp {
+    if StorageOS.sync(dir) != 0 || stamp == "" {
         return StorageFile { error: "Could not confirm save. Check $file on disk before continuing." }
+    }
+    if storage_stamp(fd,0) != ours || storage_at(dir,file,1) != stamp {
+        return StorageFile { error: "File changed just after saving: $file. Check it before continuing.", superseded: true }
     }
     StorageFile { stamp: move stamp }
 }

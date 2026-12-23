@@ -1,0 +1,106 @@
+"""Run Blood storage and real host history tests without starting audio hardware."""
+
+import base64
+import copy
+import json
+import os
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+
+def fixture(original):
+    song = json.loads(original.read_bytes())
+    sample, = [m["sample"] for m in song["media"]]
+    pcm = base64.b64decode(sample.pop("pcm_f32le"))
+    rate = sample["sample_rate"]
+    n = len(pcm)
+    disk = sample["disk"] = dict(id="a" * 32, frames=n // 8, crc32=zlib.crc32(pcm))
+    sound = song["tracks"][0]["patch"]
+    sound.update(instrument="sampler", sample=dict(copy.deepcopy(sample), name="Second slot"))
+    wav = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", n + 36, b"WAVEfmt ", 16, 3, 2,
+                      rate, rate * 8, 8, 32, b"data", n) + pcm
+    return song, wav, disk
+
+
+def prepare(root, original):
+    song, wav, disk = fixture(original)
+    rate = song["media"][0]["sample"]["sample_rate"]
+    (root / "expected.json").write_text(json.dumps([dict(disk, sample_rate=rate)], separators=(",", ":")))
+    for name in ("lost", "empty", "broken", "header", "invalid", "real", "symlink", "hardlink",
+                 "pipe", "folder", "conflict", "badcrc", "badid", "repaired"):
+        obj = copy.deepcopy(song)
+        desc = obj["tracks"][0]["patch"]["sample"]["disk"]
+        if name == "conflict":
+            desc["crc32"] ^= 1
+        if name == "badcrc":
+            desc["crc32"] = "0"
+        if name == "badid":
+            desc["id"] = "../" + "c" * 29
+        if name == "repaired":
+            desc["id"] = obj["media"][0]["sample"]["disk"]["id"] = "b" * 32
+        if name == "real":
+            desc["online"] = False
+        (root / f"{name}.cadence").write_text(json.dumps(obj, separators=(",", ":")))
+        directory = root / f"{name}.cadence.media"
+        target = directory / (disk["id"] + ".wav")
+        if name == "folder":
+            directory.symlink_to(root / "real.cadence.media")
+        elif name == "repaired":
+            (root / "media").mkdir()
+            for key in ["a", "b"]:
+                (root / "media" / (key * 32 + ".wav")).write_bytes(wav)
+        elif name not in {"lost", "conflict", "badid", "badcrc"}:
+            directory.mkdir()
+            if name == "real":
+                target.write_bytes(wav)
+            if name == "broken":
+                target.write_bytes(wav[:-4] + struct.pack("<f", 0.123456))
+            if name == "header":
+                target.write_bytes(b"broken")
+            if name == "invalid":
+                target.write_bytes(wav[:-4] + struct.pack("<f", float("nan")))
+            if name == "symlink":
+                target.symlink_to(root / "real.cadence.media" / target.name)
+            if name == "hardlink":
+                (root / "other.wav").write_bytes(wav)
+                os.link(root / "other.wav", target)
+            if name == "pipe":
+                os.mkfifo(target)
+    (root / "path").mkdir()
+    shutil.copyfile(root / "real.cadence", root / "path/real.cadence")
+    (root / "indirect").symlink_to(root)
+    return wav
+
+
+def main():
+    os.umask(0o077)
+    blood = Path(__file__).resolve().parents[2]
+    kit, original = map(Path, sys.argv[1:])
+    with tempfile.TemporaryDirectory(prefix="offline-") as folder:
+        base = Path(folder)
+        root = base / "library"
+        root.mkdir()
+        wav = prepare(root, original)
+        shutil.copyfile(blood / "score/Example.score", root / "test.score")
+        stage = base / "blood"
+        shutil.copytree(blood, stage)
+        tests = stage / "studio/host_tests.blood"
+        extra = (stage / "storage/check/offline.blood").read_text().removeprefix("namespace host")
+        tests.write_text(tests.read_text() + "\n" + extra)
+        subprocess.run([stage / "studio/build", kit.resolve(), "--test", "--dev", "--host-only"],
+                       env={**os.environ, "CADENCE_HOME": str(root), "CADENCE_CATALOG": str(blood / "catalog/assets")}, check=True)
+        assert not any(root.glob("no.*"))
+        assert json.loads((root / "Last session.cadence").read_bytes())["name"] == "Draft"
+        assert (root / "fixed.cadence").read_bytes() == (root / "repaired.cadence").read_bytes()
+        assert (root / "fixed.cadence.media" / ("b" * 32 + ".wav")).read_bytes() == wav
+        print("Invalid and unsafe sources rejected; unavailable tuples scoped to both slots; "
+              "Save As/Undo/Redo, strict collection, open rollback and reset verified")
+
+
+if __name__ == "__main__":
+    main()

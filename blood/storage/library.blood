@@ -3,11 +3,13 @@ namespace host
 pub struct StorageState {
     root: str = ""
     media: str = ""
+    offline: Set<str> = Set.new()
     stamp: str = ""
     lease: i32 = -1
     slot: u64 = 0
     backup: str = ""
     backed_up: u64 = 0
+    queued: u64 = 0
     due: u64 = 0
     warning: str = ""
     link: StorageLink = StorageLink {}
@@ -188,7 +190,10 @@ pub fn storage_tick(mut h: Host) needs { HostIO } {
     if h.side != "" || h.recording || h.device.phase != "" || h.previewing || h.now < h.hand_until || h.project.is_empty() { return }
     if !h.score_path.is_empty() { storage_score_tick(mut h) }
     if !h.dirty || h.storage.backed_up == h.generation { h.storage.due = 0; return }
-    if h.storage.due == 0 { h.storage.due = h.now + 5000 }
+    if h.storage.due == 0 || h.storage.queued != h.generation {
+        h.storage.queued = h.generation
+        h.storage.due = h.now + 950
+    }
     if h.now < h.storage.due { return }
     let warning = storage_backup(mut h)
     if warning != "" && warning != h.storage.warning { host_report(mut h,Reply { error: warning.clone() }) }
