@@ -133,6 +133,7 @@ fn phrase_revise(mut h: Host, book: PhraseBook, pos: u64, a: str, agent: bool) -
             fail PhraseError { reason: "No linked notes can change pitch here: ${phrase_blocked(plan)}" }
         }
         phrase_require(plan.kept.is_empty(),"Every other repeat keeps its own here: ${phrase_blocked(plan)}")?
+        phrase_catch_up(mut h.future,link,pending.links[pos])
         phrase_changed(mut h,pending)
         return Reply { data: "{\"staged\":false,\"repeats\":0}", message: "Every repeat already matches" }
     }
