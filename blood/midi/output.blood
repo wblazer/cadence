@@ -1,0 +1,229 @@
+namespace host
+
+@derive(Copy)
+struct MidiEvent {
+    beat: f64
+    order: u8
+    key: u8 = 0
+    velocity: u8 = 0
+    expression: MidiExpression = MidiExpression {}
+}
+
+struct MidiPlayer {
+    track: u64 = 0
+    channel: u8 = 1
+    thru: bool = false
+    failed: bool = false
+    playing: bool = false
+    refresh: bool = false
+    last: f64 = 0.0
+    cursor: u64 = 0
+    events: Vec<MidiEvent> = []
+    counts: [u64; 128] = [0;128]
+    live: [bool; 128] = [false;128]
+    state: MidiExpression = MidiExpression {}
+    clips: str = ""
+    swing: f64 = 0.0
+}
+
+@derive(std.Json)
+priv struct MidiNote { pitch: u8, start: f64, length: f64, velocity: f32 }
+@derive(std.Json)
+priv struct MidiPoint { beat: f64, state: MidiExpression }
+@derive(std.Json)
+priv struct MidiPart {
+    start: f64
+    length: f64
+    muted: bool = false
+    notes: Vec<MidiNote> = []
+    performance: Vec<MidiPoint> = []
+}
+
+priv fn midi_velocity(v: f32) -> u8 {
+    if v <= 0.0 { return 0 }
+    let raw = (v*127.0).round().to_u8()
+    if raw < 1 { 1 } else { raw }
+}
+
+priv fn midi_schedule(clips: Vec<MidiPart>, swing: f64) -> Vec<MidiEvent> {
+    let events: Vec<MidiEvent> = []
+    for part in clips {
+        if part.muted { continue }
+        let limit = part.start+part.length
+        for note in part.notes {
+            if note.velocity <= 0.0 { continue }
+            let at = part.start+note.start
+            let grid = (at*4.0).round()
+            if grid.to_u64()%2 == 1 && (grid-at*4.0).abs() < 0.25 { at += swing*0.15 }
+            let end = if at+note.length > limit { limit } else { at+note.length }
+            if end > at {
+                events.push(MidiEvent { beat: at, order: 3, key: note.pitch, velocity: midi_velocity(note.velocity) })
+                events.push(MidiEvent { beat: end, order: 0, key: note.pitch })
+            }
+        }
+        if part.performance.len() > 0 {
+            events.push(MidiEvent { beat: limit, order: 1 })
+            for point in part.performance {
+                events.push(MidiEvent { beat: part.start+point.beat, order: 2, expression: point.state })
+            }
+        }
+    }
+    events.sort_by(|a: MidiEvent, b: MidiEvent| -> std.Ordering {
+        if a.beat < b.beat { .Less } else if a.beat > b.beat { .Greater } else { a.order.cmp(b.order) }
+    })
+    events
+}
+
+priv fn midi_shared(track: str) -> bool {
+    let reverb = j_f64(track,"reverb") > 0.0
+    let delay = j_f64(track,"delay") > 0.0
+    for lane in j_items(j_get(track,"automation")) {
+        let param = j_str(lane,"param")
+        if param != "reverb" && param != "delay" { continue }
+        let on = false
+        for p in j_items(j_get(lane,"points")) { if j_f64(p,"value") > 0.0 { on = true; break } }
+        if param == "reverb" { reverb = on } else { delay = on }
+    }
+    reverb || delay
+}
+
+priv fn midi_audible(index: HostIndex, rows: Vec<str>, start: u64) -> bool {
+    let solo = false
+    for row in rows { if j_bool(row,"solo") { solo = true; break } }
+    let todo: Vec<u64> = [start]
+    let passed: Vec<bool> = [!solo]
+    let before: Set<u64> = Set.new()
+    let after: Set<u64> = Set.new()
+    while todo.len() > 0 {
+        let i = todo.pop() ?? rows.len()
+        let active = passed.pop() ?? false
+        if i >= rows.len() || j_bool(rows[i],"muted") { continue }
+        active = active || j_bool(rows[i],"solo")
+        if active {
+            if !after.insert(i) { continue }
+        } else if !before.insert(i) { continue }
+        let routing = j_get(rows[i],"routing")
+        let output = j_u64(routing,"output")
+        if active && (output == 0 || midi_shared(rows[i])) { return true }
+        if output != 0 { todo.push(host_index_track(index,output)); passed.push(active) }
+        for send in j_items(j_get(routing,"sends")) {
+            todo.push(host_index_track(index,j_u64(send,"target")))
+            passed.push(active)
+        }
+    }
+    false
+}
+
+fn midi_score(mut h: Host) needs { MidiIO } {
+    let i = host_index_track(h.index,h.midi.player.track)
+    let rows = j_items(j_get(h.project,"tracks"))
+    if i >= rows.len() { midi_disconnect_output(mut h.midi,"Track removed · Choose a track to send"); return }
+    let clips = if midi_audible(h.index,rows,i) { j_get(rows[i],"clips") } else { "[]" }
+    if clips == "" { clips = "[]" }
+    let swing = j_f64(h.project,"swing")
+    if h.midi.player.clips == clips && h.midi.player.swing == swing { return }
+    let parts = std.json.decode<Vec<MidiPart>>(clips) catch {
+        std.json.Bad { .. } => { midi_disconnect_output(mut h.midi,"Cannot read MIDI timeline"); return }
+    }
+    h.midi.player.events = midi_schedule(parts,swing)
+    h.midi.player.clips = move clips
+    h.midi.player.swing = swing
+    h.midi.player.refresh = true
+}
+
+priv fn midi_send(mut p: MidiPlayer, status: u8, a: u8, b: u8) needs { MidiIO } {
+    if p.track == 0 { return }
+    let bytes: [u8; 3] = [status | (p.channel-1),a,b]
+    let len: u64 = if status == 208 { 2 } else { 3 }
+    if MidiIO.send(bytes[0..len]) < 0 { p.failed = true }
+}
+
+fn midi_express(mut p: MidiPlayer, s: MidiExpression) needs { MidiIO } {
+    if s.bend != p.state.bend {
+        let value = (s.bend+8192).to_u64()
+        midi_send(mut p,224,(value%128).to_u8(),(value/128).to_u8())
+    }
+    if s.modulation != p.state.modulation { midi_send(mut p,176,1,s.modulation) }
+    if s.expression != p.state.expression { midi_send(mut p,176,11,s.expression) }
+    if s.brightness != p.state.brightness { midi_send(mut p,176,74,s.brightness) }
+    if s.pressure != p.state.pressure { midi_send(mut p,208,s.pressure,0) }
+    p.state = s
+}
+
+priv fn midi_key(mut p: MidiPlayer, pitch: u8, velocity: u8, live: bool) needs { MidiIO } {
+    let k = pitch.to_u64()
+    let was = p.live[k] || p.counts[k] > 0
+    if live { p.live[k] = velocity > 0 }
+    else if velocity > 0 { p.counts[k] += 1 }
+    else if p.counts[k] > 0 { p.counts[k] -= 1 }
+    if was && (velocity > 0 || (!p.live[k] && p.counts[k] == 0)) { midi_send(mut p,128,pitch,0) }
+    if velocity > 0 { midi_send(mut p,144,pitch,velocity) }
+}
+
+pub fn midi_live(mut h: Host, track: u64, pitch: u8, velocity: f32) needs { HostIO } {
+    if h.midi.player.thru && track == h.midi.player.track && pitch < 128 {
+        midi_key(mut h.midi.player,pitch,midi_velocity(velocity),true)
+    }
+}
+
+priv fn midi_release_output(mut p: MidiPlayer, all: bool) needs { MidiIO } {
+    for i in 0u64..128u64 {
+        if (all && p.live[i]) || (p.counts[i] > 0 && !p.live[i]) { midi_send(mut p,128,i.to_u8(),0) }
+        if all { p.live[i] = false }
+        p.counts[i] = 0
+    }
+    midi_express(mut p,MidiExpression {})
+}
+
+fn midi_silence(mut m: MidiState) needs { MidiIO } {
+    if m.player.track == 0 { return }
+    midi_release_output(mut m.player,true)
+    midi_send(mut m.player,176,64,0)
+    midi_send(mut m.player,176,123,0)
+    midi_send(mut m.player,176,120,0)
+}
+
+fn midi_disconnect_output(mut m: MidiState, error: str) needs { MidiIO } {
+    midi_silence(mut m)
+    midi_unlink(mut m.output,1,error)
+    m.player = MidiPlayer { channel: m.player.channel }
+}
+
+priv fn midi_advance(mut p: MidiPlayer, playing: bool, beat: f64) needs { MidiIO } {
+    if !playing {
+        if p.playing { midi_release_output(mut p,false) }
+        p.playing = false
+        return
+    }
+    let chase = !p.playing || p.refresh || beat < p.last
+    let velocities: [u8; 128] = [0;128]
+    let state = MidiExpression {}
+    if chase {
+        midi_release_output(mut p,false)
+        p.cursor = 0
+    }
+    while p.cursor < p.events.len() && p.events[p.cursor].beat <= beat {
+        let e = p.events[p.cursor]
+        p.cursor += 1
+        let k = e.key.to_u64()
+        if e.order == 1 || e.order == 2 {
+            if chase { state = e.expression } else { midi_express(mut p,e.expression) }
+        } else if !chase { midi_key(mut p,e.key,e.velocity,false) }
+        else if e.velocity > 0 { p.counts[k] += 1; velocities[k] = e.velocity }
+        else if p.counts[k] > 0 { p.counts[k] -= 1 }
+    }
+    if chase {
+        midi_express(mut p,state)
+        for i in 0u64..128u64 {
+            if p.counts[i] > 0 && !p.live[i] { midi_send(mut p,144,i.to_u8(),velocities[i]) }
+        }
+    }
+    p.playing = true
+    p.refresh = false
+    p.last = beat
+}
+
+fn midi_play(mut m: MidiState, playing: bool, beat: f64) needs { MidiIO } {
+    if !m.player.failed { midi_advance(mut m.player,playing,beat) }
+    if m.player.failed { midi_disconnect_output(mut m,"MIDI send failed · Check the instrument and reconnect") }
+}

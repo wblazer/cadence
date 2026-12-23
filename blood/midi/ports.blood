@@ -1,0 +1,298 @@
+namespace host
+
+pub extern service MidiIO {
+    fn scan() -> i32 = "cadence_midi_scan"
+    fn next(out: i32, mut dst: [u8]) -> i32 = "cadence_midi_next"
+    fn end() = "cadence_midi_end"
+    fn open(out: i32, client: u8, port: u8, name: [u8]) -> i32 = "cadence_midi_open"
+    fn check(out: i32, name: [u8]) -> i32 = "cadence_midi_check"
+    fn close(out: i32) = "cadence_midi_close"
+    fn read(mut dst: [u8]) -> i32 = "cadence_midi_read"
+    fn send(src: [u8]) -> i32 = "cadence_midi_send"
+}
+
+struct MidiPort { client: u8, port: u8, name: str }
+
+struct MidiLink {
+    ports: Vec<MidiPort> = []
+    labels: Vec<str> = []
+    scanned: bool = false
+    name: str = ""
+    label: str = ""
+    error: str = ""
+}
+
+pub struct MidiState {
+    panel: bool = false
+    input: MidiLink = MidiLink {}
+    output: MidiLink = MidiLink {}
+    player: MidiPlayer = MidiPlayer {}
+    activity: str = ""
+    learn: str = ""
+    target: u64 = 0
+    voices: Vec<MidiVoice> = []
+    pedals: u64 = 0
+    channels: [MidiExpression; 16] = [MidiExpression {}; 16]
+    controls: MidiControls = MidiControls {}
+    check_at: u64 = 0
+    revision: u64 = 0
+    side: str = ""
+    setup: str = "{}"
+    clip: u64 = 0
+    count: u64 = 0
+}
+
+fn midi_track(h: Host) -> u64 {
+    if h.recording { return h.take.track }
+    let track = j_u64(h.midi.setup,"track")
+    if track > 0 { track } else { h.track }
+}
+
+fn midi_clip(h: Host) -> u64 {
+    if h.recording { return h.take.clip }
+    let clip = j_u64(h.midi.setup,"clip")
+    if clip == 0 { clip = h.clip }
+    let (i,k) = host_index_clip(h.index,clip)
+    if i == h.index.tracks.len() || h.index.tracks[i].id != midi_track(h) || h.index.tracks[i].clips[k].audio != "null" { return 0 }
+    clip
+}
+
+fn midi_optional(s: str) -> str { if s == "" { "null" } else { j_quote(s) } }
+fn midi_id(id: u64) -> str { if id == 0 { "null" } else { "$id" } }
+
+pub fn midi_status(h: Host) -> str {
+    let m = h.midi
+    let p = m.player
+    let keys: Vec<str> = []
+    for v in m.voices {
+        if midi_owns(h,v) {
+            keys.push("{\"track\":${v.track},\"pitch\":${v.pitch},\"velocity\":${std.json.encode(v.velocity)},\"sustained\":${v.pressed == 0}}")
+        }
+    }
+    let pedals: Vec<u64> = []
+    let states: Vec<str> = []
+    for i in 0u64..16u64 {
+        if (m.pedals & (1u64 << i)) != 0 { pedals.push(i+1) }
+        if m.channels[i] != (MidiExpression {}) {
+            states.push("{\"channel\":${i+1},\"state\":${std.json.encode(m.channels[i])}}")
+        }
+    }
+    let out = "{\"port\":${midi_optional(m.output.label)},\"busy\":false,\"error\":${midi_optional(m.output.error)},\"track\":${midi_id(p.track)},\"channel\":${p.channel},\"live\":${p.thru}}"
+    let learn = if m.learn == "" { "null" } else { "[${m.target},${j_quote(m.learn)}]" }
+    let setup = if m.revision != h.generation || m.side != h.side { midi_setup(h.project) } else { m.setup.clone() }
+    let monitor = if h.recording { h.take.track } else if j_u64(setup,"track") > 0 { j_u64(setup,"track") } else { h.track }
+    let input = "\"input\":${midi_optional(m.input.label)},\"busy\":false,\"error\":${midi_optional(m.input.error)},\"setup\":${setup},\"output\":${out}"
+    let state = "\"monitor_track\":${midi_id(monitor)},\"record_clip\":${midi_id(midi_clip(h))},\"activity\":${j_quote(m.activity)},\"learn\":${learn}"
+    "{${input},${state},\"keys\":${j_array(keys)},\"expression\":${j_array(states)},\"sustain_channels\":${std.json.encode(pedals)}}"
+}
+
+pub fn midi_devices(h: Host, state: str) -> str {
+    let m = h.midi
+    let frame = j_set(state,"midi_panel","${m.panel}")
+    frame = j_set(frame,"midi_inputs",std.json.encode(m.input.labels))
+    frame = j_set(frame,"midi_outputs",std.json.encode(m.output.labels))
+    frame = j_set(frame,"inputs_scanned","${m.input.scanned}")
+    frame = j_set(frame,"outputs_scanned","${m.output.scanned}")
+    frame = j_set(frame,"learning",midi_optional(m.learn))
+    frame = j_set(frame,"expression_points","${m.count}")
+    j_set(frame,"midi",midi_status(h))
+}
+
+priv fn midi_scan(mut link: MidiLink, out: i32) -> Reply needs { MidiIO } {
+    link.ports.clear()
+    link.labels.clear()
+    link.scanned = true
+    link.error = ""
+    if MidiIO.scan() < 0 {
+        link.error = "MIDI sequencer unavailable · Check ALSA access"
+        return Reply { error: link.error.clone() }
+    }
+    defer { MidiIO.end() }
+    let dst: [u8; 512] = [0;512]
+    loop {
+        let n = MidiIO.next(out,mut dst)
+        if n == 0 { break }
+        if n < 3 {
+            link.error = "MIDI scan interrupted · Refresh to retry"
+            link.ports.clear()
+            link.labels.clear()
+            return Reply { error: link.error.clone() }
+        }
+        let name = std.text.from_utf8_slice(dst[2..n.to_u64()]) ?? ""
+        if name == "" { continue }
+        link.labels.push("${name} · ${dst[0]}:${dst[1]}")
+        link.ports.push(MidiPort { client: dst[0], port: dst[1], name })
+    }
+    Reply {}
+}
+
+priv fn midi_connect(mut link: MidiLink, out: i32, index: u64) -> Reply needs { MidiIO } {
+    if link.name != "" { return Reply { error: "Disconnect the current port first" } }
+    if index >= link.ports.len() { return Reply { error: "Refresh and choose a MIDI port" } }
+    let p = link.ports[index]
+    if MidiIO.open(out,p.client,p.port,p.name) < 0 {
+        link.error = "Cannot connect MIDI port · Refresh and try again"
+        return Reply { error: link.error.clone() }
+    }
+    link.name = p.name.clone()
+    link.label = link.labels[index].clone()
+    link.error = ""
+    Reply {}
+}
+
+fn midi_unlink(mut link: MidiLink, out: i32, error: str) needs { MidiIO } {
+    if link.name != "" { MidiIO.close(out) }
+    link.name = ""
+    link.label = ""
+    link.error = error.clone()
+}
+
+priv fn midi_disconnect_input(mut h: Host, error: str) needs { HostIO } {
+    midi_reset_input(mut h)
+    midi_unlink(mut h.midi.input,0,error)
+    h.midi.activity = ""
+    h.device_due = 0
+}
+
+priv fn midi_present(s: str) -> bool { s != "" && s != "null" }
+
+pub fn midi_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
+    if action != "device" { return Reply { error: "Expected device action" } }
+    h.device_due = 0
+    let op = j_str(request,"do")
+    let port = j_get(request,"port")
+    let track = j_u64(request,"track")
+    let enabled = j_get(request,"enabled")
+    let attaching = (op == "midi_input" || op == "midi_output") && midi_present(port)
+    let arming = op == "learn" && midi_present(j_get(request,"track"))
+    if attaching || arming || (op == "midi_thru" && enabled == "true") {
+        if j_u64(request,"generation") != h.generation { return Reply { error: "The song changed · Try again" } }
+        if h.silent { return Reply { error: "MIDI devices are off in silent mode" } }
+    }
+    if op == "midi_panel" {
+        let open = j_get(request,"open")
+        if open != "true" && open != "false" { return Reply { error: "Choose open or closed" } }
+        h.midi.panel = open == "true"
+        h.midi.learn = ""
+    } else if op == "midi_scan" {
+        if h.silent { return Reply { error: "MIDI devices are off in silent mode" } }
+        let side = j_get(request,"output")
+        if side == "true" { return midi_scan(mut h.midi.output,1) }
+        if side == "false" { return midi_scan(mut h.midi.input,0) }
+        return Reply { error: "Choose input or output" }
+    } else if op == "midi_channel" {
+        let channel = j_u64(request,"channel")
+        if channel < 1 || channel > 16 { return Reply { error: "Use MIDI channels 1–16" } }
+        if h.midi.player.track != 0 { return Reply { error: "Disconnect MIDI output first" } }
+        h.midi.player.channel = channel.to_u8()
+    } else if op == "midi_thru" {
+        if enabled != "true" && enabled != "false" { return Reply { error: "Invalid MIDI thru switch" } }
+        if enabled == "true" && h.midi.player.track == 0 { return Reply { error: "Connect a MIDI output first" } }
+        if h.midi.player.thru && enabled == "false" { midi_silence(mut h.midi) }
+        h.midi.player.thru = enabled == "true"
+    } else if op == "midi_input" || op == "midi_output" {
+        let index = std.json.decode<u64>(port) ?? 18446744073709551615u64
+        if op == "midi_input" {
+            if attaching { return midi_connect(mut h.midi.input,0,index) }
+            midi_disconnect_input(mut h,"")
+        } else if !attaching {
+            midi_disconnect_output(mut h.midi,"")
+        } else {
+            let id = if midi_present(j_get(request,"track")) { track } else { h.track }
+            if host_index_track(h.index,id) == h.index.tracks.len() { return Reply { error: "Choose a track to send" } }
+            let result = midi_connect(mut h.midi.output,1,index)
+            if result.error != "" { return result }
+            h.midi.player.track = id
+            midi_score(mut h)
+        }
+    } else if op == "learn" {
+        let param = j_str(request,"param")
+        if midi_present(j_get(request,"param")) != arming { return Reply { error: "Choose a track and control" } }
+        if arming {
+            if !h.midi.panel { return Reply { error: "Open MIDI & Learn first" } }
+            if h.midi.input.name == "" { return Reply { error: "Connect a MIDI input first" } }
+            if !midi_can_control(h) { return Reply { error: "Finish the current take or edit first" } }
+            if host_index_track(h.index,track) == h.index.tracks.len() || !host_one_of(param,["gain","pan","tone","resonance","morph","motion","width","reverb","delay"]) {
+                return Reply { error: "Choose a track and control" }
+            }
+        }
+        h.midi.learn = param.clone()
+        h.midi.target = track
+    } else { return Reply { error: "Unknown MIDI device action" } }
+    Reply {}
+}
+
+priv fn midi_setup(project: str) -> str {
+    let raw = j_get(project,"midi")
+    if raw == "" { "{\"channel\":null,\"track\":null,\"clip\":null,\"mappings\":[]}" } else { raw }
+}
+
+fn midi_sync(mut h: Host) needs { HostIO } {
+    let changed = h.midi.revision != h.generation || h.midi.side != h.side
+    if changed {
+        h.midi.revision = h.generation
+        h.midi.side = h.side.clone()
+        h.midi.setup = midi_setup(h.project)
+        h.midi.controls = MidiControls {}
+        h.midi.learn = ""
+        if h.midi.player.track != 0 { midi_score(mut h) }
+    }
+    if h.watch_devices && h.midi.panel {
+        let clip = midi_clip(h)
+        if changed || clip != h.midi.clip {
+            h.midi.clip = clip
+            h.midi.count = 0
+            if clip != 0 {
+                let track = j_find(j_get(h.project,"tracks"),midi_track(h))
+                let part = j_find(j_get(track,"clips"),clip)
+                h.midi.count = j_items(j_get(part,"performance")).len()
+            }
+            h.device_due = 0
+        }
+    } else { h.midi.clip = 0; h.midi.count = 0 }
+}
+
+pub fn midi_start(mut h: Host) -> Reply needs { HostIO } {
+    midi_sync(mut h)
+    Reply {}
+}
+
+pub fn midi_tick(mut h: Host) needs { HostIO } {
+    midi_sync(mut h)
+    if h.now >= h.midi.check_at {
+        h.midi.check_at = h.now+400
+        if h.midi.input.name != "" && MidiIO.check(0,h.midi.input.name) < 0 {
+            midi_disconnect_input(mut h,"MIDI input disconnected · Refresh to retry")
+        }
+        if h.midi.output.name != "" && MidiIO.check(1,h.midi.output.name) < 0 {
+            midi_disconnect_output(mut h.midi,"MIDI output disconnected · Refresh to retry")
+        }
+    }
+    if h.midi.input.name != "" {
+        let msg: [u8; 3] = [0;3]
+        for i in 0u64..256u64 {
+            let n = MidiIO.read(mut msg)
+            if n == 0 { break }
+            if n < 0 {
+                midi_disconnect_input(mut h,"MIDI input interrupted · Reconnect to retry")
+                break
+            }
+            if n <= 3 { midi_packet(mut h,msg[0],msg[1],msg[2],n) }
+            h.device_due = 0
+        }
+    }
+    midi_controls_tick(mut h)
+    if h.midi.player.track != 0 { midi_play(mut h.midi,h.playing,h.beat) }
+}
+
+pub fn midi_panic(mut h: Host) needs { HostIO } {
+    midi_reset_input(mut h)
+    midi_silence(mut h.midi)
+    h.device_due = 0
+}
+
+pub fn midi_stop(mut h: Host) needs { HostIO } {
+    midi_disconnect_input(mut h,"")
+    midi_disconnect_output(mut h.midi,"")
+    h.midi = MidiState {}
+}
