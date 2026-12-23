@@ -2,8 +2,9 @@
 
 A native music workstation for Linux. The piano roll, drummer, modular
 instruments, recorder, mixer and agent bridge work on **one live song**.
-The musician and a connected agent can inspect the same notes, compare two
-takes at the same beat and undo a change without leaving the studio.
+The musician and a connected agent edit the same notes. In Cadence Native
+each completed edit applies immediately. Ctrl+Z undoes it; Ctrl+5 opens
+History to name a checkpoint or return to another branch.
 
 ## Choose a desktop
 
@@ -14,6 +15,11 @@ and audio renderer, not the Rust backend. Use copies of songs and their
 `.media` folders. See [standalone setup and limitations](blood/studio/README.md).
 
 ### Earlier desktops
+
+The remaining instructions below describe the earlier Rust-backed builds,
+not the Native editor or agent protocol. To use the matching hybrid window
+and engine from the full Git bundle, run `git worktree add --detach ../Cadence-hybrid 9d1b870c68be`
+and start the earlier launcher from `../Cadence-hybrid`.
 
 **Run `./cadence-blood`** to start the hybrid desktop and its Rust engine.
 On NixOS, run it from the root of the source archive or Git checkout with

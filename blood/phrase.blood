@@ -145,6 +145,6 @@ fn phrase_tab(mut p: Paint, s: Studio, a: ui.Rect, x: f32, end: f32) -> f32 {
     if room.w < 640.0 || room.h < 188.0 { return x }
     let box = r(x+4.0,a.y+7.0,80.0,29.0)
     button(mut p,box,"Repeats",s.phrase.open,MINT)
-    hit(mut p,box,A_PHRASE,"Link a phrase for this session · Edit across repeats")
+    hit(mut p,box,A_PHRASE,"Link a phrase · Edit across repeats")
     x+90.0
 }

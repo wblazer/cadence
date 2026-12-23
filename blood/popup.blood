@@ -350,7 +350,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Add a Cadenza tool", id: A_SHOP_FILE, icon: I_PLUS },
         Item { label: "Song form · Arrange sections", id: A_IDEA_PAGE, arg: 3, icon: I_CURVE },
         Item { label: "Piano roll and audio clip editor", keys: "Ctrl+1", id: A_TAB, icon: I_ROLL },
-        Item { label: "Link phrase repeats · This session", id: A_PHRASE, arg: 1, icon: I_ROLL },
+        Item { label: "Link phrase repeats", id: A_PHRASE, arg: 1, icon: I_ROLL },
         Item { label: "Mixer", keys: "Ctrl+2", id: A_TAB, arg: 1, icon: I_MIXER },
         Item { label: "Sound editor", keys: "Ctrl+3", id: A_SOUND_PAGE, icon: I_SOUND },
         Item { label: "Automation", keys: "Ctrl+4", id: A_TAB, arg: 3, icon: I_CURVE },

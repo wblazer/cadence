@@ -1,8 +1,8 @@
-# Cadence in Blood
+# Cadence Native
 
-Start with the [launcher for your system](../README.md#choose-a-desktop).
+Start with the [launcher for your system](studio/README.md#run-on-linux).
 You need a Vulkan driver and a recent x86-64 CPU with AVX2. Keep the
-downloaded folder together. The window starts `cadence` as its own child.
+downloaded folder together. The window starts `cadence-studio` as its own child.
 It does not need a browser, a server you start yourself or an agent.
 
 ## Find your way
@@ -52,22 +52,20 @@ E4:1/2 G4:1/2 D5 B4 G4
 Start on the bar containing the playhead or step to another with **− / +**.
 Choose **2×** and press **Enter**. That’s ten notes in eight beats on a **new**
 Linen Tines track, even if a clip was selected. If any tracks are soloed,
-the new one joins them. The studio cues the start but doesn’t start playback.
-Press **Space**, switch **A / B**, and check **Changes**. Keep B to draw or
-move the notes, or discard and reopen Sketch to revise your line.
+the new one joins them. Press **Space** to listen. Draw or move the notes
+in the piano roll, or undo and reopen Sketch to revise your line.
 
 One line, up to 120 bytes and 64 beats including repeats. The whole phrase
 must fit inside the song. Use `.` for a rest and `E3+B3:2!0.65` for a quiet
 two-beat chord. Repeats become ordinary notes, not linked patterns. You
-need the matching `cadence-notation` helper beside the engine, not an open
-score. If a score is linked, only a kept sketch goes into it.
+don’t need to open a score.
 
 ## Play a MIDI keyboard
 
 **Ctrl+I** opens **MIDI & Learn**. You can also right-click Record or
 open Sound and MIDI. Scroll inside the card in a small tile. **Panic**
 stays at the top on all three tabs. **Esc** closes the card, cancels
-listening for a new assignment and releases the agent edit lock.
+listening for a new assignment.
 
 - **Input:** click **Find inputs**, then **Connect** on your keyboard.
   Leave **Omni** on or choose a performance channel. Mint keys are down;
@@ -94,26 +92,25 @@ listening for a new assignment and releases the agent edit lock.
 The song saves pins, filtering and mappings, never permission to connect.
 Changing songs drops both ports. Silent mode keeps hardware off. One input,
 one output track/channel, one expression pass per clip; no MPE, relative
-encoders, clock or SysEx. See [MIDI performance](../docs/midi-performance.md)
-for controller details and API examples.
+encoders, clock or SysEx. See [MIDI performance](midi/README.md) for details.
 
 ## Try an edit across repeats
 
 In a clip with a recurring phrase, click **Repeats** beside the piano roll
 tabs. Choose the length of the first phrase, then **Link repeats**. Change
 one note. Select that repeat and the change you want to carry, then click
-**Try in others**. Compare B with your original. Check the exceptions:
+**Apply to others**. Check the exceptions:
 a note that would collide or overwrite a local change can stay as it was.
-Nothing propagates automatically. Links last only for this session; kept
+Nothing propagates automatically. Links stay in your private history;
 edits save as ordinary notes. If the strip does not fit, widen the window
 and drag the divider up.
 
 ## Keep control
 
-When an idea or agent edit is offered as B, switch between A and B to hear
-it against your song. **Changes** opens the comparison. Its loop previews
-a passage, not necessarily everything that changed. **Keep B** accepts it
-as one undoable change. Discarding a proposal is permanent.
+Agent and hand edits share **History** (**Ctrl+5**). Select a version to
+restore it, then click **Return** to go back. Editing after Undo makes a
+new branch without discarding the old one. Name a checkpoint to find it
+again. For a permanent copy, restore that version and use **Save As**.
 
 **Ctrl+S** saves a native project. **Ctrl+E** exports. The song menu also
 opens projects, imports audio and MIDI, and connects an agent. A live
@@ -136,4 +133,4 @@ a browser link, folder or text selection. Drop songs, scores and tools one
 at a time. Lists are limited to 128 files and 64 KiB; for other sources
 or larger selections use Open or Import.
 
-For building and testing, see [Blood on Linux](platform/README.md).
+For building and testing, see [Cadence Native](studio/README.md).

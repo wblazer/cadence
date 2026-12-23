@@ -15,7 +15,7 @@ fn phrase_setup(mut p: Paint, s: Studio, a: ui.Rect) {
     button(mut p,count,"×${s.phrase.copies}",true,LILAC)
     hit(mut p,count,A_PH_COUNT,"Pick 1, 3 or 7 new repeats")
     if a.w >= 708.0 {
-        text(mut p,r(x+564.0,y,a.w-590.0,28.0),if a.w >= 888.0 { "Links last this session · Notes stay saved" } else { "This session only" },DIM,12.0,1)
+        text(mut p,r(x+564.0,y,a.w-590.0,28.0),if a.w >= 888.0 { "Links stay here · Notes travel with the song" } else { "Local links" },DIM,12.0,1)
     }
 }
 

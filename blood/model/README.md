@@ -3,8 +3,8 @@
 The `host` package stages these files on the serialized control thread. Nothing here belongs in the audio callback. The only I/O dependency is `storage_resource("presets.json")`, once per batch containing a `preset` edit. Graph validation uses `catalog_graph_check` from `blood/catalog`. There is no C ABI, script, generated application code or Rust dependency in the model.
 
 * `model_new(name)` returns a v1 document with track 1 and clip 2. `model_validate(project)` checks a complete document and returns the next global object ID as decimal JSON in `Reply.data`.
-* `model_apply(project, next_id, edits)` accepts the **array** from an `edit` or `propose` command, not the command envelope. It returns `ModelChange { data, created, error }`. `data` is the new complete project, `created` is JSON containing arrays `tracks`, `clips` and `notes`. On failure `error` is plain text; neither result should be committed. `model_edit` returns just `Reply`. `model_shift` takes the full `shift_notes` window request including its mask.
-* Pass the host's high-water `next_id` even after Undo. Requested IDs in a batch reserve space before automatic allocation. The model never commits or advances a revision. Only the host installs a successful result, making the entire batch a single Undo step. The same function builds a proposal without modifying A.
+* `model_apply(project, next_id, edits)` accepts the **array** from an `edit` command, not the command envelope. It returns `ModelChange { data, created, error }`. `data` is the new complete project, `created` is JSON containing arrays `tracks`, `clips` and `notes`. On failure `error` is plain text; neither result should be committed. `model_edit` returns just `Reply`. `model_shift` takes the full `shift_notes` window request including its mask.
+* Pass the host's high-water `next_id` even after Undo. Requested IDs in a batch reserve space before automatic allocation. The model never commits or advances a revision. Only the host installs a successful result, making the entire batch a single Undo step.
 
 Example: one change to create a clip on an existing track, add two notes and shape its level:
 
