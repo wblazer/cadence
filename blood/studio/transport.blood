@@ -27,7 +27,7 @@ pub fn host_transport(h: Host) -> str {
     let meters = "\"master_peak\":[${std.json.encode(h.device.left)},${std.json.encode(h.device.right)}],\"track_peaks\":${std.json.encode(h.device.peaks)}"
     let clock = "\"position\":${j_quote(agent_stamp(h.clock,h.beat))},\"measure\":${agent_measure(h.clock,h.beat)}"
     let audio = "\"audio_io\":${j_get(device_status(h),"audio")},\"audio_take\":${j_get(pulse,"take")}"
-    "{${status},${meters},${clock},${audio},\"midi\":${midi_status(h)},\"comparison\":${host_cue_status(h)},${device_pulse(h)}}"
+    "{${status},${meters},${clock},${audio},\"midi\":${midi_status(h)},\"comparison\":${host_cue_status(h)},\"launcher\":${takes_launcher(h)},${device_pulse(h)}}"
 }
 
 fn host_pulse(h: Host) -> str {

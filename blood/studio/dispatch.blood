@@ -48,10 +48,10 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
 
 fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs { HostIO } {
     if op == "" { return Reply { error: "Expected a command" } }
-    if op == "takes" { return takes_command(mut h,command,agent) }
+    if op == "takes" || op == "launcher" { return takes_command(mut h,command,agent) }
     if takes_busy(h) {
         if host_one_of(op,["play","pause","stop"]) { return takes_transport(mut h,op) }
-        if !agent_lookup(op).read && op != "panic" && op != "note_off" {
+        if !agent_lookup(op).read && op != "panic" && op != "note_off" && !(op == "launch" && h.takes.jam.phase != "") {
             return Reply { error: "Finish editing takes first" }
         }
     }
@@ -62,6 +62,11 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if guarded && h.device.phase != "" { return Reply { error: "Finish the audio take first" } }
     if guarded && h.recording && op != "record" { return Reply { error: "Finish recording first" } }
     if h.plugins.print.active && (op == "stretch" || op == "launch") { return Reply { error: "Finish or cancel the track print first" } }
+    if op == "launch" {
+        let result = takes_command(mut h,command,agent)
+        if result.error == "" && j_str(j_get(command,"action"),"kind") == "open" { midi_panic(mut h) }
+        return result
+    }
     if h.imports.active && (op == "print_track" || op == "print_plugins") { return Reply { error: "Finish or cancel the stretch first" } }
     if host_one_of(op,["plugins","print_plugins","print_track","cancel_print","return_to_source"]) {
         return plugins_command(mut h,command,agent)
