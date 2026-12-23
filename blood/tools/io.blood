@@ -1,0 +1,15 @@
+namespace host
+
+pub extern service ToolsIO {
+    fn sin(x: f64) -> f64 = "cadence_tools_sin"
+    fn cos(x: f64) -> f64 = "cadence_tools_cos"
+    fn pow(x: f64, y: f64) -> f64 = "cadence_tools_pow"
+    fn fmod(x: f64, y: f64) -> f64 = "cadence_tools_fmod"
+    fn child(dir: i32, name: [u8], create: i32) -> i32 = "cadence_tools_child"
+    fn lock(dir: i32) -> i32 = "cadence_tools_lock"
+    fn list(dir: i32) -> u64 = "cadence_tools_list"
+    fn next(handle: u64, mut dst: [u8]) -> i32 = "cadence_tools_next"
+    fn end(handle: u64) = "cadence_tools_end"
+    fn regular(dir: i32, name: [u8]) -> i32 = "cadence_tools_regular"
+    fn rename(from: i32, a: [u8], to: i32, b: [u8], swap: i32) -> i32 = "cadence_tools_rename"
+}

@@ -1,0 +1,149 @@
+namespace host
+
+priv const TOOLS_TICK: f64 = 1.0 / 3840.0
+priv const TOOLS_LANES: str = "gain pan tone resonance morph motion width reverb delay"
+priv struct ToolsError { message: str }
+
+@derive(std.Json)
+priv struct ToolsControl {
+    key: str = ""
+    label: str = ""
+    min: f64 = 0.0
+    max: f64 = 0.0
+    step: f64 = 1.0
+    default: f64 = 0.0
+    unit: str = ""
+    choices: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct ToolsManifest {
+    api: u64 = 1
+    id: str = ""
+    version: str = ""
+    name: str = ""
+    about: str = ""
+    target: str = ""
+    controls: Vec<ToolsControl> = []
+}
+
+priv fn tools_require(ok: bool, message: str) fails { ToolsError } {
+    if !ok { fail ToolsError { message: message.clone() } }
+}
+
+priv fn tools_printable(text: str, tabs: bool) -> bool {
+    for c: u32 in std.text.chars(text) {
+        if (c < 32 && !(tabs && c == 9)) || (c >= 127 && c <= 159) ||
+            (c >= 8234 && c <= 8238) || (c >= 8294 && c <= 8297) { return false }
+    }
+    true
+}
+
+priv fn tools_text(text: str, limit: u64) -> str fails { ToolsError } {
+    tools_require(text != "" && std.text.char_count(text) <= limit && tools_printable(text,false),"Use 1–$limit printable characters")?
+    text.clone()
+}
+
+priv fn tools_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+priv fn tools_lower(b: u8) -> bool { b >= 'a' && b <= 'z' }
+
+priv fn tools_id(id: str) -> bool {
+    if id.len() > 64 || !id.contains(".") { return false }
+    for part in id.split(".") {
+        if part == "" || !tools_lower(part.byte(0)) { return false }
+        for i in 1..part.len() {
+            let b = part.byte(i)
+            if !tools_lower(b) && !tools_digit(b) && b != '-' { return false }
+        }
+    }
+    true
+}
+
+priv fn tools_version(version: str) -> bool {
+    if version.len() > 17 || version.split(".").len() != 3 { return false }
+    for part in version.split(".") {
+        if part == "" || (part.len() > 1 && part.starts_with("0")) || (std.num.parse_u64(part) ?? 65536u64) > 65535 { return false }
+        for i in 0..part.len() { if !tools_digit(part.byte(i)) { return false } }
+    }
+    true
+}
+
+priv fn tools_value(c: ToolsControl, v: f64) -> f64 fails { ToolsError } {
+    let steps = ((v-c.min)/c.step).round()
+    let snap = (c.min+steps*c.step).clamp(c.min,c.max)
+    if !(v >= c.min && v <= c.max && (v-snap).abs() < c.step*1e-6) {
+        fail ToolsError { message: "${c.key} must be ${c.min}..${c.max} in steps of ${c.step}" }
+    }
+    v
+}
+
+priv fn tools_params(m: ToolsManifest, raw: str) -> Vec<f64> fails { ToolsError } {
+    tools_require(raw == "" || raw.starts_with("{"),"Expected a parameter object")?
+    let values: Vec<f64> = []
+    let known: u64 = 0
+    for c in m.controls {
+        let v = j_get(raw,c.key)
+        if v == "" { values.push(c.default) }
+        else {
+            known += 1
+            let n = std.json.decode<f64>(v) ?? std.f64.INFINITY
+            values.push(tools_value(c,n)?)
+        }
+    }
+    tools_require(known == j_keys(raw).len(),"Unknown parameter for ${m.name}")?
+    values
+}
+
+priv fn tools_control(spec: str, knob: bool) -> ToolsControl fails { ToolsError } {
+    let parts = spec.split("|")
+    let fields = std.text.split_whitespace(parts[0])
+    let c = ToolsControl {}
+    if knob {
+        tools_require(fields.len() == 5 && parts.len() >= 2 && parts.len() <= 3,"Use @knob key min max step default | Label | unit")?
+        c.min = std.num.parse_f64(fields[1]) ?? std.f64.INFINITY
+        c.max = std.num.parse_f64(fields[2]) ?? std.f64.INFINITY
+        c.step = std.num.parse_f64(fields[3]) ?? 0.0
+        tools_require(c.min >= -1e6 && c.max <= 1e6 && c.min < c.max && c.step >= 1e-6,"Use increasing bounds within ±1000000 and step ≥0.000001")?
+        let n = (c.max-c.min)/c.step
+        tools_require(n.round() >= 1.0 && n.round() <= 1e6 && (n.round()-n).abs() < 1e-6,"Step must divide the range into 1–1000000 steps")?
+        if parts.len() == 3 { c.unit = tools_text(parts[2].trim(),10)? }
+    } else {
+        tools_require(fields.len() == 2 && parts.len() >= 4 && parts.len() <= 130,"Use @choice key defaultIndex | Label | First | Second ...")?
+        for i in 2..parts.len() { c.choices.push(tools_text(parts[i].trim(),32)?) }
+        c.max = (c.choices.len()-1).to_f64()
+    }
+    c.key = tools_text(fields[0],32)?
+    c.label = tools_text(parts[1].trim(),28)?
+    c.default = tools_value(c,std.num.parse_f64(fields[fields.len()-1]) ?? std.f64.INFINITY)?
+    c
+}
+
+priv fn tools_header(mut m: ToolsManifest, mut seen: Set<str>, line: str) fails { ToolsError } {
+    let tag = std.text.split_whitespace(line)[0].clone()
+    let value = line[tag.len()..line.len()].trim()
+    tools_require(value != "","Missing field value")?
+    if tag == "@knob" || tag == "@choice" {
+        tools_require(m.controls.len() < 32,"Use up to 32 controls")?
+        m.controls.push(tools_control(value,tag=="@knob")?)
+        return
+    }
+    tools_require(seen.insert(tag.clone()),"Duplicate $tag")?
+    match tag {
+        "@api" => tools_require(value == "1","Unsupported extension API; expected @api 1")?,
+        "@name" => m.name = tools_text(value,48)?,
+        "@about" => m.about = tools_text(value,220)?,
+        "@id" => {
+            tools_require(tools_id(value),"Use a lowercase publisher.tool ID, e.g. jams.bounce")?
+            m.id = value.clone()
+        },
+        "@version" => {
+            tools_require(tools_version(value),"Use @version major.minor.patch")?
+            m.version = value.clone()
+        },
+        "@target" => {
+            tools_require(value == "notes" || value == "midi" || value == "clip","Use @target notes, midi or clip")?
+            m.target = value.clone()
+        },
+        _ => fail ToolsError { message: "Unknown header field" },
+    }
+}

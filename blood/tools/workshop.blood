@@ -1,0 +1,100 @@
+namespace host
+
+priv fn tools_drop(path: str) -> str needs { ToolsIO, StorageOS } fails { ToolsError } {
+    tools_require(path.starts_with("/") && std.text.ascii_lower_str(path).ends_with(".cadenza"),"Choose a local .cadenza file")?
+    let pos = path.len()
+    while pos > 0 && path.byte(pos-1) != '/' { pos -= 1 }
+    let dir = StorageOS.dir(path[0..pos],0)
+    tools_require(dir >= 0,"Choose a real folder, not a link")?
+    defer { StorageOS.close(dir) }
+    tools_read(dir,path[pos..path.len()].clone())?
+}
+
+priv fn tools_fork(cat: ToolsCatalog, entry: ToolsEntry, params: str) -> str fails { ToolsError } {
+    let _ = tools_params(entry.manifest,params)?
+    let parts = entry.manifest.id.split(".")
+    let stem = parts[parts.len()-1]
+    let prefix = "local.${stem[0..std.num.min(stem.len(),46u64)]}"
+    let id = prefix.clone()
+    let suffix: u64 = 2
+    while cat.duplicates.contains(id) || tools_find(cat,id).source != "" {
+        id = "$prefix-$suffix"
+        suffix += 1
+    }
+    let name = entry.manifest.name
+    let end = name.len()
+    while std.text.char_count(name[0..end]) > 41 { end = std.text.floor_char_boundary(name,end-1) }
+    let out = std.text.Builder.with_capacity(entry.source.len()+64)
+    for raw in entry.source.lines() {
+        let words = std.text.split_whitespace(raw)
+        let tag = words.get(0) ?? ""
+        if tag == "@id" { out.push_str("@id $id") }
+        else if tag == "@name" { out.push_str("@name ${name[0..end]} · Mine") }
+        else if (tag == "@knob" || tag == "@choice") && words.len() > 1 && j_get(params,words[1]) != "" {
+            let pieces = raw.split("|")
+            let fields = std.text.split_whitespace(pieces[0])
+            fields[fields.len()-1] = j_get(params,words[1])
+            pieces[0] = "${std.text.join(fields," ")} "
+            out.push_str(std.text.join(pieces,"|"))
+        } else { out.push_str(raw) }
+        out.push_byte(10)
+    }
+    out.finish()
+}
+
+priv fn tools_review_text(root: str, cat: ToolsCatalog, request: str) -> str needs { ToolsIO, StorageOS } fails { ToolsError } {
+    let choice = ""
+    for field in ["source","path","fork","previous"] {
+        if j_get(request,field) != "" {
+            tools_require(choice == "" && j_get(request,field).starts_with("\""),"Choose one tool to review")?
+            choice = field.clone()
+        }
+    }
+    tools_require(choice != "","Choose one tool to review")?
+    let params = j_get(request,"params")
+    tools_require(choice == "fork" || params == "" || params == "{}","Settings only apply to a copy")?
+    let text = j_str(request,choice)
+    if choice == "source" { return text }
+    if choice == "path" { return tools_drop(text)? }
+    let entry = tools_find(cat,text)
+    tools_require(entry.source != "","Extension not found. Refresh extensions and check the ID and diagnostics.")?
+    if choice == "previous" { return tools_previous(root,text,true)? }
+    tools_fork(cat,entry,params)?
+}
+
+priv fn tools_review(mut h: Host, request: str) -> Reply needs { HostIO } fails { ToolsError } {
+    h.tools.reviewed = ""
+    h.tools.prior = ToolsEntry {}
+    tools_keys(request,"action do id generation source path fork previous params")?
+    let cat = tools_load(h.storage.root)?
+    let source = tools_review_text(h.storage.root,cat,request)?
+    tools_require(source.len() <= 65536,"Source exceeds 64 KiB")?
+    let entry = tools_entry(source,"") catch {
+        ToolsError { message } => return Reply { data: "{\"source\":${j_quote(source)},\"error\":${j_quote(message)},\"manifest\":null,\"writes\":null,\"uses_seed\":false,\"installed\":null,\"blocked\":\"\"}" },
+    }
+    let id = entry.manifest.id.clone()
+    let blocked = if id.starts_with("cadence.") { "builtin" } else if cat.duplicates.contains(id) { "duplicate" } else { "" }
+    let old = tools_find(cat,id)
+    let installed = "null"
+    if old.file != "" {
+        let previous = (tools_previous(h.storage.root,id,false) ?? "") != ""
+        installed = "{\"file\":${j_quote(old.file)},\"name\":${j_quote(old.manifest.name)},\"version\":\"${old.manifest.version}\",\"has_previous\":$previous,\"same\":${source == old.source}}"
+    }
+    if blocked == "" {
+        h.tools.reviewed = source.clone()
+        h.tools.prior = move old
+    }
+    let info = "\"manifest\":${std.json.encode(entry.manifest)},\"writes\":${std.json.encode(entry.writes)},\"uses_seed\":${entry.uses_seed}"
+    Reply { data: "{$info,\"installed\":$installed,\"blocked\":\"$blocked\",\"error\":\"\",\"source\":${j_quote(source)}}" }
+}
+
+pub fn tools_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
+    if action != "tool" || h.by_agent { return Reply { error: "Only local reviews can change extensions" } }
+    try {
+        match j_str(request,"do") {
+            "review" => tools_review(mut h,request)?,
+            "install" => tools_install(mut h,request)?,
+            _ => Reply { error: "Unknown tool action" },
+        }
+    } catch { ToolsError { message } => Reply { error: message } }
+}

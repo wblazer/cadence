@@ -1,0 +1,282 @@
+namespace host
+
+priv struct ToolsToken { text: str = "", line: u64, col: u64 = 1 }
+priv struct ToolsInstruction {
+    op: str
+    line: u64
+    slot: u64 = 0
+    to: u64 = 0
+    value: f64 = 0.0
+}
+priv struct ToolsProgram {
+    manifest: ToolsManifest = ToolsManifest {}
+    writes: Vec<str> = []
+    uses_seed: bool = false
+    slots: u64 = 0
+    code: Vec<ToolsInstruction> = []
+}
+priv struct ToolsParser {
+    tokens: Vec<ToolsToken> = []
+    at: u64 = 0
+    locals: Vec<str> = []
+    names: Map<str,u64> = Map.new()
+    mutable_slots: Set<u64> = Set.new()
+    program: ToolsProgram = ToolsProgram {}
+}
+
+priv fn tools_letter(b: u8) -> bool { tools_lower(b) || (b >= 'A' && b <= 'Z') || b == '_' }
+
+priv fn tools_lex(mut p: ToolsParser, text: str, line: u64) fails { ToolsError } {
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == ' ' || b == 9 { i += 1; continue }
+        let begin = i
+        i += 1
+        if tools_letter(b) {
+            while i < text.len() && (tools_letter(text.byte(i)) || tools_digit(text.byte(i))) { i += 1 }
+        } else if tools_digit(b) || b == '.' {
+            while i < text.len() && (tools_digit(text.byte(i)) || text.byte(i) == '.') { i += 1 }
+        } else {
+            let next = if i < text.len() { text.byte(i) } else { 0u8 }
+            if b == '/' && next == '/' { break }
+            if (next == '=' && (b == '=' || b == '!' || b == '<' || b == '>')) ||
+                (b == next && (b == '&' || b == '|')) { i += 1 }
+            else if b >= 128 || !"(){},;=!+-*/%<>".contains(text[begin..i]) {
+                fail ToolsError { message: "Line $line:${begin+1}: unexpected character" }
+            }
+        }
+        if i-begin > 48 { fail ToolsError { message: "Line $line:${begin+1}: token too long" } }
+        p.tokens.push(ToolsToken { text: text[begin..i].clone(), line, col: begin+1 })
+    }
+}
+
+priv fn tools_arity(name: str) -> u64 {
+    match name {
+        "random" => 0,
+        "time" | "beats" | "pitch" | "velocity" | "base" | "abs" | "round" | "floor" | "ceil" | "sin" | "cos" | "sqrt" => 1,
+        "min" | "max" | "read" | "pow" | "pick" => 2,
+        "clamp" | "lerp" => 3,
+        _ => 99,
+    }
+}
+
+priv fn tools_precedence(op: str) -> u64 {
+    match op {
+        "||" => 1, "&&" => 2, "==" | "!=" => 3, "<" | ">" | "<=" | ">=" => 4,
+        "+" | "-" => 5, "*" | "/" | "%" => 6, _ => 0,
+    }
+}
+
+priv fn tools_constant(name: str) -> f64 {
+    if name == "tick" { return TOOLS_TICK }
+    if name == "pi" { return 3.141592653589793 }
+    let lower = std.text.ascii_lower_str(name)
+    let i: u64 = 0
+    for key in TOOLS_LANES.split(" ") {
+        if key == lower { return i.to_f64() }
+        i += 1
+    }
+    -1.0
+}
+
+priv fn tools_bind(mut p: ToolsParser, name: str, writable: bool) -> u64 fails { ToolsError } {
+    let ok = name.len() > 0 && name.len() <= 48 && tools_letter(name.byte(0))
+    for i in 0..name.len() {
+        if !tools_letter(name.byte(i)) && !tools_digit(name.byte(i)) { ok = false }
+    }
+    if !ok || p.names.contains(name) || tools_constant(name) >= 0.0 || tools_arity(name) != 99 ||
+        " let for in if else add set drop point mix ".contains(" $name ") {
+        fail ToolsError { message: "Invalid, reserved or duplicate name '$name'" }
+    }
+    let slot = p.program.slots
+    p.program.slots += 1
+    if writable { p.mutable_slots.insert(slot) }
+    p.names.insert(name.clone(),slot)
+    p.locals.push(name.clone())
+    slot
+}
+
+priv fn tools_take(mut p: ToolsParser) -> str fails { ToolsError } {
+    if p.tokens[p.at].text == "" { fail ToolsError { message: "Unexpected end of script" } }
+    p.at += 1
+    p.tokens[p.at-1].text.clone()
+}
+
+priv fn tools_accept(mut p: ToolsParser, word: str) -> bool {
+    if p.tokens[p.at].text != word { return false }
+    p.at += 1
+    true
+}
+
+priv fn tools_expect(mut p: ToolsParser, word: str) fails { ToolsError } {
+    if !tools_accept(mut p,word) { fail ToolsError { message: "Expected '$word'" } }
+}
+
+priv fn tools_emit(mut p: ToolsParser, op: str, line: u64, slot: u64) {
+    p.program.code.push(ToolsInstruction { op: op.clone(), line, slot })
+}
+
+priv fn tools_args(mut p: ToolsParser, depth: u64) -> u64 fails { ToolsError } {
+    tools_expect(mut p,"(")?
+    if tools_accept(mut p,")") { return 0 }
+    let count: u64 = 0
+    loop {
+        tools_expression(mut p,1,depth+1)?
+        count += 1
+        if tools_accept(mut p,")") { return count }
+        tools_expect(mut p,",")?
+    }
+}
+
+priv fn tools_expression(mut p: ToolsParser, min: u64, depth: u64) fails { ToolsError } {
+    if depth >= 32 { fail ToolsError { message: "Expression nesting exceeds 32; split into let statements" } }
+    let line = p.tokens[p.at].line
+    let word = tools_take(mut p)?
+    if word == "(" {
+        tools_expression(mut p,1,depth+1)?
+        tools_expect(mut p,")")?
+    } else if word == "-" || word == "+" || word == "!" {
+        tools_expression(mut p,7,depth+1)?
+        if word != "+" { tools_emit(mut p,if word == "-" { "neg" } else { "!" },line,1) }
+    } else if p.tokens[p.at].text == "(" {
+        let arity = tools_arity(word)
+        if arity == 99 { fail ToolsError { message: "Unknown function '$word'" } }
+        let count = tools_args(mut p,depth)?
+        if count != arity && !(word == "pick" && count >= 2) {
+            fail ToolsError { message: "$word expects $arity arguments" }
+        }
+        if word == "random" { p.program.uses_seed = true }
+        tools_emit(mut p,word,line,count)
+    } else if p.names.contains(word) {
+        let slot = p.names.get(word) ?? 0u64
+        if word == "seed" { p.program.uses_seed = true }
+        tools_emit(mut p,"load",line,slot)
+    } else {
+        let value = tools_constant(word)
+        if value < 0.0 {
+            if tools_letter(word.byte(0)) { fail ToolsError { message: "Unknown variable '$word'" } }
+            value = std.num.parse_f64(word) ?? std.f64.INFINITY
+            if !value.is_finite() { fail ToolsError { message: "Expected a number or name, got '$word'" } }
+        }
+        p.program.code.push(ToolsInstruction { op: "push", line, value })
+    }
+    loop {
+        let prec = tools_precedence(p.tokens[p.at].text)
+        if prec < min { break }
+        let here = p.tokens[p.at].line
+        let op = tools_take(mut p)?
+        if prec <= 2 {
+            let at = p.program.code.len()
+            tools_emit(mut p,op,here,0)
+            tools_expression(mut p,prec+1,depth+1)?
+            tools_emit(mut p,"!",here,1)
+            tools_emit(mut p,"!",here,1)
+            p.program.code[at].to = p.program.code.len()
+        } else {
+            tools_expression(mut p,prec+1,depth+1)?
+            tools_emit(mut p,op,here,2)
+        }
+    }
+}
+
+priv fn tools_block(mut p: ToolsParser, depth: u64, mark: u64) fails { ToolsError } {
+    if depth >= 24 { fail ToolsError { message: "Nested more than 24 blocks" } }
+    tools_expect(mut p,"{")?
+    while !tools_accept(mut p,"}") { tools_statement(mut p,depth+1)? }
+    while p.locals.len() > mark {
+        let name = p.locals.pop() ?? ""
+        let _ = p.names.remove(name) ?? 0u64
+    }
+}
+
+priv fn tools_statement(mut p: ToolsParser, depth: u64) fails { ToolsError } {
+    let line = p.tokens[p.at].line
+    let word = tools_take(mut p)?
+    let mark = p.locals.len()
+    if word == "if" {
+        tools_expression(mut p,1,0)?
+        let test_at = p.program.code.len()
+        tools_emit(mut p,"if",line,0)
+        tools_block(mut p,depth,mark)?
+        let end = p.program.code.len()
+        tools_emit(mut p,"jump",line,0)
+        p.program.code[test_at].to = end+1
+        if tools_accept(mut p,"else") { tools_block(mut p,depth,mark)? }
+        p.program.code[end].to = p.program.code.len()
+        return
+    }
+    if word == "for" {
+        let name = tools_take(mut p)?
+        tools_expect(mut p,"in")?
+        tools_expression(mut p,1,0)?
+        let slot = tools_bind(mut p,name,false)?
+        let start = p.program.code.len()
+        tools_emit(mut p,"for",line,slot)
+        tools_block(mut p,depth,mark)?
+        p.program.code.push(ToolsInstruction { op: "next", slot, line, to: start+1 })
+        p.program.code[start].to = p.program.code.len()
+        return
+    }
+    if word == "let" {
+        let name = tools_take(mut p)?
+        tools_expect(mut p,"=")?
+        tools_expression(mut p,1,0)?
+        let slot = tools_bind(mut p,name,true)?
+        tools_emit(mut p,"store",line,slot)
+    } else if tools_accept(mut p,"=") {
+        let slot = p.names.get(word) ?? p.program.slots
+        if !p.mutable_slots.contains(slot) { fail ToolsError { message: "Cannot assign to '$word'; declare locals with let" } }
+        tools_expression(mut p,1,0)?
+        tools_emit(mut p,"store",line,slot)
+    } else {
+        let (n,scope) = match word {
+            "add" => (4u64,"add_notes"),
+            "set" => (5u64,"change_notes"),
+            "drop" => (1u64,"remove_notes"),
+            "point" => (3u64,"clip_automation"),
+            "mix" => (2u64,"track_mix"),
+            _ => fail ToolsError { message: "Unknown statement '$word'" },
+        }
+        if tools_args(mut p,0)? != n { fail ToolsError { message: "$word expects $n arguments" } }
+        tools_emit(mut p,word,line,n)
+        if !p.program.writes.contains(scope) { p.program.writes.push(scope.clone()) }
+    }
+    tools_expect(mut p,";")?
+}
+
+priv fn tools_compile(source: str) -> ToolsProgram fails { ToolsError } {
+    tools_require(source.len() <= 65536,"Source exceeds 64 KiB")?
+    let p = ToolsParser {}
+    let seen: Set<str> = Set.new()
+    let line: u64 = 0
+    for raw in source.lines() {
+        line += 1
+        if !tools_printable(raw,true) { fail ToolsError { message: "Line $line: remove invisible control characters" } }
+        let text = raw.trim()
+        if text == "" || text.starts_with("//") { continue }
+        if text.starts_with("@") && p.tokens.len() == 0 {
+            tools_header(mut p.program.manifest,mut seen,text) catch {
+                ToolsError { message } => fail ToolsError { message: "Line $line: $message" },
+            }
+        } else { tools_lex(mut p,raw,line)? }
+    }
+    for key in ["@api","@id","@version","@name","@about","@target"] {
+        if !seen.contains(key) { fail ToolsError { message: "Missing $key header" } }
+    }
+    tools_require(p.tokens.len() > 0,"Add a script body after the header")?
+    p.tokens.push(ToolsToken { line: line+1 })
+    for name in ["length","count","selected","clip_start","tempo","audio","seed"] {
+        let _ = tools_bind(mut p,name,false)?
+    }
+    for i in 0..p.program.manifest.controls.len() {
+        let name = p.program.manifest.controls[i].key.clone()
+        let _ = tools_bind(mut p,name,false)?
+    }
+    while p.tokens[p.at].text != "" {
+        tools_statement(mut p,0) catch {
+            ToolsError { message } => fail ToolsError { message: "Line ${p.tokens[p.at].line}:${p.tokens[p.at].col}: $message" },
+        }
+    }
+    move p.program
+}

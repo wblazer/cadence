@@ -1,0 +1,204 @@
+namespace host
+
+@derive(std.Json)
+priv struct ToolsNote {
+    id: u64 = 0
+    start: f64 = 0.0
+    length: f64 = 0.0
+    pitch: u64 = 0
+    velocity: f32 = 0.8
+}
+
+@derive(std.Json)
+priv struct ToolsPoint { beat: f64, value: f32 }
+priv struct ToolsLane {
+    name: str
+    base: f32
+    original: Vec<ToolsPoint> = []
+    points: Vec<ToolsPoint> = []
+    mixed: bool = false
+    mix: f32 = 0.0
+}
+
+@derive(std.Json)
+priv struct ToolsSummary {
+    added: u64 = 0
+    changed: u64 = 0
+    removed: u64 = 0
+    points: u64 = 0
+    lanes: Vec<str> = []
+    mix: Vec<str> = []
+}
+
+priv struct ToolsScore {
+    track: u64
+    clip: u64
+    start: f64
+    length: f64
+    end: f64
+    audio: bool
+    selected: u64
+    original: Vec<ToolsNote> = []
+    notes: Vec<ToolsNote> = []
+    changes: Map<u64,ToolsNote> = Map.new()
+    added: Vec<ToolsNote> = []
+    lanes: Vec<ToolsLane> = []
+}
+
+priv fn tools_score(project: str, track: u64, clip: u64, ids: Vec<u64>, target: str) -> ToolsScore fails { ToolsError } {
+    let t = j_find(j_get(project,"tracks"),track)
+    let c = j_find(j_get(t,"clips"),clip)
+    tools_require(clip > 0 && c != "","Select a clip first")?
+    let audio = j_get(c,"audio")
+    let s = ToolsScore {
+        track, clip, start: j_f64(c,"start"), length: j_f64(c,"length"), end: j_f64(project,"length"),
+        audio: audio != "" && audio != "null", selected: ids.len(),
+    }
+    tools_require(target == "clip" || !s.audio,"Choose a MIDI clip, not audio")?
+    let selection: Set<u64> = Set.new()
+    for id in ids { tools_require(selection.insert(id),"Duplicate selected note")? }
+    let raw = j_get(c,"notes")
+    if raw != "" {
+        s.original = std.json.decode<Vec<ToolsNote>>(raw) catch {
+            std.json.Bad { .. } => fail ToolsError { message: "Cannot read the clip's notes" },
+        }
+    }
+    for n in s.original {
+        if ids.len() == 0 || selection.contains(n.id) { s.notes.push(n.clone()) }
+    }
+    tools_require(ids.len() == 0 || ids.len() == s.notes.len(),"Stale note selection")?
+    tools_require(target != "notes" || s.notes.len() > 0,"Select a clip with notes")?
+    s.notes.sort_by { a,b =>
+        if a.start < b.start { .Less } else if a.start > b.start { .Greater }
+        else if a.pitch != b.pitch { a.pitch.cmp(b.pitch) } else { a.id.cmp(b.id) }
+    }
+    let patch = j_get(t,"patch")
+    let curves = j_items(j_get(t,"automation"))
+    for key in TOOLS_LANES.split(" ") {
+        let base = if j_get(t,key) != "" { j_f64(t,key) } else { j_f64(patch,key) }
+        let lane = ToolsLane { name: key.clone(), base: base.to_f32() }
+        for curve in curves {
+            if j_str(curve,"param") == key {
+                lane.original = std.json.decode<Vec<ToolsPoint>>(j_get(curve,"points")) catch {
+                    std.json.Bad { .. } => fail ToolsError { message: "Cannot read $key automation" },
+                }
+            }
+        }
+        s.lanes.push(move lane)
+    }
+    s
+}
+
+priv fn tools_at(lane: ToolsLane, beat: f64) -> f32 {
+    let lo: u64 = 0
+    let hi = lane.original.len()
+    if hi == 0 { return lane.base }
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if lane.original[mid].beat <= beat { lo = mid+1 } else { hi = mid }
+    }
+    if lo == 0 { return lane.original[0].value }
+    let a = lane.original[lo-1]
+    if lo == lane.original.len() { return a.value }
+    let b = lane.original[lo]
+    a.value + (b.value-a.value)*((beat-a.beat)/(b.beat-a.beat)).to_f32()
+}
+
+priv fn tools_index(value: f64, size: u64) -> u64 fails { ToolsError } {
+    if value < 0.0 || value >= size.to_f64() || value.floor() != value {
+        fail ToolsError { message: "Expected a whole index below $size, got $value" }
+    }
+    value.to_u64()
+}
+
+priv fn tools_put(mut s: ToolsScore, id: u64, start: f64, length: f64, pitch: f64, velocity: f64) fails { ToolsError } {
+    if s.audio { fail ToolsError { message: "Cannot add notes to audio" } }
+    if start < 0.0 || length < TOOLS_TICK || start+length > s.length+1e-8 {
+        fail ToolsError { message: "Note must fit 0..${s.length}; minimum length is tick" }
+    }
+    if pitch.floor() != pitch || pitch < 0.0 || pitch > 127.0 { fail ToolsError { message: "Pitch must be an integer 0..127" } }
+    if velocity < 0.0 || velocity > 1.0 { fail ToolsError { message: "Velocity must be 0..1" } }
+    let note = ToolsNote { id, start, length, pitch: pitch.to_u64(), velocity: velocity.to_f32() }
+    if id > 0 { s.changes.insert(id,note) }
+    else {
+        if s.added.len() >= 65536 { fail ToolsError { message: "Generated more than 65536 notes" } }
+        s.added.push(note)
+    }
+}
+
+priv fn tools_param(mut s: ToolsScore, lane: f64, mix: bool, time: f64, value: f64) fails { ToolsError } {
+    let i = tools_index(lane,s.lanes.len())?
+    let low = if i == 1 { -1.0 } else { 0.0 }
+    let high = if i == 0 { 2.0 } else { 1.0 }
+    if value < low || value > high { fail ToolsError { message: "${s.lanes[i].name} must be $low..$high" } }
+    if mix {
+        s.lanes[i].mixed = true
+        s.lanes[i].mix = value.to_f32()
+    } else {
+        if time < 0.0 || time > s.length { fail ToolsError { message: "Point outside clip" } }
+        if s.lanes[i].points.len() >= 4096 { fail ToolsError { message: "Too many points (max 4096 per lane)" } }
+        let beat = (s.start+time).min(s.end)
+        s.lanes[i].points.push(ToolsPoint { beat, value: value.to_f32() })
+    }
+}
+
+priv fn tools_curve(lane: ToolsLane, start: f64, length: f64, end: f64) -> str fails { ToolsError } {
+    let stop = (start+length).min(end)
+    let points = lane.points.clone()
+    for pt in lane.original {
+        if pt.beat < start || pt.beat > stop { points.push(pt.clone()) }
+    }
+    for beat in [(start-TOOLS_TICK).max(0.0),(stop+TOOLS_TICK).min(end)] {
+        if beat >= start && beat <= stop { continue }
+        let found = false
+        for pt in points { if pt.beat == beat { found = true; break } }
+        if !found { points.push(ToolsPoint { beat, value: tools_at(lane,beat) }) }
+    }
+    tools_require(points.len() <= 4096,"${lane.name} exceeds 4096 points with retained and boundary points")?
+    points.sort_by { a,b => if a.beat < b.beat { .Less } else if a.beat > b.beat { .Greater } else { .Equal } }
+    for i in 1..points.len() {
+        if points[i-1].beat == points[i].beat { fail ToolsError { message: "Duplicate ${lane.name} point; use one value per beat" } }
+    }
+    std.json.encode(points)
+}
+
+priv fn tools_finish(s: ToolsScore, mut summary: ToolsSummary) -> str fails { ToolsError } {
+    let edits: Vec<str> = []
+    summary.added = s.added.len()
+    let replace = s.changes.len() != 0
+    let notes: Vec<ToolsNote> = []
+    if replace {
+        for old in s.original {
+            let n = s.changes.get(old.id) ?? old.clone()
+            if n.id == 0 { summary.removed += 1; continue }
+            if n.start != old.start || n.length != old.length || n.pitch != old.pitch || n.velocity != old.velocity { summary.changed += 1 }
+            notes.push(n)
+        }
+    }
+    if summary.changed+summary.added+summary.removed > 0 {
+        tools_require(s.original.len()-summary.removed+s.added.len() <= 65536,"Output exceeds 65536 notes")?
+        let op = if replace { "replace_notes" } else { "add_notes" }
+        for n in s.added { notes.push(n.clone()) }
+        edits.push("{\"op\":\"$op\",\"clip\":${s.clip},\"notes\":${std.json.encode(notes)}}")
+    }
+    let mix = "{}"
+    let patch = "{}"
+    for lane in s.lanes {
+        if lane.points.len() > 0 {
+            summary.points += lane.points.len()
+            summary.lanes.push(lane.name.clone())
+            let points = tools_curve(lane,s.start,s.length,s.end)?
+            edits.push("{\"op\":\"automate\",\"track\":${s.track},\"param\":\"${lane.name}\",\"points\":$points}")
+        }
+        if lane.mixed {
+            summary.mix.push(lane.name.clone())
+            let value = std.json.encode(lane.mix)
+            if " gain pan reverb delay ".contains(" ${lane.name} ") { mix = j_set(mix,lane.name,value) }
+            else { patch = j_set(patch,lane.name,value) }
+        }
+    }
+    if mix != "{}" { edits.push(j_set(j_set(mix,"op","\"track\""),"track","${s.track}")) }
+    if patch != "{}" { edits.push("{\"op\":\"patch\",\"track\":${s.track},\"patch\":$patch}") }
+    tools_require(edits.len() > 0,"No changes for this selection. Try a different setting or phrase.")?
+    j_array(edits)
+}

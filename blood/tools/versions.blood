@@ -1,0 +1,114 @@
+namespace host
+
+priv fn tools_archive(dir: i32, id: str, create: i32) -> i32 needs { ToolsIO, StorageOS } fails { ToolsError } {
+    tools_require(tools_id(id) && !id.starts_with("cadence."),"Invalid local ID")?
+    let versions = ToolsIO.child(dir,".versions",create)
+    tools_require(versions >= 0,"Cannot open local version history")?
+    defer { StorageOS.close(versions) }
+    let archive = ToolsIO.child(versions,id,create)
+    tools_require(archive >= 0,"Cannot open local version history for $id")?
+    if create != 0 && StorageOS.sync(versions) != 0 {
+        StorageOS.close(archive)
+        fail ToolsError { message: "Cannot sync local version history" }
+    }
+    archive
+}
+
+priv fn tools_last(archive: i32) -> u64 needs { ToolsIO } fails { ToolsError } {
+    let count: u64 = 0
+    let last: u64 = 0
+    for name in tools_names(archive,true,mut count)? {
+        let n = std.num.parse_u64(name) ?? 0u64
+        if n > last && "$n" == name { last = n }
+    }
+    last
+}
+
+priv fn tools_previous(root: str, id: str, read: bool) -> str needs { ToolsIO, StorageOS } fails { ToolsError } {
+    let dir = tools_folder(root)?
+    defer { StorageOS.close(dir) }
+    let archive = tools_archive(dir,id,0)?
+    defer { StorageOS.close(archive) }
+    let n = tools_last(archive)?
+    tools_require(n > 0,"No previous version here")?
+    if !read { return "$n" }
+    let source = tools_read(archive,"$n")?
+    let program = tools_compile(source)?
+    tools_require(program.manifest.id == id,"Previous version has a different ID")?
+    source
+}
+
+priv fn tools_write(fd: i32, bytes: [u8]) needs { StorageOS } fails { ToolsError } {
+    let offset: u64 = 0
+    while offset < bytes.len {
+        let n = StorageOS.write(fd,bytes[offset..bytes.len])
+        tools_require(n > 0,"Cannot write extension; check disk space")?
+        offset += n.to_u64()
+    }
+    tools_require(StorageOS.sync(fd) == 0,"Cannot flush extension; check disk space")?
+}
+
+priv fn tools_publish(dir: i32, id: str, source: str, old: ToolsEntry, cat: ToolsCatalog) needs { ToolsIO, StorageOS } fails { ToolsError } {
+    let update = old.file != ""
+    let file = if update { old.file.clone() } else { "$id.cadenza" }
+    let extra = if StorageOS.exists(dir,".versions") == 0 { 1u64 } else { 0u64 }
+    let growth = if update { 0u64 } else { 1u64 }
+    tools_require(cat.candidates+growth <= 512 && cat.scanned+extra+growth <= 8192,"Extensions folder is full")?
+    tools_require(cat.bytes-old.source.len()+source.len() <= 4194304,"Extension sources exceed 4 MiB")?
+    let archive = tools_archive(dir,id,1)?
+    defer { StorageOS.close(archive) }
+    let n = tools_last(archive)?
+    tools_require(n < std.u64.MAX,"Version history full")?
+    let number = "${n+1}"
+    let temp = ".install-${StorageOS.random()}"
+    let fd = StorageOS.open(archive,temp,1)
+    tools_require(fd >= 0,"Cannot create extension in version history")?
+    defer { StorageOS.close(fd) }
+    let clean = true
+    defer { if clean { let _ = StorageOS.unlink(archive,temp) } }
+    tools_write(fd,source)?
+    if !update {
+        tools_require(ToolsIO.rename(archive,temp,dir,file,0) == 0,"Cannot publish $file; check for an existing file")?
+        clean = false
+    } else {
+        let stale = "The installed tool changed. Refresh and review it again."
+        tools_require(tools_read(dir,file)? == old.source,stale)?
+        tools_require(ToolsIO.rename(archive,temp,dir,file,1) == 0,"Cannot exchange $file")?
+        clean = false
+        if (tools_read(archive,temp) ?? "") != old.source || StorageOS.rename(archive,temp,number,0) != 0 {
+            if (tools_read(dir,file) ?? "") == source && ToolsIO.rename(archive,temp,dir,file,1) == 0 {
+                clean = (tools_read(archive,temp) ?? "") == source
+                fail ToolsError { message: "Update rolled back. $stale" }
+            }
+            fail ToolsError { message: "File changed during update. Check $file and the preserved copy in .versions/$id/$temp" }
+        }
+    }
+    tools_require(StorageOS.sync(archive) == 0 && StorageOS.sync(dir) == 0,"Published, but cannot sync the library. Check local files.")?
+}
+
+priv fn tools_install(mut h: Host, request: str) -> Reply needs { HostIO } fails { ToolsError } {
+    tools_keys(request,"action do id generation source replace")?
+    let source = j_str(request,"source")
+    tools_require(source != "" && source == h.tools.reviewed,"Review this exact source before adding it")?
+    let prior = h.tools.prior.clone()
+    h.tools.prior = ToolsEntry {}
+    h.tools.reviewed = ""
+    let entry = tools_entry(source,"")?
+    let id = entry.manifest.id.clone()
+    tools_require(!id.starts_with("cadence."),"Clone a built-in with your own ID")?
+    let dir = tools_folder(h.storage.root)?
+    defer { StorageOS.close(dir) }
+    tools_require(ToolsIO.lock(dir) == 0,"Another install is in progress")?
+    let cat = tools_scan(dir)?
+    tools_require(!cat.duplicates.contains(id),"Duplicate ID $id. Make a copy with a new ID")?
+    let old = tools_find(cat,id)
+    tools_require(old.file == prior.file && old.source == prior.source,"The installed tool changed. Refresh and review it again.")?
+    if source != old.source {
+        tools_require(old.file == "" || j_get(request,"replace") == "true","Confirm to replace $id with different source")?
+        tools_publish(dir,id,source,old,cat)?
+    }
+    tools_refresh(mut h)?
+    let saved = tools_find(h.tools.catalog,id)
+    tools_require(saved.source == source,"Saved, but the tool couldn't reload. Check local files.")?
+    Reply { data: "{\"id\":\"$id\",\"file\":${j_quote(saved.file)},\"generation\":${h.tools.generation}}" }
+}

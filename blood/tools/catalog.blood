@@ -1,0 +1,168 @@
+namespace host
+
+priv struct ToolsEntry {
+    file: str = ""
+    source: str = ""
+    manifest: ToolsManifest = ToolsManifest {}
+    writes: Vec<str> = []
+    uses_seed: bool = false
+}
+
+@derive(std.Json)
+priv struct ToolsIssue { file: str, error: str }
+priv struct ToolsCatalog {
+    entries: Vec<ToolsEntry> = []
+    issues: Vec<ToolsIssue> = []
+    duplicates: Set<str> = Set.new()
+    candidates: u64 = 0
+    scanned: u64 = 0
+    bytes: u64 = 0
+}
+
+pub struct ToolsState {
+    generation: u64 = 0
+    catalog: ToolsCatalog = ToolsCatalog {}
+    reviewed: str = ""
+    prior: ToolsEntry = ToolsEntry {}
+}
+
+priv fn tools_entry(source: str, file: str) -> ToolsEntry fails { ToolsError } {
+    let p = tools_compile(source)?
+    ToolsEntry { file: file.clone(), source: source.clone(), manifest: move p.manifest, writes: move p.writes, uses_seed: p.uses_seed }
+}
+
+priv fn tools_find(cat: ToolsCatalog, id: str) -> ToolsEntry {
+    for entry in cat.entries {
+        if entry.manifest.id == id { return entry.clone() }
+    }
+    ToolsEntry {}
+}
+
+priv fn tools_factory() -> ToolsCatalog fails { ToolsError } {
+    let cat = ToolsCatalog {}
+    for source in tools_stock() { cat.entries.push(tools_entry(source,"")?) }
+    cat
+}
+
+priv fn tools_stamp(fd: i32) -> str needs { StorageOS } {
+    let buf: [u8; 192] = [0u8; 192]
+    let n = StorageOS.stat(fd,1,mut buf)
+    if n <= 0 || n > 192 { return "" }
+    std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? ""
+}
+
+priv fn tools_read(dir: i32, name: str) -> str needs { ToolsIO, StorageOS } fails { ToolsError } {
+    let fd = ToolsIO.regular(dir,name)
+    tools_require(fd >= 0,"Use a regular file, not a link or device")?
+    defer { StorageOS.close(fd) }
+    let stamp = tools_stamp(fd)
+    let size = StorageOS.size(fd)
+    tools_require(size > 0 && size <= 65536,"Use a non-empty source up to 64 KiB")?
+    let buf = std.bytes.Bytes.zeroed(size.to_u64())
+    let offset: u64 = 0
+    while offset < size.to_u64() {
+        let dst: [u8] = buf.slice_mut(offset,size.to_u64())
+        let n = StorageOS.read(fd,mut dst)
+        tools_require(n > 0,"Cannot read source")?
+        offset += n.to_u64()
+    }
+    tools_require(stamp != "" && stamp == tools_stamp(fd),"File changed while reading; refresh and try again")?
+    buf.into_str() catch { std.Malformed { .. } => fail ToolsError { message: "Expected UTF-8 source" } }
+}
+
+priv fn tools_names(dir: i32, history: bool, mut count: u64) -> Vec<str> needs { ToolsIO } fails { ToolsError } {
+    let stream = ToolsIO.list(dir)
+    tools_require(stream != 0,"Cannot scan folder")?
+    defer { ToolsIO.end(stream) }
+    let buf: [u8; 256] = [0u8; 256]
+    let names: Vec<str> = []
+    loop {
+        let n = ToolsIO.next(stream,mut buf)
+        if n == 0 { break }
+        tools_require(n > 0,"Cannot read folder entry")?
+        count += 1
+        tools_require(count <= 8192,"Too many directory entries; keep tools separate from other files")?
+        let name = std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? ""
+        if name == "" || name.starts_with(".") || !tools_printable(name,false) { continue }
+        if history { names.push(move name) }
+        else if name.ends_with(".cadenza") {
+            tools_require(names.len() < 512,"More than 512 extensions; move unused scripts outside this folder")?
+            names.push(move name)
+        }
+    }
+    names
+}
+
+priv fn tools_scan(dir: i32) -> ToolsCatalog needs { ToolsIO, StorageOS } fails { ToolsError } {
+    let cat = tools_factory()?
+    let names = tools_names(dir,false,mut cat.scanned)?
+    names.sort_by { a,b => std.text.cmp(a,b) }
+    cat.candidates = names.len()
+    let local: Vec<ToolsEntry> = []
+    let seen: Set<str> = Set.new()
+    for name in names {
+        let source = tools_read(dir,name) catch {
+            ToolsError { message } => { cat.issues.push(ToolsIssue { file: name.clone(), error: message }); continue },
+        }
+        cat.bytes += source.len()
+        tools_require(cat.bytes <= 4194304,"Extension sources exceed 4 MiB")?
+        let entry = tools_entry(source,name) catch {
+            ToolsError { message } => { cat.issues.push(ToolsIssue { file: name.clone(), error: message }); continue },
+        }
+        let id = entry.manifest.id.clone()
+        if id.starts_with("cadence.") {
+            cat.issues.push(ToolsIssue { file: name.clone(), error: "The cadence publisher is reserved" })
+            continue
+        }
+        if !seen.insert(id.clone()) { cat.duplicates.insert(id.clone()) }
+        local.push(move entry)
+    }
+    local.sort_by { a,b => std.text.cmp(a.manifest.id,b.manifest.id) }
+    for entry in local {
+        if cat.duplicates.contains(entry.manifest.id) {
+            cat.issues.push(ToolsIssue { file: entry.file.clone(), error: "Duplicate extension ID ${entry.manifest.id}; give each file a unique ID" })
+        } else { cat.entries.push(entry.clone()) }
+    }
+    cat
+}
+
+priv fn tools_folder(root: str) -> i32 needs { StorageOS } fails { ToolsError } {
+    tools_require(root.starts_with("/"),"Missing studio library")?
+    let dir = StorageOS.dir("$root/extensions",1)
+    tools_require(dir >= 0,"Use a real, readable extensions folder, not a link")?
+    dir
+}
+
+priv fn tools_load(root: str) -> ToolsCatalog needs { ToolsIO, StorageOS } fails { ToolsError } {
+    let dir = tools_folder(root)?
+    defer { StorageOS.close(dir) }
+    tools_scan(dir)?
+}
+
+priv fn tools_refresh(mut h: Host) needs { HostIO } fails { ToolsError } {
+    h.tools.catalog = tools_load(h.storage.root) catch {
+        ToolsError { message } => {
+            let cat = tools_factory()?
+            cat.issues.push(ToolsIssue { file: "extensions", error: message })
+            cat
+        },
+    }
+    h.tools.generation += 1
+}
+
+priv fn tools_info(e: ToolsEntry) -> str {
+    let file = if e.file == "" { "null" } else { j_quote(e.file) }
+    "\"file\":$file,\"builtin\":${e.file == ""},\"writes\":${std.json.encode(e.writes)},\"uses_seed\":${e.uses_seed}"
+}
+
+priv fn tools_list(h: Host) -> str {
+    let rows: Vec<str> = []
+    for e in h.tools.catalog.entries {
+        let m = e.manifest
+        let params: Vec<str> = []
+        for c in m.controls { params.push(c.key.clone()) }
+        rows.push("{${tools_info(e)},\"name\":${j_quote(m.name)},\"id\":\"${m.id}\",\"version\":\"${m.version}\",\"target\":\"${m.target}\",\"about\":${j_quote(m.about)},\"params\":${std.json.encode(params)}}")
+    }
+    let folder = j_quote("${h.storage.root}/extensions")
+    "{\"api\":1,\"generation\":${h.tools.generation},\"folder\":$folder,\"extensions\":${j_array(rows)},\"issues\":${std.json.encode(h.tools.catalog.issues)}}"
+}

@@ -1,0 +1,136 @@
+namespace host
+
+priv fn tools_bool(v: bool) -> f64 { if v { 1.0 } else { 0.0 } }
+
+priv fn tools_math(op: str, stack: Vec<f64>, first: u64, s: ToolsScore, mut rng: u64) -> f64 needs { ToolsIO } fails { ToolsError } {
+    if op == "random" {
+        rng = (rng*1664525+1013904223) & 4294967295
+        return rng.to_f64()/4294967296.0
+    }
+    let a = stack[first]
+    match op {
+        "!" => return tools_bool(a == 0.0),
+        "neg" => return -a,
+        "abs" => return a.abs(),
+        "round" => return a.round(),
+        "floor" => return a.floor(),
+        "ceil" => return a.ceil(),
+        "sin" => return ToolsIO.sin(a),
+        "cos" => return ToolsIO.cos(a),
+        "sqrt" => {
+            if a < 0.0 { fail ToolsError { message: "Math result is not finite" } }
+            return a.sqrt()
+        },
+        "time" | "beats" | "pitch" | "velocity" => {
+            let i = tools_index(a,s.notes.len())?
+            return match op {
+                "time" => s.notes[i].start,
+                "beats" => s.notes[i].length,
+                "pitch" => s.notes[i].pitch.to_f64(),
+                _ => s.notes[i].velocity.to_f64(),
+            }
+        },
+        "base" => return s.lanes[tools_index(a,s.lanes.len())?].base.to_f64(),
+        _ => {},
+    }
+    let b = stack[first+1]
+    match op {
+        "+" => a+b, "-" => a-b, "*" => a*b,
+        "/" => {
+            if b == 0.0 { fail ToolsError { message: "Division by zero" } }
+            a/b
+        },
+        "%" => {
+            if b == 0.0 { fail ToolsError { message: "Remainder by zero" } }
+            let r = ToolsIO.fmod(a,b)
+            if r < 0.0 { r+b.abs() } else { r }
+        },
+        "==" => tools_bool(a == b), "!=" => tools_bool(a != b),
+        "<" => tools_bool(a < b), ">" => tools_bool(a > b),
+        "<=" => tools_bool(a <= b), ">=" => tools_bool(a >= b),
+        "min" => a.min(b), "max" => a.max(b), "pow" => ToolsIO.pow(a,b),
+        "lerp" => a+(b-a)*stack[first+2],
+        "clamp" => {
+            let high = stack[first+2]
+            if b > high { fail ToolsError { message: "clamp lower bound exceeds upper bound" } }
+            a.clamp(b,high)
+        },
+        "pick" => stack[first+1+tools_index(a,stack.len()-first-1)?],
+        "read" => {
+            if b < 0.0 || b > s.length { fail ToolsError { message: "read time must fit the clip" } }
+            tools_at(s.lanes[tools_index(a,s.lanes.len())?],s.start+b).to_f64()
+        },
+        _ => fail ToolsError { message: "Unknown Cadenza instruction" },
+    }
+}
+
+priv fn tools_call(inst: ToolsInstruction, mut stack: Vec<f64>, mut s: ToolsScore, mut rng: u64) needs { ToolsIO } fails { ToolsError } {
+    let first = stack.len()-inst.slot
+    match inst.op {
+        "drop" => {
+            let id = s.notes[tools_index(stack[first],s.notes.len())?].id
+            s.changes.insert(id,ToolsNote {})
+        },
+        "add" | "set" => {
+            let id = if inst.op == "add" { 0u64 } else { s.notes[tools_index(stack[first],s.notes.len())?].id }
+            let i = stack.len()-4
+            tools_put(mut s,id,stack[i],stack[i+1],stack[i+2],stack[i+3])?
+        },
+        "mix" => tools_param(mut s,stack[first],true,0.0,stack[first+1])?,
+        "point" => tools_param(mut s,stack[first],false,stack[first+1],stack[first+2])?,
+        _ => {
+            let v = tools_math(inst.op,stack,first,s,mut rng)?
+            if !v.is_finite() { fail ToolsError { message: "Math result is not finite" } }
+            stack.truncate(first)
+            stack.push(v)
+            return
+        },
+    }
+    stack.truncate(first)
+}
+
+priv fn tools_execute(p: ToolsProgram, mut s: ToolsScore, params: Vec<f64>, tempo: f64, seed: u64) needs { ToolsIO } fails { ToolsError } {
+    let vars: Vec<f64> = [s.length,s.notes.len().to_f64(),s.selected.to_f64(),s.start,tempo,tools_bool(s.audio),seed.to_f64()]
+    for v in params { vars.push(v) }
+    while vars.len() < p.slots { vars.push(0.0) }
+    let rng = seed
+    let stack: Vec<f64> = []
+    let ip: u64 = 0
+    let fuel: u64 = 5000000
+    while ip < p.code.len() {
+        let inst = p.code[ip]
+        if fuel == 0 { fail ToolsError { message: "Line ${inst.line}: execution budget of 5000000 instructions exhausted. Reduce nested loops." } }
+        fuel -= 1
+        ip += 1
+        match inst.op {
+            "push" => stack.push(inst.value),
+            "load" => stack.push(vars[inst.slot]),
+            "store" => vars[inst.slot] = stack.pop() ?? 0.0,
+            "jump" => ip = inst.to,
+            "if" => { if (stack.pop() ?? 0.0) == 0.0 { ip = inst.to } },
+            "&&" | "||" => {
+                let on = inst.op == "||"
+                if ((stack.pop() ?? 0.0) != 0.0) == on {
+                    stack.push(tools_bool(on))
+                    ip = inst.to
+                }
+            },
+            "for" => {
+                let n = stack[stack.len()-1]
+                if n.floor() != n || n < 0.0 || n > 65536.0 {
+                    fail ToolsError { message: "Line ${inst.line}: loop bound must be a whole number 0..65536" }
+                }
+                if n == 0.0 { let _ = stack.pop() ?? 0.0; ip = inst.to }
+                vars[inst.slot] = 0.0
+            },
+            "next" => {
+                vars[inst.slot] += 1.0
+                if vars[inst.slot] < stack[stack.len()-1] { ip = inst.to }
+                else { let _ = stack.pop() ?? 0.0 }
+            },
+            _ => tools_call(inst,mut stack,mut s,mut rng) catch {
+                ToolsError { message } => fail ToolsError { message: "Line ${inst.line}: $message" },
+            },
+        }
+    }
+}
