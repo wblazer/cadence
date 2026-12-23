@@ -5,6 +5,9 @@ pub extern service ImportsIO {
     fn decode(handle: u64, mut data: [u8], frames: u64) -> i64 = "cadence_imports_decode"
     fn close(handle: u64) = "cadence_imports_close"
     fn pread(fd: i32, at: u64, mut data: [u8]) -> i64 = "cadence_imports_pread"
+    fn processor(seed: u32, window: i32, hop: i32, pitch: f32, mut latency: [i32]) -> u64 = "cadence_imports_processor"
+    fn process(handle: u64, src: [f32], mut dst: [f32]) -> i32 = "cadence_imports_process"
+    fn release(handle: u64) = "cadence_imports_release"
 }
 
 struct ImportProblem { message: str }

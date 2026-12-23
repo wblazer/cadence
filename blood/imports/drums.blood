@@ -1,0 +1,117 @@
+namespace host
+
+@derive(Copy)
+struct ImportHit { source: u64, at: u64 }
+
+struct ImportDrums {
+    left: f32 = 0.0
+    right: f32 = 0.0
+    floor: f32 = 0.0
+    rise: f32 = 0.0
+    decay: f32 = 0.0
+    next: u64 = 0
+    count: u64 = 0
+    stride: f64 = 1.0
+    hits: Vec<ImportHit> = []
+}
+
+fn imports_drums(rate: u64, pitch: f64) -> ImportDrums {
+    ImportDrums {
+        rise: (-(-1.0/(0.004*rate.to_f64())).expm1()).to_f32(),
+        decay: (1.0+(-1.0/(0.024*rate.to_f64())).expm1()).to_f32(),
+        stride: 1.0+(pitch*0.057762265046662105).expm1(),
+    }
+}
+
+fn imports_scan(mut d: ImportDrums, plan: ImportPlan, start: u64, input: u64, output: u64, rate: u64, data: [f32]) {
+    for i in 0u64..data.len/2 {
+        let left = data[2*i]
+        let right = data[2*i+1]
+        let strength = ((left-d.left).abs()+0.15*left.abs()).max((right-d.right).abs()+0.15*right.abs())
+        d.left = left
+        d.right = right
+        let index = start+i
+        if index >= d.next && strength > (d.floor*2.6).max(0.003) {
+            let x = index.to_f64()/input.to_f64()
+            let lo: f64 = 0.0
+            let hi: f64 = 1.0
+            for _ in 0..32 {
+                let mid = (lo+hi)*0.5
+                if imports_position(plan,mid) < x { lo = mid } else { hi = mid }
+            }
+            d.hits.push(ImportHit { source: index, at: (hi*output.to_f64()).round().to_u64() })
+            d.next = index+rate/72
+            d.count += 1
+        }
+        if strength > d.floor { d.floor += (strength-d.floor)*d.rise } else { d.floor *= d.decay }
+    }
+}
+
+priv fn imports_grain(data: [f32], x: f64, stride: f64) -> [f32;2] {
+    let pair: [f32;2] = [0.0;2]
+    if x < 0.0 || x >= (data.len/2).to_f64() { return pair }
+    let i = x.floor().to_u64()
+    let phase = (x-i.to_f64()).to_f32()
+    if stride <= 1.04 {
+        for ch in 0u64..2 {
+            let k = i*2+ch
+            let b = data[k]
+            let a = if k >= 2 { data[k-2] } else { b }
+            let c = if k+2 < data.len { data[k+2] } else { 0.0 }
+            let d = if k+4 < data.len { data[k+4] } else { c }
+            let q = -a+3.0*b-3.0*c+d
+            let r = 2.0*a-5.0*b+4.0*c-d
+            pair[ch] = (b+0.5*phase*(c-a+phase*(r+phase*q))).max(-2.0).min(2.0)
+        }
+    } else {
+        let radius = (stride*5.0).ceil().max(8.0).min(24.0).to_u64()
+        let cutoff = 0.45/stride
+        let first = if i >= radius { i+1-radius } else { 0u64 }
+        let last = imports_min(i+radius+1,data.len/2)
+        let weight: f32 = 0.0
+        for j in first..last {
+            let offset = j.to_f64()-x
+            let window = 0.5+0.5*(std.f64.TAU*(0.25+offset/(2.0*radius.to_f64()))).sin()
+            let sinc = if offset.abs() < 0.001 { std.f64.TAU*cutoff } else { (std.f64.TAU*offset*cutoff).sin()/offset }
+            let gain = (window*sinc).to_f32()
+            pair[0] += data[j*2]*gain
+            pair[1] += data[j*2+1]*gain
+            weight += gain
+        }
+        for ch in 0u64..2 { pair[ch] = (pair[ch]/weight.max(1e-6)).max(-2.0).min(2.0) }
+    }
+    pair
+}
+
+fn imports_blend(mut d: ImportDrums, source: ImportInput, rate: u64, start: u64, mut output: [f32]) needs { ImportsIO } fails { ImportProblem } {
+    let pre = rate/100
+    let post = (0.038*rate.to_f64()/d.stride.max(1.0)).round().to_u64()
+    while d.hits.len() > 0 && d.hits[0].at+post <= start { let _ = d.hits.try_remove(0) }
+    for i in 0u64..d.hits.len() {
+        let h = d.hits[i]
+        let first = if h.at > start+pre { h.at-pre } else { start }
+        let release = post
+        if i+1 < d.hits.len() {
+            let next = d.hits[i+1]
+            release = imports_min(imports_min(release,next.at-h.at),((next.source-h.source).to_f64()/d.stride).floor().to_u64())
+        }
+        let last = imports_min(h.at+release,start+output.len/2)
+        if first >= last { continue }
+        let lo = (h.source.to_f64()+(first.to_f64()-h.at.to_f64())*d.stride-24.0).max(0.0).floor().to_u64()
+        let hi = imports_min(source.last-source.first,(h.source.to_f64()+(last.to_f64()-h.at.to_f64())*d.stride+25.0).max(0.0).ceil().to_u64())
+        if lo >= hi { continue }
+        let data = imports_read(source,lo,hi-lo)?
+        for t in first..last {
+            let x = h.source.to_f64()+(t.to_f64()-h.at.to_f64())*d.stride-lo.to_f64()
+            let direct = imports_grain(data.view_of(),x,d.stride)
+            let amount: f32 = if t < h.at { (1.0-(h.at-t).to_f32()/pre.to_f32())*1.6 } else { (1.0-(t-h.at).to_f32()/release.to_f32())*2.2 }
+            let mix = amount.min(1.0).max(0.0)
+            mix = mix*mix*(3.0-2.0*mix)
+            for ch in 0u64..2 {
+                let k = (t-start)*2+ch
+                if mix == 1.0 { output[k] = direct[ch] }
+                else { output[k] += mix*(direct[ch]-output[k]) }
+            }
+        }
+    }
+}

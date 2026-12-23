@@ -1,0 +1,215 @@
+namespace host
+
+pub struct ImportsState {
+    job: u64 = 0
+    revision: u64 = 0
+    track: u64 = 0
+    clip: u64 = 0
+    status: str = "null"
+    agent: bool = false
+    active: bool = false
+    cancelled: bool = false
+    changed: bool = false
+    plan: ImportPlan = ImportPlan {}
+    render: ImportRender = ImportRender {}
+    pending: str = ""
+}
+
+pub fn imports_status(h: Host) -> str {
+    if h.imports.active || h.imports.revision == h.generation { h.imports.status.clone() } else { "null" }
+}
+
+pub fn imports_selected(mut h: Host) {
+    if h.imports.active && (h.track != h.imports.track || h.clip != h.imports.clip) { h.imports.changed = true }
+}
+
+pub fn imports_discard(mut h: Host) needs { HostIO } {
+    let id = h.imports.pending.clone()
+    if id == "" { return }
+    h.imports.pending = ""
+    if h.generation > h.imports.revision+1 || h.project.contains(id) { return }
+    let dir = StorageOS.dir("${h.storage.root}/media",0)
+    if dir < 0 { return }
+    defer { StorageOS.close(dir) }
+    let _ = StorageOS.unlink(dir,"$id.wav")
+    for i in 0u64..h.wave_media.len() {
+        if h.wave_media[i].id == id { let _ = h.wave_media.try_remove(i); break }
+    }
+}
+
+pub fn imports_stop(mut h: Host) needs { HostIO } {
+    imports_free(mut h.imports.render)
+    h.imports.active = false
+    if h.side == "b" && h.generation == h.imports.revision {
+        let dir = StorageOS.dir("${h.storage.root}/media",0)
+        if dir >= 0 {
+            if h.imports.pending != "" { let _ = StorageOS.unlink(dir,"${h.imports.pending}.wav") }
+            StorageOS.close(dir)
+        }
+    } else { imports_discard(mut h) }
+    h.imports = ImportsState {}
+}
+
+priv fn imports_used(tracks: Vec<str>, id: u64) -> bool {
+    for t in tracks {
+        if j_u64(t,"sample_source") == id { return true }
+        for c in j_items(j_get(t,"clips")) {
+            let audio = j_get(c,"audio")
+            if j_u64(audio,"source") == id || j_u64(j_get(audio,"original"),"source") == id { return true }
+            for lane in j_items(j_get(j_get(c,"takes"),"lanes")) {
+                if j_u64(j_get(lane,"audio"),"source") == id { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn imports_stage(mut h: Host, plan: ImportPlan, sample: str, agent: bool, label: str) -> Reply needs { HostIO } {
+    let (row,pos) = host_index_clip(h.index,plan.clip)
+    if row >= h.index.tracks.len() { return Reply { error: "Missing stretch clip" } }
+    let tracks = j_items(j_get(h.project,"tracks"))
+    let clips = j_items(j_get(tracks[row],"clips"))
+    let audio = j_get(clips[pos],"audio")
+    let old = j_u64(audio,"source")
+    if plan.restore { audio = imports_region(plan.original) }
+    else {
+        audio = j_set(j_set(j_set(audio,"source","${h.next_id}"),"original",plan.original),"print_end","")
+        audio = j_set(j_set(audio,"offset","0.0"),"reverse","false")
+        for key in ["fade_in","fade_out"] {
+            if j_f64(audio,key) > plan.seconds { audio = j_set(audio,key,imports_num(plan.seconds)) }
+        }
+    }
+    let patch = j_get(tracks[row],"patch")
+    if j_u64(tracks[row],"sample_source") == 0 && j_get(patch,"sample") == "" &&
+        (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler") {
+        let first = 0u64
+        let notes = false
+        for c in clips {
+            if first == 0 { first = j_u64(j_get(c,"audio"),"source") }
+            if !j_items(j_get(c,"notes")).is_empty() { notes = true }
+        }
+        if first == old && notes { tracks[row] = j_set(tracks[row],"sample_source","$first") }
+    }
+    let beats = imports_num(plan.beats)
+    clips[pos] = j_set(j_set(clips[pos],"length",beats),"audio",audio)
+    tracks[row] = j_set(tracks[row],"clips",j_array(clips))
+    let media: Vec<str> = []
+    let keep = imports_used(tracks,old)
+    for item in j_items(j_get(h.project,"media")) {
+        if keep || j_u64(item,"id") != old { media.push(item.clone()) }
+    }
+    if !plan.restore { media.push("{\"id\":${h.next_id},\"sample\":$sample}") }
+    let project = imports_extend(h.project,h.clock,plan.start+plan.beats)
+    project = j_set(j_set(project,"tracks",j_array(tracks)),"media",j_array(media))
+    let update = j_set(j_set(audio,"original",""),"print_end","")
+    let edits = "[{\"op\":\"clip\",\"clip\":${plan.clip},\"length\":$beats,\"audio\":$update}]"
+    agent_stage(mut h,label,project,edits,"{\"tracks\":[],\"clips\":[],\"notes\":[]}",agent)
+}
+
+priv fn imports_start(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } fails { ImportProblem } {
+    imports_require(!h.imports.active,"A stretch is already rendering")?
+    let pending = host_pending(h)
+    imports_require(pending == "",pending)?
+    imports_require(h.now >= h.hand_until && !h.previewing && h.device.phase == "","Finish editing before stretching")?
+    let ask = std.json.decode<ImportStretch>(command) catch {
+        std.json.Bad { .. } => { fail ImportProblem { message: "Invalid stretch request" } },
+    }
+    let plan = imports_plan(h,ask)?
+    let job = if h.imports.job > h.generation { h.imports.job+1 } else { h.generation+1 }
+    let author = if agent { "agent" } else { "you" }
+    if plan.restore {
+        let result = imports_stage(mut h,plan,"",agent,"Restore original window")
+        if result.error != "" { return result }
+    } else {
+        let cache = "${h.storage.root}/media"
+        imports_prepare(mut h.imports.render,plan,h.project,h.storage.media,cache) catch {
+            ImportProblem { message } => { imports_free(mut h.imports.render); fail ImportProblem { message } },
+        }
+    }
+    let state = if plan.restore { "ready" } else { "rendering" }
+    let percent = if plan.restore { 100u64 } else { 0u64 }
+    let status = "{\"job\":$job,\"clip\":${plan.clip},\"author\":\"$author\",\"revision\":${h.generation},\"state\":\"$state\",\"percent\":$percent,\"beats\":${imports_num(plan.beats)},\"seconds\":${imports_num(plan.seconds)},\"semitones\":${imports_num(ask.semitones)},\"mode\":${j_quote(ask.mode)},\"anchors\":${ask.anchors.len()},\"restore\":${plan.restore},\"input_source\":${j_u64(plan.input,"source")}}"
+    h.imports.job = job
+    h.imports.revision = h.generation
+    h.imports.track = h.track
+    h.imports.clip = h.clip
+    h.imports.status = status.clone()
+    h.imports.agent = agent
+    h.imports.active = !plan.restore
+    h.imports.cancelled = false
+    h.imports.changed = false
+    h.imports.pending = ""
+    h.imports.plan = move plan
+    Reply { data: status }
+}
+
+pub fn imports_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    let op = j_str(command,"op")
+    if op == "cancel_stretch" {
+        if !h.imports.active { return Reply { error: "No stretch is running" } }
+        if j_u64(command,"job") != h.imports.job { return Reply { error: "Stale stretch job ID" } }
+        if agent && !h.imports.agent { return Reply { error: "Only the musician can cancel their render" } }
+        h.imports.cancelled = true
+        h.imports.status = j_set(h.imports.status,"state","\"cancelling\"")
+        return Reply { data: h.imports.status.clone() }
+    }
+    if op != "stretch" { return Reply { error: "Unknown stretch command" } }
+    try { imports_start(mut h,command,agent)? } catch {
+        ImportProblem { message } => Reply { error: message },
+    }
+}
+
+priv fn imports_complete(mut h: Host) needs { HostIO } fails { ImportProblem } {
+    let peaks: Vec<ViewDiskPeaks> = []
+    let cache = "${h.storage.root}/media"
+    defer { imports_remove(cache,peaks) }
+    let sample = imports_finish(mut h.imports.render.target,cache,h.imports.render.name,mut peaks)?
+    let plan = move h.imports.plan
+    h.imports.plan = ImportPlan {}
+    let agent = h.imports.agent
+    let pitch = j_f64(h.imports.status,"semitones")
+    let seconds = imports_num((plan.seconds*1000.0).round()/1000.0)
+    let label = if pitch == 0.0 { "Stretch · $seconds s" } else { "Pitch ${imports_num(pitch)} st · $seconds s" }
+    let result = imports_stage(mut h,plan,sample,agent,label)
+    imports_require(result.error == "",result.error)?
+    h.imports.pending = h.imports.render.target.id.clone()
+    imports_publish(mut h,mut peaks)
+    h.imports.status = j_set(h.imports.status,"attacks","${h.imports.render.drums.count}")
+    h.imports.status = j_set(h.imports.status,"percent","100")
+}
+
+priv fn imports_pump(mut h: Host) -> bool needs { HostIO } fails { ImportProblem } {
+    if imports_progress(mut h.imports.render,h.imports.plan)? {
+        imports_complete(mut h)?
+        return true
+    }
+    let percent = h.imports.render.target.count*100/h.imports.render.target.frames
+    if j_u64(h.imports.status,"percent") != percent { h.imports.status = j_set(h.imports.status,"percent","$percent") }
+    false
+}
+
+pub fn imports_tick(mut h: Host) needs { HostIO } {
+    if !h.imports.active {
+        if h.imports.pending != "" && h.side == "" { imports_discard(mut h) }
+        return
+    }
+    imports_selected(mut h)
+    let stale = h.imports.changed || h.imports.revision != h.generation || h.side != "" || h.recording || h.device.phase != "" || h.now < h.hand_until || h.previewing
+    let state = "cancelled"
+    let error = if stale { "Song or selection changed" } else { "" }
+    if !stale && !h.imports.cancelled {
+        let done = imports_pump(mut h) catch {
+            ImportProblem { message } => { error = message; true },
+        }
+        if !done { return }
+        state = if error == "" { "ready" } else { "failed" }
+    }
+    imports_free(mut h.imports.render)
+    h.imports.active = false
+    h.imports.revision = h.generation
+    h.imports.status = j_set(j_set(h.imports.status,"revision","${h.generation}"),"state",j_quote(state))
+    if error != "" {
+        h.imports.status = j_set(h.imports.status,"error",j_quote(error))
+        if !h.imports.agent && !stale { host_notice(mut h,0,false,false,error) }
+    }
+}
