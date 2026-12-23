@@ -228,25 +228,31 @@ fn phrase_changed(mut h: Host, book: PhraseBook) {
     h.refresh = true
 }
 
+fn phrase_last(h: Host) -> u64 {
+    let last = j_u64(h.links,"last")
+    for step in h.previous { last = std.num.max(last,j_u64(step.links,"last")) }
+    for step in h.future { last = std.num.max(last,j_u64(step.links,"last")) }
+    for step in h.branches { last = std.num.max(last,j_u64(step.links,"last")) }
+    last
+}
+
+fn phrase_reset_steps(mut steps: Vec<HostStep>, scope: u64, clean: str) {
+    for i in 0..steps.len() {
+        if steps[i].node.scope == scope { steps[i].links = clean.clone() }
+    }
+}
+
 pub fn phrase_reset(mut h: Host) {
-    let last = phrase_book(h.links).last
+    let last = phrase_last(h)
     let clean = if last == 0 { "" } else { std.json.encode(PhraseBook { last }) }
     h.links = clean.clone()
-    for i in 0..h.previous.len() { h.previous[i].links = clean.clone() }
-    for i in 0..h.future.len() { h.future[i].links = clean.clone() }
+    let scope = h.version.scope
+    phrase_reset_steps(mut h.previous,scope,clean)
+    phrase_reset_steps(mut h.future,scope,clean)
+    phrase_reset_steps(mut h.branches,scope,clean)
 }
 
 pub fn phrase_detach(mut h: Host, before: HostIndex) {
-    if h.document == h.generation && h.agent.staged+1 == h.generation && !h.agent.pending_links.is_empty() {
-        let pending = phrase_book(h.agent.pending_links)
-        if pending.last > phrase_book(h.links).last {
-            for i in 0..h.previous.len() {
-                let prior = phrase_book(h.previous[i].links)
-                prior.last = pending.last
-                h.previous[i].links = std.json.encode(prior)
-            }
-        }
-    }
     if h.links == "" { return }
     let book = phrase_book(h.links)
     if book.links.is_empty() { return }

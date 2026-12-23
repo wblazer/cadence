@@ -117,7 +117,7 @@ fn phrase_revise(mut h: Host, book: PhraseBook, pos: u64, a: str, agent: bool) -
         if phrase_presence(index,link.repeats[i]) != "here" { continue }
         targets += 1
         phrase_target(index,link,mut pending.links[pos],rev,i,mut plan)
-        phrase_require(plan.edits.len() <= 1024,"One take holds 1024 note changes · Carry fewer at once")?
+        phrase_require(plan.edits.len() <= 1024,"One edit holds 1024 note changes · Carry fewer at once")?
     }
     phrase_require(targets > 0,"No other repeats are left to carry to")?
     for n in 0..rev.removed.len() {
@@ -135,11 +135,11 @@ fn phrase_revise(mut h: Host, book: PhraseBook, pos: u64, a: str, agent: bool) -
         phrase_require(plan.kept.is_empty(),"Every other repeat keeps its own here: ${phrase_blocked(plan)}")?
         phrase_catch_up(mut h.future,link,pending.links[pos])
         phrase_changed(mut h,pending)
-        return Reply { data: "{\"staged\":false,\"repeats\":0}", message: "Every repeat already matches" }
+        return Reply { data: "{\"committed\":false,\"repeats\":0}", message: "Every repeat already matches" }
     }
     let what = if rev.chosen.len() == 1 { rev.chosen[0].text.clone() } else { "${rev.chosen.len()} changes" }
     let unit = if rev.pitch { "repeat" } else { "more repeat" }
     let suffix = if plan.repeats == 1 { "" } else { "s" }
     let label = "$what in ${plan.repeats} $unit$suffix"
-    phrase_stage(mut h,pending,plan,label,agent)
+    phrase_commit(mut h,pending,plan,label,agent)
 }

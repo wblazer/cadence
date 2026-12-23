@@ -107,10 +107,7 @@ priv fn phrase_projection(index: PhraseIndex, link: PhraseLink, id: u64, full: b
 }
 
 fn phrase_read(h: Host, requested: str) -> Reply {
-    let staged = !h.side.is_empty() && h.generation == h.agent.staged && h.agent.pending_links != ""
-    let b = staged && h.side == "b"
-    let pending = if staged { h.agent.phrase.clone() } else { "null" }
-    let book = if b { phrase_book(h.agent.pending_links) } else { phrase_book(h.links) }
+    let book = phrase_book(h.links)
     let filter = requested != "" && requested != "null"
     let selected = std.num.parse_u64(requested) ?? 0u64
     let seen = false
@@ -119,15 +116,14 @@ fn phrase_read(h: Host, requested: str) -> Reply {
         let index = phrase_index(h.project) catch {
             PhraseError { reason } => { return Reply { error: reason } }
         }
-        let prior = if b { phrase_book(h.links).last } else { book.last }
         for link in book.links {
-            let id = if link.id > prior { 0u64 } else { link.id }
+            let id = link.id
             if id == selected { seen = true }
             items.push(phrase_projection(index,link,id,filter && (id == selected || selected == 0)))
         }
     }
     if filter && !seen && selected != 0 { return Reply { error: "No linked phrase $selected" } }
-    Reply { data: "{\"phrases\":${j_array(items)},\"pending\":$pending}" }
+    Reply { data: "{\"phrases\":${j_array(items)}}" }
 }
 
 pub fn phrase_view(h: Host) -> str { phrase_read(h,"0").data }

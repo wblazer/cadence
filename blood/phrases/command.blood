@@ -38,14 +38,13 @@ priv fn phrase_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs {
         if !phrase_has(command,"clip") {
             phrase_require(!phrase_has(command,"start") && !phrase_has(command,"beats") && j_items(j_get(command,"clips")).is_empty(),"Pass a clip to look for repeats")?
             if phrase_has(command,"phrase") && j_u64(command,"phrase") == 0 {
-                phrase_require(h.side == "b" && h.agent.staged == h.generation && phrase_book(h.agent.pending_links).last > phrase_book(h.links).last,"No linked phrase 0")?
+                fail PhraseError { reason: "No linked phrase 0" }
             }
             return phrase_read(h,j_get(command,"phrase"))
         }
         phrase_require(!phrase_has(command,"phrase"),"Choose a linked phrase or a clip, not both")?
     } else {
         phrase_fields(command,"op action")?
-        phrase_require(h.side.is_empty(),"Keep or discard the current take first")?
     }
     let a = if read { command.clone() } else { j_get(command,"action") }
     let kind = if read { "find" } else { j_str(a,"kind") }
@@ -54,7 +53,7 @@ priv fn phrase_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs {
         if !read {
             phrase_fields(a,if kind == "link" { "kind clip start beats clips name" } else { "kind clip start beats copies name" })?
         }
-        let index = phrase_index(host_original(h))?
+        let index = phrase_index(h.project)?
         let link = phrase_span(index,a)?
         let source = link.repeats[0]
         let linked = phrase_claim(book,source.clip,source.start,link.beats)
@@ -63,6 +62,7 @@ priv fn phrase_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs {
             phrase_require(book.links.len() < 64,"Up to 64 linked phrases at once · Unlink one first")?
             phrase_validate_name(link.name)?
             if agent { link.author = "agent" }
+            book.last = phrase_last(h)
         }
         if kind == "copy" {
             phrase_require(!phrase_claimed(book,link),"Some of these notes are already linked · Unlink them first")?
@@ -93,9 +93,14 @@ priv fn phrase_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs {
     for i in 0..book.links.len() {
         if book.links[i].id != id { continue }
         if kind == "unlink" {
-            phrase_require(!agent || book.links[i].author == "agent","The musician linked this phrase. Ask them to unlink it.")?
             phrase_history(mut h.previous,book.links[i],false)
             phrase_history(mut h.future,book.links[i],false)
+            for j in 0..h.branches.len() {
+                if h.branches[j].node.scope != h.version.scope { continue }
+                let saved = phrase_book(h.branches[j].links)
+                phrase_drop(mut saved,id)
+                h.branches[j].links = std.json.encode(saved)
+            }
             phrase_drop(mut book,id)
             phrase_changed(mut h,book)
             return Reply { data: "{\"unlinked\":$id}", message: "Unlinked · The notes stay as they are" }

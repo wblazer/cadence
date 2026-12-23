@@ -12,7 +12,6 @@ pub struct ImportsState {
     changed: bool = false
     plan: ImportPlan = ImportPlan {}
     render: ImportRender = ImportRender {}
-    pending: str = ""
     recording_revision: u64 = 0
     recordings: Vec<str> = []
 }
@@ -23,14 +22,6 @@ pub fn imports_status(h: Host) -> str {
 
 pub fn imports_selected(mut h: Host) {
     if h.imports.active && (h.track != h.imports.track || h.clip != h.imports.clip) { h.imports.changed = true }
-}
-
-pub fn imports_discard(mut h: Host) needs { HostIO } {
-    let id = h.imports.pending.clone()
-    if id == "" { return }
-    h.imports.pending = ""
-    if h.generation > h.imports.revision+1 || h.project.contains(id) { return }
-    imports_drop_cache(mut h,id)
 }
 
 fn imports_drop_cache(mut h: Host, id: str) needs { StorageOS } {
@@ -46,13 +37,6 @@ fn imports_drop_cache(mut h: Host, id: str) needs { StorageOS } {
 pub fn imports_stop(mut h: Host) needs { HostIO } {
     imports_free(mut h.imports.render)
     h.imports.active = false
-    if h.side == "b" && h.generation == h.imports.revision {
-        let dir = StorageOS.dir("${h.storage.root}/media",0)
-        if dir >= 0 {
-            if h.imports.pending != "" { let _ = StorageOS.unlink(dir,"${h.imports.pending}.wav") }
-            StorageOS.close(dir)
-        }
-    } else { imports_discard(mut h) }
     h.imports = ImportsState {}
 }
 
@@ -70,7 +54,7 @@ priv fn imports_used(tracks: Vec<str>, id: u64) -> bool {
     false
 }
 
-priv fn imports_stage(mut h: Host, plan: ImportPlan, sample: str, agent: bool, label: str) -> Reply needs { HostIO } {
+priv fn imports_commit(mut h: Host, plan: ImportPlan, sample: str, agent: bool, label: str) -> Reply needs { HostIO } {
     let (row,pos) = host_index_clip(h.index,plan.clip)
     if row >= h.index.tracks.len() { return Reply { error: "Missing stretch clip" } }
     let tracks = j_items(j_get(h.project,"tracks"))
@@ -121,8 +105,9 @@ priv fn imports_start(mut h: Host, command: str, agent: bool) -> Reply needs { H
     let plan = imports_plan(h,ask)?
     let job = if h.imports.job > h.generation { h.imports.job+1 } else { h.generation+1 }
     let author = if agent { "agent" } else { "you" }
+    let result = Reply {}
     if plan.restore {
-        let result = imports_stage(mut h,plan,"",agent,"Restore original window")
+        result = imports_commit(mut h,plan,"",agent,"Restore original window")
         if result.error != "" { return result }
     } else {
         let cache = "${h.storage.root}/media"
@@ -137,12 +122,12 @@ priv fn imports_start(mut h: Host, command: str, agent: bool) -> Reply needs { H
     h.imports.revision = h.generation
     h.imports.track = h.track
     h.imports.clip = h.clip
+    if plan.restore { status = imports_receipt(status,result.data) }
     h.imports.status = status.clone()
     h.imports.agent = agent
     h.imports.active = !plan.restore
     h.imports.cancelled = false
     h.imports.changed = false
-    h.imports.pending = ""
     h.imports.plan = move plan
     Reply { data: status }
 }
@@ -163,6 +148,12 @@ pub fn imports_command(mut h: Host, command: str, agent: bool) -> Reply needs { 
     }
 }
 
+priv fn imports_receipt(status: str, data: str) -> str {
+    let out = status.clone()
+    for key in j_keys(data) { out = j_set(out,key,j_get(data,key)) }
+    out
+}
+
 priv fn imports_complete(mut h: Host) needs { HostIO } fails { ImportProblem } {
     let peaks: Vec<ViewDiskPeaks> = []
     let cache = "${h.storage.root}/media"
@@ -174,9 +165,9 @@ priv fn imports_complete(mut h: Host) needs { HostIO } fails { ImportProblem } {
     let pitch = j_f64(h.imports.status,"semitones")
     let seconds = imports_num((plan.seconds*1000.0).round()/1000.0)
     let label = if pitch == 0.0 { "Stretch · $seconds s" } else { "Pitch ${imports_num(pitch)} st · $seconds s" }
-    let result = imports_stage(mut h,plan,sample,agent,label)
+    let result = imports_commit(mut h,plan,sample,agent,label)
     imports_require(result.error == "",result.error)?
-    h.imports.pending = h.imports.render.target.id.clone()
+    h.imports.status = imports_receipt(h.imports.status,result.data)
     imports_publish(mut h,mut peaks)
     h.imports.status = j_set(h.imports.status,"attacks","${h.imports.render.drums.count}")
     h.imports.status = j_set(h.imports.status,"percent","100")
@@ -193,12 +184,9 @@ priv fn imports_pump(mut h: Host) -> bool needs { HostIO } fails { ImportProblem
 }
 
 pub fn imports_tick(mut h: Host) needs { HostIO } {
-    if !h.imports.active {
-        if h.imports.pending != "" && h.side == "" { imports_discard(mut h) }
-        return
-    }
+    if !h.imports.active { return }
     imports_selected(mut h)
-    let stale = h.imports.changed || h.imports.revision != h.generation || h.side != "" || h.recording || h.device.phase != "" || h.now < h.hand_until || h.previewing
+    let stale = h.imports.changed || h.imports.revision != h.generation || h.recording || h.device.phase != "" || h.now < h.hand_until || h.previewing
     let state = "cancelled"
     let error = if stale { "Song or selection changed" } else { "" }
     if !stale && !h.imports.cancelled {

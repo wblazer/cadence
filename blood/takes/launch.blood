@@ -144,7 +144,7 @@ priv fn takes_pin(mut j: TakesJam, beat: f64) -> Reply {
 }
 
 priv fn takes_begin(mut h: Host, agent: bool) -> Reply needs { HostIO } {
-    if !takes_ready(h) { return Reply { error: "Finish the current edit, recording, jam or comparison first" } }
+    if !takes_ready(h) { return Reply { error: "Finish the current edit, recording or jam first" } }
     if agent && (h.playing || !h.held.is_empty()) { return Reply { error: "Wait for the musician to stop" } }
     let board = takes_board(h)
     if board.rows.is_empty() { return Reply { error: "Add clips to the timeline first" } }
@@ -168,8 +168,9 @@ priv fn takes_return(mut h: Host, discard: bool) -> Reply needs { HostIO } {
     Reply {}
 }
 
-priv fn takes_stage(mut h: Host, action: str, agent: bool) -> Reply needs { HostIO } {
-    if h.takes.jam.phase != "review" { return Reply { error: "Finish the performance before making take B" } }
+priv fn takes_commit(mut h: Host, action: str, agent: bool) -> Reply needs { HostIO } {
+    if h.takes.jam.phase != "review" { return Reply { error: "Finish the performance before writing clips" } }
+    if h.previewing || h.now < h.hand_until { return Reply { error: "Finish the current edit first" } }
     let end = if host_one_of(j_get(action,"end"),["","null"]) { h.takes.jam.end } else { j_f64(action,"end") }
     if end < 1.0/3840.0 || end > h.takes.jam.end { return Reply { error: "Choose an end beat within the performance" } }
     let edit = takes_runs(h.takes.jam,end)
@@ -179,7 +180,8 @@ priv fn takes_stage(mut h: Host, action: str, agent: bool) -> Reply needs { Host
     takes_seek(mut h,0.0)
     h.takes = TakesState { serial: h.takes.serial }
     let _ = host_set_view(mut h,"{\"start\":0,\"beats\":${takes_num(end.max(0.25))}}")
-    Reply { message: "Performance in B · Keep for editable clips or discard to restore A" }
+    result.message = "Performance written to the timeline"
+    result
 }
 
 priv fn takes_review(mut h: Host, end: f64) needs { DeviceIO } {
@@ -196,7 +198,7 @@ priv fn takes_perform(mut h: Host, action: str, kind: str, agent: bool) -> Reply
     if agent && !h.takes.jam.owner { return Reply { error: "A musician owns the clip launcher" } }
     if kind == "back" { return takes_return(mut h,j_bool(action,"discard")) }
     if h.generation != h.takes.generation { return Reply { error: "Source clips changed · Return to the timeline" } }
-    if kind == "take" { return takes_stage(mut h,action,agent) }
+    if kind == "take" { return takes_commit(mut h,action,agent) }
     if kind == "grid" { h.takes.jam.grid = j_str(action,"grid"); return Reply {} }
     if kind == "restart" {
         if phase != "review" { return Reply { error: "Finish this performance before restarting" } }
@@ -257,7 +259,11 @@ fn takes_launch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO 
     if result.error != "" { return result }
     h.takes.serial += 1
     h.takes.jam.owner = agent
-    result.data = takes_launcher(h)
+    let data = takes_launcher(h)
+    if kind == "take" {
+        for key in j_keys(result.data) { data = j_set(data,key,j_get(result.data,key)) }
+    }
+    result.data = move data
     result
 }
 
