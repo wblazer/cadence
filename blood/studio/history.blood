@@ -145,17 +145,29 @@ fn host_push(mut h: Host, step: HostStep) {
 }
 
 pub fn host_commit(mut h: Host, project: str, label: str) -> Reply needs { HostIO } {
+    host_change(mut h,project,label,false,0)
+}
+
+pub fn host_controller(mut h: Host, project: str, previous: u64) -> Reply needs { HostIO } {
+    host_change(mut h,project,"MIDI control",true,previous)
+}
+
+fn host_change(mut h: Host, project: str, label: str, controller: bool, previous: u64) -> Reply needs { HostIO } {
     let pending = host_pending(h)
     if pending != "" { return Reply { error: pending } }
     if label == "" || label.len() > 256 || label.contains("\n") { return Reply { error: "Use a short label" } }
     if h.project == project { return Reply { data: "{\"changed\":false}" } }
-    let step = host_checkpoint(h,label,"")
-    let old = h.index.clone()
+    let n = h.previous.len()
+    let join = controller && previous != 0 && previous == h.generation && h.document != h.checkpoint && n > 0 && h.previous[n-1].controller && h.future.is_empty()
+    let step = if join { h.previous[n-1].clone() } else { host_checkpoint(h,label,"") }
+    step.controller = controller
+    let old = if join { std.json.decode<HostIndex>(step.project) ?? HostIndex {} } else { h.index.clone() }
     let path = h.path.clone()
     let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
     step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)
     let answer = "{\"changed\":true,\"undo\":${step.entry}}"
+    if join { let _ = h.previous.pop() ?? HostStep {} }
     host_push(mut h,step)
     Reply { data: answer }
 }

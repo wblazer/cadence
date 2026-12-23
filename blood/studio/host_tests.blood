@@ -1,0 +1,43 @@
+namespace host
+
+test "MIDI control coalesces a gesture but respects saves and manual edits" {
+    provide { HostIO } {
+        let h = Host {}
+        let original = model_new("Session")
+        assert host_replace(mut h,original,"",false).error == ""
+        let first = j_set(original,"master","0.4")
+        let second = j_set(original,"master","0.5")
+        let third = j_set(original,"master","0.6")
+        assert host_controller(mut h,first,0).error == ""
+        let last = h.generation
+        assert host_controller(mut h,second,last).error == ""
+        assert h.generation == last+1 && h.previous.len() == 1
+        assert j_u64(h.previous[0].entry,"revision") == h.generation
+        assert h.previous[0].project == original
+        host_saved(mut h,"")
+        let saved = h.generation
+        assert host_controller(mut h,third,saved).error == ""
+        assert h.previous.len() == 2 && h.dirty
+        assert host_travel(mut h,true).error == ""
+        assert h.project == second && !h.dirty
+        assert host_travel(mut h,true).error == ""
+        assert h.project == original
+        assert host_commit(mut h,first,"MIDI control").error == ""
+        let manual = h.generation
+        assert host_controller(mut h,third,manual).error == ""
+        assert h.previous.len() == 2 && h.previous[1].project == first
+    }
+}
+
+test "expression only takes use a performance edit without empty note additions" {
+    provide { HostIO } {
+        let take = HostRecording { clip: 2, points: ["{\"beat\":1,\"state\":{\"bend\":512}}"] }
+        let edits = host_note_edits(take)
+        assert j_items(edits).len() == 1 && j_str(j_items(edits)[0],"op") == "performance"
+        let applied = model_edit(model_new("Session"),3,edits)
+        assert applied.error == ""
+        let track = j_items(j_get(applied.data,"tracks"))[0]
+        let clip = j_items(j_get(track,"clips"))[0]
+        assert j_items(j_get(clip,"performance")).len() == 1
+    }
+}

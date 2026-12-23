@@ -8,6 +8,7 @@ struct HostRecording {
     grid: f64 = 0.0
     author: bool = false
     notes: Vec<str> = []
+    points: Vec<str> = []
     backing: str = ""
     published: u64 = 0
     last_beat: f64 = 0.0
@@ -19,7 +20,8 @@ pub fn host_transport(h: Host) -> str {
     let seconds = model_seconds_at(h.clock,h.beat)
     let sample = (seconds*j_f64(pulse,"sample_rate")).round().to_u64()
     let take = if !h.recording { "null" } else {
-        "{\"track\":${h.take.track},\"clip\":${h.take.clip},\"notes\":${h.take.notes.len()},\"grid\":${std.json.encode(h.take.grid)},\"start\":${std.json.encode(h.take.start)},\"beats\":${std.json.encode(h.take.length)}}"
+        let extra = if h.take.points.is_empty() { "" } else { ",\"performance_points\":${h.take.points.len()}" }
+        "{\"track\":${h.take.track},\"clip\":${h.take.clip},\"notes\":${h.take.notes.len()},\"grid\":${std.json.encode(h.take.grid)},\"start\":${std.json.encode(h.take.start)},\"beats\":${std.json.encode(h.take.length)}${extra}}"
     }
     let status = "\"playing\":${h.playing},\"beat\":${beat},\"seconds\":${std.json.encode(seconds)},\"sample\":${sample},\"bpm\":${std.json.encode(model_bpm_at(h.clock,h.beat))},\"recording\":${h.recording},\"held\":${h.held.len()},\"note_take\":${take}"
     let meters = "\"master_peak\":[${std.json.encode(h.device.left)},${std.json.encode(h.device.right)}],\"track_peaks\":${std.json.encode(h.device.peaks)}"
@@ -149,13 +151,16 @@ fn host_begin_recording(mut h: Host) -> Reply needs { HostIO } {
 }
 
 fn host_note_edits(take: HostRecording) -> str {
-    "[{\"op\":\"add_notes\",\"clip\":${take.clip},\"notes\":${j_array(take.notes)}}]"
+    let edits: Vec<str> = []
+    if !take.notes.is_empty() { edits.push("{\"op\":\"add_notes\",\"clip\":${take.clip},\"notes\":${j_array(take.notes)}}") }
+    if !take.points.is_empty() { edits.push("{\"op\":\"performance\",\"clip\":${take.clip},\"points\":${j_array(take.points)}}") }
+    j_array(edits)
 }
 
 fn host_finish_recording(mut h: Host) -> Reply needs { HostIO } {
     if !h.recording { return Reply {} }
     host_release_all(mut h)
-    if h.take.notes.len() == 0 {
+    if h.take.notes.is_empty() && h.take.points.is_empty() {
         let loaded = device_load(mut h)
         if loaded.error != "" { return loaded }
         h.recording = false
@@ -167,12 +172,14 @@ fn host_finish_recording(mut h: Host) -> Reply needs { HostIO } {
     let previous = h.by_agent
     h.by_agent = h.take.author
     h.recording = false
-    let commit = host_commit(mut h,next.data,"Record notes")
+    let count = h.take.notes.len()
+    let label = if count == 0 { "MIDI expression" } else if count == 1 { "1 note" } else { "${count} notes" }
+    if count > 0 && !h.take.points.is_empty() { label.push(" + expression") }
+    let commit = host_commit(mut h,next.data,"Record ${label}")
     h.by_agent = previous
     if commit.error != "" { h.recording = true; return commit }
-    let count = h.take.notes.len()
     h.take = HostRecording {}
-    Reply { message: "Recorded ${count} notes" }
+    Reply { message: "Recorded ${label}" }
 }
 
 fn host_timers(mut h: Host) needs { HostIO } {
@@ -185,12 +192,13 @@ fn host_timers(mut h: Host) needs { HostIO } {
         host_report(mut h,dropped)
     }
     if h.recording {
-        if h.beat < h.take.last_beat && h.take.published < h.take.notes.len() {
+        let events = h.take.notes.len()+h.take.points.len()
+        if h.beat < h.take.last_beat && h.take.published < events {
             let pass = model_edit(h.take.backing,h.next_id,host_note_edits(h.take))
             if pass.error == "" {
                 let loaded = host_monitor(mut h,pass.data)
                 host_report(mut h,loaded)
-                if loaded.error == "" { h.take.published = h.take.notes.len() }
+                if loaded.error == "" { h.take.published = events }
             } else { host_report(mut h,pass) }
         }
         h.take.last_beat = h.beat

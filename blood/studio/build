@@ -18,7 +18,7 @@ work = sdk["work"]
 modules = ("studio", "model", "view", "agent", "storage", "device", "catalog", "imports")
 
 
-def stage(out):
+def stage(out, tests):
     dest = work / "blood/studio"
     if dest.exists():
         shutil.rmtree(dest)
@@ -31,7 +31,9 @@ def stage(out):
             raise SystemExit(f"Missing Blood module: {name}")
         symbols.append(f"cadence_{name}_*")
         for path in sorted(root.iterdir()):
-            if path.suffix == ".blood" and not path.name.endswith("_tests.blood") and path.name != "package.blood":
+            if path.name.endswith("_tests.blood") and not (tests and name == "studio"):
+                continue
+            if path.suffix == ".blood" and path.name != "package.blood":
                 shutil.copyfile(path, dest / f"{name}_{path.name}")
             elif path.suffix in (".c", ".h"):
                 (dest / name).mkdir(exist_ok=True)
@@ -78,6 +80,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     p.add_argument("--dev", action="store_true")
+    p.add_argument("--test", action="store_true", help="run the integrated studio unit tests")
     p.add_argument("--host-only", action="store_true", help="reuse the audio libraries already built in OUTPUT")
     args = p.parse_args()
     out = args.output.resolve()
@@ -92,9 +95,11 @@ def main():
         env = sdk["environment"]()
         env["HOME"] = str(sdk["sdk"] / "home")
         env["XDG_CACHE_HOME"] = str(sdk["sdk"] / "home/.cache")
-        stage(out)
-        result = subprocess.run(["blood", "build", "--dev" if args.dev else "--release", "host.main",
-                                 "-o", out / "cadence-studio"], cwd=work, env=env)
+        stage(out, args.test)
+        mode = "--dev" if args.dev else "--release"
+        command = ["blood", "test", mode, "blood/studio/studio_host_tests.blood"] if args.test else [
+            "blood", "build", mode, "host.main", "-o", out / "cadence-studio"]
+        result = subprocess.run(command, cwd=work, env=env)
         raise SystemExit(result.returncode)
 
 
