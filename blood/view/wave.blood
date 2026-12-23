@@ -1,0 +1,71 @@
+namespace host
+
+@derive(std.Json)
+priv struct ViewWaveRequest {
+    clip: Option<u64> = .None
+    source: Option<u64> = .None
+    lane: Option<u64> = .None
+    bins: Option<u64> = .None
+    start: Option<f64> = .None
+    end: Option<f64> = .None
+}
+
+priv fn view_wave_source(p: ViewProject, id: u64, lane: u64) -> Reply {
+    for track in p.tracks {
+        for c in track.clips {
+            if c.id != id { continue }
+            if lane > 0 {
+                if c.takes is .Some(t) {
+                    if lane > t.lanes.len() { return Reply { error: "No such take" } }
+                    return Reply { data: "${t.lanes[lane-1].audio.source}" }
+                }
+                return Reply { error: "This clip has no takes" }
+            }
+            if c.audio == "null" { return Reply { error: "Choose an audio clip" } }
+            return Reply { data: j_get(c.audio,"source") }
+        }
+    }
+    Reply { error: "No such clip" }
+}
+
+pub fn view_wave(h: Host, request: str) -> Reply {
+    let q = std.json.decode<ViewWaveRequest>(request) catch {
+        std.json.Bad { .. } => { return Reply { error: "Invalid waveform request" } }
+    }
+    let bins = q.bins ?? 1024u64
+    if bins == 0 || bins > 4096 { return Reply { error: "Request 1–4096 bins" } }
+    if q.clip is .Some && q.source is .Some { return Reply { error: "Choose a clip or a source, not both" } }
+    if q.clip is .None && q.source is .None { return Reply { error: "Choose a clip or a source" } }
+    let p = std.json.decode<ViewProject>(h.project) catch {
+        std.json.Bad { .. } => { return Reply { error: "Cannot read project audio" } }
+    }
+    let source = q.source ?? 0u64
+    if q.clip is .Some(id) {
+        let selected = view_wave_source(p,id,q.lane ?? 0u64)
+        if selected.error != "" { return selected }
+        source = std.json.decode<u64>(selected.data) ?? 0u64
+    }
+    for m in p.media {
+        if m.id != source { continue }
+        let w = view_decode(h,m.sample,source)
+        if !view_available(w) || w.rate == 0 { return Reply { error: "Waveform unavailable for ${m.sample.name}" } }
+        let rate = w.rate.to_f64()
+        let seconds = w.frames.to_f64()/rate
+        let start = q.start ?? 0.0
+        let end = q.end ?? seconds
+        if !(start >= 0.0 && start < end && start < seconds && end.is_finite()) {
+            return Reply { error: "Choose a range inside the audio" }
+        }
+        let first = (start*rate).floor().min((w.frames-1).to_f64()).to_u64()
+        let last = (end.min(seconds)*rate).ceil().min(w.frames.to_f64()).max((first+1).to_f64()).to_u64()
+        let levels: Vec<f32> = []
+        for i in 0u64..bins {
+            let a = first+(last-first)*i/bins
+            let b = first+(last-first)*(i+1)/bins
+            if b <= a { b = a+1 }
+            levels.push(view_height(view_read(w,a,b)))
+        }
+        return Reply { data: "{\"source\":${source},\"name\":${j_quote(m.sample.name)},\"seconds\":${std.json.encode(seconds)},\"sample_rate\":${w.rate},\"start\":${std.json.encode(first.to_f64()/rate)},\"end\":${std.json.encode(last.to_f64()/rate)},\"peaks\":${std.json.encode(levels)}}" }
+    }
+    Reply { error: "No such audio source" }
+}
