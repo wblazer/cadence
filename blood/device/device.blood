@@ -1,6 +1,7 @@
 namespace host
 
 pub extern service DeviceIO {
+    fn missing(json: [u8]) = "cadence_device_missing"
     fn cache(path: [u8]) -> i32 = "cadence_device_cache"
     fn load(project: [u8], media: [u8], hz: u32, frames: u32, name: [u8], mode: i32) -> i32 = "cadence_device_load"
     fn control(op: i32, value: f64, track: u64, key: u8) = "cadence_device_control"
@@ -50,7 +51,10 @@ priv fn dev_frames(d: DeviceState) -> u32 {
     if d.profile == "live" { 128 } else if d.profile == "mix" { 512 } else { 256 }
 }
 
+pub fn device_missing(json: str) needs { DeviceIO } { DeviceIO.missing(json) }
+
 priv fn dev_load(h: Host, d: DeviceState, mode: i32) -> i32 needs { DeviceIO } {
+    device_missing(storage_missing(h,h.project))
     DeviceIO.load(h.project,h.storage.media,dev_rate(d),dev_frames(d),d.output,mode)
 }
 

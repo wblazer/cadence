@@ -214,6 +214,7 @@ priv fn media_gain(w: Window, elapsed: f64, left: f64) -> f32 {
 }
 
 priv fn window_sound(w: Window, pcm: [f32], elapsed: f64, gain: f32) -> [f32; 2] {
+    if w.source.missing != 0 { return [0.0; 2] }
     let length = w.hi - w.lo
     let last = (length - 1).to_f64()
     let position = (elapsed * w.rate).max(0.0).min(last)
@@ -314,6 +315,7 @@ priv fn media_tail(mut s: Session, regions: [Region], pcm: [f32], mut lanes: [Mi
     for i in 0..s.endings {
         let r = regions[regions[i].tail_slot]
         let w = r.audio
+        if w.source.missing != 0 { continue }
         let offset = (s.tail_position - r.start).max(0.0) * r.seconds * w.rate
         let position = (r.tail - 1).to_f64() + offset.round() + (n - 1).to_f64() * w.stride
         if position >= w.source.frames.to_f64() { continue }

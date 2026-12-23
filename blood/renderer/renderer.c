@@ -84,15 +84,16 @@ static void *storage(size_t *budget, size_t n, size_t width) {
     return p;
 }
 
-CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len, const char *media_dir,
-                                                 const char *cache_dir, uint32_t sr,
-                                                 int offline, char *error, size_t cap) {
+CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t len, const char *media_dir,
+                                                   const char *cache_dir, const uint8_t *missing, size_t missing_len,
+                                                   uint32_t sr, int offline, char *error, size_t cap) {
     if (error && cap) error[0] = 0;
     const char *reason = "Invalid Cadence project or sample rate";
     CadenceRenderer *r = NULL;
     if (!json || !len || len > 256u * 1024 * 1024 || sr < 8000 || sr > 192000) goto failed;
+    if (!missing || !missing_len || missing_len > 2u * 1024 * 1024) goto failed;
     r = calloc(1, sizeof(*r));
-    if (!r || !cadence_audio_layout(json, len, &r->layout, 1, sr)) goto failed;
+    if (!r || !cadence_audio_layout(json, len, &r->layout, 1, sr, missing, missing_len, offline != 0)) goto failed;
     size_t remaining = 1024u * 1024 * 1024;
     reason = "Insufficient memory for renderer";
 #define ALLOCATE(type, name, n) \
@@ -106,7 +107,8 @@ CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len
     if (!sources) goto failed;
     reason = "Could not prepare project, mixer or instruments";
     uint32_t result = cadence_audio_prepare(json, len, sr, offline != 0, STORAGE(r),
-                                            sources, r->layout.sources, ROOT(media_dir), ROOT(cache_dir));
+                                            sources, r->layout.sources, ROOT(media_dir), ROOT(cache_dir),
+                                            missing, missing_len);
     free(sources);
     if (result == 1) return r;
     if (result == 2) reason = "Invalid Grid patch, cable or effect path";
@@ -116,6 +118,13 @@ failed:
     if (error && cap) snprintf(error, cap, "%s", reason);
     cadence_renderer_free(r);
     return NULL;
+}
+
+CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len, const char *media_dir,
+                                                 const char *cache_dir, uint32_t sr,
+                                                 int offline, char *error, size_t cap) {
+    return cadence_renderer_new_with_missing(json, len, media_dir, cache_dir, (const uint8_t *)"[]", 2,
+                                              sr, offline, error, cap);
 }
 
 CadenceRenderer *cadence_renderer_new(const uint8_t *json, size_t len, const char *dir,

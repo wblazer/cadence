@@ -8,11 +8,14 @@ priv extern service AudioEntry {
 }
 
 @export("cadence_audio_prepare")
-pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tracks: [Track], mut lanes: [MixLane], mut notes: [Note], mut tempi: [Tempo], mut meters: [Signature], mut points: [Point], mut gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], mut takes: [Take], mut picks: [Pick], mut pcm: [f32], mut sources: [MediaSource], dir: [u8], cache: [u8]) -> u32 needs { Math, Dsp, AudioEntry, MixMath, MediaFS } {
+pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tracks: [Track], mut lanes: [MixLane], mut notes: [Note], mut tempi: [Tempo], mut meters: [Signature], mut points: [Point], mut gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], mut takes: [Take], mut picks: [Pick], mut pcm: [f32], mut sources: [MediaSource], dir: [u8], cache: [u8], absent: [u8]) -> u32 needs { Math, Dsp, AudioEntry, MixMath, MediaFS } {
     let _ = AudioEntry.keep()
     let _ = AudioEntry.expression()
     if session.len() != 1 || voices.len() == 0 || tracks.len() != lanes.len() { return 0 }
     let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
+    let marks = std.json.Doc.parse_bytes(absent) catch { std.json.Bad { .. } => { return 0 } }
+    let missing = marks.root()
+    if !missing_list(missing, offline) { return 0 }
     let root = doc.root()
     let Option.Some(rows) = root.get("tracks") else { return 0 }
     if rows.len() != tracks.len() || !prepare_time(root, sr.to_f64(), mut tempi, mut meters) { return 0 }
@@ -28,7 +31,7 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
     if length < 0.25 || length > 16384.0 || s.loop_start < 0.0 || s.loop_start >= s.loop_end || s.loop_end > length { return 0 }
     if !mix_prepare(root, rate, mut mix[0], mut strips, mut effects, mut wires, mem.len()) { return 0 }
     let offset = 0u64
-    if !media_bank(root, dir, cache, mut sources, mut pcm, mut offset) { return 3 }
+    if !media_bank(root, dir, cache, missing, mut sources, mut pcm, mut offset) { return 3 }
     if !media_prepare_regions(rows, s, tempi, sources, mut regions, mut takes, mut picks) { return 3 }
     for i in 0..regions.len() {
         if regions[i].tail != 0 {
@@ -65,7 +68,7 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
                 }
             }
         }
-        if !media_sampler(r, dir, cache, sources, mut pcm, mut offset, mut tracks[index]) { return 3 }
+        if !media_sampler(r, dir, cache, missing, sources, mut pcm, mut offset, mut tracks[index]) { return 3 }
         if tracks[index].active != 0 {
             if r.get("plugins") is .Some(plugins) {
                 let list = plugins.elems()

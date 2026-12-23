@@ -62,10 +62,13 @@ pub struct Layout {
 }
 
 @export("cadence_audio_layout")
-pub fn layout(bytes: [u8], mut out: [Layout], sr: u32) -> u32 {
+pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8) -> u32 {
     if out.len() != 1 || sr < 8000 || sr > 192000 { return 0 }
     let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
     let root = doc.root()
+    let marks = std.json.Doc.parse_bytes(absent) catch { std.json.Bad { .. } => { return 0 } }
+    let missing = marks.root()
+    if !missing_list(missing, offline) { return 0 }
     if unsigned(root, "version", 1) != 1 { return 0 }
     let Option.Some(tracks) = root.get("tracks") else { return 0 }
     if !tracks.is_array() { return 0 }
@@ -75,7 +78,7 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32) -> u32 {
         let it = bank.elems()
         while it.next(bank) is .Some(item) {
             let Option.Some(sample) = item.get("sample") else { return 0 }
-            n.samples += 2 * media_frames(sample)
+            if !media_missing(sample, missing) { n.samples += 2 * media_frames(sample) }
         }
     }
     if root.get("conductor") is Option.Some(conductor) {
@@ -88,7 +91,9 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32) -> u32 {
         clips_total += count(track, "clips")
         n.effects += count(track, "inserts")
         if track.get("patch") is .Some(patch) {
-            if patch.get("sample") is .Some(sample) { n.samples += 2 * media_frames(sample) }
+            if patch.get("sample") is .Some(sample) {
+                if !media_missing(sample, missing) { n.samples += 2 * media_frames(sample) }
+            }
         }
         if track.get("automation") is Option.Some(curves) {
             let it = curves.elems()

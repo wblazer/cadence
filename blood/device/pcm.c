@@ -46,6 +46,8 @@ static atomic_int reading;
 static atomic_size_t position;
 static size_t length;
 static char problem[512], kept[PATH_MAX], cache[PATH_MAX];
+static uint8_t *missing;
+static size_t missing_len;
 static void **devices;
 
 static int fail(const char *reason) {
@@ -211,6 +213,13 @@ static void close_output(void) {
     if (sink) { snd_pcm_drop(sink); snd_pcm_close(sink); sink = NULL; }
 }
 
+void cadence_device_missing(const uint8_t *json, size_t n) {
+    free(missing);
+    missing = json && n && n <= 2u * 1024 * 1024 ? malloc(n) : NULL;
+    if (missing) memcpy(missing, json, n);
+    missing_len = missing ? n : SIZE_MAX;
+}
+
 static CadenceRenderer *prepare(const uint8_t *json, size_t n, const uint8_t *media, size_t m,
                                 uint32_t rate, int offline) {
     char dir[PATH_MAX];
@@ -219,6 +228,10 @@ static CadenceRenderer *prepare(const uint8_t *json, size_t n, const uint8_t *me
         return NULL;
     }
     fail("Could not prepare project audio");
+    if (!offline && missing_len) {
+        return cadence_renderer_new_with_missing(json, n, m ? dir : NULL, *cache ? cache : NULL,
+                                                  missing, missing_len, rate, 0, problem, sizeof problem);
+    }
     return cadence_renderer_new_with_cache(json, n, m ? dir : NULL, *cache ? cache : NULL,
                                            rate, offline, problem, sizeof problem);
 }
@@ -240,6 +253,9 @@ static Cursor read_cursor(Stream *s) {
 int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media, size_t m,
                             uint32_t rate, uint32_t frames, const uint8_t *name, size_t count, int32_t mode) {
     CadenceRenderer *next = prepare(json, n, media, m, rate, 0);
+    free(missing);
+    missing = NULL;
+    missing_len = 0;
     if (!next) return -1;
     if (mode && take) { cadence_renderer_free(next); return fail("Finish the take first"); }
     size_t count_tracks = cadence_renderer_tracks(next);
@@ -438,6 +454,9 @@ int32_t cadence_device_export(const uint8_t *json, size_t n, const uint8_t *medi
 }
 
 void cadence_device_stop(void) {
+    free(missing);
+    missing = NULL;
+    missing_len = 0;
     close_output();
     discard();
     swap_stream(NULL);
