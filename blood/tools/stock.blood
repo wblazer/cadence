@@ -1,0 +1,177 @@
+namespace host
+
+priv fn tools_stock() -> Vec<str> {
+    [
+        """
+        @api 1
+        @id cadence.glass-trail
+        @version 1.0.0
+        @name Glass Trail
+        @about Scatter the highest note of each attack into a fading trail. New notes follow your timing and stop at the clip edge.
+        @target notes
+        @choice pulse 2 | Pulse | Sixteenths | Triplets | Dotted eighths | Eighths
+        @choice interval 1 | Voice | Unison | Up an octave | Fifths | Down an octave
+        @knob taps 1 8 1 3 | Repeats
+        @knob decay 10 90 1 54 | Feedback | %
+
+        let step = pick(pulse, .25, 1 / 3, .75, .5);
+        for i in count {
+            if i + 1 == count || time(i + 1) > time(i) + .01 {
+                for j in taps {
+                    let t = time(i) + step * (j + 1);
+                    let p = pitch(i) + pick(interval, 0, 12, 7 * (1 + j % 2), -12);
+                    let d = min(step * .68, min(beats(i), length - t));
+                    let v = velocity(i) * pow(decay / 100, j + 1);
+                    if d >= tick && p >= 0 && p <= 127 && v >= .01 {
+                        add(t, d, p, v);
+                    }
+                }
+            }
+        }
+
+        """,
+        """
+        @api 1
+        @id cadence.pocket-press
+        @version 1.0.0
+        @name Pocket Press
+        @about Dial in a backbeat. Move the weak steps ahead or behind and soften them against the downbeat. Scatter keeps repeated hits human.
+        @target notes
+        @choice division 0 | Steps | Sixteenths | Eighths | Eighth triplets
+        @knob lean -40 48 1 26 | Late / early | %
+        @knob accent 0 55 1 21 | Contrast | %
+        @knob scatter 0 12 1 3 | Scatter | %
+
+        let step = pick(division, .25, .5, 1 / 3);
+        for i in count {
+            let slot = round(time(i) / step);
+            let weak = slot % 2;
+            let jitter = (random() * 2 - 1) * scatter;
+            let shift = step * (lean * weak + jitter) / 100;
+            let shade = ((1 - weak) * .28 - weak) * accent;
+            let t = clamp(time(i) + shift, 0, max(0, length - beats(i)));
+            let v = velocity(i) * (1 + (shade + scatter * (random() * 2 - 1)) / 100);
+            set(i, t, beats(i), pitch(i), clamp(v, 0, 1));
+        }
+
+        """,
+        """
+        @api 1
+        @id cadence.chord-loom
+        @version 1.0.0
+        @name Chord Loom
+        @about Turn a single line into broken chords. Inversions tuck voices below the melody; Spread opens them out over the octave.
+        @target notes
+        @choice shape 1 | Color | Major 7 | Minor 9 | Open sus | Fourths | Power
+        @choice inversion 0 | Position | Above | One below | Two below | All below
+        @knob spread 0 1 1 0 | Spread | oct
+        @knob rake 0 125 5 35 | Strum | % beat
+        @knob blend 10 100 1 60 | Blend | %
+
+        for i in count {
+            for j in 3 {
+                let p = pitch(i);
+                if j == 0 { p = p + pick(shape, 4, 3, 2, 5, 7); }
+                if j == 1 { p = p + pick(shape, 7, 10, 7, 10, 12); }
+                if j == 2 { p = p + pick(shape, 11, 14, 12, 15, 19); }
+                if j >= 3 - inversion {
+                    p = p - 12 * ceil((p - pitch(i) + 1) / 12);
+                }
+                if j == 1 { p = p + 12 * spread; }
+                let dt = rake * (j + 1) / 300;
+                let d = beats(i) - dt;
+                if d >= tick && p >= 0 && p <= 127 && p != pitch(i) {
+                    add(time(i) + dt, d, p, velocity(i) * blend / 100 * (1 - j * .09));
+                }
+            }
+        }
+
+        """,
+        """
+        @api 1
+        @id cadence.seed-bank
+        @version 1.0.0
+        @name Seed Bank
+        @about Sow an interlocking Euclidean pattern over a MIDI clip. A second clock climbs the scale on every hit. Reroll for new accents.
+        @target midi
+        @knob root 24 84 1 48 | Root | MIDI
+        @choice scale 0 | Notes | Minor pentatonic | Major pentatonic | Fifths | One pitch
+        @knob steps 3 23 1 16 | Steps per cycle
+        @knob hits 1 16 1 7 | Hits
+        @knob turn 0 22 1 0 | Rotate
+        @knob gate 5 100 1 68 | Gate | %
+
+        let j = 0;
+        for i in ceil(length * 4) {
+            let t = i / 4;
+            if ((i + turn) * min(hits, steps)) % steps < min(hits, steps) {
+                let k = j % 5;
+                let p = root + pick(scale, pick(k, 0, 7, 3, 10, 5), pick(k, 0, 7, 4, 9, 2), 7 * (j % 2), 0);
+                let d = min(gate / 400, length - t);
+                let v = .51 + .21 * (i % 4 == 0) + .14 * random();
+                if d >= tick { add(t, d, p, v); }
+                j = j + 1;
+            }
+        }
+
+        """,
+        """
+        @api 1
+        @id cadence.orbit
+        @version 1.0.0
+        @name Tidal Orbit
+        @about Trace a stereo spiral across this phrase. Pan rotates while the reverb swells on the far side. Replaces these two lanes inside the clip.
+        @target clip
+        @choice period 2 | One turn | 1 beat | 2 beats | 4 beats | 8 beats | 16 beats
+        @knob depth 0 100 1 72 | Width | %
+        @knob wash 0 80 1 32 | Distance | %
+        @choice turn 0 | Direction | Right first | Left first
+
+        let cycles = length / pow(2, period);
+        let steps = min(2048, max(8, ceil(cycles * 24)));
+        for i in steps + 1 {
+            let x = i / steps;
+            let t = length * x;
+            let phase = 2 * pi * cycles * x;
+            let edge = min(1, min(x, 1 - x) * 14);
+            let orbit = sin(phase) * (1 - 2 * turn);
+            let haze = .5 - .5 * cos(phase);
+            point(pan, t, lerp(read(pan, t), orbit, edge * depth / 100));
+            point(reverb, t, lerp(read(reverb, t), 1, haze * edge * wash / 100));
+        }
+
+        """,
+        """
+        @api 1
+        @id cadence.gravity-roll
+        @version 1.0.0
+        @name Gravity Roll
+        @about Split each note into an accelerating roll, or pull it into slow motion. Follow the original velocity with a rising or falling pitch arc.
+        @target notes
+        @knob hits 2 16 1 5 | Hits
+        @choice curve 0 | Gravity | Speed up | Slow down | Even
+        @knob bend -12 12 1 0 | Pitch arc | st
+        @knob tail 5 100 1 58 | End level | %
+        @knob gate 15 100 1 78 | Gate | %
+
+        for i in count {
+            let n = min(hits, floor(sqrt(beats(i) * gate / (tick * 100))));
+            if n >= 2 {
+                for j in n {
+                    let a = j / n;
+                    let b = (j + 1) / n;
+                    let from = pick(curve, 2 * a - a * a, a * a, a);
+                    let to = pick(curve, 2 * b - b * b, b * b, b);
+                    let t = time(i) + beats(i) * from;
+                    let d = max(tick, (to - from) * beats(i) * gate / 100);
+                    let v = velocity(i) * lerp(1, tail / 100, j / (n - 1));
+                    let p = clamp(pitch(i) + round(bend * j / (n - 1)), 0, 127);
+                    if j == 0 { set(i, t, d, p, v); }
+                    else { add(t, d, p, v); }
+                }
+            }
+        }
+
+        """,
+    ]
+}

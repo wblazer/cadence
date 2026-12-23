@@ -1,0 +1,91 @@
+namespace host
+
+priv fn tools_keys(raw: str, allowed: str) fails { ToolsError } {
+    let names = allowed.split(" ")
+    for key in j_keys(raw) {
+        if !names.contains(key) { fail ToolsError { message: "Unexpected tool field '$key'" } }
+    }
+}
+
+priv fn tools_guard(h: Host, command: str) fails { ToolsError } {
+    tools_require(h.side == "","Keep or discard the current take first")?
+    tools_require(h.now >= h.hand_until && !h.previewing,"Finish the current hand edit first")?
+    tools_require(h.tools.generation > 0 && j_u64(command,"generation") == h.tools.generation,
+        "Extension catalog changed. Read the extension again before trying it.")?
+    let stale = "Stale clip or note selection. Inspect the current selection and rebuild the request."
+    let notes = std.json.decode<Vec<u64>>(j_get(command,"notes")) catch {
+        std.json.Bad { .. } => fail ToolsError { message: "Pass the complete note selection, or [] for the whole clip" },
+    }
+    tools_require(j_u64(command,"clip") == h.clip && notes.len() == h.notes.len() && notes.len() <= 65536,stale)?
+    let seen: Set<u64> = Set.new()
+    for id in notes { tools_require(seen.insert(id),stale)? }
+    for id in h.notes { tools_require(seen.contains(id),stale)? }
+}
+
+priv fn tools_try(mut h: Host, command: str, source: str, check: bool, agent: bool) -> Reply needs { HostIO } fails { ToolsError } {
+    let raw = j_get(command,"seed")
+    let seed = if raw == "" { 0u64 } else { std.num.parse_u64(raw) ?? 4294967296u64 }
+    tools_require(seed <= 4294967295,"Seed must be an unsigned 32-bit integer")?
+    let program = tools_compile(source)?
+    let params = tools_params(program.manifest,j_get(command,"params"))?
+    let score = tools_score(h.project,h.track,h.clip,h.notes,program.manifest.target)?
+    let tempo = model_bpm_at(h.project,score.start)
+    tools_execute(program,mut score,params,tempo,seed)?
+    let summary = ToolsSummary {}
+    let edits = tools_finish(score,mut summary)?
+    if check {
+        let change = model_apply(h.project,h.next_id,edits)
+        if change.error != "" { return Reply { error: move change.error } }
+        let diff = agent_diff(h.project,change.data,"{}")
+        if diff.error != "" { return diff }
+        tools_require(j_get(diff.data,"changed") != "[]","Take B would be identical to A")?
+        let info = "\"manifest\":${std.json.encode(program.manifest)},\"writes\":${std.json.encode(program.writes)},\"uses_seed\":${program.uses_seed}"
+        return Reply { data: "{$info,\"summary\":${std.json.encode(summary)},\"clip\":${h.clip},\"notes\":${std.json.encode(h.notes)},\"staged\":false,\"revision\":${h.generation}}" }
+    }
+    let name = program.manifest.name.clone()
+    let reply = agent_propose(mut h,"Extension · $name",edits,agent)
+    if reply.error != "" { return reply }
+    reply.data = j_set(j_set(reply.data,"id",j_quote(program.manifest.id)),"summary",std.json.encode(summary))
+    reply.message = if agent { "Agent · $name" } else { "$name · Compare A and B" }
+    if !agent {
+        if summary.lanes.len() > 0 {
+            h.panel = "automation"
+            h.viewport = j_set(h.viewport,"param",j_quote(summary.lanes[0]))
+        } else { h.panel = if summary.mix.len() > 0 { "mix" } else { "notes" } }
+    }
+    reply
+}
+
+priv fn tools_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } fails { ToolsError } {
+    let op = j_str(command,"op")
+    if op == "extensions" {
+        tools_keys(command,"op refresh")?
+        let refresh = j_get(command,"refresh")
+        tools_require(refresh == "" || refresh == "true" || refresh == "false","Expected refresh true or false")?
+        if refresh == "true" || h.tools.generation == 0 { tools_refresh(mut h)? }
+        return Reply { data: tools_list(h) }
+    }
+    if op == "check_extension" {
+        tools_keys(command,"op source seed params")?
+        return tools_try(mut h,command,j_str(command,"source"),true,agent)?
+    }
+    if op == "extension" {
+        tools_keys(command,"op id")?
+        if h.tools.generation == 0 { tools_refresh(mut h)? }
+    } else {
+        tools_require(op == "run_extension","Unknown extension command")?
+        tools_keys(command,"op id generation clip notes seed params")?
+        tools_guard(h,command)?
+    }
+    let entry = tools_find(h.tools.catalog,j_str(command,"id"))
+    tools_require(entry.source != "","Extension not found. Refresh extensions and check the ID and diagnostics.")?
+    if op == "extension" {
+        let detail = "${tools_info(entry)},\"manifest\":${std.json.encode(entry.manifest)},\"source\":${j_quote(entry.source)}"
+        return Reply { data: "{$detail,\"generation\":${h.tools.generation},\"selection\":${host_selection(h)}}" }
+    }
+    tools_try(mut h,command,entry.source,false,agent)?
+}
+
+pub fn tools_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    tools_dispatch(mut h,command,agent) catch { ToolsError { message } => Reply { error: message } }
+}

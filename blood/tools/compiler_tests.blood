@@ -1,0 +1,62 @@
+namespace host
+
+test "Cadenza validates IDs and control bounds" {
+    assert tools_id("local.night-1")
+    assert !tools_id("local../night")
+    assert !tools_id("local.")
+    assert !tools_version("1.01.1")
+    assert tools_version("1.0.1")
+    let c = tools_control("depth -1 1 .25 .5 | Width",true) ?? ToolsControl {}
+    assert c.key == "depth"
+    assert (tools_value(c,0.26) ?? 4.0) == 4.0
+}
+
+test "all factories compile and hidden branches declare writes" {
+    let stock = tools_stock()
+    assert stock.len() == 6
+    for source in stock {
+        let p = tools_compile(source) ?? ToolsProgram {}
+        assert p.manifest.id.starts_with("cadence.")
+        assert p.writes.len() > 0
+    }
+    let script = "${stock[0]}\nif 0 { mix(pan,1); drop(1); }"
+    let p = tools_compile(script) ?? ToolsProgram {}
+    assert p.writes.len() == 3
+    assert !p.uses_seed
+    assert (tools_compile("${script}\nlet q = random();") ?? ToolsProgram {}).uses_seed
+    for invalid in ["count = 1;", "for i in count { i = 1; }", "let i = 0; if 1 { let i = 1; }", "if 1 { let q = 0; } drop(q);", "exec();", "mix(1);"] {
+        assert (tools_compile("$script\n$invalid") ?? ToolsProgram {}).code.len() == 0
+    }
+}
+
+test "automation replaces only the selected span with boundary anchors" {
+    let project = "{\"length\":16,\"tracks\":[{\"id\":1,\"clips\":[{\"id\":2,\"start\":3,\"length\":5}],\"automation\":[{\"param\":\"pan\",\"points\":[{\"beat\":0,\"value\":-1},{\"beat\":6,\"value\":0},{\"beat\":12,\"value\":1}]}]}]}"
+    let s = tools_score(project,1,2,[],"clip")?
+    tools_param(mut s,1.0,false,5.0,-0.75)?
+    tools_param(mut s,1.0,false,0.0,0.75)?
+    tools_put(mut s,0,0.0,1.0,60.0,0.5)?
+    let summary = ToolsSummary {}
+    let edits = j_items(tools_finish(s,mut summary)?)
+    assert summary.points == 2
+    assert summary.added == 1
+    let pts = j_items(j_get(edits[1],"points"))
+    assert pts.len() == 6
+    assert j_f64(pts[2],"value") == 0.75
+    assert j_f64(pts[3],"value") == -0.75
+    assert j_f64(pts[4],"beat") > 8.0
+    assert j_f64(pts[5],"beat") == 12.0
+}
+
+test "factory programs run as bounded numeric instructions" {
+    provide { ToolsIO } {
+        let project = "{\"length\":16,\"tracks\":[{\"id\":1,\"clips\":[{\"id\":2,\"start\":3,\"length\":5,\"notes\":[{\"id\":3,\"start\":1,\"length\":1,\"pitch\":65,\"velocity\":0.6}]}]}]}"
+        for source in tools_stock() {
+            let p = tools_compile(source)?
+            let s = tools_score(project,1,2,[],p.manifest.target)?
+            tools_execute(p,mut s,tools_params(p.manifest,"{}")?,92.0,9)?
+            let summary = ToolsSummary {}
+            let edits = tools_finish(s,mut summary)?
+            assert edits != "[]" && j_valid(edits)
+        }
+    }
+}
