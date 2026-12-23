@@ -82,6 +82,7 @@ testers.nixosTest {
       print(machine.succeed(alice("cadence score check /tmp/Sketch.score && cadence score build /tmp/Sketch.score /tmp/Sketch.cadence")))
     ''}
 
+    space = alice("wtype -s 2000 -k space -s 1000")
     for grid in ${builtins.toJSON grid}:
         name = grid or "rust"
         launch = f"env CADENCE_GRID_DSP={grid} CADENCE_BLOOD_PROJECT=/tmp/song.cadence cadence-blood 2>/tmp/{name}.log"
@@ -96,14 +97,14 @@ testers.nixosTest {
         assert audio["state"] == "streaming", audio
         if grid:
             print(machine.succeed(f"grep -i 'Grid DSP: {grid}' /tmp/{name}.log"))
-        machine.succeed(alice("wtype -k space"))
+        machine.succeed(space)
         machine.sleep(10)
         beat = status()["transport"]["beat"]
         assert beat > 0.3, beat
         print("Space played to beat", beat)
         machine.succeed(alice(f"grim /tmp/{name}.png"))
         machine.copy_from_machine(f"/tmp/{name}.png")
-        machine.succeed(alice("wtype -k space"))
+        machine.succeed(space)
         engine = int(machine.succeed("pgrep -u alice -f ' --blood$'"))
         machine.succeed(alice("swaymsg '[app_id=cadence-blood] kill'"))
         machine.wait_until_fails(f"kill -0 {engine}", timeout=timedelta(minutes=2))
