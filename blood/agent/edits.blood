@@ -1,7 +1,7 @@
 namespace host
 
 fn agent_edit_names() -> Vec<str> {
-    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track remove_track duplicate_track move_track add_bus output send duck track patch preset inserts automate add_clip remove_clip duplicate_clip clip split arrange midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
+    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track remove_track duplicate_track move_track add_bus output send duck track patch preset plugin_rack inserts automate add_clip remove_clip duplicate_clip clip split arrange comp launch_take midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
 }
 
 priv fn agent_edit_fields(op: str) -> str {
@@ -28,9 +28,12 @@ priv fn agent_edit_fields(op: str) -> str {
         "track" => "!track:u name:s color:u muted:b solo:b gain:n pan:n reverb:n delay:n",
         "patch" => "!track:u !patch:obj",
         "preset" => "!track:u !name:s",
+        "plugin_rack" => "!track:u !plugins:empty",
         "inserts" => "track:u !effects:list",
         "automate" => "!track:u !param:s !points:list",
         "arrange" => "!clips:ids !action:obj",
+        "comp" => "!clip:u !action:obj",
+        "launch_take" => "!runs:list !end:n",
         "midi_route" => "channel:u track:u clip:u",
         "midi_learn" => "!channel:u !cc:u track:u param:s",
         "performance" => "!clip:u !points:list",
@@ -64,7 +67,10 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
         "output" => "Route track to a bus target. Omit target for Master.",
         "send" => "Send track to a bus target at db. Send pre-fader with pre:true. Omit db to remove the send.",
         "duck" => "Supply a sidechain with source track ID, threshold_db, ratio, attack and release. Omit sidechain to disable.",
-        "arrange" => "Batch selected clips, e.g. action:{\"kind\":\"duplicate\",\"beats\":4}. Project beats; use as the only edit.",
+        "arrange" => "Batch selected clips, e.g. action:{\"kind\":\"duplicate\",\"beats\":4}. Project beats.",
+        "comp" => "Propose only: edit an audio lead's take lanes. Add by clip ID with action:{\"kind\":\"add\",\"take\":12,\"mute\":true}. Pick by lane in project beats, nudge and blend in milliseconds. Lane zero restores the original.",
+        "launch_take" => "Replace the arrangement with runs like [{\"clip\":2,\"start\":0,\"end\":8}]. Use as the only edit, preferably in a proposal. Set once:true on a run for a single pass.",
+        "plugin_rack" => "Only clearing a rack with plugins:[] is available. Adding plug-ins needs an approved shelf; agents cannot approve binaries.",
         "tempo_point" => "Insert a BPM change. ramp:true glides from the previous point; from moves an existing marker.",
         "performance_range" => "Change one controller in [start,end) in clip-relative beats. points is a list of {beat,value}.",
         _ => "Use inside edit or propose. IDs are live project IDs. Time units are quarter-note beats.",
