@@ -77,10 +77,16 @@ priv fn storage_factory(mut h: Host, name: str) -> Reply needs { HostIO } {
 }
 
 pub fn storage_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    let result = storage_dispatch(mut h,command,agent)
+    if agent && result.error == "" && result.data == "null" { result.data = agent_status(h) }
+    result
+}
+
+priv fn storage_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
     let op = j_str(command,"op")
     let name = j_str(command,"name")
     if op == "files" { return storage_files(h) }
-    if h.side != "" || h.recording { return Reply { error: "Finish the take first." } }
+    if h.side != "" || h.recording || h.device.phase != "" { return Reply { error: "Finish the take first." } }
     if agent && h.dirty && (op == "new" || op == "song" || op == "open" || op == "recover") {
         return Reply { error: "Save the current song before opening another." }
     }
@@ -111,7 +117,7 @@ pub fn storage_command(mut h: Host, command: str, agent: bool) -> Reply needs { 
 }
 
 pub fn storage_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
-    if h.side != "" || h.recording { return Reply { error: "Finish the take first." } }
+    if h.side != "" || h.recording || h.device.phase != "" { return Reply { error: "Finish the take first." } }
     let path = j_str(request,"path")
     if action == "link_score" || action == "resolve_score" || action == "unlink_score" ||
         (action == "open" && std.text.ascii_lower_str(path).ends_with(".score")) {

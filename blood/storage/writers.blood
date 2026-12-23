@@ -1,0 +1,60 @@
+namespace host
+
+priv struct StorageWriter {
+    path: str = ""
+    fd: i32 = -1
+    identity: str = ""
+    due: u64 = 0
+}
+
+priv fn storage_watch(path: str, due: u64) -> StorageWriter needs { StorageOS } {
+    let dir = StorageOS.dir(storage_dir(path),0)
+    if dir < 0 { return StorageWriter {} }
+    defer { StorageOS.close(dir) }
+    let fd = StorageOS.open(dir,storage_base(path),0)
+    if fd < 0 { return StorageWriter {} }
+    StorageWriter { path: path.clone(), fd: fd, identity: storage_stamp(fd,0), due: due }
+}
+
+priv fn storage_keep_writer(w: StorageWriter, root: str) -> str needs { StorageOS } {
+    if w.fd < 0 { return "" }
+    defer { StorageOS.close(w.fd) }
+    if storage_stamp(w.fd,0) == w.identity { return "" }
+    let size = StorageOS.size(w.fd)
+    if size == 0 { return "" }
+    let failed = "An outside editor was still writing ${storage_base(w.path)}. Check its unsaved changes."
+    if size < 0 || size.to_u64() > STORAGE_LIMIT { return failed.clone() }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    if !storage_read_all(w.fd,mut bytes,size.to_u64()) { return failed.clone() }
+    let key = StorageOS.random()
+    let saved = "${w.path}.other-$key.score"
+    if storage_atomic_bytes(saved,bytes.view_of(),"").error != "" {
+        saved = "$root/Other edit $key.score"
+        if storage_atomic_bytes(saved,bytes.view_of(),"").error != "" { return failed.clone() }
+    }
+    "Two editors saved at once. The other text is in $saved"
+}
+
+priv fn storage_writers(mut h: Host, finish: bool) needs { StorageOS } {
+    while !h.storage.writers.is_empty() {
+        if !finish && h.storage.writers[0].due > h.now && h.storage.writers.len() <= 16 { break }
+        let writer = h.storage.writers.remove(0) ?? StorageWriter {}
+        let warning = storage_keep_writer(writer,h.storage.root)
+        if warning == "" { continue }
+        if writer.path == h.score_path {
+            h.storage.link.blocked = storage_current(writer.path)
+            storage_status(mut h,warning,true,false)
+        }
+        host_report(mut h,Reply { error: warning.clone() })
+    }
+}
+
+priv fn storage_swap_score(mut h: Host, before: StoragePage, mut page: StoragePage) needs { StorageOS } fails { StorageProblem } {
+    let writer = storage_watch(h.score_path,h.now + 1500)
+    storage_write_page(h,h.score_path,before,mut page) catch {
+        StorageProblem { message } => { storage_release(writer.fd); fail StorageProblem { message: message.clone() } }
+    }
+    if writer.fd < 0 { return }
+    if page.stamp == before.stamp { storage_release(writer.fd); return }
+    h.storage.writers.push(move writer)
+}
