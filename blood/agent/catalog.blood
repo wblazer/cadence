@@ -37,9 +37,16 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Ask first. Use a managed name from cadence_files.imports, never a path. Import audio or MIDI at beat (default 0); set sampler:true for a playable audio source or alongside:[other audio names] for stems as one undo. With missing_media, use matching original audio to relink only.", false),
         agent_spec("stretch", "clip:positive_id bars:positive_id beats:duration seconds:duration semitones:shift mode:stretch_mode anchors:pins restore:b", "Stage the selected audio clip as B without playing. Choose bars or beats to follow tempo, seconds for fixed time, or semitones alone. Use restore:true alone for the original window. Check inspect.stretch for job state, then read the new revision before comparing.", false),
         agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running stretch by job ID from inspect.stretch. This never discards a ready B.", false),
-        agent_spec("export", "name:s format:wav sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV to the managed Exports folder. Use preview:true to calculate size without writing. Selection means clip bounds, not solo. Ask before writing or replacing. Pin if_revision and if_side.", false),
+        agent_spec("export", "name:s format:export_format sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV or FLAC to the managed Exports folder. Use preview:true to calculate size without writing. Selection means clip bounds, not solo. Ask before writing or replacing. Pin if_revision and if_side.", false),
         agent_spec("variation", "clip:u offset:u limit:limit", "Compare A and B by stable IDs regardless of the selected side. Pass clip and offset to page changed rows.", true),
         agent_spec("takes", "!clip:u offset:u limit:limit", "Page the heard audio clip's take lanes and comp picks, not an editor draft. Use propose with a comp edit to audition a change. No microphone access.", true),
+        agent_spec("launcher", "offset:u limit:limit", "Read clip pads, scenes, queued changes, ownership and generation without starting playback. Use this generation and the current document revision for launch.", true),
+        agent_spec("launch", "!generation:u !action:obj", "With permission, open a jam, fire clips or a scene, finish, then take to stage an editable B. Pass action:{\"kind\":\"open\"} to begin. Use the latest generation at each step. Never interrupt a musician's jam.", false),
+        agent_spec("plugins", "id:s offset:u limit:limit", "Read the musician's approved plug-in shelf and track health. Pass an approved ID for a slot template, parameter IDs and ranges. No paths, installation or approval.", true),
+        agent_spec("print_track", "!track:u", "Ask first. Print a source track to editable stereo audio with release and mute the original in one Undo. Check status.print for job progress. Mix and routing remain live.", false),
+        agent_spec("print_plugins", "!track:u", "Ask first. Wait for a native rack print of the exact song span with no release, muting its source. Prefer print_track.", false),
+        agent_spec("cancel_print", "!job:positive_id", "Cancel your own running print by status.print.job. Does not undo a completed print.", false),
+        agent_spec("return_to_source", "!track:u !source:u", "Ask first. Mute the print (track) and unmute its original (source = print_source), preserving both tracks and their edits. One Undo.", false),
         agent_spec("edit", "label:s !edits:edits", "Apply one ordered edit batch immediately as one undo step. Ask first; prefer propose.", false),
         agent_spec("propose", "!label:s !edits:edits", "Stage a named batch as B, leaving A intact. Check variation and let the musician choose.", false),
         agent_spec("sketch", "!cells:s !start:n repeats:repeats", "Stage a line of score cells (E4:1/2 G4:1/2 D5 B4 G4) as ordinary editable notes on a new Linen Tines track in B. Up to 120 bytes and 64 beats including repeats; start is in project beats. Let the musician decide whether to keep.", false),
@@ -78,7 +85,7 @@ priv fn agent_schema_field(kind: str) -> str {
     if kind == "repeats" { return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":8,\"default\":1}" }
     if kind == "side" { return "{\"type\":\"string\",\"enum\":[\"a\",\"b\"]}" }
     if kind == "panel" { return "{\"type\":\"string\",\"enum\":[\"notes\",\"sound\",\"mix\",\"automation\",\"history\",\"grid\"]}" }
-    if kind == "wav" { return "{\"type\":\"string\",\"enum\":[\"wav\"],\"default\":\"wav\"}" }
+    if kind == "export_format" { return "{\"type\":\"string\",\"enum\":[\"wav\",\"flac\"],\"default\":\"wav\"}" }
     if kind == "range" { return "{\"type\":\"string\",\"enum\":[\"song\",\"selection\",\"custom\",\"loop\"]}" }
     if kind == "tail" { return "{\"type\":\"string\",\"enum\":[\"release\",\"exact\"]}" }
     if kind == "edits" {
@@ -96,7 +103,11 @@ priv fn agent_schema_field(kind: str) -> str {
         return "{\"type\":\"array\",\"maxItems\":4096,\"description\":\"Ordered clip-relative input seconds to output beats. Use with beats or bars.\",\"items\":{\"type\":\"object\",\"required\":[\"seconds\",\"beat\"],\"additionalProperties\":false,\"properties\":{\"seconds\":$duration,\"beat\":$duration}}}"
     }
     if kind == "list" { return "{\"type\":\"array\"}" }
-    if kind == "empty" { return "{\"type\":\"array\",\"maxItems\":0}" }
+    if kind == "rack" {
+        let param = "{\"type\":\"object\",\"required\":[\"id\",\"value\"],\"properties\":{\"id\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967294},\"value\":{\"type\":\"number\"},\"motion\":{\"type\":\"number\"}},\"additionalProperties\":false}"
+        let slot = "{\"type\":\"object\",\"required\":[\"id\",\"name\",\"kind\"],\"properties\":{\"id\":{\"type\":\"string\",\"pattern\":\"^[0-9a-f]{64}$\"},\"name\":{\"type\":\"string\"},\"kind\":{\"enum\":[\"instrument\",\"effect\"]},\"bypass\":{\"type\":\"boolean\"},\"wet\":{\"type\":\"number\",\"minimum\":0,\"maximum\":1},\"params\":{\"type\":\"array\",\"maxItems\":16384,\"items\":$param}},\"additionalProperties\":false}"
+        return "{\"type\":\"array\",\"maxItems\":64,\"items\":$slot}"
+    }
     if kind == "obj" { return "{\"type\":\"object\"}" }
     if kind == "u" { return "{\"type\":\"integer\",\"minimum\":0}" }
     if kind == "i" { return "{\"type\":\"integer\"}" }
@@ -178,8 +189,7 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
     }
     if kind == "b" { return raw == "true" || raw == "false" }
     if kind == "obj" { return raw.starts_with("{") }
-    if kind == "edits" || kind == "list" { return raw.starts_with("[") }
-    if kind == "empty" { return raw.starts_with("[") && j_items(raw).is_empty() }
+    if kind == "edits" || kind == "list" || kind == "rack" { return raw.starts_with("[") }
     if kind == "names" { return raw.starts_with("[") }
     if kind == "ids" {
         if !raw.starts_with("[") { return false }
@@ -200,7 +210,7 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
         }
         return true
     }
-    if kind == "side" || kind == "panel" || kind == "wav" || kind == "range" || kind == "tail" || kind == "stretch_mode" {
+    if kind == "side" || kind == "panel" || kind == "export_format" || kind == "range" || kind == "tail" || kind == "stretch_mode" {
         let word = j_quote(std.json.decode<str>(raw) ?? "")
         return j_items(j_get(agent_schema_field(kind),"enum")).contains(word)
     }

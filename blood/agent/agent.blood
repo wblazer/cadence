@@ -24,11 +24,8 @@ pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { Ho
 
 pub fn agent_propose(mut h: Host, label: str, edits: str, agent: bool) -> Reply needs { HostIO } {
     if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
-    for edit in j_items(edits) {
-        if j_str(edit,"op") == "plugin_rack" && !agent_type_ok(j_get(edit,"plugins"),"empty") {
-            return Reply { error: "Choose an approved plug-in shelf entry first" }
-        }
-    }
+    let blocked = plugins_check(h,edits,agent)
+    if !blocked.is_empty() { return Reply { error: blocked } }
     let change = model_apply(h.project,h.next_id,edits)
     if !change.error.is_empty() { return Reply { error: change.error } }
     agent_stage(mut h,label,change.data,edits,change.created,agent)

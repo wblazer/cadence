@@ -87,6 +87,14 @@ def discovery(mcp):
     assert set(tools["cadence_cancel_stretch"]["inputSchema"]["required"]) == {"job", "if_revision"}
     assert tools["cadence_takes"]["annotations"]["readOnlyHint"]
     assert not any(key in name for name in tools for key in ("punch", "microphone", "start_capture"))
+    assert tools["cadence_launcher"]["annotations"]["readOnlyHint"]
+    assert set(tools["cadence_launch"]["inputSchema"]["required"]) == {"generation", "action", "if_revision"}
+    assert tools["cadence_plugins"]["annotations"]["readOnlyHint"]
+    for name in ("print_track", "cancel_print", "return_to_source", "print_plugins"):
+        assert "if_revision" in tools[f"cadence_{name}"]["inputSchema"]["required"]
+    assert not any(key in name for name in tools for key in ("trust", "approve", "install", "forget"))
+    rack = mcp.call("describe", operation="plugin_rack")["schema"]["properties"]["plugins"]
+    assert rack["maxItems"] == 64 and "path" not in rack["items"]["properties"]
     mcp.rpc("tools/call", {"name": "cadence_approve_plugin"}, error=-32602)
     assert mcp.call("describe") == ctl("describe")
     assert mcp.call("describe", operation="track")["kind"] == "edit"
@@ -252,13 +260,28 @@ def studio_tools(mcp):
     mcp.call("compare", side="a")
     mcp.call("export", False, name="Mix", **opts)
     mcp.call("compare", side="b")
-    target = Path(mcp.call("export", name="Mix", **opts)["data"]["path"])
+    written = mcp.call("export", name="Mix", **opts)["data"]
+    target = Path(written["path"])
     assert target.parent == Path(env["CADENCE_HOME"], "exports")
     data = target.read_bytes()
+    assert written["rendered_revision"] == rev and written["bytes"] == len(data)
+    assert plan == written["bounce"] and plan["pcm_bytes"] == plan["frames"]*6 and plan["fits_wav"]
     assert data[:4] == b"RIFF" and data[8:12] == b"WAVE" and len(data) > 10000
     mcp.call("export", False, name="Mix", **opts)
     mcp.call("export", False, name="Mix", overwrite=True)
     assert target.read_bytes() == data
+    plan = mcp.call("export", preview=True, format="flac", **opts)["data"]["bounce"]
+    assert plan["side"] == "b" and not list(target.parent.glob("*.flac"))
+    result = mcp.call("export", format="flac", name="Mix", **opts)["data"]
+    encoded = Path(result["path"])
+    assert encoded == target.with_suffix(".flac") and encoded.read_bytes()[:4] == b"fLaC"
+    assert result["rendered_revision"] == rev and result["bounce"] == plan
+    mcp.call("export", False, format="flac", name="Mix", **opts)
+    if shutil.which("ffmpeg"):
+        def decode(path):
+            return sp.check_output(["ffmpeg", "-v", "error", "-i", path, "-f", "s24le", "-"])
+        assert decode(target) == decode(encoded)
+        print("MCP FLAC and WAV decoded to identical stereo PCM24:", plan["frames"], "frames")
     mcp.call("discard", if_revision=rev)
     assert mcp.call("project")["data"] == initial["data"]
     print("Preview, panic, note on/off, agent recording and Undo, automation, patch, bus, side-pinned WAV export and no-clobber: OK")
@@ -303,7 +326,11 @@ def review(mcp):
     assert result["clips"][0]["rows_total"] == 0
     rev = mcp.call("discard", if_revision=rep["revision"])["revision"]
     mcp.call("cue", False, enabled=True, if_revision=rev)
-    for invalid in [None, {}, [False], [{"id": "0" * 64, "kind": "effect", "name": "Unapproved", "bypass": True}]]:
+    assert not mcp.call("plugins")["data"]["devices"]
+    mcp.call("plugins", False, path="Calibration.clap")
+    mcp.call("plugins", False, id="0" * 64)
+    slot = {"id": "0" * 64, "kind": "effect", "name": "Unapproved", "bypass": True}
+    for invalid in [None, {}, [False], [slot], [dict(slot, bypass=False)], [dict(slot, path="Calibration.clap")]]:
         rack = dict(op="plugin_rack", track=1, plugins=invalid)
         for op in ["edit", "propose"]:
             mcp.call(op, False, label="Unsafe", edits=[rack, {"op": "tempo", "bpm": 96}], if_revision=rev)
@@ -350,7 +377,7 @@ def review(mcp):
     assert mcp.call("project")["data"]["length"] == 4
     mcp.call("discard", if_revision=staged["revision"])
     assert mcp.call("project")["data"] == original
-    print("Review: rewritten notes, split, exact copy, pagination, A/B selection, launch_take and empty-only rack boundary: OK")
+    print("Review: rewritten notes, split, exact copy, pagination, A/B selection, launch_take and unapproved rack rejection: OK")
 
 
 def managed_imports(mcp):
@@ -632,6 +659,86 @@ def draft(mcp, source):
         desk.close()
 
 
+def unavailable(mcp, source):
+    from control import Feed
+    song = json.loads(Path(source).read_text())
+    path = Path(root, "unavailable.cadence")
+    track = song["tracks"][0]
+    slot = dict(id="1"*64, name="Absent", kind="effect", wet=.55, bypass=False, params=[dict(id=3, value=.75)])
+    track["plugins"] = [slot]
+    path.write_text(json.dumps(song))
+    desk = Feed(EXE, Path(root), path)
+    try:
+        desk.wait(lambda m: m["kind"] == "snapshot")
+        original = mcp.call("project")
+        rev = original["revision"]
+        assert original["data"]["tracks"][0]["plugins"] == [slot]
+        health = mcp.call("plugins")["data"]
+        assert not health["devices"] and health["tracks"][0]["status"] == "unavailable"
+        mcp.call("listen", False, beats=1)
+        mcp.call("export", False, name="Incomplete", if_revision=rev)
+        assert not list(Path(root, "library", "exports").glob("Incomplete*"))
+        for op in ["print_track", "print_plugins"]:
+            mcp.call(op, False, track=track["id"], if_revision=rev)
+        assert mcp.call("project") == original
+        rack = dict(op="plugin_rack", track=track["id"], plugins=[dict(slot, bypass=True)])
+        staged = mcp.call("propose", label="Bypass", edits=[rack], if_revision=rev)
+        assert mcp.call("plugins")["data"]["tracks"][0]["status"] == "inactive"
+        mcp.call("listen", beats=1)
+        mcp.call("compare", side="a")
+        mcp.call("listen", False, beats=1)
+        rev = mcp.call("keep", if_revision=staged["revision"])["revision"]
+        mcp.call("propose", False, label="Not approved", edits=[dict(rack, plugins=[slot])], if_revision=rev)
+        rev = mcp.call("edit", edits=[dict(rack, plugins=[])], if_revision=rev)["revision"]
+        assert not mcp.call("plugins")["data"]["tracks"]
+        rev = mcp.call("undo", if_revision=rev)["revision"]
+        mcp.call("undo", if_revision=rev)
+        assert mcp.call("project")["data"] == original["data"]
+        print("Absent rack: settings retained, health visible, incomplete Listen, export and print refused, bypass B audible, re-enable refused, clear and two Undos exact: OK")
+    finally:
+        desk.close()
+
+
+def jam(mcp, desk):
+    original = mcp.call("project")
+    board = mcp.call("launcher", limit=2)
+    assert not board["data"]["active"] and board["data"]["next_offset"] == 2
+    rev = original["revision"]
+    generation = board["data"]["generation"]
+    desk.send("command", command=dict(op="launch", generation=generation, action=dict(kind="open")))
+    active = mcp.call("launcher")["data"]
+    assert active["owner"] == "you"
+    mcp.call("launch", False, generation=active["generation"], if_revision=rev, action=dict(kind="back"))
+    desk.send("command", command=dict(op="launch", generation=active["generation"], action=dict(kind="back")))
+    generation = mcp.call("launcher")["data"]["generation"]
+
+    def launch(kind, **params):
+        nonlocal generation
+        result = mcp.call("launch", generation=generation, if_revision=rev, action=dict(kind=kind, **params))
+        assert result["data"]["generation"] > generation
+        generation = result["data"]["generation"]
+        return result
+
+    mcp.call("launch", False, generation=generation, action=dict(kind="open"))
+    assert launch("open")["data"]["owner"] == "agent"
+    mcp.call("launch", False, generation=generation-1, if_revision=rev, action=dict(kind="back"))
+    mcp.call("export", False, preview=True)
+    mcp.call("edit", False, if_revision=rev, edits=[dict(op="tempo", bpm=109)])
+    launch("fire", clips=[2])
+    desk.wait(lambda m: m["kind"] == "pulse" and m["playing"] and m["beat"] > .2 and max(m["peaks"]) > 0)
+    assert launch("finish", grid="now")["data"]["phase"] == "review"
+    assert mcp.call("project") == original
+    take = launch("take")
+    assert take["revision"] > rev and mcp.call("variation")["data"]["side"] == "b"
+    mcp.call("compare", side="a")
+    assert mcp.call("project")["data"] == original["data"]
+    kept = mcp.call("keep", if_revision=take["revision"])
+    undone = mcp.call("undo", if_revision=kept["revision"])
+    desk.wait(lambda m: m["kind"] == "snapshot" and m["generation"] == undone["revision"])
+    assert mcp.call("project")["data"] == original["data"]
+    print("Jam: musician ownership and generation guards, MCP fired Low Tide clip with real peak, finished, staged B, kept from A and undid: OK")
+
+
 def editor(mcp, source, sdk):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "studio/check"))
     from control import Feed
@@ -685,6 +792,7 @@ def editor(mcp, source, sdk):
         take = mcp.call("propose", **request)
         desk.wait(lambda m: m["kind"] == "snapshot" and m["side"] == "b" and m["generation"] == take["revision"])
         simultaneous(mcp, desk, take["revision"])
+        jam(mcp, desk)
         if env.get("CADENCE_CATALOG"):
             score(mcp, desk)
     finally:
@@ -741,6 +849,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
         try:
             mcp.rpc("initialize", {"protocolVersion": "2025-11-25"})
             editor(mcp, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+            unavailable(mcp, sys.argv[2])
             if len(sys.argv) > 4:
                 draft(mcp, sys.argv[4])
         finally:
