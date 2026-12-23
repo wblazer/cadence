@@ -1,8 +1,17 @@
 namespace cadence_device
 
+@repr(C)
+@derive(Copy)
+pub struct Command {
+    value: f64 = 0.0
+    track: u64 = 0
+    op: i32 = 0
+    key: u8 = 0
+}
+
 priv extern service Audio {
-    fn lock() -> u64 = "cadence_device_lock"
-    fn unlock() = "cadence_device_unlock"
+    fn begin(mut commands: [Command]) -> u64 = "cadence_device_begin"
+    fn count() -> u64 = "cadence_device_count"
     fn render(handle: u64, mut samples: [f32]) = "cadence_device_render"
     fn preview(mut samples: [f32]) -> u64 = "cadence_device_preview"
     fn submit(samples: [f32]) -> i32 = "cadence_device_submit"
@@ -11,6 +20,9 @@ priv extern service Audio {
     fn copy(mut samples: [f32]) -> i32 = "cadence_device_copy"
     fn write(bytes: [u8]) -> i32 = "cadence_device_write"
     fn play(handle: u64, playing: i32) = "cadence_renderer_play"
+    fn seek(handle: u64, beat: f64) = "cadence_renderer_seek"
+    fn panic(handle: u64) = "cadence_renderer_panic"
+    fn note(handle: u64, track: u64, key: u8, velocity: f32) = "cadence_renderer_note"
 }
 
 priv fn limit(x: f32) -> f32 {
@@ -22,13 +34,23 @@ pub fn output_loop(frames: u64) -> i32 needs { Audio } {
     if frames < 1 || frames > 512 { return -1 }
     let block: [f32; 1024] = [0.0; 1024]
     let audition: [f32; 1024] = [0.0; 1024]
+    let commands: [Command; 258] = [Command {}; 258]
     let n = frames * 2
     while true {
-        let r = Audio.lock()
-        if r == 0 { Audio.unlock(); return 0 }
+        let r = Audio.begin(mut commands)
+        if r == 0 { return 0 }
+        for i in 0u64..Audio.count() {
+            let c = commands[i]
+            match c.op {
+                0 => Audio.play(r,c.value.to_i32()),
+                1 => Audio.seek(r,c.value),
+                2 => Audio.panic(r),
+                3 => Audio.note(r,c.track,c.key,c.value.to_f32()),
+                _ => {},
+            }
+        }
         Audio.render(r, mut block[0..n])
         let used = Audio.preview(mut audition[0..n])
-        Audio.unlock()
         for i in 0..n {
             let extra = if i < used { audition[i] } else { 0.0 }
             block[i] = limit(block[i] + extra)

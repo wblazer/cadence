@@ -59,7 +59,6 @@ priv fn dev_connect(mut h: Host, d: DeviceState, mute: bool) -> Reply needs { De
     h.device = d.clone()
     h.device.state = if mute { "released" } else if rc == 0 { "unavailable" } else { "streaming" }
     h.device.problem = if rc == 0 { dev_text(0) } else { "" }
-    h.engine = if rc == 0 { "No output · ${h.device.problem}" } else if mute { "Silent" } else { "ALSA · ${dev_rate(d)} Hz" }
     Reply { message: h.device.problem.clone() }
 }
 
@@ -97,7 +96,6 @@ pub fn device_tick(mut h: Host) needs { DeviceIO } {
     if info[3] != 0.0 && h.device.state == "streaming" {
         h.device.state = "unavailable"
         h.device.problem = "Audio output disconnected"
-        h.engine = "No output"
     }
     h.device.seconds = info[4]
     h.device.peak = info[5].to_f32()
@@ -133,7 +131,7 @@ pub fn device_pulse(h: Host) -> str {
     }
     let name = if d.state != "streaming" { "" } else if d.output == "" { "default" } else { d.output }
     let problem = if d.interrupted { "Input interrupted; stop to review partial audio" } else { d.problem.clone() }
-    let audio = "\"device\":${j_quote(name)},\"output\":${j_quote(d.state)},\"problem\":${j_quote(problem)},\"sample_rate\":${dev_rate(d)},\"xruns\":${d.xruns},\"silent\":${h.silent},\"busy\":false"
+    let audio = "\"device\":${j_quote(name)},\"output\":${j_quote(d.state)},\"problem\":${j_quote(problem)},\"sample_rate\":${dev_rate(d)},\"xruns\":${d.xruns},\"silent\":${h.silent},\"busy\":0"
     "${audio},\"take\":${take},\"left\":${std.json.encode<f32>(d.left)},\"right\":${std.json.encode<f32>(d.right)},\"peaks\":${std.json.encode<Vec<f32>>(d.peaks)},\"stereo\":${std.json.encode<Vec<f32>>(d.stereo)}"
 }
 

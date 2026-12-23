@@ -10,6 +10,13 @@
 #include <unistd.h>
 
 static pthread_mutex_t gate = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t boundary = PTHREAD_COND_INITIALIZER;
+typedef struct { double value; uint64_t track; int32_t op; uint8_t key; } Command;
+static Command queue[256];
+static size_t queued, dispatched, tracks;
+static int rendering, resume, playing;
+static double beat;
+static float *levels;
 static pthread_t output, input;
 static CadenceRenderer *live;
 static snd_pcm_t *sink, *source;
@@ -76,9 +83,10 @@ int32_t cadence_device_port(int32_t index, int32_t capture, uint8_t *dst, size_t
 }
 
 static int pcm(snd_pcm_t **p, const uint8_t *name, size_t n, int capture) {
-    char path[1024];
-    if (!text(path, sizeof path, name, n)) return fail("Invalid ALSA device name");
-    int rc = snd_pcm_open(p, n ? path : "default", capture ? SND_PCM_STREAM_CAPTURE : SND_PCM_STREAM_PLAYBACK,
+    char path[1028] = "plug";
+    if (!text(path+4, sizeof path-4, name, n)) return fail("Invalid ALSA device name");
+    const char *port = !n ? "default" : !strncmp(path+4,"hw:",3) ? path : path+4;
+    int rc = snd_pcm_open(p, port, capture ? SND_PCM_STREAM_CAPTURE : SND_PCM_STREAM_PLAYBACK,
                           SND_PCM_NONBLOCK);
     if (rc < 0) { *p = NULL; return fail(snd_strerror(rc)); }
     rc = snd_pcm_set_params(*p, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
@@ -91,22 +99,48 @@ static int pcm(snd_pcm_t **p, const uint8_t *name, size_t n, int capture) {
     return 1;
 }
 
-uint64_t cadence_device_lock(void) {
+uint64_t cadence_device_begin(Command *commands, size_t cap) {
     pthread_mutex_lock(&gate);
+    if (quitting || !live || cap < queued+2) {
+        pthread_mutex_unlock(&gate);
+        return 0;
+    }
+    rendering = 1;
+    dispatched = 0;
+    if (resume) {
+        commands[dispatched++] = (Command){.op = 1, .value = beat};
+        commands[dispatched++] = (Command){.op = 0, .value = playing};
+        resume = 0;
+    }
+    memcpy(commands+dispatched, queue, queued*sizeof(Command));
+    dispatched += queued;
+    for (size_t i = 0; i < queued; i++) {
+        if (queue[i].op == 0) playing = queue[i].value != 0;
+        if (queue[i].op == 1) beat = queue[i].value;
+    }
+    queued = 0;
+    pthread_cond_broadcast(&boundary);
+    pthread_mutex_unlock(&gate);
     return (uintptr_t)live;
 }
 
-void cadence_device_unlock(void) { pthread_mutex_unlock(&gate); }
+uint64_t cadence_device_count(void) { return dispatched; }
 
 void cadence_device_render(uint64_t r, float *samples, size_t n) {
     cadence_renderer_render((CadenceRenderer *)(uintptr_t)r, samples, n/2);
 }
 
 uint64_t cadence_device_preview(float *samples, size_t n) {
-    if (position >= length) return 0;
+    pthread_mutex_lock(&gate);
+    beat = cadence_renderer_beat(live);
+    playing = cadence_renderer_playing(live);
+    cadence_renderer_meters(live, levels, tracks ? levels+2 : NULL, tracks);
     if (n > length-position) n = length-position;
-    memcpy(samples, review+position, n*sizeof(float));
+    if (n) memcpy(samples, review+position, n*sizeof(float));
     position += n;
+    rendering = 0;
+    pthread_cond_broadcast(&boundary);
+    pthread_mutex_unlock(&gate);
     return n;
 }
 
@@ -136,14 +170,19 @@ int32_t cadence_device_submit(const float *samples, size_t n) {
         if (rc > 0) offset += 2*rc;
         else if (!recover(sink, rc ? (int)rc : -EAGAIN)) lost = 1;
     }
-    if (!quitting) pace(n/2);
+    if (!quitting && (!sink || lost || snd_pcm_type(sink) == SND_PCM_TYPE_NULL ||
+                      snd_pcm_type(sink) == SND_PCM_TYPE_FILE)) pace(n/2);
     return !quitting;
 }
 
 static void *output_thread(void *arg) {
     (void)arg;
     cadence_device_output_loop(block);
+    pthread_mutex_lock(&gate);
     if (!quitting) lost = 1;
+    rendering = 0;
+    pthread_cond_broadcast(&boundary);
+    pthread_mutex_unlock(&gate);
     return NULL;
 }
 
@@ -171,15 +210,20 @@ int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media,
     CadenceRenderer *next = prepare(json, n, media, m, rate, 0);
     if (!next) return -1;
     if (mode && take) { cadence_renderer_free(next); return fail("Finish the take first"); }
+    size_t count_tracks = cadence_renderer_tracks(next);
+    float *buffer = calloc(count_tracks+1, 2*sizeof(float));
+    if (!buffer) { cadence_renderer_free(next); return fail("Cannot allocate meters"); }
     if (mode) close_output();
     pthread_mutex_lock(&gate);
+    while (rendering) pthread_cond_wait(&boundary, &gate);
     CadenceRenderer *old = live;
-    if (old) {
-        cadence_renderer_seek(next, cadence_renderer_beat(old));
-        cadence_renderer_play(next, cadence_renderer_playing(old));
-    }
+    float *prior = levels;
+    levels = buffer;
+    tracks = count_tracks;
+    resume = old != NULL;
     live = next;
     pthread_mutex_unlock(&gate);
+    free(prior);
     if (old) cadence_renderer_free(old);
     if (!mode) return 1;
     hz = rate;
@@ -198,31 +242,25 @@ int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media,
 
 void cadence_device_control(int32_t op, double value, uint64_t track, uint8_t key) {
     pthread_mutex_lock(&gate);
-    if (live) {
-        switch (op) {
-            case 0: cadence_renderer_play(live, value != 0); break;
-            case 1: cadence_renderer_seek(live, value); break;
-            case 2: cadence_renderer_panic(live); position = length; break;
-            case 3: cadence_renderer_note(live, track, key, (float)value); break;
-        }
-    }
+    while (queued == 256 && running && !lost) pthread_cond_wait(&boundary, &gate);
+    if (running && queued < 256) queue[queued++] = (Command){value, track, op, key};
+    if (op == 2) position = length;
     pthread_mutex_unlock(&gate);
 }
 
-uint64_t cadence_device_tracks(void) {
-    pthread_mutex_lock(&gate);
-    size_t n = live ? cadence_renderer_tracks(live) : 0;
-    pthread_mutex_unlock(&gate);
-    return n;
-}
+uint64_t cadence_device_tracks(void) { return tracks; }
 
 void cadence_device_snapshot(double *info, size_t count, float *meters, size_t n) {
     if (count < 8 || n < 2) return;
     pthread_mutex_lock(&gate);
-    if (live) {
-        info[0] = cadence_renderer_beat(live);
-        info[1] = cadence_renderer_playing(live);
-        cadence_renderer_meters(live, meters, n > 2 ? meters+2 : NULL, (n-2)/2);
+    if (live && n == 2+2*tracks) {
+        info[0] = beat;
+        info[1] = playing;
+        for (size_t i = 0; i < queued; i++) {
+            if (queue[i].op == 0) info[1] = queue[i].value;
+            if (queue[i].op == 1) info[0] = queue[i].value;
+        }
+        memcpy(meters, levels, n*sizeof(float));
     }
     info[2] = xruns;
     info[3] = lost;
@@ -236,7 +274,10 @@ void cadence_device_snapshot(double *info, size_t count, float *meters, size_t n
 int32_t cadence_device_read(float *samples, size_t n) {
     while (!finishing) {
         snd_pcm_sframes_t rc = snd_pcm_readi(source, samples, n/2);
-        if (rc > 0) { pace(rc); return (int32_t)rc; }
+        if (rc > 0) {
+            if (snd_pcm_type(source) == SND_PCM_TYPE_NULL || snd_pcm_type(source) == SND_PCM_TYPE_FILE) pace(rc);
+            return (int32_t)rc;
+        }
         if (rc == -EPIPE || !recover(source, rc ? (int)rc : -EAGAIN)) return -1;
     }
     return 0;
@@ -351,6 +392,11 @@ void cadence_device_stop(void) {
     discard();
     if (live) cadence_renderer_free(live);
     live = NULL;
+    free(levels);
+    levels = NULL;
+    tracks = queued = playing = 0;
+    beat = 0;
+    xruns = 0;
     if (devices) snd_device_name_free_hint(devices);
     devices = NULL;
 }
