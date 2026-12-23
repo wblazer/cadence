@@ -10,6 +10,7 @@ pub struct StorageState {
     backed_up: u64 = 0
     due: u64 = 0
     warning: str = ""
+    link: StorageLink = StorageLink {}
 }
 
 priv fn storage_env(key: str) -> str needs { std.sys.Env } {
@@ -181,17 +182,22 @@ priv fn storage_backup(mut h: Host) -> str needs { StorageOS } {
     ""
 }
 
-pub fn storage_tick(mut h: Host) needs { StorageOS } {
+pub fn storage_tick(mut h: Host) needs { HostIO } {
     if h.side != "" || h.recording || h.now < h.hand_until || h.project.is_empty() { return }
+    if !h.score_path.is_empty() { storage_score_tick(mut h) }
     if !h.dirty || h.storage.backed_up == h.generation { h.storage.due = 0; return }
     if h.storage.due == 0 { h.storage.due = h.now + 5000 }
     if h.now < h.storage.due { return }
     let warning = storage_backup(mut h)
+    if warning != "" && warning != h.storage.warning { host_report(mut h,Reply { error: warning.clone() }) }
     h.storage.warning = move warning
     h.storage.due = h.now + 15000
 }
 
-pub fn storage_stop(mut h: Host) needs { StorageOS } {
+pub fn storage_stop(mut h: Host) needs { HostIO } {
+    if h.score_path != "" && h.side == "" && !h.recording && !h.score_trouble && h.storage.link.page.music.project != h.project {
+        let _ = storage_score_action(mut h,"flush","{}")
+    }
     if h.dirty && h.side == "" && h.storage.backed_up != h.generation { let _ = storage_backup(mut h) }
     storage_release(h.storage.lease)
     h.storage.lease = -1

@@ -1,0 +1,181 @@
+namespace host
+
+priv const STORAGE_KNOBS: str = "tone resonance morph fm motion width detune attack decay sustain release lfo layer"
+
+priv struct StoragePage {
+    text: str = ""
+    score: str = ""
+    stamp: str = ""
+    companion: str = ""
+    music: StorageMusic = StorageMusic {}
+    revision: u64 = 0
+}
+
+priv struct StorageLink {
+    page: StoragePage = StoragePage {}
+    trail: Vec<StoragePage> = []
+    poll: u64 = 0
+    pending: str = ""
+    blocked: str = ""
+    push: u64 = 0
+    observed: u64 = 0
+    checkpoint: u64 = 0
+}
+
+priv fn storage_mark() -> str needs { StorageOS } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_hex(StorageOS.random() & 4294967295,8,.Lower)
+    bytes.into_str() ?? ""
+}
+
+priv fn storage_title(project: str, mark: str) -> str {
+    let name = j_str(project,"name")
+    let end: u64 = 0
+    for _ in 0..40 {
+        if end >= name.len() { break }
+        end += std.text.scalar_len(name.byte(end))
+    }
+    j_set(project,"name",j_quote("${name[0..end].trim()} · studio $mark"))
+}
+
+priv fn storage_known(obj: str, fields: str) -> bool {
+    let accepted = " $fields "
+    for key in j_keys(obj) { if !accepted.contains(" $key ") { return false } }
+    true
+}
+
+priv fn storage_patch_text(track: str, prior: str, catalog: Vec<str>) -> (str,str) {
+    let patch = j_get(track,"patch")
+    let plugins = j_items(j_get(track,"plugins"))
+    let hosted = !plugins.is_empty() && j_str(plugins[0],"kind") == "instrument" && !j_bool(plugins[0],"bypass")
+    let previous = j_str(prior,"sound")
+    if !hosted && j_u64(track,"sample_source") == 0 && (prior == "" || previous != "") {
+        for row in catalog {
+            let name = j_str(row,"name")
+            let preset = j_get(row,"patch")
+            if preset == patch { return (name.clone(),"[]") }
+            if previous == "" || std.text.ascii_lower_str(name) != std.text.ascii_lower_str(previous) { continue }
+            let tweaks: Vec<str> = []
+            let candidate = preset.clone()
+            for key in STORAGE_KNOBS.split(" ") {
+                let field = storage_control(key)
+                let value = j_get(patch,field)
+                if value == "" || value == j_get(preset,field) { continue }
+                tweaks.push("{\"key\":${j_quote(key)},\"value\":$value}")
+                candidate = j_set(candidate,field,value)
+            }
+            if candidate == patch { return (previous.clone(),j_array(tweaks)) }
+        }
+    }
+    let controls: Vec<str> = []
+    if previous == "" {
+        for tweak in j_items(j_get(prior,"tweaks")) {
+            let key = j_str(tweak,"key")
+            let value = j_get(patch,storage_control(key))
+            if value != "" { controls.push("{\"key\":${j_quote(key)},\"value\":$value}") }
+        }
+    }
+    ("",j_array(controls))
+}
+
+priv fn storage_describe(project: str, page: StoragePage, force: bool) -> str needs { StorageOS, std.sys.Env } fails { StorageProblem } {
+    let old = j_get(page.score,"tracks")
+    let source = storage_resource("presets.json")
+    let catalog = if source.error == "" && j_valid(source.data) { j_items(source.data) } else { [] }
+    let mark = j_str(page.score,"studio")
+    let companion = force || page.companion != "" || !storage_known(project,"version name bpm length loop_start loop_end looping swing metronome master conductor inserts tracks") || storage_or(project,"inserts","[]") != "[]"
+    let tracks: Vec<str> = []
+    for track in j_items(j_get(project,"tracks")) {
+        let id = j_u64(track,"id")
+        let prior = j_find(old,id)
+        let (sound,tweaks) = storage_patch_text(track,prior,catalog)
+        if sound == "" || j_u64(track,"color") != tracks.len() % 10 || storage_or(track,"automation","[]") != "[]" ||
+            storage_or(track,"inserts","[]") != "[]" || !storage_known(track,"id name color gain pan reverb delay solo muted clips patch inserts automation") { companion = true }
+        let patch = j_get(track,"patch")
+        let kit = j_str(patch,"instrument") == "kit" && j_get(patch,"graph") == ""
+        let row = storage_fields("{\"id\":$id,\"sound\":${j_quote(sound)},\"kit\":$kit,\"tweaks\":$tweaks}",track,"name gain pan muted solo reverb delay")
+        let clips: Vec<str> = []
+        for clip in j_items(j_get(track,"clips")) {
+            if !storage_known(clip,"id name start length muted notes") { companion = true }
+            let audio = j_get(clip,"audio") != "" && j_get(clip,"audio") != "null"
+            let part = storage_fields("{\"audio\":$audio}",clip,"id name start length muted")
+            let notes: Vec<str> = []
+            for note in j_items(j_get(clip,"notes")) {
+                let from = page.music.places.lookup(j_u64(note,"id")) ?? 0
+                notes.push("{\"pitch\":${j_get(note,"pitch")},\"start\":${j_get(note,"start")},\"length\":${j_get(note,"length")},\"velocity\":${j_get(note,"velocity")},\"from\":$from}")
+                if !storage_known(note,"id pitch start length velocity") { companion = true }
+            }
+            clips.push(j_set(part,"notes",j_array(notes)))
+        }
+        tracks.push(j_set(row,"clips",j_array(clips)))
+    }
+    let map = j_get(project,"conductor")
+    let score = storage_fields("{}",project,"name length bpm loop_start loop_end looping master swing")
+    score = storage_fields(score,map,"tempos meters")
+    score = j_set(score,"click",storage_or(project,"metronome","false"))
+    if companion && mark == "" { mark = storage_mark() }
+    score = j_set(score,"studio",j_quote(mark))
+    j_set(score,"tracks",j_array(tracks))
+}
+
+priv fn storage_page(text: str, base: str, next: u64) -> StoragePage needs { StorageOS, std.sys.Env } fails { StorageProblem } {
+    storage_require(text.len() <= STORAGE_SCORE_LIMIT,"The score exceeds 8 MiB.")?
+    let score = storage_notate("read",text,"")?
+    let music = storage_assemble(score,base,next)?
+    StoragePage { text: text.clone(), score: move score, music: move music }
+}
+
+priv fn storage_render(project: str, page: StoragePage, next: u64, force: bool) -> StoragePage needs { StorageOS, std.sys.Env } fails { StorageProblem } {
+    let score = storage_describe(project,page,force)?
+    let text = storage_notate("write",page.text,score)?
+    let written = storage_page(text,project,next)?
+    storage_require(j_str(written.score,"studio") == j_str(score,"studio"),"Could not verify the score's studio mark.")?
+    storage_require(written.music.places.len() == storage_note_count(project),"Could not verify every written note.")?
+    written.music.project = project.clone()
+    written
+}
+
+priv fn storage_note_count(project: str) -> u64 {
+    let count: u64 = 0
+    for t in j_items(j_get(project,"tracks")) {
+        for c in j_items(j_get(t,"clips")) { count += j_items(j_get(c,"notes")).len() }
+    }
+    count
+}
+
+priv fn storage_write_page(h: Host, path: str, before: StoragePage, mut page: StoragePage) needs { StorageOS } fails { StorageProblem } {
+    let text = storage_current(path)
+    let side = "$path.cadence"
+    let stamp = storage_current(side)
+    storage_require(text == before.stamp && stamp == before.companion,"Score or studio file changed on disk. Check both files before saving.")?
+    let mark = j_str(page.score,"studio")
+    let previous = StorageFile {}
+    if mark != "" {
+        if stamp != "" {
+            previous = storage_read(side,STORAGE_LIMIT)
+            storage_require(previous.error == "" && previous.stamp == stamp,"The studio file changed. No files were written.")?
+        }
+        let gathered = storage_gather(h,page.music.project,side)
+        storage_require(gathered.error == "",gathered.error)?
+        let data = storage_title(page.music.project,mark)
+        if data != previous.text {
+            let saved = storage_atomic(side,data,stamp)
+            storage_require(saved.error == "",saved.error)?
+            page.companion = move saved.stamp
+        } else { page.companion = stamp.clone() }
+    } else {
+        storage_require(stamp == "","A studio file already exists here. Choose another name.")?
+    }
+    if page.text == before.text && text == storage_current(path) { page.stamp = text.clone(); return }
+    let saved = storage_atomic(path,page.text,text)
+    if saved.error != "" {
+        if page.companion != stamp {
+            if stamp != "" {
+                let restored = storage_atomic(side,previous.text,page.companion)
+                storage_require(restored.error == "","Check $side and $path before continuing. The score changed while saving its companion.")?
+            } else { fail StorageProblem { message: "Score not saved. A studio copy remains at $side. ${saved.error}" } }
+        }
+        fail StorageProblem { message: saved.error.clone() }
+    }
+    page.stamp = move saved.stamp
+}

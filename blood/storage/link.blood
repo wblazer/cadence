@@ -1,0 +1,186 @@
+namespace host
+
+priv fn storage_status(mut h: Host, text: str, trouble: bool, conflict: bool) {
+    h.score_status = text.clone()
+    h.score_trouble = trouble
+    h.score_conflict = conflict
+    h.refresh = true
+}
+
+priv fn storage_record(mut h: Host, page: StoragePage, status: str, clean: bool) {
+    let link = h.storage.link
+    if link.page.text != "" && link.page.text != page.text {
+        h.storage.link.trail.push(link.page.clone())
+        let bytes: u64 = 0
+        for item in h.storage.link.trail { bytes += item.music.project.len() + item.text.len() + item.score.len() }
+        while h.storage.link.trail.len() > 24 || bytes > 33554432 {
+            let first = h.storage.link.trail.remove(0) ?? StoragePage {}
+            bytes -= first.music.project.len() + first.text.len() + first.score.len()
+        }
+    }
+    h.storage.link.page = page.clone()
+    h.storage.link.page.revision = if clean { h.document } else { 0u64 }
+    h.storage.link.observed = h.document
+    h.storage.link.pending = ""
+    h.storage.link.blocked = ""
+    h.storage.link.push = if clean { 0u64 } else { h.now + 350 }
+    if h.path == "" && clean { h.checkpoint = h.document; h.dirty = false }
+    let idle = std.json.decode<Vec<str>>(j_get(page.score,"idle")) ?? []
+    let message = if idle.is_empty() { status.clone() } else { "$status · ${std.text.join(idle," · ")}" }
+    storage_status(mut h,message,false,false)
+}
+
+priv fn storage_open_score(mut h: Host, path: str) needs { HostIO } fails { StorageProblem } {
+    let file = storage_read(path,STORAGE_SCORE_LIMIT)
+    storage_require(file.error == "",file.error)?
+    let score = storage_notate("read",file.text,"")?
+    let mark = j_str(score,"studio")
+    let side = "$path.cadence"
+    let source = storage_current(side)
+    let base = ""
+    let next: u64 = 1
+    if mark != "" || source != "" {
+        let saved = storage_read(side,STORAGE_LIMIT)
+        storage_require(saved.error == "" && saved.stamp == source,"Missing or unreadable studio file: $side. Restore the matching companion.")?
+        let valid = model_validate(saved.text)
+        storage_require(valid.error == "","Invalid studio file: ${valid.error}")?
+        storage_require(mark == "" || j_str(saved.text,"name").ends_with(" · studio $mark"),"Wrong studio file for $path. Restore the companion marked $mark.")?
+        let media = storage_media(saved.text,"$side.media","${h.storage.root}/media","")
+        storage_require(media.error == "",media.error)?
+        next = std.json.decode<u64>(valid.data) ?? 1
+        base = move saved.text
+    }
+    let music = storage_assemble(score,base,next)?
+    let page = StoragePage { text: file.text.clone(), score: move score, stamp: file.stamp.clone(), companion: source.clone(), music: move music }
+    let result = storage_replace(mut h,page.music.project,"","$side.media","",false)
+    storage_require(result.error == "",result.error)?
+    h.score_path = path.clone()
+    let notice = if mark == "" && source != "" { "Linked with a legacy studio file · check its sounds" } else { "Linked · ${storage_base(path)}" }
+    storage_record(mut h,page,notice,!page.music.retime)
+}
+
+priv fn storage_link(mut h: Host, path: str) needs { HostIO } fails { StorageProblem } {
+    storage_require(h.score_path == "","Unlink the current score first.")?
+    storage_require(storage_current(path) == "" && storage_current("$path.cadence") == "","Choose a new score name. Existing files were not replaced.")?
+    let empty = StoragePage {}
+    let page = storage_render(h.project,empty,h.next_id,true)?
+    storage_write_page(h,path,empty,mut page)?
+    h.score_path = path.clone()
+    h.storage.link.checkpoint = h.checkpoint
+    storage_record(mut h,page,"Linked · ${storage_base(path)}",true)
+}
+
+priv fn storage_push(mut h: Host) needs { HostIO } fails { StorageProblem } {
+    let before = h.storage.link.page
+    let page = StoragePage {}
+    for i in 0..h.storage.link.trail.len() {
+        let old = h.storage.link.trail[h.storage.link.trail.len() - 1 - i]
+        if old.revision == h.document && old.music.project == h.project && j_str(before.score,"studio") == j_str(old.score,"studio") {
+            page = old.clone()
+            break
+        }
+    }
+    if page.text == "" { page = storage_render(h.project,before,h.next_id,false)? }
+    storage_write_page(h,h.score_path,before,mut page)?
+    storage_record(mut h,page,"Saved · ${storage_base(h.score_path)}",true)
+}
+
+priv fn storage_pull(mut h: Host, prefer: str) needs { HostIO } fails { StorageProblem } {
+    let file = storage_read(h.score_path,STORAGE_SCORE_LIMIT)
+    storage_require(file.error == "",file.error)?
+    let before = h.storage.link.page
+    let side = storage_current("${h.score_path}.cadence")
+    storage_require(side == before.companion,"The studio companion changed. Reopen the pair or save a native copy first.")?
+    if prefer == "cadence" {
+        let save = "${h.score_path}.other-${StorageOS.random()}.score"
+        let backup = storage_atomic(save,file.text,"")
+        storage_require(backup.error == "","Could not preserve the outside edit: ${backup.error}")?
+        let target = before.clone()
+        target.text = file.text.clone()
+        target.stamp = file.stamp.clone()
+        let page = storage_render(h.project,before,h.next_id,false)?
+        storage_write_page(h,h.score_path,target,mut page)?
+        storage_record(mut h,page,"Kept Cadence · other text in ${storage_base(save)}",true)
+        return
+    }
+    if file.text != before.text && file.text.contains("change") {
+        let strays = storage_notate("strays",before.text,file.text)?
+        storage_require(strays == "",strays)?
+    }
+    let page = storage_page(file.text,before.music.project,h.next_id)?
+    storage_require(j_str(page.score,"studio") == j_str(before.score,"studio"),"The studio mark changed. Restore the original mark or reopen the score.")?
+    page.stamp = file.stamp.clone()
+    page.companion = side.clone()
+    let next = page.music.project.clone()
+    if prefer == "" {
+        next = storage_merge(before.music.project,h.project,page.music.project) catch {
+            StorageProblem { message } => { h.score_conflict = true; fail StorageProblem { message: message.clone() } }
+        }
+    }
+    let merged = next != page.music.project || page.music.retime
+    if h.project != next {
+        let result = host_commit(mut h,next,"Edit score")
+        storage_require(result.error == "",result.error)?
+    }
+    let text = if merged { "Merged score · saving changes" } else { "Read · ${storage_base(h.score_path)}" }
+    storage_record(mut h,page,text,!merged)
+}
+
+priv fn storage_score_action(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
+    try {
+        let path = j_str(request,"path")
+        if action == "open" || action == "link_score" {
+            storage_require(path.starts_with("/") && std.text.ascii_lower_str(path).ends_with(".score"),"Choose an absolute .score path.")?
+            if action == "open" { storage_open_score(mut h,path)? } else { storage_link(mut h,path)? }
+        } else {
+            storage_require(h.score_path != "","No score is linked.")?
+            if action == "unlink_score" {
+                if h.path == "" { h.checkpoint = h.storage.link.checkpoint; h.dirty = h.document != h.checkpoint }
+                h.storage.link = StorageLink {}
+                h.score_path = ""
+                storage_status(mut h,"",false,false)
+                return Reply { message: "Score unlinked. Both files are unchanged." }
+            }
+            if action == "resolve_score" {
+                let keep = j_str(request,"keep")
+                storage_require(h.score_conflict && (keep == "cadence" || keep == "file"),"Choose the file or Cadence to resolve a current conflict.")?
+                storage_require(h.storage.link.blocked == storage_current(h.score_path),"The file changed again. Review the latest edit first.")?
+                storage_pull(mut h,keep)?
+            } else {
+                storage_require(!h.score_trouble,h.score_status)?
+                storage_require(storage_current(h.score_path) == h.storage.link.page.stamp,"There is a new edit on disk. Wait for the score to refresh.")?
+                storage_push(mut h)?
+            }
+        }
+        Reply { message: h.score_status.clone() }
+    } catch { StorageProblem { message } => Reply { error: message.clone() } }
+}
+
+priv fn storage_score_tick(mut h: Host) needs { HostIO } {
+    if h.now < h.storage.link.poll { return }
+    h.storage.link.poll = h.now + 100
+    let stamp = storage_current(h.score_path)
+    if h.document != h.storage.link.observed {
+        h.storage.link.observed = h.document
+        h.storage.link.push = h.now + 400
+        h.storage.link.blocked = ""
+    }
+    if h.score_trouble && h.storage.link.blocked == stamp { return }
+    let changed = stamp != h.storage.link.page.stamp
+    if changed && h.storage.link.pending != stamp { h.storage.link.pending = stamp.clone(); return }
+    try {
+        if changed {
+            storage_pull(mut h,"")?
+        } else if h.storage.link.push > 0 && h.now >= h.storage.link.push {
+            storage_push(mut h)?
+        } else if storage_current("${h.score_path}.cadence") != h.storage.link.page.companion {
+            fail StorageProblem { message: "The companion changed or disappeared. Save a native copy before reopening." }
+        }
+    } catch {
+        StorageProblem { message } => {
+            h.storage.link.blocked = stamp.clone()
+            let conflict = h.score_conflict
+            storage_status(mut h,message,true,conflict)
+        }
+    }
+}
