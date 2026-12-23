@@ -35,8 +35,8 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("recall_patch", "!name:s !track:u propose:b", "Apply a saved sound; pass propose:true for an editable B comparison.", false),
         agent_spec("recover", "!slot:u", "Open a recovery slot after confirming with the musician.", false),
         agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Ask first. Use a managed name from cadence_files.imports, never a path. Import audio or MIDI at beat (default 0); set sampler:true for a playable audio source or alongside:[other audio names] for stems as one undo.", false),
-        agent_spec("stretch", "clip:u seconds:n beats:n bars:u semitones:n mode:s anchors:list restore:b", "Stage a time or pitch change to an audio clip, or restore:true alone for the original source window. Check status.stretch for progress.", false),
-        agent_spec("cancel_stretch", "!job:u", "Cancel a pending stretch by the job ID in status.stretch.", false),
+        agent_spec("stretch", "clip:positive_id bars:positive_id beats:duration seconds:duration semitones:shift mode:stretch_mode anchors:pins restore:b", "Stage the selected audio clip as B without playing. Choose bars or beats to follow tempo, seconds for fixed time, or semitones alone. Use restore:true alone for the original window. Check inspect.stretch for job state, then read the new revision before comparing.", false),
+        agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running stretch by job ID from inspect.stretch. This never discards a ready B.", false),
         agent_spec("export", "name:s format:wav sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV to the managed Exports folder. Use preview:true to calculate size without writing. Selection means clip bounds, not solo. Ask before writing or replacing. Pin if_revision and if_side.", false),
         agent_spec("variation", "clip:u offset:u limit:limit", "Compare A and B by stable IDs regardless of the selected side. Pass clip and offset to page changed rows.", true),
         agent_spec("edit", "label:s !edits:edits", "Apply one ordered edit batch immediately as one undo step. Ask first; prefer propose.", false),
@@ -86,6 +86,14 @@ priv fn agent_schema_field(kind: str) -> str {
     }
     if kind == "ids" { return "{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0}}" }
     if kind == "names" { return "{\"type\":\"array\",\"items\":{\"type\":\"string\"}}" }
+    if kind == "positive_id" { return "{\"type\":\"integer\",\"minimum\":1}" }
+    if kind == "duration" { return "{\"type\":\"number\",\"exclusiveMinimum\":0}" }
+    if kind == "shift" { return "{\"type\":\"number\",\"minimum\":-24,\"maximum\":24}" }
+    if kind == "stretch_mode" { return "{\"type\":\"string\",\"enum\":[\"music\",\"drums\"]}" }
+    if kind == "pins" {
+        let duration = agent_schema_field("duration")
+        return "{\"type\":\"array\",\"maxItems\":4096,\"description\":\"Ordered clip-relative input seconds to output beats. Use with beats or bars.\",\"items\":{\"type\":\"object\",\"required\":[\"seconds\",\"beat\"],\"additionalProperties\":false,\"properties\":{\"seconds\":$duration,\"beat\":$duration}}}"
+    }
     if kind == "list" { return "{\"type\":\"array\"}" }
     if kind == "empty" { return "{\"type\":\"array\",\"maxItems\":0}" }
     if kind == "obj" { return "{\"type\":\"object\"}" }
@@ -177,7 +185,21 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
         for id in j_items(raw) { if !agent_type_ok(id,"u") { return false } }
         return true
     }
-    if kind == "side" || kind == "panel" || kind == "wav" || kind == "range" || kind == "tail" {
+    if kind == "positive_id" { return (std.num.parse_u64(raw) ?? 0u64) > 0 }
+    if kind == "duration" || kind == "shift" {
+        let value = std.num.parse_f64(raw) ?? std.f64.INFINITY
+        return if kind == "duration" { std.f64.is_finite(value) && value > 0.0 } else { value.abs() <= 24.0 }
+    }
+    if kind == "pins" {
+        if !raw.starts_with("[") { return false }
+        let pins = j_items(raw)
+        if pins.len() > 4096 { return false }
+        for pin in pins {
+            if j_keys(pin).len() != 2 || !agent_type_ok(j_get(pin,"seconds"),"duration") || !agent_type_ok(j_get(pin,"beat"),"duration") { return false }
+        }
+        return true
+    }
+    if kind == "side" || kind == "panel" || kind == "wav" || kind == "range" || kind == "tail" || kind == "stretch_mode" {
         let word = j_quote(std.json.decode<str>(raw) ?? "")
         return j_items(j_get(agent_schema_field(kind),"enum")).contains(word)
     }
@@ -230,6 +252,11 @@ fn agent_check_request(line: str) -> str {
         }
     }
     if op == "edit" || op == "propose" { return agent_check_edits(j_get(cmd,"edits"),op == "propose") }
+    if op == "stretch" {
+        let targets = 0u64
+        for key in ["bars","beats","seconds"] { if j_get(cmd,key) != "" { targets += 1 } }
+        if targets > 1 { return "Choose one target: bars, beats or seconds" }
+    }
     ""
 }
 

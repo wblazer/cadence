@@ -76,6 +76,10 @@ def discovery(mcp):
     imports = tools["cadence_import"]["inputSchema"]
     assert {"if_revision", "name"} <= set(imports["required"])
     assert imports["properties"]["alongside"]["items"]["type"] == "string"
+    stretch = tools["cadence_stretch"]["inputSchema"]
+    assert "if_revision" in stretch["required"]
+    assert set(stretch["properties"]["anchors"]["items"]["required"]) == {"seconds", "beat"}
+    assert set(tools["cadence_cancel_stretch"]["inputSchema"]["required"]) == {"job", "if_revision"}
     mcp.rpc("tools/call", {"name": "cadence_approve_plugin"}, error=-32602)
     assert mcp.call("describe") == ctl("describe")
     assert mcp.call("describe", operation="track")["kind"] == "edit"
@@ -369,6 +373,7 @@ def managed_imports(mcp):
     for args in [dict(name=name, alongside=["two.wav"]), dict(name=name, sampler=True), dict(name="note.mid")]:
         receipt = mcp.call("import", **args, beat=2, if_revision=rev)
         created = receipt["data"]["created"]
+        assert receipt["data"]["selection"] == mcp.call("inspect")["data"]["selection"]
         assert len(created["tracks"]) == (2 if "alongside" in args else 1)
         project = mcp.call("project")["data"]
         assert "pcm_f32le" not in json.dumps(project)
@@ -378,6 +383,14 @@ def managed_imports(mcp):
             assert track["patch"]["sample"]["frame_count"] == 800
         elif "alongside" in args:
             assert all(t["clips"][0]["start"] == 2 for t in project["tracks"][-2:])
+            clip = receipt["data"]["selection"]["clip"]
+            assert clip in created["clips"]
+            guard = dict(if_revision=receipt["revision"], clip=clip, beats=.25)
+            mcp.call("stretch", False, **dict(guard, if_revision=rev))
+            for pins in [[{"beat": .1}], [{"seconds": .02, "beat": .1, "op": "keep"}], [3]]:
+                mcp.call("stretch", False, anchors=pins, **guard)
+            mcp.call("cancel_stretch", False, job=123, if_revision=receipt["revision"])
+            assert mcp.call("inspect")["data"]["stretch"] is None
         else:
             assert track["clips"][0]["notes"][0]["pitch"] == 60
         assert mcp.call("inspect")["data"]["undo"]["author"] == "agent"
@@ -433,6 +446,28 @@ def private_socket():
     with socket.socket(socket.AF_UNIX) as stale:
         stale.bind(str(address))
     print("Rejected relative, non-private, ordinary-file and symlink endpoints; left stale socket for startup")
+
+
+def wire_guards(mcp):
+    before = mcp.call("inspect")
+    command = dict(op="edit", edits=[dict(op="tempo", bpm=141)])
+    frame = json.dumps(dict(command=command, if_revision=before["revision"])).encode()
+    for packet in [frame, frame + b"\n" + frame + b"\n", b" " * 1048576 + frame + b"\n"]:
+        with socket.socket(socket.AF_UNIX) as stream:
+            stream.settimeout(5)
+            stream.connect(str(address))
+            stream.sendall(packet)
+            if len(packet) > 1048576:
+                assert "1 MiB" in json.loads(stream.recv(4096))["Err"]
+    identifier = "one-request"
+    read = dict(jsonrpc="2.0", id=identifier, method="tools/call", params=dict(name="cadence_inspect"))
+    cancel = dict(jsonrpc="2.0", method="notifications/cancelled", params=dict(requestId=identifier))
+    mcp.proc.stdin.write(b"".join(json.dumps(p).encode() + b"\n" for p in (read, read, cancel)))
+    mcp.proc.stdin.flush()
+    error = json.loads(mcp.proc.stdout.readline())
+    assert error["id"] == identifier and error["error"]["code"] == -32600
+    assert mcp.call("inspect")["revision"] == before["revision"]
+    print("Private wire: truncated, multi-frame and oversized writes did not commit. Duplicate MCP ID rejected, cancelled read dropped.")
 
 
 def simultaneous(mcp, desk, revision):
@@ -510,6 +545,13 @@ def editor(mcp, source, sdk):
         assert "hand edit" in mcp.call("propose", False, **request)["error"]
         mcp.call("select", False, track=t["id"])
         desk.send("gesture", active=False)
+        desk.send("device", do="midi_panel", open=True)
+        assert mcp.call("inspect")["data"]["editing_dialog"]
+        mcp.call("propose", False, **request)
+        assert mcp.call("project") == original
+        desk.send("device", do="midi_panel", open=False)
+        assert "editing_dialog" not in mcp.call("inspect")["data"]
+        print("MIDI panel: editing_dialog set and cleared, reads allowed, proposal blocked: OK")
         desk.send("record", enabled=True)
         mcp.call("stop", False)
         mcp.call("record", False, enabled=False, if_revision=desk.generation)
@@ -569,6 +611,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                     stream.connect(str(address))
                     stream.sendall(b'{"command":{"op":"keep","op":"status"}}\n')
                     assert "Err" in json.loads(stream.recv(4096))
+                wire_guards(mcp)
                 live(mcp)
                 listen(mcp)
                 studio_tools(mcp)

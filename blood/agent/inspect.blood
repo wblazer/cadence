@@ -199,12 +199,14 @@ pub fn agent_status(h: Host) -> str {
     let out = agent_pick(head,"name bpm length swing looping loop_start loop_end master metronome")
     out = out[0..out.len()-1].clone()
     out.push(",\"save_name\":${j_quote(name)},\"save_bound\":${!h.path.is_empty()},\"seconds\":${agent_number(model_seconds_at(head,length))},\"bars\":${model_bars_until(head,length)},\"tempo_changes\":${j_items(j_get(map,"tempos")).len()},\"meter_changes\":${j_items(j_get(map,"meters")).len()},\"next_id\":${h.next_id}")
-    out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":${h.now < h.hand_until},\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
+    let dragging = h.now < h.hand_until || (!h.midi.panel && midi_busy(h))
+    out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
+    out.push(",\"stretch\":${imports_status(h)}")
+    if h.midi.panel { out.push(",\"editing_dialog\":true") }
     if !h.score_path.is_empty() {
         out.push(",\"score\":{\"path\":${j_quote(h.score_path)},\"status\":${j_quote(h.score_status)},\"trouble\":${h.score_trouble},\"conflict\":${h.score_conflict}}")
     }
-    if h.midi.panel { out.push(",\"editing_dialog\":true") }
-    out.push(",\"stretch\":${imports_status(h)},\"tracks\":${j_array(rows)}}")
+    out.push(",\"tracks\":${j_array(rows)}}")
     out
 }
 
