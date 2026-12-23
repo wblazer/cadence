@@ -1,0 +1,122 @@
+namespace host
+
+priv fn storage_audio_id(id: str) -> bool {
+    if id.len() != 32 { return false }
+    for i in 0..32 {
+        let c = id.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn storage_pcm(data: [u8]) -> bool {
+    let i: u64 = 0
+    while i < data.len() {
+        if (std.bytes.load_u32_le(data,i) & 0x7fffffffu32) > 0x40800000u32 { return false }
+        i += 4
+    }
+    true
+}
+
+priv fn storage_header(data: [u8], rate: u32, size: u32) -> bool {
+    let header = std.bytes.Bytes.new()
+    header.push_str("RIFF")
+    header.push_u32_le(size + 36)
+    header.push_str("WAVEfmt ")
+    header.push_u32_le(16)
+    header.push_u16_le(3)
+    header.push_u16_le(2)
+    header.push_u32_le(rate)
+    header.push_u32_le(rate * 8)
+    header.push_u16_le(8)
+    header.push_u16_le(32)
+    header.push_str("data")
+    header.push_u32_le(size)
+    for i in 0..44 { if data[i] != header.byte(i) { return false } }
+    true
+}
+
+priv fn storage_stream(path: str, sample: str, out: i32) -> Reply needs { StorageOS } {
+    let disk = j_get(sample,"disk")
+    let frames = j_u64(disk,"frames")
+    let rate = j_u64(sample,"sample_rate")
+    let want = j_get(disk,"crc32")
+    if !path.starts_with("/") || !storage_audio_id(j_str(disk,"id")) || frames == 0 || frames > 536870906 ||
+        rate < 8000 || rate > 192000 || want == "" || j_get(sample,"pcm_f32le") != "" {
+        return Reply { error: "Invalid external media description for ${j_str(sample,"name")}." }
+    }
+    let dir = StorageOS.dir(storage_dir(path),0)
+    let missing = "Missing audio: $path. Restore the original .media folder."
+    if dir < 0 { return Reply { error: move missing } }
+    defer { StorageOS.close(dir) }
+    let fd = StorageOS.open(dir,storage_base(path),0)
+    if fd < 0 { return Reply { error: move missing } }
+    defer { StorageOS.close(fd) }
+    let stamp = storage_stamp(fd,1)
+    let size = frames * 8
+    let buf = std.bytes.Bytes.zeroed(262144)
+    if StorageOS.size(fd) != (size + 44).to_i64() || !storage_read_all(fd,mut buf,44) ||
+        !storage_header(buf.view_of(),rate.to_u32(),size.to_u32()) {
+        return Reply { error: "Unexpected audio size or WAV header: $path" }
+    }
+    if out >= 0 && !storage_write_all(out,buf.view_range(0,44)) { return Reply { error: "Cannot write audio header." } }
+    let remaining = size
+    let crc: u32 = 0
+    while remaining > 0 {
+        let n = if remaining > buf.len() { buf.len() } else { remaining }
+        if !storage_read_all(fd,mut buf,n) { return Reply { error: "Short audio read: $path" } }
+        let block = buf.view_range(0,n)
+        if !storage_pcm(block) { return Reply { error: "Invalid audio samples: $path" } }
+        crc = std.hash.crc32_from(crc,block)
+        if out >= 0 && !storage_write_all(out,block) { return Reply { error: "Cannot collect audio. Check disk space." } }
+        remaining -= n
+    }
+    if "$crc" != want || stamp.is_empty() || stamp != storage_at(dir,storage_base(path),1) {
+        return Reply { error: "Audio changed or failed checksum: $path. Restore the original recording." }
+    }
+    Reply {}
+}
+
+pub fn storage_check_audio(path: str, sample: str) -> Reply needs { StorageOS } {
+    storage_stream(path,sample,-1)
+}
+
+priv fn storage_copy_audio(source: str, sample: str, target: str, name: str) -> Reply needs { StorageOS } {
+    if target.is_empty() { return storage_check_audio(source,sample) }
+    let dir = StorageOS.dir(target,1)
+    if dir < 0 { return Reply { error: "Cannot open media folder: $target" } }
+    defer { StorageOS.close(dir) }
+    if storage_at(dir,name,1) != "" { return storage_check_audio("$target/$name",sample) }
+    let tmp = ".cadence-${StorageOS.random()}.tmp"
+    let fd = StorageOS.open(dir,tmp,1)
+    if fd < 0 { return Reply { error: "Cannot collect audio into $target" } }
+    defer { StorageOS.close(fd) }
+    let discard = true
+    defer { if discard { let _ = StorageOS.unlink(dir,tmp) } }
+    let result = storage_stream(source,sample,fd)
+    if result.error != "" { return result }
+    let installed = storage_install(dir,tmp,fd,name,"",mut discard)
+    Reply { error: move installed.error }
+}
+
+priv fn storage_media(project: str, source: str, cache: str, target: str) -> Reply needs { StorageOS } {
+    if !project.contains("\"disk\"") && !project.contains("\\u") { return Reply {} }
+    let samples: Vec<str> = []
+    for item in j_items(j_get(project,"media")) { samples.push(j_get(item,"sample")) }
+    for track in j_items(j_get(project,"tracks")) { samples.push(j_get(j_get(track,"patch"),"sample")) }
+    if j_get(project,"patch") != "" { samples.push(j_get(j_get(project,"patch"),"sample")) }
+    let found = false
+    for sample in samples {
+        let disk = j_get(sample,"disk")
+        if disk == "" || disk == "null" { continue }
+        let id = j_str(disk,"id")
+        if !storage_audio_id(id) { return Reply { error: "Invalid media ID." } }
+        let name = "$id.wav"
+        let path = if source != "" && storage_current("$source/$name") != "" { "$source/$name" } else { "$cache/$name" }
+        let copied = storage_copy_audio(path,sample,target,name)
+        if copied.error != "" { return copied }
+        found = true
+    }
+    if found && !target.is_empty() { return Reply { data: j_quote(target) } }
+    Reply {}
+}

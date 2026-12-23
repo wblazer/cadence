@@ -53,11 +53,6 @@ priv fn storage_gather(h: Host, project: str, path: str) -> Reply needs { Storag
     storage_media(project,h.storage.media,"${h.storage.root}/media","$path.media")
 }
 
-priv fn storage_media(project: str, source: str, cache: str, target: str) -> Reply needs { StorageOS } {
-    if project.contains("\"disk\"") { return Reply { error: "This project requires external disk audio. Its files have not been changed." } }
-    Reply {}
-}
-
 priv fn storage_new(mut h: Host, request: str) -> Reply needs { HostIO } {
     let name = j_str(request,"name")
     let project = model_new(if name.is_empty() { "Untitled" } else { name })
@@ -83,6 +78,7 @@ pub fn storage_command(mut h: Host, command: str, agent: bool) -> Reply needs { 
     }
     if op == "new" { return storage_new(mut h,command) }
     if op == "song" { return storage_factory(mut h,name) }
+    if op == "save_patch" || op == "recall_patch" { return storage_patch(mut h,command,agent) }
     if op == "recover" {
         let slot = if j_get(command,"slot") == "" { 1u64 } else { j_u64(command,"slot") }
         if slot < 1 || slot > 16 { return Reply { error: "Unknown recovery slot." } }
