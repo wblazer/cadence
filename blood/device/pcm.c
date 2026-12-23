@@ -105,6 +105,11 @@ int32_t cadence_device_port(int32_t index, int32_t capture, uint8_t *dst, size_t
     return n;
 }
 
+static int configure(snd_pcm_t *p, unsigned frames) {
+    return snd_pcm_set_params(p, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
+                              2, hz, 1, frames*1000000u/hz);
+}
+
 static int pcm(snd_pcm_t **p, const uint8_t *name, size_t n, int capture) {
     char path[1028] = "plug";
     if (!text(path+4, sizeof path-4, name, n)) return fail("Invalid ALSA device name");
@@ -112,8 +117,7 @@ static int pcm(snd_pcm_t **p, const uint8_t *name, size_t n, int capture) {
     int rc = snd_pcm_open(p, port, capture ? SND_PCM_STREAM_CAPTURE : SND_PCM_STREAM_PLAYBACK,
                           SND_PCM_NONBLOCK);
     if (rc < 0) { *p = NULL; return fail(snd_strerror(rc)); }
-    rc = snd_pcm_set_params(*p, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED,
-                            2, hz, 1, (capture ? 1024 : 3*block)*1000000u/hz);
+    rc = configure(*p, capture ? 1024 : 3*block);
     if (rc < 0) {
         snd_pcm_close(*p);
         *p = NULL;
@@ -178,11 +182,24 @@ uint64_t cadence_device_preview(float *samples, size_t n) {
 }
 
 static int recover(snd_pcm_t *p, int rc) {
+    static _Thread_local int resized;
     if (rc == -EAGAIN) rc = snd_pcm_wait(p, 20);
     if (rc >= 0 || rc == -EINTR || rc == -EAGAIN) return 1;
     if (rc != -EPIPE || snd_pcm_stream(p) != SND_PCM_STREAM_PLAYBACK) return 0;
     xruns++;
-    return snd_pcm_prepare(p) >= 0;
+    snd_pcm_sframes_t delay;
+    snd_pcm_uframes_t buffer, period;
+    const unsigned limit = 3*512;
+    int short_buffer = !resized && 3*block < limit && snd_pcm_type(p) == SND_PCM_TYPE_IOPLUG &&
+        snd_pcm_delay(p, &delay) == 0 && delay > 0 &&
+        snd_pcm_get_params(p, &buffer, &period) == 0 && buffer < limit && (snd_pcm_uframes_t)delay > buffer;
+    if (snd_pcm_prepare(p) < 0) return 0;
+    if (!short_buffer) return 1;
+    resized = 1;
+    if (snd_pcm_drop(p) < 0 || snd_pcm_hw_free(p) < 0) return 0;
+    rc = configure(p, limit);
+    if (rc == -EINVAL) rc = configure(p, 3*block);
+    return rc >= 0;
 }
 
 static _Thread_local struct timespec deadline;

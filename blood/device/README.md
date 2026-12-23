@@ -68,3 +68,21 @@ checks the running host with isolated ALSA file output. A playback underrun
 can surface on write or while waiting for space. Both count as an xrun and
 retry the unwritten audio after preparing the stream. A disconnected device
 or failed prepare requires Reconnect. Capture overruns still interrupt the take.
+
+On an ALSA I/O plug-in such as PipeWire, the downstream delay at underrun
+can exceed the entire negotiated playback buffer. Preparing the same small
+buffer can then leave a gap on every graph cycle. In this case only, the
+output thread tries a larger queue once per connection, bounded by the
+1,536 frames already used for Mix. This can add playback latency. The
+renderer block, selected profile, recording configuration and system
+settings stay unchanged. A rejected size (`EINVAL`) retries the original
+size. Other reconfiguration failures report output loss.
+
+With ALSA headers and the built device and renderer headers in `OUT`, run
+the isolated recovery check (success, unsupported size and I/O failure):
+
+```
+cc -I "$OUT" -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    blood/device/check/quantum.c -o "$OUT/quantum"
+"$OUT/quantum" && "$OUT/quantum" 22 && "$OUT/quantum" 5
+```
