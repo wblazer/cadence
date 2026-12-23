@@ -1,0 +1,133 @@
+namespace host
+
+@derive(std.Json)
+struct PhraseDifference { note: u64, field: str, text: str }
+
+fn phrase_pitch(index: PhraseIndex, clip: u64, pitch: u64) -> str {
+    if index.kit.contains(clip) {
+        return match pitch {
+            36 => "Kick", 37 => "Rim", 38 => "Snare", 39 => "Clap", 41 => "Tom",
+            42 => "Closed hat", 46 => "Open hat", 49 => "Crash", 51 => "Ride",
+            70 => "Shaker", 75 => "Perc", _ => "Drum $pitch"
+        }
+    }
+    let names: Vec<str> = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"]
+    "${names[pitch%12]}${(pitch/12).to_i64()-1}"
+}
+
+fn phrase_position(index: PhraseIndex, r: PhraseRepeat) -> f64 {
+    let row = index.rows.get(r.clip) ?? index.clips.len()
+    if row == index.clips.len() { return r.start }
+    index.clips[row].start+r.start
+}
+
+fn phrase_stamp(index: PhraseIndex, r: PhraseRepeat, start: f64) -> str {
+    agent_stamp(index.clock,(phrase_position(index,r)+start).max(0.0))
+}
+
+priv fn phrase_decimal(x: f64, places: u64) -> str {
+    let text = std.text.fmt_f64_fixed_ties_even(x,places)
+    if places == 0 { return text }
+    let end = text.len()
+    while end > 0 && text.byte(end-1) == '0' { end -= 1 }
+    if end > 0 && text.byte(end-1) == '.' { end -= 1 }
+    text[0..end].clone()
+}
+
+priv fn phrase_pair(a: f64, b: f64, percent: bool) -> str {
+    let suffix = if percent { "%" } else { "" }
+    let scale = if percent { 100.0 } else { 1.0 }
+    let start = if percent { 0u64 } else { 2u64 }
+    for i in start..13 {
+        let x = phrase_decimal(a*scale,i)
+        let y = phrase_decimal(b*scale,i)
+        if x != y { return "$x$suffix → $y$suffix" }
+    }
+    "$a → $b"
+}
+
+priv fn phrase_text(index: PhraseIndex, clip: u64, name: str, old: PhraseShape, now: PhraseShape, field: str) -> str {
+    if field == "pitch" { return "$name → ${phrase_pitch(index,clip,now.pitch)}" }
+    if field == "length" { return "$name length ${phrase_pair(old.length,now.length,false)}" }
+    if field == "velocity" { return "$name ${phrase_pair(old.velocity,now.velocity,true)}" }
+    let diff = now.start-old.start
+    let amount = phrase_decimal(diff.abs(),2)
+    if amount == "0" { amount = phrase_decimal(diff.abs(),6) }
+    let way = if diff < 0.0 { "earlier" } else { "later" }
+    "$name $amount $way"
+}
+
+fn phrase_differences(index: PhraseIndex, link: PhraseLink, r: PhraseRepeat, owned: Set<u64>) -> Vec<PhraseDifference> {
+    let out: Vec<PhraseDifference> = []
+    if phrase_presence(index,r) != "here" { return out }
+    for k in 0..r.notes.len() {
+        let id = r.notes[k]
+        if id == 0 { continue }
+        let shared = link.shared[k]
+        let name = phrase_pitch(index,r.clip,shared.pitch)
+        let n = index.notes.get(id) ?? PhraseNote {}
+        if n.id == 0 {
+            out.push(PhraseDifference { note: id, field: "removed", text: "$name left out" })
+            continue
+        }
+        let now = phrase_shape(n,r.start)
+        for f in std.text.split_whitespace(PHRASE_FIELDS) {
+            if !phrase_same(shared,now,f) {
+                let text = phrase_text(index,r.clip,name,shared,now,f)
+                out.push(PhraseDifference { note: id, field: f.clone(), text })
+            }
+        }
+    }
+    let row = index.rows.get(r.clip) ?? index.clips.len()
+    if row < index.clips.len() {
+        for n in index.clips[row].notes {
+            if n.start >= r.start-PHRASE_SAME && n.start < r.start+link.beats-PHRASE_SAME && !owned.contains(n.id) {
+                let name = phrase_pitch(index,r.clip,n.pitch)
+                out.push(PhraseDifference { note: n.id, field: "added", text: "$name added" })
+            }
+        }
+    }
+    out
+}
+
+priv fn phrase_projection(index: PhraseIndex, link: PhraseLink, id: u64, full: bool) -> str {
+    let owned = phrase_owned(link)
+    let repeats: Vec<str> = []
+    for i in 0..link.repeats.len() {
+        let r = link.repeats[i]
+        let state = phrase_presence(index,r)
+        let different = std.json.encode(phrase_differences(index,link,r,owned))
+        let at = phrase_stamp(index,r,0.0)
+        let position = std.json.encode(phrase_position(index,r))
+        let notes = if full && !r.notes.is_empty() { ",\"notes\":${std.json.encode(r.notes)}" } else { "" }
+        repeats.push("{\"repeat\":${i+1},\"clip\":${r.clip},\"start\":${std.json.encode(r.start)},\"song_beat\":$position,\"at\":\"$at\",\"state\":\"$state\",\"different\":$different$notes}")
+    }
+    let shapes = if full && !link.shared.is_empty() { ",\"shared\":${std.json.encode(link.shared)}" } else { "" }
+    "{\"phrase\":$id,\"name\":${j_quote(link.name)},\"author\":\"${link.author}\",\"beats\":${std.json.encode(link.beats)},\"note_count\":${link.shared.len()}$shapes,\"repeats\":${j_array(repeats)}}"
+}
+
+fn phrase_read(h: Host, requested: str) -> Reply {
+    let staged = !h.side.is_empty() && h.generation == h.agent.staged && h.agent.pending_links != ""
+    let b = staged && h.side == "b"
+    let pending = if staged { h.agent.phrase.clone() } else { "null" }
+    let book = if b { phrase_book(h.agent.pending_links) } else { phrase_book(h.links) }
+    let filter = requested != "" && requested != "null"
+    let selected = std.num.parse_u64(requested) ?? 0u64
+    let seen = false
+    let items: Vec<str> = []
+    if !book.links.is_empty() {
+        let index = phrase_index(h.project) catch {
+            PhraseError { reason } => { return Reply { error: reason } }
+        }
+        let prior = if b { phrase_book(h.links).last } else { book.last }
+        for link in book.links {
+            let id = if link.id > prior { 0u64 } else { link.id }
+            if id == selected { seen = true }
+            items.push(phrase_projection(index,link,id,filter && (id == selected || selected == 0)))
+        }
+    }
+    if filter && !seen && selected != 0 { return Reply { error: "No linked phrase $selected" } }
+    Reply { data: "{\"phrases\":${j_array(items)},\"pending\":$pending}" }
+}
+
+pub fn phrase_view(h: Host) -> str { phrase_read(h,"0").data }

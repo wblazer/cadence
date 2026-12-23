@@ -1,0 +1,114 @@
+namespace host
+
+fn phrase_has(obj: str, key: str) -> bool {
+    let raw = j_get(obj,key)
+    raw != "" && raw != "null"
+}
+
+fn phrase_fields(obj: str, fields: str) fails { PhraseError } {
+    for key in j_keys(obj) {
+        phrase_require(std.text.split_whitespace(fields).contains(key),"Unknown field: $key")?
+        let raw = j_get(obj,key)
+        let kind = match key {
+            "action" => "obj", "op" | "kind" | "name" | "field" => "s",
+            "start" | "beats" => "n", "clips" => "ids", "only" => "list", _ => "u"
+        }
+        if raw == "null" && host_one_of(key,["start","beats","name","only"]) { continue }
+        phrase_require(agent_type_ok(raw,kind),"Invalid $key")?
+    }
+}
+
+priv fn phrase_validate_name(name: str) fails { PhraseError } {
+    phrase_require(!name.trim().is_empty(),"Enter a name")?
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos < name.len() {
+        let ch = std.text.scalar_at(name,pos)
+        phrase_require(ch >= 32 && (ch < 127 || ch > 159),"Names must be printable")?
+        pos += std.text.scalar_len(name.byte(pos))
+        count += 1
+        phrase_require(count <= 64,"Names are limited to 64 characters")?
+    }
+}
+
+priv fn phrase_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } fails { PhraseError } {
+    let read = j_str(command,"op") == "phrases"
+    if read {
+        phrase_fields(command,"op phrase clip start beats clips")?
+        if !phrase_has(command,"clip") {
+            phrase_require(!phrase_has(command,"start") && !phrase_has(command,"beats") && j_items(j_get(command,"clips")).is_empty(),"Pass a clip to look for repeats")?
+            if phrase_has(command,"phrase") && j_u64(command,"phrase") == 0 {
+                phrase_require(h.side == "b" && h.agent.staged == h.generation && phrase_book(h.agent.pending_links).last > phrase_book(h.links).last,"No linked phrase 0")?
+            }
+            return phrase_read(h,j_get(command,"phrase"))
+        }
+        phrase_require(!phrase_has(command,"phrase"),"Choose a linked phrase or a clip, not both")?
+    } else {
+        phrase_fields(command,"op action")?
+        phrase_require(h.side.is_empty(),"Keep or discard the current take first")?
+    }
+    let a = if read { command.clone() } else { j_get(command,"action") }
+    let kind = if read { "find" } else { j_str(a,"kind") }
+    let book = phrase_book(h.links)
+    if read || kind == "link" || kind == "copy" {
+        if !read {
+            phrase_fields(a,if kind == "link" { "kind clip start beats clips name" } else { "kind clip start beats copies name" })?
+        }
+        let index = phrase_index(host_original(h))?
+        let link = phrase_span(index,a)?
+        let source = link.repeats[0]
+        let linked = phrase_claim(book,source.clip,source.start,link.beats)
+        if !read {
+            phrase_require(linked == 0,"Those notes are already linked as phrase $linked · Unlink it first")?
+            phrase_require(book.links.len() < 64,"Up to 64 linked phrases at once · Unlink one first")?
+            phrase_validate_name(link.name)?
+            if agent { link.author = "agent" }
+        }
+        if kind == "copy" {
+            phrase_require(!phrase_claimed(book,link),"Some of these notes are already linked · Unlink them first")?
+            return phrase_copy(mut h,index,book,link,a,agent)?
+        }
+        phrase_find(index,book,mut link,a)?
+        phrase_require(!phrase_claimed(book,link),"Some of these notes are already linked · Unlink them first")?
+        if read { return phrase_found(index,link,a,linked) }
+        let count = link.repeats.len()
+        phrase_require(count > 1,"No repeats of that phrase found · Try another length, or make linked copies")?
+        book.last += 1
+        link.id = book.last
+        phrase_history(mut h.previous,link,true)
+        phrase_history(mut h.future,link,true)
+        book.links.push(move link)
+        phrase_changed(mut h,book)
+        let answer = phrase_read(h,"${book.last}")
+        answer.message = "Linked $count repeats"
+        return answer
+    }
+    if kind == "unlink" { phrase_fields(a,"kind phrase")? }
+    else if kind == "pitch" {
+        phrase_fields(a,"kind phrase note pitch")?
+        phrase_require(phrase_has(a,"pitch") && j_u64(a,"pitch") <= 127,"Pitch must be 0–127")?
+    } else if kind == "carry" { phrase_fields(a,"kind phrase repeat only")? }
+    else { fail PhraseError { reason: "Choose link, copy, carry, pitch or unlink" } }
+    let id = j_u64(a,"phrase")
+    for i in 0..book.links.len() {
+        if book.links[i].id != id { continue }
+        if kind == "unlink" {
+            phrase_require(!agent || book.links[i].author == "agent","The musician linked this phrase. Ask them to unlink it.")?
+            phrase_history(mut h.previous,book.links[i],false)
+            phrase_history(mut h.future,book.links[i],false)
+            phrase_drop(mut book,id)
+            phrase_changed(mut h,book)
+            return Reply { data: "{\"unlinked\":$id}", message: "Unlinked · The notes stay as they are" }
+        }
+        return phrase_revise(mut h,book,i,a,agent)?
+    }
+    fail PhraseError { reason: "No linked phrase $id" }
+}
+
+pub fn phrase_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    let reply = phrase_dispatch(mut h,command,agent) catch {
+        PhraseError { reason } => { return Reply { error: reason } }
+    }
+    if agent && reply.message != "" { reply.message = "Agent · ${reply.message}" }
+    reply
+}
