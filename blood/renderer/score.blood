@@ -39,6 +39,7 @@ pub struct ModRoute {
 pub struct Track {
     id: u64 = 0
     program: GridProgram = GridProgram {}
+    sample: MediaSource = MediaSource {}
     instrument: u32 = 1
     layer: u32 = 0
     layer_mix: f32 = 0.35

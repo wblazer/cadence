@@ -5,6 +5,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define ROOT(name) (const uint8_t *)((name) ? (name) : ""), ((name) ? strlen(name) : 0)
+
+int cadence_media_load_pcm(const char *media_dir, const char *cache_dir, const uint8_t *disk_json,
+                           size_t disk_len, uint32_t sr, float *stereo, size_t frames) {
+    if (!stereo || !disk_json || !disk_len || disk_len > 65536 || frames > 536870906) return 0;
+    return cadence_audio_disk(disk_json, disk_len, ROOT(media_dir), ROOT(cache_dir), sr, stereo, frames * 2);
+}
+
 #define ARRAY_FIELDS(X) \
     X(Track, tracks, tracks) \
     X(MixLane, lanes, tracks) \
@@ -17,6 +25,9 @@
     X(MixStrip, strips, tracks) \
     X(MixEffect, effects, effects) \
     X(MixWire, wires, wires) \
+    X(Region, regions, regions) \
+    X(Take, takes, takes) \
+    X(Pick, picks, picks) \
     X(GridInsert, grid, tracks)
 
 struct CadenceRenderer {
@@ -24,6 +35,7 @@ struct CadenceRenderer {
     cadence_sound_Session session;
     cadence_sound_MixState mix;
     float *delay;
+    float *pcm;
 #define FIELD(type, name, n) cadence_sound_##type *name;
     ARRAY_FIELDS(FIELD)
 #undef FIELD
@@ -37,6 +49,8 @@ extern uint32_t cadence_audio_block(
     cadence_sound_Player *, size_t, cadence_sound_MixState *, size_t,
     cadence_sound_MixStrip *, size_t, cadence_sound_MixEffect *, size_t,
     cadence_sound_MixWire *, size_t, float *, size_t, cadence_sound_GridInsert *, size_t,
+    cadence_sound_Region *, size_t, const cadence_sound_Take *, size_t,
+    const cadence_sound_Pick *, size_t, const float *, size_t,
     float *, size_t, uint32_t, uint64_t, uint8_t, double);
 
 void cadence_renderer_free(CadenceRenderer *r) {
@@ -45,6 +59,7 @@ void cadence_renderer_free(CadenceRenderer *r) {
     ARRAY_FIELDS(RELEASE)
 #undef RELEASE
     free(r->delay);
+    free(r->pcm);
     free(r);
 }
 
@@ -53,7 +68,9 @@ void cadence_renderer_free(CadenceRenderer *r) {
     (r)->notes, (r)->layout.notes, (r)->tempi, (r)->layout.tempos, (r)->meters, (r)->layout.meters, \
     (r)->points, (r)->layout.points, (r)->gestures, (r)->layout.gestures, (r)->voices, (r)->layout.voices, \
     &(r)->mix, 1, (r)->strips, (r)->layout.tracks, (r)->effects, (r)->layout.effects, \
-    (r)->wires, (r)->layout.wires, (r)->delay, (r)->layout.delay, (r)->grid, (r)->layout.tracks
+    (r)->wires, (r)->layout.wires, (r)->delay, (r)->layout.delay, (r)->grid, (r)->layout.tracks, \
+    (r)->regions, (r)->layout.regions, (r)->takes, (r)->layout.takes, (r)->picks, (r)->layout.picks, \
+    (r)->pcm, (r)->layout.samples
 
 static void *storage(size_t *budget, size_t n, size_t width) {
     if (!n) n = 1;
@@ -70,18 +87,12 @@ static void *storage(size_t *budget, size_t n, size_t width) {
 CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len, const char *media_dir,
                                                  const char *cache_dir, uint32_t sr,
                                                  int offline, char *error, size_t cap) {
-    (void)media_dir;
-    (void)cache_dir;
     if (error && cap) error[0] = 0;
     const char *reason = "Invalid Cadence project or sample rate";
     CadenceRenderer *r = NULL;
     if (!json || !len || len > 256u * 1024 * 1024 || sr < 8000 || sr > 192000) goto failed;
     r = calloc(1, sizeof(*r));
     if (!r || !cadence_audio_layout(json, len, &r->layout, 1, sr)) goto failed;
-    if (r->layout.regions) {
-        reason = "Audio regions unavailable";
-        goto failed;
-    }
     size_t remaining = 1024u * 1024 * 1024;
     reason = "Insufficient memory for renderer";
 #define ALLOCATE(type, name, n) \
@@ -89,12 +100,17 @@ CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len
     if (!r->name) goto failed;
     ARRAY_FIELDS(ALLOCATE)
     ALLOCATE(float, delay, delay)
+    ALLOCATE(float, pcm, samples)
 #undef ALLOCATE
+    cadence_sound_MediaSource *sources = storage(&remaining, r->layout.sources, sizeof(*sources));
+    if (!sources) goto failed;
     reason = "Could not prepare project, mixer or instruments";
-    uint32_t result = cadence_audio_prepare(json, len, sr, offline != 0, STORAGE(r));
+    uint32_t result = cadence_audio_prepare(json, len, sr, offline != 0, STORAGE(r),
+                                            sources, r->layout.sources, ROOT(media_dir), ROOT(cache_dir));
+    free(sources);
     if (result == 1) return r;
     if (result == 2) reason = "Invalid Grid patch, cable or effect path";
-    if (result == 3) reason = "Source audio unavailable";
+    if (result == 3) reason = "Missing or invalid source audio, region or take";
     if (result == 4) reason = "Live plug-in processing is unavailable";
 failed:
     if (error && cap) snprintf(error, cap, "%s", reason);

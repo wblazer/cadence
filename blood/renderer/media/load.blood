@@ -1,0 +1,103 @@
+namespace cadence_sound
+
+priv extern service MediaFS {
+    fn open(dir: [u8], id: [u8], size: u64, mut stamp: [u64]) -> i32 = "cadence_audio_file_open"
+    fn read(fd: i32, mut buf: [u8]) -> i32 = "cadence_audio_file_read"
+    fn unchanged(fd: i32, stamp: [u64]) -> i32 = "cadence_audio_file_unchanged"
+    fn close(fd: i32) = "cadence_audio_file_close"
+}
+
+priv fn media_pcm(data: [u8], mut out: [f32]) -> bool {
+    if data.len() != out.len() * 4 { return false }
+    for i in 0..out.len() {
+        let bits = std.bytes.load_u32_le(data, i * 4)
+        if (bits & 0x7fffffffu32) > 0x40800000u32 { return false }
+        out[i] = std.f32.from_bits(bits)
+    }
+    true
+}
+
+priv fn media_header(h: [u8], sr: u32, bytes: u32) -> bool {
+    std.bytes.load_u32_le(h, 0) == 0x46464952 && std.bytes.load_u32_le(h, 4) == bytes + 36 &&
+    std.bytes.load_u32_le(h, 8) == 0x45564157 && std.bytes.load_u32_le(h, 12) == 0x20746d66 &&
+    std.bytes.load_u32_le(h, 16) == 16 && std.bytes.load_u32_le(h, 20) == 0x00020003 &&
+    std.bytes.load_u32_le(h, 24) == sr && std.bytes.load_u32_le(h, 28) == sr * 8 &&
+    std.bytes.load_u32_le(h, 32) == 0x00200008 && std.bytes.load_u32_le(h, 36) == 0x61746164 &&
+    std.bytes.load_u32_le(h, 40) == bytes
+}
+
+priv fn disk_pcm(disk: std.json.DocNode, dir: [u8], cache: [u8], sr: u32, mut pcm: [f32]) -> bool needs { MediaFS } {
+    let frames = unsigned(disk, "frames", 0)
+    let expected = unsigned(disk, "crc32", 4294967296)
+    if sr < 8000 || sr > 192000 || frames == 0 || frames > 536870906 || pcm.len() != frames * 2 || expected > 4294967295 { return false }
+    let Option.Some(field) = disk.get("id") else { return false }
+    let Option.Some(id) = field.as_str_bytes() else { return false }
+    if id.len() != 32 { return false }
+    for i in 0..32 {
+        let x = id[i]
+        if !(x >= '0' && x <= '9' || x >= 'a' && x <= 'f') { return false }
+    }
+    let size = frames * 8
+    let stamp: [u64; 4] = [0; 4]
+    let fd = -2i32
+    if dir.len() != 0 { fd = MediaFS.open(dir, id, size + 44, mut stamp) }
+    if fd == -2 && cache.len() != 0 { fd = MediaFS.open(cache, id, size + 44, mut stamp) }
+    if fd < 0 { return false }
+    defer { MediaFS.close(fd) }
+    let buf: [u8; 24576] = [0; 24576]
+    if MediaFS.read(fd, mut buf[0..44]) == 0 || !media_header(buf, sr, size.to_u32()) { return false }
+    let crc = 0u32
+    let offset = 0u64
+    while offset < size {
+        let n = std.num.min(size - offset, 24576)
+        if MediaFS.read(fd, mut buf[0..n]) == 0 { return false }
+        crc = std.hash.crc32_from(crc, buf[0..n])
+        if !media_pcm(buf[0..n], mut pcm[offset / 4..(offset + n) / 4]) { return false }
+        offset += n
+    }
+    crc.to_u64() == expected && MediaFS.unchanged(fd, stamp) != 0
+}
+
+@export("cadence_audio_disk")
+pub fn load_disk(bytes: [u8], dir: [u8], cache: [u8], sr: u32, mut pcm: [f32]) -> u32 needs { MediaFS } {
+    let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
+    flag(disk_pcm(doc.root(), dir, cache, sr, mut pcm)).to_u32()
+}
+
+priv fn media_frames(sample: std.json.DocNode) -> u64 {
+    if sample.get("disk") is .Some(disk) {
+        if !disk.is_null() {
+            if sample.get("pcm_f32le") is .Some(_) { return 0 }
+            let n = unsigned(disk, "frames", 0)
+            if n > 536870906 { return 0 }
+            return n
+        }
+    }
+    let Option.Some(field) = sample.get("pcm_f32le") else { return 0 }
+    let Option.Some(b) = field.as_str_bytes() else { return 0 }
+    let len = b.len()
+    if len < 4 || len % 4 != 0 { return 0 }
+    let n = len / 4 * 3
+    if b[len - 1] == '=' { n -= 1 }
+    if b[len - 2] == '=' { n -= 1 }
+    if n % 8 == 0 { n / 8 } else { 0 }
+}
+
+priv fn embedded_pcm(sample: std.json.DocNode, mut pcm: [f32]) -> bool {
+    let Option.Some(field) = sample.get("pcm_f32le") else { return false }
+    let Option.Some(b) = field.as_str_bytes() else { return false }
+    let buf: [u8; 24576] = [0; 24576]
+    let start = 0u64
+    let offset = 0u64
+    while start < b.len() {
+        let end = std.num.min(start + 32768, b.len())
+        let n = std.enc.base64_decode_into(b[start..end], .Standard, mut buf) catch {
+            std.Malformed { .. } => { return false }
+        }
+        if n % 8 != 0 || offset + n / 4 > pcm.len() { return false }
+        if !media_pcm(buf[0..n], mut pcm[offset..offset + n / 4]) { return false }
+        offset += n / 4
+        start = end
+    }
+    offset == pcm.len()
+}
