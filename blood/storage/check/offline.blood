@@ -52,6 +52,8 @@ test "unavailable disk sources are scoped to a validated open, including Save As
         assert storage_save(mut h,"$root/fixed.cadence",true).error == ""
         assert storage_load(mut h,"$root/real.cadence",false).error == ""
         assert storage_missing(h,original) == "[]" && h.wave_media.len() == 1 && !storage_offline(h,source)
+        let forged = storage_read("$root/forged.cadence",STORAGE_LIMIT).text
+        assert storage_missing(h,forged) == "[]"
         assert storage_load(mut h,"$root/lost.cadence",true).error == "" && h.dirty && h.path == ""
         assert storage_offline(h,source)
         assert storage_new(mut h,"{}").error == "" && !storage_offline(h,source)

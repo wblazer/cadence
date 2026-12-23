@@ -31,7 +31,7 @@ def prepare(root, original):
     song, wav, disk = fixture(original)
     rate = song["media"][0]["sample"]["sample_rate"]
     (root / "expected.json").write_text(json.dumps([dict(disk, sample_rate=rate)], separators=(",", ":")))
-    for name in ("lost", "empty", "broken", "header", "invalid", "real", "symlink", "hardlink",
+    for name in ("lost", "empty", "broken", "header", "invalid", "real", "forged", "symlink", "hardlink",
                  "pipe", "folder", "conflict", "badcrc", "badid", "repaired"):
         obj = copy.deepcopy(song)
         desc = obj["tracks"][0]["patch"]["sample"]["disk"]
@@ -43,7 +43,7 @@ def prepare(root, original):
             desc["id"] = "../" + "c" * 29
         if name == "repaired":
             desc["id"] = obj["media"][0]["sample"]["disk"]["id"] = "b" * 32
-        if name == "real":
+        if name == "forged":
             desc["online"] = False
         (root / f"{name}.cadence").write_text(json.dumps(obj, separators=(",", ":")))
         directory = root / f"{name}.cadence.media"
@@ -56,7 +56,7 @@ def prepare(root, original):
                 (root / "media" / (key * 32 + ".wav")).write_bytes(wav)
         elif name not in {"lost", "conflict", "badid", "badcrc"}:
             directory.mkdir()
-            if name == "real":
+            if name in {"real", "forged"}:
                 target.write_bytes(wav)
             if name == "broken":
                 target.write_bytes(wav[:-4] + struct.pack("<f", 0.123456))
@@ -77,18 +77,62 @@ def prepare(root, original):
     return wav
 
 
+def live(blood, kit, root, wav):
+    sys.path.insert(0, str(blood / "studio/check"))
+    from control import Feed
+    os.environ["CADENCE_CATALOG"] = str(blood / "catalog/assets")
+    desk = Feed(str((kit / "cadence-studio").resolve()), root, None)
+    try:
+        desk.pulse()
+        for name in ["lost", "empty", "broken", "header", "invalid"]:
+            reply = desk.send("open", path=str(root / f"{name}.cadence"))
+            assert "Save As" in reply["text"], reply
+            desk.send("play")
+            pulse = desk.wait(lambda m: m["kind"] == "pulse" and m["playing"] and m["left"] > 0.0001)
+            desk.send("pause")
+            desk.send("save", ok=False)
+            desk.send("save_as", path=str(root / "no.cadence"), ok=False)
+            assert not (root / "no.cadence").exists()
+            print(name, "other tracks audible", pulse["left"], reply["text"])
+        for name in ["conflict", "badcrc", "badid", "symlink", "hardlink", "folder", "pipe", "indirect/path/real", "forged"]:
+            before = desk.generation
+            desk.send("open", path=str(root / f"{name}.cadence"), ok=False)
+            assert desk.generation == before
+            desk.send("save", ok=False)
+            print(name, "blocked, prior generation retained")
+        desk.send("open", path=str(root / "real.cadence"))
+        desk.send("save_as", path=str(root / "clean.cadence"))
+        filename = "a" * 32 + ".wav"
+        assert (root / "clean.cadence.media" / filename).read_bytes() == wav
+        desk.send("link_score", path=str(root / "still.score"))
+        desk.send("unlink_score")
+        (root / "still.score.cadence.media" / filename).unlink()
+        reply = desk.send("open", path=str(root / "still.score"))
+        assert "Save As" in reply["text"], reply
+        desk.send("save", ok=False)
+        print("Valid WAV collected exactly; reopened missing linked audio and blocked linked save")
+    finally:
+        desk.close()
+
+
 def main():
     os.umask(0o077)
     blood = Path(__file__).resolve().parents[2]
-    kit, original = map(Path, sys.argv[1:])
+    kit, original = map(Path, sys.argv[1:3])
     with tempfile.TemporaryDirectory(prefix="offline-") as folder:
         base = Path(folder)
         root = base / "library"
         root.mkdir()
         wav = prepare(root, original)
+        if sys.argv[3:] == ["--live"]:
+            live(blood, kit, root, wav)
+            return
         shutil.copyfile(blood / "score/Example.score", root / "test.score")
         stage = base / "blood"
         shutil.copytree(blood, stage)
+        vendor = Path("crates/stretch/vendor")
+        if (blood.parent / vendor).is_dir():
+            shutil.copytree(blood.parent / vendor, base / vendor)
         tests = stage / "studio/host_tests.blood"
         extra = (stage / "storage/check/offline.blood").read_text().removeprefix("namespace host")
         tests.write_text(tests.read_text() + "\n" + extra)
