@@ -1,0 +1,38 @@
+namespace host
+
+priv fn host_catalog_array(file: str) -> str needs { StorageOS, std.sys.Env } {
+    let resource = storage_resource(file)
+    if resource.error != "" || !resource.data.trim().starts_with("[") || !j_valid(resource.data) { return "[]" }
+    resource.data
+}
+
+fn host_library(mut h: Host) -> Reply needs { StorageOS, std.sys.Env } {
+    if h.library != "" { return Reply { data: h.library.clone() } }
+    let songs: Vec<str> = []
+    for entry in j_items(host_catalog_array("songs.json")) {
+        let asset = storage_resource(j_str(entry,"file"))
+        if asset.error != "" { return asset }
+        let song = asset.data
+        let name = j_quote(j_str(song,"name"))
+        let tracks = j_items(j_get(song,"tracks")).len()
+        if tracks == 0 || !j_valid(song) { return Reply { error: "Invalid studio catalog" } }
+        songs.push("{\"name\":${name},\"tracks\":${tracks},\"bpm\":${j_get(song,"bpm")},\"beats\":${j_get(song,"length")}}")
+    }
+    let presets: Vec<str> = []
+    for item in j_items(h.presets) {
+        let patch = j_get(item,"patch")
+        let graph = j_get(patch,"graph")
+        let effect = j_get(patch,"fx_graph")
+        let info = "{\"name\":${j_quote(j_str(item,"name"))},\"instrument\":${j_quote(j_str(patch,"instrument"))}}"
+        if graph.starts_with("{") { info = j_set(info,"grid_nodes","${j_items(j_get(graph,"nodes")).len()}") }
+        if effect.starts_with("{") { info = j_set(info,"fx_grid",j_quote(j_str(effect,"name"))) }
+        presets.push(move info)
+    }
+    let graphs = host_catalog_array("graphs.json")
+    let effects = host_catalog_array("fx_graphs.json")
+    if songs.len() == 0 || presets.len() == 0 || graphs == "[]" || effects == "[]" {
+        return Reply { error: "The packaged studio catalog is missing or incomplete" }
+    }
+    h.library = "{\"songs\":${j_array(songs)},\"presets\":${j_array(presets)},\"graphs\":${graphs},\"fx_graphs\":${effects}}"
+    Reply { data: h.library.clone() }
+}

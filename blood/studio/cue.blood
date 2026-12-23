@@ -1,0 +1,98 @@
+namespace host
+
+struct HostCue {
+    start: f64 = 0.0
+    end: f64 = 0.0
+    length: f64 = 0.0
+    active: bool = false
+    resume: f64 = 0.0
+    playing: bool = false
+}
+
+fn host_cue_span(h: Host) -> HostCue {
+    let length = h.length.max(j_f64(h.other,"length"))
+    let first = length
+    let last: f64 = 0.0
+    let review = agent_review(h)
+    for clip in j_items(j_get(review,"clips")) {
+        let rows = j_items(j_get(clip,"rows"))
+        if rows.len() == 0 || j_u64(clip,"rows_total") > rows.len() || j_bool(j_get(clip,"expression"),"changed") {
+            let start = j_f64(clip,"start")
+            first = first.min(start)
+            last = last.max(start+j_f64(clip,"length").max(0.0625))
+        }
+        for row in rows {
+            let beat = j_f64(row,"song_beat")
+            first = first.min(beat)
+            last = last.max(beat+0.0625)
+        }
+    }
+    if first >= last {
+        let (i,k) = host_index_clip(h.index,h.clip)
+        if i < h.index.tracks.len() {
+            let clip = h.index.tracks[i].clips[k]
+            first = clip.start
+            last = clip.start+clip.length
+        } else {
+            first = j_f64(h.project,"loop_start")
+            last = j_f64(h.project,"loop_end")
+        }
+    }
+    let bars = model_bars_until(h.clock,first+0.000000001)
+    let index = if bars == 0 { 0u64 } else { bars-1 }
+    let start = model_bar_start(h.clock,index)
+    let end = model_bar_start(h.clock,model_bars_until(h.clock,last))
+    end = end.min(model_bar_start(h.clock,index+8)).min(length)
+    HostCue { start: start.min((end-0.0625).max(0.0)), end, length }
+}
+
+fn host_cue_status(h: Host) -> str {
+    if h.side == "" { return "null" }
+    let cue = h.cue
+    "{\"active\":${cue.active},\"start\":${std.json.encode(cue.start)},\"beats\":${std.json.encode(cue.end-cue.start)},\"timeline_beats\":${std.json.encode(cue.length)}}"
+}
+
+fn host_cue_project(project: str, cue: HostCue) -> str {
+    let song = j_set(project,"length",std.json.encode(cue.length))
+    song = j_set(song,"looping","true")
+    song = j_set(song,"loop_start",std.json.encode(cue.start))
+    j_set(song,"loop_end",std.json.encode(cue.end))
+}
+
+fn host_leave_cue(mut h: Host, restore: bool) -> Reply needs { HostIO } {
+    if !h.cue.active { return Reply {} }
+    let loaded = device_load(mut h)
+    if loaded.error != "" { return loaded }
+    h.cue.active = false
+    if restore {
+        h.beat = h.cue.resume.min(h.length)
+        h.playing = h.cue.playing
+        device_seek(h.beat)
+        device_play(h.playing)
+    }
+    Reply {}
+}
+
+fn host_cue(mut h: Host, request: str) -> Reply needs { HostIO } {
+    if h.side == "" { return Reply { error: "No take to compare" } }
+    if h.previewing { return Reply { error: "Finish the hand edit first" } }
+    let enabled = j_get(request,"enabled")
+    if enabled == "true" {
+        let song = host_cue_project(h.project,h.cue)
+        let loaded = host_monitor(mut h,song)
+        if loaded.error != "" { return loaded }
+        if !h.cue.active {
+            h.cue.resume = h.beat
+            h.cue.playing = h.playing
+        }
+        h.cue.active = true
+        h.beat = h.cue.start
+        h.playing = true
+        device_seek(h.beat)
+        device_play(true)
+    } else if enabled == "false" {
+        let restored = host_leave_cue(mut h,true)
+        if restored.error != "" { return restored }
+    } else { return Reply { error: "Choose whether to loop the change" } }
+    Reply { data: host_transport(h) }
+}

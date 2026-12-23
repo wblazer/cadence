@@ -23,7 +23,7 @@ pub fn host_transport(h: Host) -> str {
     }
     let status = "\"playing\":${h.playing},\"beat\":${beat},\"seconds\":${std.json.encode(seconds)},\"sample\":${sample},\"bpm\":${std.json.encode(model_bpm_at(h.clock,h.beat))},\"recording\":${h.recording},\"held\":${h.held.len()},\"note_take\":${take}"
     let meters = "\"master_peak\":[${std.json.encode(h.device.left)},${std.json.encode(h.device.right)}],\"track_peaks\":${std.json.encode(h.device.peaks)}"
-    "{${status},${meters},\"audio_io\":${j_get(device_status(h),"audio")},${device_pulse(h)}}"
+    "{${status},${meters},\"comparison\":${host_cue_status(h)},\"audio_io\":${j_get(device_status(h),"audio")},${device_pulse(h)}}"
 }
 
 fn host_pulse(h: Host) -> str {
@@ -210,6 +210,10 @@ fn host_control(mut h: Host, op: str, request: str) -> Reply needs { HostIO } {
         device_play(true)
         h.playing = true
     } else if op == "pause" || op == "stop" {
+        if op == "stop" {
+            let left = host_leave_cue(mut h,false)
+            if left.error != "" { return left }
+        }
         let finished = host_finish_recording(mut h)
         message = finished.message.clone()
         host_release_all(mut h)
@@ -221,6 +225,10 @@ fn host_control(mut h: Host, op: str, request: str) -> Reply needs { HostIO } {
         if h.recording { return Reply { error: "Stop recording before seeking" } }
         let beat = std.json.decode<f64>(j_get(request,"beat")) ?? -1.0
         if beat < 0.0 || beat > h.length { return Reply { error: "Seek inside the song" } }
+        if h.cue.active && (beat < h.cue.start || beat >= h.cue.end) {
+            let left = host_leave_cue(mut h,false)
+            if left.error != "" { return left }
+        }
         host_release_all(mut h)
         device_seek(beat)
         h.beat = beat

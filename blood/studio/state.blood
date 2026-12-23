@@ -32,6 +32,7 @@ pub struct Host {
     path: str = ""
     projects: str = ""
     presets: str = "[]"
+    library: str = ""
     wave_media: Vec<ViewDiskPeaks> = []
     socket: str = ""
     dirty: bool = false
@@ -68,6 +69,7 @@ pub struct Host {
     checkpoint: u64 = 0
     other: str = ""
     other_focus: HostFocus = HostFocus {}
+    cue: HostCue = HostCue {}
     by_agent: bool = false
     online: bool = false
     previewing: bool = false

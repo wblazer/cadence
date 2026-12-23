@@ -55,7 +55,10 @@ fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } 
     h.project = project.clone()
     h.path = path.clone()
     if h.online {
-        let loaded = device_load(mut h)
+        let loaded = if h.cue.active {
+            let looped = host_cue_project(project,h.cue)
+            host_monitor(mut h,looped)
+        } else { device_load(mut h) }
         if loaded.error != "" {
             h.project = move previous
             h.path = move old_path
@@ -202,6 +205,7 @@ pub fn host_stage(mut h: Host, project: str, label: str, agent: bool) -> Reply n
     h.take_label = label.clone()
     h.proposal = label.clone()
     h.take_agent = agent
+    h.cue = host_cue_span(h)
     Reply { data: "{\"side\":\"b\",\"label\":${j_quote(label)}}" }
 }
 
@@ -225,6 +229,7 @@ pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
 fn host_end_take(mut h: Host) {
     h.other = ""
     h.other_focus = HostFocus {}
+    h.cue = HostCue {}
     h.side = ""
     h.take_label = ""
     h.proposal = ""
@@ -235,6 +240,8 @@ fn host_end_take(mut h: Host) {
 pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
     let heard = host_compare(mut h,"b")
     if heard.error != "" { return heard }
+    let restored = host_leave_cue(mut h,true)
+    if restored.error != "" { return restored }
     let old = std.json.decode<HostIndex>(h.other) ?? HostIndex {}
     let entry = host_entry(h.other,h.project,old,h.index,h.take_label,h.take_agent,h.generation+1)
     let step = HostStep { project: h.other.clone(), label: h.take_label.clone(), links: h.links.clone(), document: h.document, entry }
@@ -247,6 +254,8 @@ pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
 pub fn host_discard(mut h: Host) -> Reply needs { HostIO } {
     let heard = host_compare(mut h,"a")
     if heard.error != "" { return heard }
+    let restored = host_leave_cue(mut h,true)
+    if restored.error != "" { return restored }
     host_end_take(mut h)
     h.generation += 1
     Reply { data: "{\"discarded\":true}", message: "Restored original" }

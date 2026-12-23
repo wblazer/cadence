@@ -52,8 +52,10 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if guarded && h.recording && op != "record" { return Reply { error: "Finish recording first" } }
     if op == "edit" { return host_edit(mut h,command,false) }
     if op == "history" { return Reply { data: host_history(h) } }
+    if op == "library" { return host_library(mut h) }
     if op == "undo" || op == "redo" { return host_travel(mut h,op=="undo") }
     if op == "compare" { return host_compare(mut h,j_str(command,"side")) }
+    if op == "cue" { return host_cue(mut h,command) }
     if op == "keep" { return host_keep(mut h) }
     if op == "discard" { return host_discard(mut h) }
     if op == "select" || op == "select_clips" { return host_select(mut h,command,op=="select_clips") }
