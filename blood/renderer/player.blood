@@ -185,7 +185,7 @@ priv fn stereo(mut v: Voice, m: Target, frame: [f32; 2]) -> [f32; 2] {
 }
 
 @overflow(wrap)
-priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures: [Gesture], beat: f64, now: f64, song: f64, bar: f64, pcm: [f32]) -> bool needs { Math, Dsp } {
+priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures: [Gesture], beat: f64, now: f64, song: f64, bar: f64, pcm: [f32], pages: [Page]) -> bool needs { Math, Dsp } {
     if now >= p.hit.off { p.voice.released = 1 }
     if p.hit.gestures > 0 && p.voice.released == 0 {
         if t.program.gestures != 0 { p.gesture = expression(p.hit, gestures, now) }
@@ -196,7 +196,7 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
     }
     attack_decay(mut p.voice, p.target, p.tick == 0)
     let frame = if t.program.count == 0 {
-        play_part(mut p.a, mut p.voice, p.target, pcm)
+        play_part(mut p.a, mut p.voice, p.target, pcm, pages)
     } else {
         let e = p.gesture
         let f = Frame {
@@ -211,7 +211,7 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
         voice_filter(mut p.a, signal, p.voice.env * 0.32)
     }
     if p.b.kind != 0 {
-        let other = play_part(mut p.b, mut p.voice, p.target, pcm)
+        let other = play_part(mut p.b, mut p.voice, p.target, pcm, pages)
         p.voice.layer = lerp(p.voice.layer, p.target.layer, p.target.smooth)
         for i in 0..2 { frame[i] = lerp(frame[i], other[i], p.voice.layer) }
     }

@@ -95,13 +95,15 @@ pub fn device_expression(track: u64, bend: i32, modulation: u8, expression: u8, 
 
 pub fn device_tick(mut h: Host) needs { DeviceIO } {
     let n = DeviceIO.tracks()
-    let info: [f64; 8] = [0.0; 8]
+    let info: [f64; 9] = [0.0; 9]
     let meters = std.buf.filled<f32>(2+2*n,0.0)
     let dst = std.buf.slice_mut<f32>(mut meters,0,2+2*n)
     DeviceIO.snapshot(mut info,mut dst)
     h.beat = info[0]
     h.playing = info[1] != 0.0
     h.device.xruns = info[2].to_u64()
+    if info[8] < 0.0 { h.device.problem = "Audio processing failed; check media or plug-ins" }
+    else if h.device.problem == "Audio processing failed; check media or plug-ins" { h.device.problem = "" }
     if info[3] != 0.0 && h.device.state == "streaming" {
         h.device.state = "unavailable"
         h.device.problem = "Audio output disconnected"

@@ -213,12 +213,18 @@ priv fn media_gain(w: Window, elapsed: f64, left: f64) -> f32 {
     gain
 }
 
-priv fn window_sound(w: Window, pcm: [f32], elapsed: f64, gain: f32) -> [f32; 2] {
+priv fn window_sound(w: Window, pcm: [f32], mut stream: StreamState, mut pages: [Page], elapsed: f64, gain: f32) -> [f32; 2] needs { PageQueue } {
     if w.source.missing != 0 { return [0.0; 2] }
     let length = w.hi - w.lo
     let last = (length - 1).to_f64()
     let position = (elapsed * w.rate).max(0.0).min(last)
     if w.reverse != 0 { position = last - position }
+    if w.source.file != 0 {
+        let aligned = w.printed != 0 && w.stride == 1.0 && (position - position.round()).abs() < 1e-6
+        if aligned { position = position.round() }
+        page_prime(mut stream, mut pages, w.source.file, w.source.extent, w.lo + position.to_u64(), w.reverse != 0, true)
+        return page_sound(pages, w.source.file, w.lo, length, position, w.stride, gain, aligned)
+    }
     if w.printed != 0 && w.stride == 1.0 && (position - position.round()).abs() < 1e-6 {
         let frame = pcm_pair(pcm, w.source.start + w.lo + position.round().to_u64())
         return [frame[0] * gain, frame[1] * gain]
@@ -226,11 +232,11 @@ priv fn window_sound(w: Window, pcm: [f32], elapsed: f64, gain: f32) -> [f32; 2]
     interpolate(pcm, w.source.start + w.lo, length, position, w.stride, gain)
 }
 
-priv fn take_sound(lane: Take, pcm: [f32], x: f64, gain: f32, weight: f32) -> [f32; 2] {
+priv fn take_sound(lane: Take, pcm: [f32], mut stream: StreamState, mut pages: [Page], x: f64, gain: f32, weight: f32) -> [f32; 2] needs { PageQueue } {
     if weight <= 0.0 { return [0.0; 2] }
     let t = ((x - lane.origin) / lane.scale).max(0.0).min(lane.seconds)
     let scale = media_gain(lane.audio, t, lane.seconds - t)
-    window_sound(lane.audio, pcm, t, gain * scale * weight)
+    window_sound(lane.audio, pcm, mut stream, mut pages, t, gain * scale * weight)
 }
 
 priv fn crossfade(x: f64) -> f32 {
@@ -238,7 +244,7 @@ priv fn crossfade(x: f64) -> f32 {
     (t * t * (3.0 - 2.0 * t)).to_f32()
 }
 
-priv fn comp_sound(r: Region, pcm: [f32], takes: [Take], picks: [Pick], x: f64, elapsed: f64, gain: f32) -> [f32; 2] {
+priv fn comp_sound(r: Region, pcm: [f32], mut stream: StreamState, mut pages: [Page], takes: [Take], picks: [Pick], x: f64, elapsed: f64, gain: f32) -> [f32; 2] needs { PageQueue } {
     let i = r.first
     let end = i + r.picks
     let hi = end
@@ -246,19 +252,19 @@ priv fn comp_sound(r: Region, pcm: [f32], takes: [Take], picks: [Pick], x: f64, 
         let mid = (i + hi) / 2
         if picks[mid].end <= x { i = mid + 1 } else { hi = mid }
     }
-    if i == end || picks[i].start > x { return window_sound(r.audio, pcm, elapsed, gain) }
+    if i == end || picks[i].start > x { return window_sound(r.audio, pcm, mut stream, mut pages, elapsed, gain) }
     let p = picks[i]
     let left = x - p.start < (p.end - p.start) * 0.5
     let edge = if left { p.start } else { p.end }
     let distance = (x - edge).abs()
-    if distance >= r.blend { return take_sound(takes[p.take], pcm, x, gain, 1.0) }
+    if distance >= r.blend { return take_sound(takes[p.take], pcm, mut stream, mut pages, x, gain, 1.0) }
     let width = r.blend.min((p.end - p.start) * 0.5)
     let neighbor = if left { i > r.first && picks[i - 1].end == edge } else { i + 1 < end && picks[i + 1].start == edge }
     if !neighbor {
         let t = crossfade(distance / width)
-        let clip = take_sound(takes[p.take], pcm, x, gain, t)
+        let clip = take_sound(takes[p.take], pcm, mut stream, mut pages, x, gain, t)
         if t == 1.0 { return clip }
-        let lead = window_sound(r.audio, pcm, elapsed, gain)
+        let lead = window_sound(r.audio, pcm, mut stream, mut pages, elapsed, gain)
         return [clip[0] + lead[0] * (1.0 - t), clip[1] + lead[1] * (1.0 - t)]
     }
     let a = if left { picks[i - 1] } else { p }
@@ -266,41 +272,57 @@ priv fn comp_sound(r: Region, pcm: [f32], takes: [Take], picks: [Pick], x: f64, 
     let low = (edge - r.blend * 0.5).max((a.start + edge) * 0.5).max(takes[b.take].low)
     let high = (edge + r.blend * 0.5).min((b.end + edge) * 0.5).min(takes[a.take].high)
     if high - low < r.blend.min((a.end - a.start).min(b.end - b.start)) * 0.1 {
-        return take_sound(takes[p.take], pcm, x, gain, crossfade(distance / width))
+        return take_sound(takes[p.take], pcm, mut stream, mut pages, x, gain, crossfade(distance / width))
     }
     let t = crossfade((x - low) / (high - low))
-    let first = take_sound(takes[a.take], pcm, x, gain, 1.0 - t)
-    let second = take_sound(takes[b.take], pcm, x, gain, t)
+    let first = take_sound(takes[a.take], pcm, mut stream, mut pages, x, gain, 1.0 - t)
+    let second = take_sound(takes[b.take], pcm, mut stream, mut pages, x, gain, t)
     [first[0] + second[0], first[1] + second[1]]
 }
 
-priv fn region_sound(r: Region, pcm: [f32], takes: [Take], picks: [Pick], mut lanes: [MixLane], position: f64, until: f64) -> bool {
+priv fn region_sound(r: Region, pcm: [f32], mut stream: StreamState, mut pages: [Page], takes: [Take], picks: [Pick], mut lanes: [MixLane], position: f64, until: f64) -> bool needs { PageQueue } {
     if (if r.joined != 0 { position } else { until }) >= r.end { return false }
     if position < r.start && r.origin < r.start { return true }
     let elapsed = (position - r.origin).max(0.0) * r.seconds
     let gain = media_gain(r.audio, (position - r.start).max(0.0) * r.seconds, (r.end - position) * r.seconds)
     let signal = if r.picks == 0 {
-        window_sound(r.audio, pcm, elapsed, gain)
+        window_sound(r.audio, pcm, mut stream, mut pages, elapsed, gain)
     } else {
         let distance = if r.audio.reverse != 0 { r.end - position } else { position - r.start }
         let x = r.audio.offset + distance * r.seconds * r.audio.speed
-        comp_sound(r, pcm, takes, picks, x, elapsed, gain)
+        comp_sound(r, pcm, mut stream, mut pages, takes, picks, x, elapsed, gain)
     }
     for i in 0..2 { lanes[r.track].input[i] += signal[i] }
     true
 }
 
-priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut lanes: [MixLane], position: f64, until: f64) {
+priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut lanes: [MixLane], position: f64, until: f64) needs { PageQueue } {
+    if s.stream.reader != 0 && (s.tick & 255) == 0 {
+        let ahead = position + s.stream.lookahead
+        for i in s.next_region..regions.len() {
+            if regions[i].start > ahead { break }
+            if regions[i].end <= position { continue }
+            prefetch_region(mut s.stream, mut pages, regions[i], takes, picks, position)
+        }
+        for i in 0..s.ringing {
+            let j = regions[i].slot
+            if regions[j].picks != 0 { prefetch_region(mut s.stream, mut pages, regions[j], takes, picks, ahead) }
+        }
+        if s.offline == 0 && s.looping != 0 && s.after_loop == 0 && ahead >= s.stream.loop_end {
+            let at = s.stream.loop_at
+            prefetch_start(mut s.stream, mut pages, regions, takes, picks, at)
+        }
+    }
     let kept = 0u64
     for i in 0..s.ringing {
         let j = regions[i].slot
-        if region_sound(regions[j], pcm, takes, picks, mut lanes, position, until) {
+        if region_sound(regions[j], pcm, mut s.stream, mut pages, takes, picks, mut lanes, position, until) {
             regions[kept].slot = j
             kept += 1
         }
     }
     while s.next_region < regions.len() && regions[s.next_region].start <= until {
-        if region_sound(regions[s.next_region], pcm, takes, picks, mut lanes, position, until) {
+        if region_sound(regions[s.next_region], pcm, mut s.stream, mut pages, takes, picks, mut lanes, position, until) {
             regions[kept].slot = s.next_region
             kept += 1
         }
@@ -309,7 +331,7 @@ priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [
     s.ringing = kept
 }
 
-priv fn media_tail(mut s: Session, regions: [Region], pcm: [f32], mut lanes: [MixLane]) {
+priv fn media_tail(mut s: Session, regions: [Region], pcm: [f32], mut pages: [Page], mut lanes: [MixLane]) needs { PageQueue } {
     let n = s.tail_frame
     s.tail_frame = 0
     for i in 0..s.endings {
@@ -320,7 +342,10 @@ priv fn media_tail(mut s: Session, regions: [Region], pcm: [f32], mut lanes: [Mi
         let position = (r.tail - 1).to_f64() + offset.round() + (n - 1).to_f64() * w.stride
         if position >= w.source.frames.to_f64() { continue }
         s.tail_frame = n + 1
-        let frame = if w.stride == 1.0 {
+        let frame = if w.source.file != 0 {
+            page_prime(mut s.stream, mut pages, w.source.file, w.source.extent, position.to_u64(), false, true)
+            page_sound(pages, w.source.file, 0, w.source.frames, position, w.stride, w.gain, w.stride == 1.0)
+        } else if w.stride == 1.0 {
             let v = pcm_pair(pcm, w.source.start + position.to_u64())
             [v[0] * w.gain, v[1] * w.gain]
         } else {

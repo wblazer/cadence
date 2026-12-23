@@ -17,7 +17,7 @@ typedef struct {
     int32_t op, bend;
     uint8_t key, modulation, expression, brightness, pressure;
 } Command;
-typedef struct { double beat; int playing; unsigned consumed; } Cursor;
+typedef struct { double beat; int playing; unsigned consumed; int media; } Cursor;
 typedef struct {
     CadenceRenderer *renderer;
     size_t tracks;
@@ -140,14 +140,18 @@ uint64_t cadence_device_begin(Command *commands, size_t cap) {
 
 uint64_t cadence_device_count(void) { return dispatched; }
 
-void cadence_device_render(uint64_t r, float *samples, size_t n) {
-    cadence_renderer_render((CadenceRenderer *)(uintptr_t)r, samples, n/2);
+int32_t cadence_device_render(uint64_t r, float *samples, size_t n) {
+    CadenceRenderer *renderer = (CadenceRenderer *)(uintptr_t)r;
+    cadence_renderer_render(renderer, samples, n/2);
+    return cadence_renderer_failed(renderer) ? -1 : cadence_renderer_media_status(renderer);
 }
 
 uint64_t cadence_device_preview(float *samples, size_t n) {
     Stream *s = active;
-    last = (Cursor){cadence_renderer_beat(s->renderer), cadence_renderer_playing(s->renderer), tail};
+    last = (Cursor){cadence_renderer_beat(s->renderer), cadence_renderer_playing(s->renderer), tail,
+                    cadence_renderer_failed(s->renderer) ? -1 : cadence_renderer_media_status(s->renderer)};
     s->cursor[s->back] = last;
+    if (last.media == 0) xruns++;
     float *levels = s->meters + s->back*(2+2*s->tracks);
     cadence_renderer_meters(s->renderer, levels, s->tracks ? levels+2 : NULL, s->tracks);
     s->back = atomic_exchange(&s->middle, s->back | 4u) & 3u;
@@ -313,6 +317,7 @@ void cadence_device_snapshot(double *info, size_t count, float *meters, size_t n
         Cursor c = read_cursor(s);
         info[0] = c.beat;
         info[1] = c.playing;
+        if (count >= 9) info[8] = c.media;
         unsigned end = head;
         for (unsigned i = end-c.consumed > 256 ? end-256 : c.consumed; i != end; ++i) {
             Command cmd = queue[i % 256];
@@ -439,6 +444,7 @@ int32_t cadence_device_export(const uint8_t *json, size_t n, const uint8_t *medi
         dest = fdopen(fd,"wb");
         if (dest) {
             ok = cadence_device_wave((uintptr_t)r,rate,frames,skip);
+            if (r && cadence_renderer_failed(r)) ok = -3;
             if (fflush(dest) || fsync(fd)) ok = 0;
             if (fclose(dest)) ok = 0;
             dest = NULL;
@@ -450,6 +456,7 @@ int32_t cadence_device_export(const uint8_t *json, size_t n, const uint8_t *medi
     }
     if (r) cadence_renderer_free(r);
     if (ok == -2) return fail("Destination already exists; confirm overwrite first");
+    if (ok == -3) return fail("Renderer failed while reading media or processing audio");
     return ok == 1 ? 1 : fail(ok < 0 ? "Invalid length or sample rate for RIFF WAV" : "Cannot write WAV file");
 }
 

@@ -28,6 +28,9 @@ void cadence_renderer_note(CadenceRenderer *r, uint64_t track, uint8_t key, floa
 void cadence_renderer_expression(CadenceRenderer *r, uint64_t track, int32_t bend,
                                  uint8_t modulation, uint8_t expression, uint8_t brightness, uint8_t pressure);
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames);
+int cadence_renderer_media_status(const CadenceRenderer *r);
+int cadence_renderer_failed(const CadenceRenderer *r);
+uint64_t cadence_renderer_media_holds(const CadenceRenderer *r);
 double cadence_renderer_beat(const CadenceRenderer *r);
 int cadence_renderer_playing(const CadenceRenderer *r);
 void cadence_renderer_meters(const CadenceRenderer *r, float master[2], float *tracks, size_t count);

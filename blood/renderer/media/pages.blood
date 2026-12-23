@@ -1,0 +1,199 @@
+namespace cadence_sound
+
+priv const PAGE_SIZE: u64 = 8192
+priv const PAGE_PAD: u64 = 24
+priv const PAGE_COUNT: u64 = 128
+priv const PAGE_FLOATS: u64 = (PAGE_SIZE + 2 * PAGE_PAD) * 2
+
+priv extern service PageQueue {
+    fn request(reader: u64, slot: u64, file: u64, offset: u64, length: u64) -> i32 = "cadence_audio_reader_request"
+    fn receive(reader: u64, slot: u64, mut out: [f32]) -> i32 = "cadence_audio_reader_receive"
+    fn status(reader: u64, slot: u64) -> i32 = "cadence_audio_reader_status"
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Page {
+    data: [f32; 16480] = [0.0; 16480]
+    file: u64 = 0
+    index: u64 = 0
+    count: u64 = 0
+    next: u64 = 0
+    first: u64 = 0
+    used: u64 = 0
+    pending: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct StreamState {
+    reader: u64 = 0
+    tick: u64 = 1
+    misses: u64 = 0
+    rendered: u64 = 0
+    failed: u8 = 0
+    hold: u8 = 0
+    control: u8 = 0
+    loop_at: f64 = 0.0
+    loop_end: f64 = 0.0
+    lookahead: f64 = 0.0
+}
+
+priv fn prefetch_window(mut stream: StreamState, mut pages: [Page], w: Window, elapsed: f64, backwards: bool) needs { PageQueue } {
+    if w.source.file == 0 { return }
+    let last = w.hi - w.lo - 1
+    let at = (elapsed.max(0.0) * w.rate).min(last.to_f64()).to_u64()
+    if w.reverse != 0 { at = last - at }
+    page_prime(mut stream, mut pages, w.source.file, w.source.extent, w.lo + at, backwards != (w.reverse != 0), false)
+}
+
+priv fn prefetch_region(mut stream: StreamState, mut pages: [Page], r: Region, takes: [Take], picks: [Pick], position: f64) needs { PageQueue } {
+    let at = position.max(r.start).min(r.end)
+    prefetch_window(mut stream, mut pages, r.audio, (at - r.origin) * r.seconds, false)
+    if r.picks == 0 { return }
+    let reverse = r.audio.reverse != 0
+    let distance = if reverse { r.end - at } else { at - r.start }
+    let x = r.audio.offset + distance * r.seconds * r.audio.speed
+    let i = r.first
+    let end = i + r.picks
+    let hi = end
+    while i < hi {
+        let mid = (i + hi) / 2
+        if picks[mid].end < x - r.blend { i = mid + 1 } else { hi = mid }
+    }
+    let stop = std.num.min(end, i + 4)
+    while i < stop && picks[i].start <= x + r.blend {
+        let t = takes[picks[i].take]
+        prefetch_window(mut stream, mut pages, t.audio, (x - t.origin) / t.scale, reverse != (t.scale < 0.0))
+        i += 1
+    }
+}
+
+priv fn prefetch_start(mut stream: StreamState, mut pages: [Page], regions: [Region], takes: [Take], picks: [Pick], position: f64) needs { PageQueue } {
+    for i in 0..regions.len() {
+        if regions[i].start > position + stream.lookahead { break }
+        if regions[i].end > position { prefetch_region(mut stream, mut pages, regions[i], takes, picks, position) }
+    }
+}
+
+priv fn prime_head(mut stream: StreamState, mut pages: [Page], head: MediaHead) needs { PageQueue } {
+    if head.file != 0 && head.position < head.length.to_f64() {
+        page_prime(mut stream, mut pages, head.file, head.extent, head.lo + head.position.to_u64(), false, true)
+    }
+}
+
+priv fn page_bucket(file: u64, index: u64) -> u64 {
+    ((file >> 5) + index) % PAGE_COUNT
+}
+
+priv fn page_find(pages: [Page], file: u64, index: u64) -> u64 {
+    let i = pages[page_bucket(file, index)].first
+    while i != 0 {
+        let j = i - 1
+        if pages[j].file == file && pages[j].index == index { return j }
+        i = pages[j].next
+    }
+    pages.len()
+}
+
+priv fn page_poll(mut stream: StreamState, mut pages: [Page], slot: u64) -> bool needs { PageQueue } {
+    if pages[slot].pending == 0 { return true }
+    let n = pages[slot].count * 2
+    let result = PageQueue.receive(stream.reader, slot, mut pages[slot].data[0..n])
+    if result < 0 { stream.failed = 1 }
+    if result <= 0 { return false }
+    pages[slot].pending = 0
+    true
+}
+
+priv fn page_origin(index: u64) -> u64 {
+    if index == 0 { 0 } else { index * PAGE_SIZE - PAGE_PAD }
+}
+
+priv fn page_fetch(mut stream: StreamState, mut pages: [Page], file: u64, frames: u64, index: u64, required: bool) -> bool needs { PageQueue } {
+    let age = if required { stream.tick } else { stream.tick - 1 }
+    let found = page_find(pages, file, index)
+    if found < pages.len() {
+        pages[found].used = std.num.max(pages[found].used, age)
+        return page_poll(mut stream, mut pages, found)
+    }
+    let oldest = if required { stream.tick } else { age }
+    let slot = pages.len()
+    for i in 0..pages.len() {
+        if pages[i].file == 0 { slot = i; break }
+        if pages[i].used >= oldest { continue }
+        if pages[i].pending != 0 {
+            let status = PageQueue.status(stream.reader, i)
+            if status < 0 { stream.failed = 1; return false }
+            if status == 1 { continue }
+        }
+        oldest = pages[i].used
+        slot = i
+    }
+    if slot == pages.len() {
+        if required {
+            let busy = false
+            for i in 0..pages.len() {
+                if pages[i].pending != 0 && PageQueue.status(stream.reader, i) == 1 { busy = true; break }
+            }
+            if !busy { stream.failed = 1 }
+        }
+        return false
+    }
+    if pages[slot].file != 0 {
+        let old = page_bucket(pages[slot].file, pages[slot].index)
+        let prev = pages[old].first
+        if prev == slot + 1 {
+            pages[old].first = pages[slot].next
+        } else {
+            while prev != 0 && pages[prev - 1].next != slot + 1 { prev = pages[prev - 1].next }
+            if prev == 0 { stream.failed = 1; return false }
+            pages[prev - 1].next = pages[slot].next
+        }
+    }
+    let start = page_origin(index)
+    let length = std.num.min(frames, (index + 1) * PAGE_SIZE + PAGE_PAD) - start
+    if PageQueue.request(stream.reader, slot, file, 44 + start * 8, length * 8) == 0 {
+        stream.failed = 1
+        return false
+    }
+    let bucket = page_bucket(file, index)
+    pages[slot].next = pages[bucket].first
+    pages[bucket].first = slot + 1
+    pages[slot].file = file
+    pages[slot].index = index
+    pages[slot].count = length
+    pages[slot].pending = 1
+    pages[slot].used = age
+    false
+}
+
+priv fn page_prime(mut stream: StreamState, mut pages: [Page], file: u64, frames: u64, at: u64, reverse: bool, required: bool) needs { PageQueue } {
+    if file == 0 || at >= frames || stream.failed != 0 { return }
+    let index = at / PAGE_SIZE
+    let ready = page_fetch(mut stream, mut pages, file, frames, index, required)
+    if !ready && required { stream.hold = 1 }
+    if !ready || (stream.tick & 63) == 0 {
+        if reverse && index > 0 {
+            let _ = page_fetch(mut stream, mut pages, file, frames, index - 1, false)
+        } else if !reverse && (index + 1) * PAGE_SIZE < frames {
+            let _ = page_fetch(mut stream, mut pages, file, frames, index + 1, false)
+        }
+    }
+}
+
+priv fn page_sound(pages: [Page], file: u64, lo: u64, length: u64, position: f64, stride: f64, gain: f32, aligned: bool) -> [f32; 2] {
+    let at = lo + position.to_u64()
+    let index = at / PAGE_SIZE
+    let slot = page_find(pages, file, index)
+    if slot >= pages.len() || pages[slot].pending != 0 { return [0.0; 2] }
+    let origin = page_origin(index)
+    let data = pages[slot].data[0..pages[slot].count * 2]
+    if aligned {
+        let x = pcm_pair(data, at - origin)
+        return [x[0] * gain, x[1] * gain]
+    }
+    let first = std.num.max(lo, origin)
+    let end = std.num.min(lo + length, origin + pages[slot].count)
+    interpolate(data, first - origin, end - first, position - (first - lo).to_f64(), stride, gain)
+}

@@ -1,4 +1,6 @@
+#define _POSIX_C_SOURCE 200809L
 #include "renderer.h"
+#include <time.h>
 #include "engine.h"
 #include <math.h>
 #include <stdio.h>
@@ -6,6 +8,10 @@
 #include <string.h>
 
 #define ROOT(name) (const uint8_t *)((name) ? (name) : ""), ((name) ? strlen(name) : 0)
+
+extern uintptr_t cadence_audio_reader_new(size_t count, size_t width);
+extern void cadence_audio_reader_free(uintptr_t reader);
+extern int cadence_audio_reader_prime(uintptr_t reader);
 
 int cadence_media_load_pcm(const char *media_dir, const char *cache_dir, const uint8_t *disk_json,
                            size_t disk_len, uint32_t sr, float *stereo, size_t frames) {
@@ -28,6 +34,7 @@ int cadence_media_load_pcm(const char *media_dir, const char *cache_dir, const u
     X(Region, regions, regions) \
     X(Take, takes, takes) \
     X(Pick, picks, picks) \
+    X(Page, pages, pages) \
     X(GridInsert, grid, tracks)
 
 struct CadenceRenderer {
@@ -36,6 +43,7 @@ struct CadenceRenderer {
     cadence_sound_MixState mix;
     float *delay;
     float *pcm;
+    uintptr_t reader;
 #define FIELD(type, name, n) cadence_sound_##type *name;
     ARRAY_FIELDS(FIELD)
 #undef FIELD
@@ -51,10 +59,12 @@ extern uint32_t cadence_audio_block(
     cadence_sound_MixWire *, size_t, float *, size_t, cadence_sound_GridInsert *, size_t,
     cadence_sound_Region *, size_t, const cadence_sound_Take *, size_t,
     const cadence_sound_Pick *, size_t, const float *, size_t,
+    cadence_sound_Page *, size_t,
     float *, size_t, uint32_t, uint64_t, uint8_t, double);
 
 void cadence_renderer_free(CadenceRenderer *r) {
     if (!r) return;
+    cadence_audio_reader_free(r->reader);
 #define RELEASE(type, name, n) free(r->name);
     ARRAY_FIELDS(RELEASE)
 #undef RELEASE
@@ -70,7 +80,7 @@ void cadence_renderer_free(CadenceRenderer *r) {
     &(r)->mix, 1, (r)->strips, (r)->layout.tracks, (r)->effects, (r)->layout.effects, \
     (r)->wires, (r)->layout.wires, (r)->delay, (r)->layout.delay, (r)->grid, (r)->layout.tracks, \
     (r)->regions, (r)->layout.regions, (r)->takes, (r)->layout.takes, (r)->picks, (r)->layout.picks, \
-    (r)->pcm, (r)->layout.samples
+    (r)->pcm, (r)->layout.samples, (r)->pages, (r)->layout.pages
 
 static void *storage(size_t *budget, size_t n, size_t width) {
     if (!n) n = 1;
@@ -103,13 +113,20 @@ CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t l
     ALLOCATE(float, delay, delay)
     ALLOCATE(float, pcm, samples)
 #undef ALLOCATE
+    if (r->layout.pages) {
+        if (r->layout.page_bytes > remaining / r->layout.pages) goto failed;
+        remaining -= r->layout.pages * r->layout.page_bytes;
+        r->reader = cadence_audio_reader_new(r->layout.pages, r->layout.page_bytes);
+        if (!r->reader) goto failed;
+    }
     cadence_sound_MediaSource *sources = storage(&remaining, r->layout.sources, sizeof(*sources));
     if (!sources) goto failed;
     reason = "Could not prepare project, mixer or instruments";
     uint32_t result = cadence_audio_prepare(json, len, sr, offline != 0, STORAGE(r),
-                                            sources, r->layout.sources, ROOT(media_dir), ROOT(cache_dir),
+                                            r->reader, sources, r->layout.sources, ROOT(media_dir), ROOT(cache_dir),
                                             missing, missing_len);
     free(sources);
+    if (result == 1 && r->reader && !cadence_audio_reader_prime(r->reader)) result = 3;
     if (result == 1) return r;
     if (result == 2) reason = "Invalid Grid patch, cable or effect path";
     if (result == 3) reason = "Missing or invalid source audio, region or take";
@@ -164,9 +181,23 @@ void cadence_renderer_expression(CadenceRenderer *r, uint64_t track, int32_t ben
     cadence_audio_expression(r->tracks, r->layout.tracks, r->lanes, r->layout.tracks, r->voices, r->session.active,
                              track, bend, modulation, expression, brightness, pressure);
 }
+int cadence_renderer_media_status(const CadenceRenderer *r) {
+    return r->session.stream.failed ? -1 : r->session.stream.hold ? 0 : 1;
+}
+int cadence_renderer_failed(const CadenceRenderer *r) { return r->session.stream.failed != 0; }
+uint64_t cadence_renderer_media_holds(const CadenceRenderer *r) { return r->session.stream.misses; }
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames) {
-    if (frames && frames <= SIZE_MAX / (2 * sizeof(float))) {
+    if (!frames || frames > SIZE_MAX / (2 * sizeof(float))) return;
+    unsigned idle = 0;
+    for (;;) {
         cadence_audio_block(STORAGE(r), stereo, frames * 2, 0, 0, 0, 0);
+        if (!r->session.offline || cadence_renderer_media_status(r) != 0) return;
+        size_t done = r->session.stream.rendered;
+        if (done) idle = 0;
+        if (++idle > 20000) { r->session.stream.failed = 1; return; }
+        frames -= done;
+        stereo += done * 2;
+        nanosleep(&(struct timespec){ .tv_nsec = 250000 }, NULL);
     }
 }
 void cadence_renderer_meters(const CadenceRenderer *r, float master[2], float *tracks, size_t count) {

@@ -3,6 +3,7 @@ namespace cadence_sound
 @repr(C)
 @derive(Copy)
 pub struct Session {
+    stream: StreamState = StreamState {}
     sr: f32 = 48000.0
     offline: u8 = 0
     looping: u8 = 0

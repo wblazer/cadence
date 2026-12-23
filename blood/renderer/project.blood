@@ -58,7 +58,18 @@ pub struct Layout {
     takes: u64 = 0
     picks: u64 = 0
     samples: u64 = 0
+    disk: u64 = 0
+    pages: u64 = 0
+    page_bytes: u64 = 0
     delay: u64 = 0
+}
+
+priv fn sample_layout(mut n: Layout, sample: std.json.DocNode) {
+    let floats = 2 * media_frames(sample)
+    if sample.get("disk") is .Some(d) {
+        if !d.is_null() { n.disk += floats; return }
+    }
+    n.samples += floats
 }
 
 @export("cadence_audio_layout")
@@ -78,7 +89,7 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8
         let it = bank.elems()
         while it.next(bank) is .Some(item) {
             let Option.Some(sample) = item.get("sample") else { return 0 }
-            if !media_missing(sample, missing) { n.samples += 2 * media_frames(sample) }
+            if !media_missing(sample, missing) { sample_layout(mut n, sample) }
         }
     }
     if root.get("conductor") is Option.Some(conductor) {
@@ -92,7 +103,7 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8
         n.effects += count(track, "inserts")
         if track.get("patch") is .Some(patch) {
             if patch.get("sample") is .Some(sample) {
-                if !media_missing(sample, missing) { n.samples += 2 * media_frames(sample) }
+                if !media_missing(sample, missing) { sample_layout(mut n, sample) }
             }
         }
         if track.get("automation") is Option.Some(curves) {
@@ -117,6 +128,10 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8
         }
     }
     if n.notes > 65536 || clips_total > 4096 || n.sources > 4096 { return 0 }
+    if n.disk > 4194304 {
+        n.pages = PAGE_COUNT
+        n.page_bytes = PAGE_FLOATS * 4
+    } else { n.samples += n.disk }
     if n.notes > BASE_VOICES { n.voices = std.num.min(MAX_VOICES, n.notes + BASE_VOICES) }
     n.wires = mix_wires(root)
     n.delay = mix_storage(root, sr.to_f32())

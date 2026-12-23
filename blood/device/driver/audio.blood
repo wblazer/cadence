@@ -17,7 +17,7 @@ pub struct Command {
 priv extern service Audio {
     fn begin(mut commands: [Command]) -> u64 = "cadence_device_begin"
     fn count() -> u64 = "cadence_device_count"
-    fn render(handle: u64, mut samples: [f32]) = "cadence_device_render"
+    fn render(handle: u64, mut samples: [f32]) -> i32 = "cadence_device_render"
     fn preview(mut samples: [f32]) -> u64 = "cadence_device_preview"
     fn submit(samples: [f32]) -> i32 = "cadence_device_submit"
     fn read(mut samples: [f32]) -> i32 = "cadence_device_read"
@@ -56,7 +56,7 @@ pub fn output_loop(frames: u64) -> i32 needs { Audio } {
                 _ => {},
             }
         }
-        Audio.render(r, mut block[0..n])
+        let _ = Audio.render(r, mut block[0..n])
         let used = Audio.preview(mut audition[0..n])
         for i in 0..n {
             let extra = if i < used { audition[i] } else { 0.0 }
@@ -116,14 +116,16 @@ pub fn wave(handle: u64, rate: u32, frames: u64, skip: u64) -> i32 needs { Audio
     let warm = skip
     while warm > 0 {
         let n = if warm > 256 { 256u64 } else { warm }
-        Audio.render(handle,mut samples[0..2*n])
+        if Audio.render(handle,mut samples[0..2*n]) != 1 { return 0 }
         warm = warm-n
     }
     let left = frames
     while left > 0 {
         let step = if left > 256 { 256u64 } else { left }
         let n = step*2
-        if handle != 0 { Audio.render(handle,mut samples[0..n]) }
+        if handle != 0 {
+            if Audio.render(handle,mut samples[0..n]) != 1 { return 0 }
+        }
         else if Audio.copy(mut samples[0..n]) == 0 { return 0 }
         for i in 0..n {
             let q = (limit(samples[i])*8388607.0).round().to_i32().to_u32()

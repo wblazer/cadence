@@ -5,6 +5,7 @@ priv extern service MediaFS {
     fn read(fd: i32, mut buf: [u8]) -> i32 = "cadence_audio_file_read"
     fn unchanged(fd: i32, stamp: [u64]) -> i32 = "cadence_audio_file_unchanged"
     fn close(fd: i32) = "cadence_audio_file_close"
+    fn attach(reader: u64, fd: i32, stamp: [u64]) -> u64 = "cadence_audio_reader_attach"
 }
 
 priv fn media_pcm(data: [u8], mut out: [f32]) -> bool {
@@ -65,11 +66,11 @@ priv fn media_missing(sample: std.json.DocNode, missing: std.json.DocNode) -> bo
     false
 }
 
-priv fn disk_pcm(disk: std.json.DocNode, dir: [u8], cache: [u8], sr: u32, mut pcm: [f32]) -> bool needs { MediaFS } {
+priv fn disk_pcm(disk: std.json.DocNode, dir: [u8], cache: [u8], sr: u32, mut pcm: [f32], reader: u64, mut file: u64) -> bool needs { MediaFS } {
     if !disk.is_object() || disk.len() != 3 || !disk_identity(disk) { return false }
     let frames = unsigned(disk, "frames", 0)
     let expected = unsigned(disk, "crc32", 4294967296)
-    if sr < 8000 || sr > 192000 || pcm.len() != frames * 2 { return false }
+    if sr < 8000 || sr > 192000 || (reader == 0 && pcm.len() != frames * 2) { return false }
     let Option.Some(field) = disk.get("id") else { return false }
     let Option.Some(id) = field.as_str_bytes() else { return false }
     let size = frames * 8
@@ -78,25 +79,34 @@ priv fn disk_pcm(disk: std.json.DocNode, dir: [u8], cache: [u8], sr: u32, mut pc
     if dir.len() != 0 { fd = MediaFS.open(dir, id, size + 44, mut stamp) }
     if fd == -2 && cache.len() != 0 { fd = MediaFS.open(cache, id, size + 44, mut stamp) }
     if fd < 0 { return false }
-    defer { MediaFS.close(fd) }
+    defer { if file == 0 { MediaFS.close(fd) } }
     let buf: [u8; 24576] = [0; 24576]
     if MediaFS.read(fd, mut buf[0..44]) == 0 || !media_header(buf, sr, size.to_u32()) { return false }
     let crc = 0u32
     let offset = 0u64
+    let scratch: [f32; 6144] = [0.0; 6144]
     while offset < size {
         let n = std.num.min(size - offset, 24576)
         if MediaFS.read(fd, mut buf[0..n]) == 0 { return false }
         crc = std.hash.crc32_from(crc, buf[0..n])
-        if !media_pcm(buf[0..n], mut pcm[offset / 4..(offset + n) / 4]) { return false }
+        if reader == 0 {
+            if !media_pcm(buf[0..n], mut pcm[offset / 4..(offset + n) / 4]) { return false }
+        } else if !media_pcm(buf[0..n], mut scratch[0..n / 4]) { return false }
         offset += n
     }
-    crc.to_u64() == expected && MediaFS.unchanged(fd, stamp) != 0
+    if crc.to_u64() != expected || MediaFS.unchanged(fd, stamp) == 0 { return false }
+    if reader != 0 {
+        file = MediaFS.attach(reader, fd, stamp)
+        if file == 0 { return false }
+    }
+    true
 }
 
 @export("cadence_audio_disk")
 pub fn load_disk(bytes: [u8], dir: [u8], cache: [u8], sr: u32, mut pcm: [f32]) -> u32 needs { MediaFS } {
     let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
-    flag(disk_pcm(doc.root(), dir, cache, sr, mut pcm)).to_u32()
+    let file = 0u64
+    flag(disk_pcm(doc.root(), dir, cache, sr, mut pcm, 0, mut file)).to_u32()
 }
 
 priv fn media_frames(sample: std.json.DocNode) -> u64 {

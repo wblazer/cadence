@@ -4,6 +4,8 @@ namespace cadence_sound
 @derive(Copy)
 pub struct MediaSource {
     missing: u8 = 0
+    file: u64 = 0
+    extent: u64 = 0
     id: u64 = 0
     start: u64 = 0
     frames: u64 = 0
@@ -13,25 +15,33 @@ pub struct MediaSource {
 @repr(C)
 @derive(Copy)
 pub struct MediaHead {
+    file: u64 = 0
+    extent: u64 = 0
     lo: u64 = 0
     length: u64 = 0
     ratio: f64 = 0.0
     position: f64 = 0.0
 }
 
-priv fn media_store(sample: std.json.DocNode, dir: [u8], cache: [u8], missing: std.json.DocNode, mut pcm: [f32], mut offset: u64, mut source: MediaSource) -> bool needs { MediaFS } {
+priv fn media_store(sample: std.json.DocNode, dir: [u8], cache: [u8], missing: std.json.DocNode, reader: u64, mut pcm: [f32], mut offset: u64, mut source: MediaSource) -> bool needs { MediaFS } {
     let rate = unsigned(sample, "sample_rate", 0)
     let frames = media_frames(sample)
     if rate < 8000 || rate > 192000 || frames == 0 { return false }
     source.frames = frames
+    source.extent = frames
     source.rate = rate.to_f64()
     if media_missing(sample, missing) { source.missing = 1; return true }
+    if reader != 0 {
+        if sample.get("disk") is .Some(disk) {
+            if !disk.is_null() { return disk_pcm(disk, dir, cache, rate.to_u32(), mut pcm[0..0], reader, mut source.file) }
+        }
+    }
     if (offset + frames) * 2 > pcm.len() { return false }
     source.start = offset
     let lo = offset * 2
     offset += frames
     if sample.get("disk") is .Some(disk) {
-        if !disk.is_null() { return disk_pcm(disk, dir, cache, rate.to_u32(), mut pcm[lo..offset * 2]) }
+        if !disk.is_null() { return disk_pcm(disk, dir, cache, rate.to_u32(), mut pcm[lo..offset * 2], 0, mut source.file) }
     }
     embedded_pcm(sample, mut pcm[lo..offset * 2])
 }
@@ -46,7 +56,7 @@ priv fn media_find(sources: [MediaSource], id: u64) -> MediaSource {
     if lo < sources.len() && sources[lo].id == id { sources[lo] } else { MediaSource {} }
 }
 
-priv fn media_bank(root: std.json.DocNode, dir: [u8], cache: [u8], missing: std.json.DocNode, mut sources: [MediaSource], mut pcm: [f32], mut offset: u64) -> bool needs { MediaFS } {
+priv fn media_bank(root: std.json.DocNode, dir: [u8], cache: [u8], missing: std.json.DocNode, reader: u64, mut sources: [MediaSource], mut pcm: [f32], mut offset: u64) -> bool needs { MediaFS } {
     let Option.Some(bank) = root.get("media") else { return sources.len() == 0 }
     let it = bank.elems()
     let i = 0u64
@@ -55,7 +65,7 @@ priv fn media_bank(root: std.json.DocNode, dir: [u8], cache: [u8], missing: std.
         let id = unsigned(item, "id", 0)
         if id == 0 || i >= sources.len() { return false }
         sources[i].id = id
-        if !media_store(sample, dir, cache, missing, mut pcm, mut offset, mut sources[i]) { return false }
+        if !media_store(sample, dir, cache, missing, reader, mut pcm, mut offset, mut sources[i]) { return false }
         i += 1
     }
     std.slice.sort_by(mut sources, |a: MediaSource, b: MediaSource| -> std.Ordering { a.id.cmp(b.id) })
@@ -63,11 +73,11 @@ priv fn media_bank(root: std.json.DocNode, dir: [u8], cache: [u8], missing: std.
     i == sources.len()
 }
 
-priv fn media_sampler(node: std.json.DocNode, dir: [u8], cache: [u8], missing: std.json.DocNode, sources: [MediaSource], mut pcm: [f32], mut offset: u64, mut t: Track) -> bool needs { MediaFS } {
+priv fn media_sampler(node: std.json.DocNode, dir: [u8], cache: [u8], missing: std.json.DocNode, reader: u64, sources: [MediaSource], mut pcm: [f32], mut offset: u64, mut t: Track) -> bool needs { MediaFS } {
     let Option.Some(patch) = node.get("patch") else { return true }
     if patch.get("sample") is .Some(sample) {
         if !sample.is_null() {
-            if !media_store(sample, dir, cache, missing, mut pcm, mut offset, mut t.sample) { return false }
+            if !media_store(sample, dir, cache, missing, reader, mut pcm, mut offset, mut t.sample) { return false }
         }
     }
     if t.instrument != 10 && t.layer != 10 { return true }
@@ -97,7 +107,7 @@ priv fn media_sampler(node: std.json.DocNode, dir: [u8], cache: [u8], missing: s
 priv fn media_start(sample: MediaSource, key: i32, elapsed: f64, sr: f32) -> MediaHead needs { Dsp } {
     if sample.missing != 0 { return MediaHead {} }
     let ratio = sample.rate / sr.to_f64() * Dsp.exp2((key.to_f64() - 60.0) / 12.0)
-    MediaHead { lo: sample.start, length: sample.frames, position: elapsed * sr.to_f64() * ratio, ratio: ratio }
+    MediaHead { file: sample.file, extent: sample.extent, lo: sample.start, length: sample.frames, position: elapsed * sr.to_f64() * ratio, ratio: ratio }
 }
 
 @inline
@@ -144,7 +154,7 @@ priv fn interpolate(pcm: [f32], base: u64, len: u64, position: f64, stride: f64,
     out
 }
 
-priv fn sampler(mut p: Part, pcm: [f32], pitch: f32, env: f32) -> [f32; 2] {
+priv fn sampler(mut p: Part, pcm: [f32], pages: [Page], pitch: f32, env: f32) -> [f32; 2] {
     let h = p.head
     if h.position >= h.length.to_f64() {
         p.done = 1
@@ -153,7 +163,8 @@ priv fn sampler(mut p: Part, pcm: [f32], pitch: f32, env: f32) -> [f32; 2] {
     let stride = h.ratio * pitch.to_f64()
     let duration = (48.0 * stride).min(h.length.to_f64() * 0.125).max(1.0)
     let fade = ((h.length.to_f64() - h.position) / duration).min(1.0).to_f32()
-    let pair = interpolate(pcm, h.lo, h.length, h.position, stride, fade)
+    let pair = if h.file == 0 { interpolate(pcm, h.lo, h.length, h.position, stride, fade) }
+        else { page_sound(pages, h.file, h.lo, h.length, h.position, stride, fade, false) }
     p.head.position += stride
     let side = (pair[1] - pair[0]) * 0.32
     let mid = (pair[0] + pair[1]) * 0.32
