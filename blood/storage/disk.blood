@@ -1,0 +1,142 @@
+namespace host
+
+pub extern service StorageOS {
+    fn dir(path: [u8], create: i32) -> i32 = "cadence_storage_dir"
+    fn open(dir: i32, name: [u8], flags: i32) -> i32 = "cadence_storage_open"
+    fn size(fd: i32) -> i64 = "cadence_storage_size"
+    fn modified(fd: i32) -> i64 = "cadence_storage_modified"
+    fn stat(fd: i32, ctime: i32, mut dst: [u8]) -> i32 = "cadence_storage_stat"
+    fn read(fd: i32, mut dst: [u8]) -> i64 = "cadence_storage_read"
+    fn write(fd: i32, src: [u8]) -> i64 = "cadence_storage_write"
+    fn rename(dir: i32, a: [u8], b: [u8], exchange: i32) -> i32 = "cadence_storage_rename"
+    fn unlink(dir: i32, name: [u8]) -> i32 = "cadence_storage_unlink"
+    fn random() -> u64 = "cadence_storage_random"
+    fn sync(fd: i32) -> i32 = "cadence_storage_sync"
+    fn close(fd: i32) = "cadence_storage_close"
+}
+
+priv const STORAGE_LIMIT: u64 = 167772160
+
+priv struct StorageFile {
+    text: str = ""
+    stamp: str = ""
+    error: str = ""
+}
+
+priv fn storage_base(path: str) -> str {
+    let i = path.len()
+    while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
+    path[i..path.len()].clone()
+}
+
+priv fn storage_dir(path: str) -> str {
+    let n = path.len() - storage_base(path).len()
+    if n < 2 { "/" } else { path[0..n - 1].clone() }
+}
+
+priv fn storage_stamp(fd: i32, full: i32) -> str needs { StorageOS } {
+    let buf: [u8; 192] = [0u8; 192]
+    let n = StorageOS.stat(fd,full,mut buf)
+    if n <= 0 || n >= 192 { return "" }
+    std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? ""
+}
+
+priv fn storage_at(dir: i32, file: str, full: i32) -> str needs { StorageOS } {
+    let fd = StorageOS.open(dir,file,0)
+    if fd < 0 { return "" }
+    defer { StorageOS.close(fd) }
+    storage_stamp(fd,full)
+}
+
+priv fn storage_current(path: str) -> str needs { StorageOS } {
+    let dir = StorageOS.dir(storage_dir(path),0)
+    if dir < 0 { return "" }
+    defer { StorageOS.close(dir) }
+    storage_at(dir,storage_base(path),1)
+}
+
+priv fn storage_read_all(fd: i32, mut bytes: std.bytes.Bytes, n: u64) -> bool needs { StorageOS } {
+    let offset: u64 = 0
+    while offset < n {
+        let dst: [u8] = bytes.slice_mut(offset,n)
+        let got = StorageOS.read(fd,mut dst)
+        if got <= 0 { return false }
+        offset += got.to_u64()
+    }
+    true
+}
+
+priv fn storage_read(path: str, limit: u64) -> StorageFile needs { StorageOS } {
+    let dir = StorageOS.dir(storage_dir(path),0)
+    if dir < 0 { return StorageFile { error: "Cannot open folder for $path" } }
+    defer { StorageOS.close(dir) }
+    let fd = StorageOS.open(dir,storage_base(path),0)
+    if fd < 0 { return StorageFile { error: "Cannot open $path. Use a regular file, not a link." } }
+    defer { StorageOS.close(fd) }
+    let stamp = storage_stamp(fd,1)
+    let size = StorageOS.size(fd)
+    if size < 1 || size.to_u64() > limit { return StorageFile { error: "Use a non-empty file up to ${limit / 1048576} MiB: $path" } }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    if !storage_read_all(fd,mut bytes,size.to_u64()) || stamp == "" || storage_at(dir,storage_base(path),1) != stamp {
+        return StorageFile { error: "File changed while reading $path. Try again." }
+    }
+    let text = bytes.into_str() catch { std.Malformed { .. } => return StorageFile { error: "Use UTF-8 text: $path" } }
+    StorageFile { text: move text, stamp: move stamp }
+}
+
+priv fn storage_write_all(fd: i32, bytes: [u8]) -> bool needs { StorageOS } {
+    let offset: u64 = 0
+    while offset < bytes.len {
+        let n = StorageOS.write(fd,bytes[offset..bytes.len])
+        if n <= 0 { return false }
+        offset += n.to_u64()
+    }
+    true
+}
+
+priv fn storage_install(dir: i32, tmp: str, fd: i32, file: str, expected: str, mut discard: bool) -> StorageFile needs { StorageOS } {
+    if StorageOS.sync(fd) != 0 { return StorageFile { error: "Cannot flush $file. Check disk space." } }
+    let ours = storage_stamp(fd,0)
+    if ours == "" { return StorageFile { error: "Cannot verify $file" } }
+    if expected == "" {
+        if StorageOS.rename(dir,tmp,file,0) != 0 { return StorageFile { error: "Cannot create $file. Choose a new name in a writable local folder." } }
+        discard = false
+    } else {
+        let old = StorageOS.open(dir,file,0)
+        let changed = "File changed on disk: $file. Save a copy with Ctrl Shift S."
+        if old < 0 { return StorageFile { error: changed.clone() } }
+        defer { StorageOS.close(old) }
+        let before = storage_stamp(old,0)
+        if before == "" || storage_stamp(old,1) != expected { return StorageFile { error: changed.clone() } }
+        if StorageOS.rename(dir,tmp,file,1) != 0 { return StorageFile { error: "Cannot safely swap $file. Use a local writable folder." } }
+        discard = false
+        if storage_at(dir,tmp,0) != before {
+            if storage_at(dir,file,0) == ours && StorageOS.rename(dir,tmp,file,1) == 0 && storage_at(dir,tmp,0) == ours {
+                discard = true
+                return StorageFile { error: changed.clone() }
+            }
+            return StorageFile { error: "Competing save: check both $file and $tmp before continuing." }
+        }
+        if StorageOS.unlink(dir,tmp) != 0 { return StorageFile { error: "Check $file and previous copy $tmp before continuing." } }
+    }
+    let stamp = storage_stamp(fd,1)
+    if StorageOS.sync(dir) != 0 || stamp == "" || storage_at(dir,file,1) != stamp {
+        return StorageFile { error: "Could not confirm save. Check $file on disk before continuing." }
+    }
+    StorageFile { stamp: move stamp }
+}
+
+priv fn storage_atomic(path: str, text: str, expected: str) -> StorageFile needs { StorageOS } {
+    if text.is_empty() || text.len() > STORAGE_LIMIT { return StorageFile { error: "File must be non-empty and at most 160 MiB." } }
+    let dir = StorageOS.dir(storage_dir(path),0)
+    if dir < 0 { return StorageFile { error: "Cannot open folder for $path" } }
+    defer { StorageOS.close(dir) }
+    let tmp = ".cadence-${StorageOS.random()}.tmp"
+    let fd = StorageOS.open(dir,tmp,1)
+    if fd < 0 { return StorageFile { error: "Cannot create temporary file beside $path" } }
+    defer { StorageOS.close(fd) }
+    let discard = true
+    defer { if discard { let _ = StorageOS.unlink(dir,tmp) } }
+    if !storage_write_all(fd,text) { return StorageFile { error: "Cannot write $path. Check disk space." } }
+    storage_install(dir,tmp,fd,storage_base(path),expected,mut discard)
+}

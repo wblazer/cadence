@@ -1,0 +1,198 @@
+namespace host
+
+pub struct StorageState {
+    root: str = ""
+    media: str = ""
+    stamp: str = ""
+    lease: i32 = -1
+    slot: u64 = 0
+    backup: str = ""
+    backed_up: u64 = 0
+    due: u64 = 0
+    warning: str = ""
+}
+
+priv fn storage_env(key: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(key) ?? ""
+}
+
+priv fn storage_directory(path: str) -> bool needs { StorageOS } {
+    if !path.starts_with("/") { return false }
+    let fd = StorageOS.dir(path,1)
+    if fd < 0 { return false }
+    StorageOS.close(fd)
+    true
+}
+
+pub fn storage_start(mut h: Host) -> Reply needs { StorageOS, std.sys.Env } {
+    let root = storage_env("CADENCE_HOME")
+    if root.is_empty() {
+        let data = storage_env("XDG_DATA_HOME")
+        if !data.starts_with("/") {
+            let home = storage_env("HOME")
+            if !home.starts_with("/") { return Reply { error: "Set CADENCE_HOME to an absolute folder." } }
+            data = "$home/.local/share"
+        }
+        root = "$data/cadence-studio"
+    }
+    if !root.starts_with("/") { return Reply { error: "Use an absolute folder for CADENCE_HOME." } }
+    root = std.path.normalize(root)
+    let part: str = ""
+    for name in root.split("/") {
+        if name == "" { continue }
+        part.push("/$name")
+        if !storage_directory(part) { return Reply { error: "Cannot open $part. Choose a writable folder without links." } }
+    }
+    for name in ["projects","imports","exports","patches","media"] {
+        if !storage_directory("$root/$name") { return Reply { error: "Cannot open $root/$name" } }
+    }
+    h.storage.root = root.clone()
+    h.projects = "$root/projects"
+    Reply {}
+}
+
+priv fn storage_simple(name: str) -> bool {
+    if name.trim() != name || name.is_empty() || name.starts_with(".") || name.ends_with(".") || std.text.char_count(name) > 64 { return false }
+    for bad in ["/","\\",":","*","?","\"","<",">","|"] { if name.contains(bad) { return false } }
+    for i in 0..name.len() { if name.byte(i) < 32 || name.byte(i) == 127 { return false } }
+    true
+}
+
+priv fn storage_named(dir: str, name: str, ext: str) -> str {
+    let base = if name.ends_with(ext) { name[0..name.len() - ext.len()].clone() } else { name.clone() }
+    if !storage_simple(base) || dir == "" { return "" }
+    "$dir/$base$ext"
+}
+
+pub fn storage_resource(file: str) -> Reply needs { StorageOS, std.sys.Env } {
+    let root = storage_env("CADENCE_CATALOG")
+    if !root.starts_with("/") || !storage_simple(file) { return Reply { error: "Check the Cadence catalog location." } }
+    let read = storage_read("$root/$file",STORAGE_LIMIT)
+    if read.error != "" { return Reply { error: read.error.clone() } }
+    Reply { data: move read.text }
+}
+
+priv fn storage_index() -> Vec<str> needs { StorageOS, std.sys.Env } {
+    let index = storage_resource("songs.json")
+    if index.error != "" || !j_valid(index.data) { return [] }
+    j_items(index.data)
+}
+
+pub fn storage_songs() -> str needs { StorageOS, std.sys.Env } {
+    let names: Vec<str> = []
+    for row in storage_index() { names.push(j_quote(j_str(row,"name"))) }
+    j_array(names)
+}
+
+priv fn storage_list(dir: str, exts: Vec<str>) -> str needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+    for item in entries {
+        if item.name.starts_with(".") || item.kind is .Dir || item.kind is .Symlink || item.kind is .Other { continue }
+        let lower = std.text.ascii_lower_str(item.name)
+        for ext in exts {
+            if lower.ends_with(".$ext") { names.push(item.name.clone()); break }
+        }
+        if names.len() >= 2000 { break }
+    }
+    names.sort_by(|a: str, b: str| -> std.Ordering { std.text.cmp(std.text.lower(a),std.text.lower(b)) })
+    std.json.encode(names)
+}
+
+priv fn storage_recovery(root: str, slot: u64) -> str {
+    if slot == 1 { "$root/Last session.cadence" } else { "$root/Last session $slot.cadence" }
+}
+
+priv struct StorageSlot { slot: u64, modified: i64, name: str }
+
+priv fn storage_slots(root: str) -> str needs { StorageOS } {
+    let found: Vec<StorageSlot> = []
+    let dir = StorageOS.dir(root,0)
+    if dir < 0 { return "[]" }
+    defer { StorageOS.close(dir) }
+    for slot in 1u64..17 {
+        let file = storage_base(storage_recovery(root,slot))
+        let fd = StorageOS.open(dir,file,0)
+        if fd < 0 { continue }
+        defer { StorageOS.close(fd) }
+        let head: [u8; 4096] = [0u8; 4096]
+        let n = StorageOS.read(fd,mut head)
+        let name = ""
+        if n > 0 { name = j_str(std.text.from_utf8_slice(head[0..n.to_u64()]) ?? "","name") }
+        found.push(StorageSlot { slot: slot, modified: StorageOS.modified(fd), name: move name })
+    }
+    found.sort_by(|a: StorageSlot, b: StorageSlot| -> std.Ordering { b.modified.cmp(a.modified) })
+    let slots: Vec<str> = []
+    for s in found { slots.push("{\"slot\":${s.slot},\"modified\":${s.modified},\"name\":${j_quote(s.name)}}") }
+    j_array(slots)
+}
+
+priv fn storage_files(h: Host) -> Reply needs { StorageOS, std.sys.Fs } {
+    let root = h.storage.root
+    let projects = storage_list(h.projects,["cadence"])
+    let imports = storage_list("$root/imports",["wav","wave","flac","mp3","aif","aiff","aifc","ogg","oga","mid","midi"])
+    let exports = storage_list("$root/exports",["wav","flac","mid","zip"])
+    let patches = storage_list("$root/patches",["cadence-patch"])
+    let slots = storage_slots(root)
+    Reply { data: "{\"root\":${j_quote(root)},\"projects\":$projects,\"patches\":$patches,\"imports\":$imports,\"exports\":$exports,\"recovery\":${slots != "[]"},\"recovery_slots\":$slots}" }
+}
+
+priv fn storage_lock(root: str, file: str) -> i32 needs { StorageOS } {
+    let dir = StorageOS.dir(root,0)
+    if dir < 0 { return -1 }
+    defer { StorageOS.close(dir) }
+    StorageOS.open(dir,file,2)
+}
+
+priv fn storage_release(fd: i32) needs { StorageOS } {
+    if fd >= 0 { StorageOS.close(fd) }
+}
+
+priv fn storage_lease(mut s: StorageState) -> bool needs { StorageOS } {
+    if s.lease >= 0 { return true }
+    let slots = j_items(storage_slots(s.root))
+    let order: Vec<u64> = []
+    for slot in 1u64..17 {
+        let used = false
+        for row in slots { if j_u64(row,"slot") == slot { used = true; break } }
+        if !used { order.push(slot) }
+    }
+    for i in 0..slots.len() { order.push(j_u64(slots[slots.len() - i - 1],"slot")) }
+    for slot in order {
+        let fd = storage_lock(s.root,".recovery-$slot.lock")
+        if fd < 0 { continue }
+        s.lease = fd
+        s.slot = slot
+        s.backup = storage_current(storage_recovery(s.root,slot))
+        return true
+    }
+    false
+}
+
+priv fn storage_backup(mut h: Host) -> str needs { StorageOS } {
+    if !storage_lease(mut h.storage) { return "Recovery slots unavailable. Save your song with Ctrl S." }
+    let file = storage_recovery(h.storage.root,h.storage.slot)
+    let check = storage_gather(h,h.project,file)
+    if check.error != "" { return check.error.clone() }
+    let saved = storage_atomic(file,h.project,h.storage.backup)
+    if saved.error != "" { return "Recovery failed: ${saved.error}" }
+    h.storage.backup = move saved.stamp
+    h.storage.backed_up = h.generation
+    ""
+}
+
+pub fn storage_tick(mut h: Host) needs { StorageOS } {
+    if h.side != "" || h.recording || h.now < h.hand_until || h.project.is_empty() { return }
+    if !h.dirty || h.storage.backed_up == h.generation { h.storage.due = 0; return }
+    if h.storage.due == 0 { h.storage.due = h.now + 5000 }
+    if h.now < h.storage.due { return }
+    let warning = storage_backup(mut h)
+    h.storage.warning = move warning
+    h.storage.due = h.now + 15000
+}
+
+pub fn storage_stop(mut h: Host) needs { StorageOS } {
+    if h.dirty && h.side == "" && h.storage.backed_up != h.generation { let _ = storage_backup(mut h) }
+    storage_release(h.storage.lease)
+    h.storage.lease = -1
+}
