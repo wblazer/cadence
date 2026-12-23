@@ -64,6 +64,7 @@ pub struct Host {
     storage: StorageState = StorageState {}
     agent: AgentState = AgentState {}
     device: DeviceState = DeviceState {}
+    imports: ImportsState = ImportsState {}
     previous: Vec<HostStep> = []
     future: Vec<HostStep> = []
     document: u64 = 0

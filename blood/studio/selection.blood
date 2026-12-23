@@ -180,6 +180,7 @@ fn host_select(mut h: Host, command: str, group: bool) -> Reply {
     h.clip = clip
     h.panel = move panel
     h.grid_fx = ask.grid_fx ?? h.grid_fx
+    imports_selected(mut h)
     Reply { data: host_selection(h) }
 }
 

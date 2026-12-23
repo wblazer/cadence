@@ -83,6 +83,7 @@ priv fn host_loop(mut h: Host, headless: bool) needs { HostIO, StudioIO } {
         h.now = std.sys.Clock.now()/1000000u64
         device_tick(mut h)
         host_timers(mut h)
+        imports_tick(mut h)
         if headless {
             agent_tick(mut h)
             storage_tick(mut h)
@@ -155,6 +156,7 @@ priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
     if headless && server.error != "" { std.sys.Stdio.eprintln(server.error); return 1 }
     host_report(mut h,server)
     host_loop(mut h,headless)
+    imports_stop(mut h)
     agent_stop(mut h)
     let finish = host_finish_recording(mut h)
     if finish.error != "" { std.sys.Stdio.eprintln(finish.error) }

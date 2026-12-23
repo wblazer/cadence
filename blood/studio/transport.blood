@@ -35,7 +35,10 @@ fn host_pulse(h: Host) -> str {
     for id in h.notes { if indices.len() == 4096 { break }; indices.push(id) }
     let focus = "\"track\":${h.track},\"clip\":${h.clip},\"notes\":${std.json.encode(indices)},\"panel\":${j_quote(h.panel)},\"view_serial\":${h.directed},\"view\":${h.viewport}"
     let live = "\"playing\":${h.playing},\"recording\":${h.recording},\"preview\":${h.previewing},\"beat\":${std.json.encode(h.beat)},\"bpm\":${std.json.encode(model_bpm_at(h.clock,h.beat))}"
-    "{\"kind\":\"pulse\",\"generation\":${h.generation},${live},${focus},\"note_clip\":${h.take.clip},\"note_take\":${j_array(h.take.notes)},${device_pulse(h)}}"
+    let task = if h.imports.active {
+        "\"task\":\"stretch\",\"task_id\":${h.imports.job},\"percent\":${j_u64(imports_status(h),"percent")},"
+    } else { "" }
+    "{\"kind\":\"pulse\",\"generation\":${h.generation},${live},${focus},${task}\"note_clip\":${h.take.clip},\"note_take\":${j_array(h.take.notes)},${device_pulse(h)}}"
 }
 
 fn host_monitor(mut h: Host, project: str) -> Reply needs { HostIO } {

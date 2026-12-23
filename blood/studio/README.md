@@ -45,7 +45,7 @@ the shared window may expose actions the standalone engine cannot run yet.
 
 ## Build
 
-On Ubuntu 24.04 install standard development tools, Bash, Python 3, rsync,
+On Ubuntu 24.04 install a C/C++17 toolchain, Bash, Python 3, rsync,
 binutils and ALSA development files. The pinned Linux SDK is cached under
 `~/.cache/cadence-blood`; it does not install a system compiler. From the
 repository root:
@@ -81,6 +81,7 @@ exe="$out/cadence-studio"
 blood/studio/build --host-only --test "$out"
 python3 -B blood/agent/check.py "$exe"
 python3 -B blood/imports/check.py "$exe"
+python3 -B blood/imports/check_stretch.py "$exe"
 python3 -B blood/storage/check/linked.py "$exe"
 sessions="/path/to/Cadence Sessions"
 python3 -B blood/studio/check/control.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
@@ -104,7 +105,8 @@ the RIFF header.
 - `build` composes a control-thread package and in-process notation
   dependency. The device and renderer are separate compiled Blood archives.
   C bridges connect ALSA, file descriptors, native library APIs and thread
-  lifetime. The renderer prepares audio off the callback. The editor uses
+  lifetime. A C++ adapter exposes the vendored Signalsmith Stretch library;
+  Blood controls the transform and proposal. The editor uses
   third-party wgpu-native (Rust-based), font and windowing libraries.
 - The model and storage modules validate native projects and media.
   Agent imports use simple managed names, not arbitrary filesystem paths.

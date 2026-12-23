@@ -273,5 +273,6 @@ pub fn host_discard(mut h: Host) -> Reply needs { HostIO } {
     if restored.error != "" { return restored }
     host_end_take(mut h)
     h.generation += 1
+    imports_discard(mut h)
     Reply { data: "{\"discarded\":true}", message: "Restored original" }
 }

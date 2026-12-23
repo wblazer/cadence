@@ -60,7 +60,12 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
 fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs { HostIO } {
     if op == "" { return Reply { error: "Expected a command" } }
     let guarded = host_requires_revision(command) || host_one_of(op,["compare","save","save_patch","export"])
-    if agent && guarded && h.hand_until > h.now { return Reply { error: "Finish the hand edit first" } }
+    if agent && !agent_lookup(op).read {
+        if h.hand_until > h.now && op != "panic" && op != "note_off" { return Reply { error: "Finish the hand edit first" } }
+        if h.recording && !h.take.author && host_one_of(op,["play","pause","stop","record","note_on","note_off","preview","select","select_clips","view"]) {
+            return Reply { error: "A musician is recording. Wait for the take to finish." }
+        }
+    }
     if guarded && h.device.phase != "" { return Reply { error: "Finish the audio take first" } }
     if guarded && h.recording && op != "record" { return Reply { error: "Finish recording first" } }
     if op == "edit" { return host_edit(mut h,command,false) }
@@ -75,6 +80,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if op == "view" { return host_set_view(mut h,command) }
     if op == "export" { return host_export(h,command,false) }
     if op == "import" { return imports_run(mut h,command,false,agent) }
+    if op == "stretch" || op == "cancel_stretch" { return imports_command(mut h,command,agent) }
     if host_one_of(op,["play","pause","stop","seek","note_on","note_off","preview","panic","record"]) {
         return host_control(mut h,op,command)
     }

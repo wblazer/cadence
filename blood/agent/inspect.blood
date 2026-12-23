@@ -203,7 +203,7 @@ pub fn agent_status(h: Host) -> str {
     if !h.score_path.is_empty() {
         out.push(",\"score\":{\"path\":${j_quote(h.score_path)},\"status\":${j_quote(h.score_status)},\"trouble\":${h.score_trouble},\"conflict\":${h.score_conflict}}")
     }
-    out.push(",\"tracks\":${j_array(rows)}}")
+    out.push(",\"stretch\":${imports_status(h)},\"tracks\":${j_array(rows)}}")
     out
 }
 

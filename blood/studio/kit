@@ -38,6 +38,9 @@ def shared(stage):
     shutil.copytree(sdk / "fonts", stage / "fonts")
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
         shutil.copyfile(sdk / "tool" / name, notices / f"Blood-{name}")
+    vendor = root / "crates/stretch/vendor"
+    shutil.copyfile(vendor / "LICENSE.txt", notices / "Signalsmith-Stretch.txt")
+    shutil.copyfile(vendor / "signalsmith-linear/LICENSE.txt", notices / "Signalsmith-Linear.txt")
     shutil.copyfile(sdk / "libs/lib/libwgpu_native.so", lib / "libwgpu_native.so")
     versions = ["wgpu-native 29.0.1.1"]
     for name in libraries:

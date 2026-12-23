@@ -21,9 +21,12 @@ llvmPackages.stdenv.mkDerivation {
   version = "0.2.0";
   src = lib.fileset.toSource {
     root = repo;
-    fileset = lib.fileset.difference (repo + "/blood") (
-      lib.fileset.fileFilter (f: f.hasExt "rs" || f.hasExt "nix") (repo + "/blood")
-    );
+    fileset = lib.fileset.unions [
+      (lib.fileset.difference (repo + "/blood") (
+        lib.fileset.fileFilter (f: f.hasExt "rs" || f.hasExt "nix") (repo + "/blood")
+      ))
+      (repo + "/crates/stretch/vendor")
+    ];
   };
   nativeBuildInputs = [
     sdk.blood
@@ -55,6 +58,8 @@ llvmPackages.stdenv.mkDerivation {
     ln -s ${sdk.fonts} $out/libexec/fonts
     ln -s ${sdk.licenses} $out/share/doc/licenses
     cp -r ${sdk.blood}/share/doc/blood $out/share/doc/blood
+    cp crates/stretch/vendor/LICENSE.txt $out/share/doc/Signalsmith-Stretch.txt
+    cp crates/stretch/vendor/signalsmith-linear/LICENSE.txt $out/share/doc/Signalsmith-Linear.txt
     cp blood/score/Example.score $out/share/cadence/
     cp ${icon} $out/share/icons/hicolor/256x256/apps/dev.cadence.Native.png
     if [ -d blood/catalog/assets ]; then cp -R blood/catalog/assets/. $out/libexec/catalog; fi

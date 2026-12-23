@@ -53,7 +53,12 @@ def stage(out, tests):
             shutil.copyfile(path, dest / path.name)
     if not os.environ.get("CADENCE_BLOOD_SOURCE"):
         (dest / "libsndfile.so").write_text("INPUT ( -l:libsndfile.so.1 )\n")
-    libraries = ["cadence_device", "cadence_renderer", "asound", "sndfile", "m", "pthread", "dl"]
+    vendor = blood.parent / "crates/stretch/vendor"
+    subprocess.run([os.environ.get("CXX", "c++"), "-O2", "-std=c++17", "-I", vendor, "-c",
+                    blood / "imports/spectra.cpp", "-o", dest / "spectra.o"], check=True)
+    subprocess.run(["ar", "rcs", dest / "libcadence_imports.a", dest / "spectra.o"], check=True)
+    libraries = ["cadence_device", "cadence_renderer", "cadence_imports", "asound", "sndfile",
+                 "stdc++", "m", "pthread", "dl"]
     (dest / "package.blood").write_text(f"""Package {{
     name: "host"
     entry: "host.main"
