@@ -201,12 +201,13 @@ priv fn agent_listen_result(handle: u64, payload: str) -> Reply needs { AgentIO 
     defer { AgentIO.release(handle) }
     let result = agent_render_range(handle,j_items(j_get(payload,"tracks")),j_f64(payload,"start"),j_f64(payload,"beats"),j_f64(payload,"length"),j_bool(payload,"audio"))
     if !result.error.is_empty() { return result }
-    result.data = j_set(j_set(result.data,"variation",j_get(payload,"variation")),"revision",j_get(payload,"revision"))
+    result.data = j_set(result.data,"revision",j_get(payload,"revision"))
     result
 }
 
 @c_fn("cadence_agent_measure")
-pub fn agent_analyse(handle: u64, src: [u8], mut dst: [u8]) -> i32 needs { AgentIO } {
+pub fn agent_analyse(handle: u64, src: [u8], mut dst: [u8]) -> i32 needs { AgentIO, StorageOS, ImportsIO } {
+    if handle == 0 { return ideas_measure(src,mut dst) }
     let payload = std.text.from_utf8_slice(src) ?? ""
     let reply = agent_listen_result(handle,payload)
     let wire = agent_wire_reply(reply,j_u64(payload,"revision"))
@@ -214,33 +215,18 @@ pub fn agent_analyse(handle: u64, src: [u8], mut dst: [u8]) -> i32 needs { Agent
     std.slice.copy_bytes(mut dst,wire).to_i32()
 }
 
-fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO } {
+fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, ImportsIO } {
     if h.agent.workers >= 2 { return Reply { error: "Two offline renders are active; wait for one to finish" } }
-    let side = j_str(cmd,"side")
-    if !side.is_empty() && h.side.is_empty() { return Reply { error: "No A/B take to listen to" } }
-    let project = if side.is_empty() { h.project.clone() } else { host_side(h,side) }
+    let project = h.project.clone()
     if storage_missing(h,project) != "[]" {
         return Reply { error: "Missing audio. Relink each source with the matching original or collected WAV before listening." }
     }
     let length = j_f64(project,"length")
-    let variation = "null"
-    if !h.side.is_empty() {
-        let other_length = j_f64(host_original(h),"length").max(j_f64(host_alternative(h),"length"))
-        if other_length > length {
-            length = other_length
-            project = j_set(project,"length",agent_number(length))
-        }
-        variation = "{\"side\":${j_quote(if side.is_empty() { h.side.clone() } else { side.clone() })},\"label\":${j_quote(h.take_label)}}"
-    }
     let start = j_f64(cmd,"start")
     if j_get(cmd,"start").is_empty() {
-        let cue = j_get(host_transport(h),"comparison")
-        if !side.is_empty() && cue.starts_with("{") { start = j_f64(cue,"start") }
-        else {
-            for t in j_items(j_get(h.project,"tracks")) {
-                let clip = j_find(j_get(t,"clips"),h.clip)
-                if !clip.is_empty() { start = j_f64(clip,"start"); break }
-            }
+        for t in j_items(j_get(h.project,"tracks")) {
+            let clip = j_find(j_get(t,"clips"),h.clip)
+            if !clip.is_empty() { start = j_f64(clip,"start"); break }
         }
     }
     let beats = if j_get(cmd,"beats").is_empty() { 8.0f64 } else { j_f64(cmd,"beats") }
@@ -257,7 +243,7 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO } {
     }
     let tracks: Vec<str> = []
     for track in j_items(j_get(project,"tracks")) { tracks.push(agent_pick(track,"name id routing")) }
-    let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"beats\":${agent_number(beats)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"variation\":$variation,\"revision\":${h.generation}}"
+    let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"beats\":${agent_number(beats)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"revision\":${h.generation}}"
     if !h.agent.dispatching {
         let buffer = std.buf.filled<u8>(AGENT_OUTPUT,0u8)
         let space = std.buf.slice_u8_mut(mut buffer,0,AGENT_OUTPUT)

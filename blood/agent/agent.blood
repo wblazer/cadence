@@ -10,12 +10,9 @@ pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { Ho
         if health != "[]" { state = j_set(state,"plugin_health",health) }
         return Reply { data: state }
     }
-    if op == "variation" { return agent_variation(h,command) }
     if op == "phrases" || op == "phrase" { return phrase_command(mut h,command,agent) }
     if op == "listen" { return agent_listen(mut h,command) }
-    if op == "propose" { return agent_propose(mut h,j_str(command,"label"),j_get(command,"edits"),agent) }
     if op == "sketch" {
-        if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
         let cells = j_str(command,"cells")
         if cells.trim().is_empty() || cells.len() > 120 || cells.contains("\n") || cells.contains("\r") {
             return Reply { error: "Use one line of score cells up to 120 bytes" }
@@ -32,7 +29,6 @@ pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { Ho
 }
 
 pub fn agent_propose(mut h: Host, label: str, edits: str, agent: bool) -> Reply needs { HostIO } {
-    if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
     let blocked = plugins_check(h,edits,agent)
     if !blocked.is_empty() { return Reply { error: blocked } }
     let change = model_apply(h.project,h.next_id,edits)
@@ -41,61 +37,28 @@ pub fn agent_propose(mut h: Host, label: str, edits: str, agent: bool) -> Reply 
 }
 
 pub fn agent_stage(mut h: Host, label: str, project: str, edits: str, created: str, agent: bool) -> Reply needs { HostIO } {
-    if !h.side.is_empty() { return Reply { error: "Keep or discard the current take first" } }
     if label.trim().is_empty() || label.len() > 256 || label.contains("\n") || label.contains("\r") { return Reply { error: "Use a short label" } }
-    let review = agent_diff(h.project,project,"{}")
-    if !review.error.is_empty() { return review }
-    if j_get(review.data,"changed") == "[]" { return Reply { error: "Take B is identical to A" } }
-    let prior = h.index.clone()
-    h.agent.review = move review.data
-    h.agent.staged = h.generation+1
-    let result = host_stage(mut h,project,label,agent)
-    if !result.error.is_empty() {
-        h.agent.staged = 0
-        h.agent.review = "null"
-        return result
-    }
-    h.agent.created = created.clone()
-    h.agent.edits = edits.clone()
-    host_cue_edits(mut h,edits)
-    h.agent.phrase = "null"
-    h.agent.analysis = "null"
-    h.agent.pending_links = ""
-    h.agent.entry = host_entry(host_original(h),project,prior,h.index,label,agent,h.generation)
-    host_focus(mut h,created)
-    let brief = agent_pick(agent_review(h),"title lines lines_omitted changed unchanged")
-    let cue = agent_get(host_transport(h),"comparison","null")
-    Reply { data: "{\"label\":${j_quote(label)},\"side\":\"b\",\"created\":$created,\"cue\":$cue,\"review\":$brief}", message: "B · $label" }
+    let prior = h.by_agent
+    h.by_agent = agent
+    let result = host_commit(mut h,project,label)
+    h.by_agent = prior
+    if result.error != "" { return result }
+    if j_bool(result.data,"changed") { host_focus(mut h,created) }
+    result.data = j_set(agent_receipt(result.data),"created",created)
+    result
 }
 
-pub fn agent_kept(mut h: Host) {
-    if h.agent.staged+1 == h.generation && !h.agent.pending_links.is_empty() { h.links = h.agent.pending_links.clone() }
-    h.agent.pending_links = ""
-    h.agent.phrase = "null"
+fn agent_receipt(data: str) -> str {
+    if j_get(data,"changed") == "" { return data.clone() }
+    let changed = j_bool(data,"changed")
+    let out = j_set(data,"committed","$changed")
+    let undo = j_get(data,"undo")
+    if changed && j_get(undo,"label") != "" { out = j_set(out,"label",j_get(undo,"label")) }
+    out
 }
 
-pub fn agent_review(h: Host) -> str {
-    if h.side.is_empty() { return "null" }
-    if h.agent.staged == h.generation && h.agent.review != "null" { return h.agent.review.clone() }
-    agent_diff(host_original(h),host_alternative(h),"{}").data
-}
-
-fn agent_variation(h: Host, cmd: str) -> Reply {
-    if h.side.is_empty() { return Reply {} }
-    let first = j_get(cmd,"clip").is_empty() && j_get(cmd,"offset").is_empty()
-    let diff = if first && j_get(cmd,"limit").is_empty() { Reply { data: agent_review(h) } }
-        else { agent_diff(host_original(h),host_alternative(h),cmd) }
-    if !diff.error.is_empty() { return diff }
-    let current = h.agent.staged == h.generation
-    let entry = if current { h.agent.entry.clone() } else { j_set(j_set(agent_variation_info(h),"side",""),"revision","${h.generation}") }
-    let data = "{\"entry\":$entry,\"side\":${j_quote(h.side)},\"review\":${diff.data}}"
-    if first {
-        if current {
-            data = j_set(data,"edits",h.agent.edits)
-            data = j_set(data,"created",h.agent.created)
-            if h.agent.analysis != "null" { data = j_set(data,"analysis",h.agent.analysis) }
-        }
-        data = j_set(data,"cue",agent_get(host_transport(h),"comparison","null"))
-    }
-    Reply { data }
+fn agent_committed(data: str, undo: str, revision: u64) -> str {
+    if j_u64(undo,"revision") != revision || j_get(undo,"label") == "" { return data.clone() }
+    let out = if data.starts_with("{") { data.clone() } else { "{}" }
+    agent_receipt(j_set(j_set(out,"undo",undo),"changed","true"))
 }

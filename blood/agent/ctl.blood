@@ -1,6 +1,6 @@
 namespace host
 
-priv const AGENT_CTL_HELP: str = "Cadence • control your open studio\n  cadence ctl inspect [track=ID | clip=ID] [--pretty]\n  cadence ctl describe [edit | cadence_command]\n  cadence ctl propose --if-revision N --label Lift tempo bpm=118\n  cadence ctl variation\n  cadence ctl compare side=a\n  cadence ctl keep --if-revision N\n  cadence ctl -                 read a JSON command from stdin\n  cadence mcp                   serve a trusted MCP client over stdio\nUse key=value fields, JSON objects or edit arrays. Re-read after conflicts."
+priv const AGENT_CTL_HELP: str = "Cadence • control your open studio\n  cadence ctl inspect [track=ID | clip=ID] [--pretty]\n  cadence ctl describe [edit | cadence_command]\n  cadence ctl edit --if-revision N --label Lift tempo bpm=118\n  cadence ctl versions\n  cadence ctl checkpoint name=Verse --if-revision N\n  cadence ctl restore version=ID --if-revision N\n  cadence ctl -                 read a JSON command from stdin\n  cadence mcp                   serve a trusted MCP client over stdio\nUse key=value fields, JSON objects or edit arrays. Re-read after conflicts."
 
 priv fn agent_cli_fail(msg: str) -> i32 needs { AgentIO } {
     let _ = AgentIO.write(2,"$msg\n")
@@ -27,6 +27,8 @@ priv fn agent_assign(obj: str, key: str, value: str) -> str {
 
 priv fn agent_parse_words(words: Vec<str>, flags: str) -> Reply needs { AgentIO } {
     let op = words[0].trim()
+    let retired = agent_retired(op)
+    if retired != "" { return Reply { error: retired } }
     let cmd = "{\"op\":${j_quote(op)}}"
     if op == "-" || op.starts_with("{") {
         if words.len() != 1 { return Reply { error: "Unexpected arguments after JSON command" } }
@@ -34,7 +36,7 @@ priv fn agent_parse_words(words: Vec<str>, flags: str) -> Reply needs { AgentIO 
         if !cmd.starts_with("{") || !j_valid(cmd) { return Reply { error: "Expected one JSON command object up to 1 MiB" } }
     } else if words.len() > 1 {
         let head = words[1].trim()
-        let batch = op == "propose" || op == "edit"
+        let batch = op == "edit"
         if words.len() == 2 && (head == "-" || head.starts_with("[") || head.starts_with("{")) {
             let data = agent_cli_value(head)
             if !j_valid(data) { return Reply { error: "Invalid JSON or message exceeds 1 MiB" } }

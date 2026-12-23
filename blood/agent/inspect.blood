@@ -166,12 +166,6 @@ priv fn agent_track_row(track: str, clips: u64) -> str {
     j_set(out,"clip_count","$clips")
 }
 
-fn agent_variation_info(h: Host) -> str {
-    if h.side.is_empty() { return "null" }
-    let author = if h.take_agent { "agent" } else { "you" }
-    "{\"label\":${j_quote(h.take_label)},\"side\":${j_quote(h.side)},\"author\":\"$author\"}"
-}
-
 pub fn agent_status(h: Host) -> str {
     let head = agent_head(h.project)
     let map = j_get(head,"conductor")
@@ -207,11 +201,16 @@ pub fn agent_status(h: Host) -> str {
     out = out[0..out.len()-1].clone()
     out.push(",\"save_name\":${j_quote(name)},\"save_bound\":${!h.path.is_empty()},\"seconds\":${agent_number(model_seconds_at(head,length))},\"bars\":${model_bars_until(head,length)},\"tempo_changes\":${j_items(j_get(map,"tempos")).len()},\"meter_changes\":${j_items(j_get(map,"meters")).len()},\"next_id\":${h.next_id}")
     let dragging = h.now < h.hand_until || (!h.midi.panel && midi_busy(h))
-    out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
+    out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty}")
     out.push(",\"stretch\":${imports_status(h)}")
     out.push(",\"take_editor\":${takes_status(h)}")
-    out.push(",\"print\":${plugins_status(h)}")
-    out.push(",\"melody_busy\":false")
+    let printed = plugins_status(h)
+    if j_str(printed,"state") == "ready" && j_u64(printed,"revision") == h.generation {
+        printed = agent_committed(printed,undo,h.generation)
+        printed = j_set(printed,"created","{\"tracks\":[${j_u64(printed,"track")}],\"clips\":[${j_u64(printed,"clip")}],\"notes\":[]}")
+    }
+    out.push(",\"print\":$printed")
+    out.push(",\"melody_busy\":${h.melody.worker != 0}")
     if h.midi.panel { out.push(",\"editing_dialog\":true") }
     if !missing.is_empty() {
         out.push(",\"missing_media\":${j_array(missing)},\"relink\":\"Import the matching original audio or collected WAV for each missing source, then save under a new name.\"")
