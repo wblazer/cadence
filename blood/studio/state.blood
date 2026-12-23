@@ -15,6 +15,9 @@ struct HostStep {
     label: str = ""
     document: u64 = 0
     controller: bool = false
+    switches_song: bool = false
+    media: str = ""
+    waves: Vec<ViewDiskPeaks> = []
 }
 
 struct HostHeld {

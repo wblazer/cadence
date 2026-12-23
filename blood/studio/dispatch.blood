@@ -81,7 +81,8 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if host_one_of(op,["play","pause","stop","seek","note_on","note_off","preview","panic","record"]) {
         return host_control(mut h,op,command)
     }
-    if host_one_of(op,["files","new","open","song","recover","save","save_patch","recall_patch"]) {
+    if host_one_of(op,["new","open","song","recover"]) { return host_switch(mut h,op,command,false,agent) }
+    if host_one_of(op,["files","save","save_patch","recall_patch"]) {
         return storage_command(mut h,command,agent)
     }
     agent_command(mut h,command,agent)
@@ -152,7 +153,8 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
     if host_one_of(action,["play","pause","stop","seek","record","select","undo","redo","keep","discard"]) {
         return host_dispatch(mut h,action,request,false)
     }
-    if host_one_of(action,["open","new","save","save_as","link_score","unlink_score","resolve_score"]) {
+    if action == "open" || action == "new" { return host_switch(mut h,action,request,true,false) }
+    if host_one_of(action,["save","save_as","link_score","unlink_score","resolve_score"]) {
         return storage_action(mut h,action,request)
     }
     if action == "device" || action == "take" {

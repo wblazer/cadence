@@ -94,20 +94,27 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
     if pending != "" { return Reply { error: pending } }
     let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
-    if h.online { midi_stop(mut h) }
     h.generation += 1
     h.document = h.generation
     h.checkpoint = if dirty { 0u64 } else { h.document }
-    h.previous.clear()
-    h.future.clear()
-    h.links = ""
     h.wave_media.clear()
+    host_reset_song(mut h)
+    host_history_label(mut h)
+    Reply {}
+}
+
+fn host_reset_song(mut h: Host) needs { HostIO } {
+    if h.online { midi_stop(mut h) }
+    h.links = ""
     h.score_path = ""
     h.score_status = ""
     h.score_trouble = false
     h.score_conflict = false
     h.track = 0
     h.clip = 0
+    h.panel = "notes"
+    h.grid_fx = false
+    h.viewport = Host {}.viewport
     h.notes.clear()
     h.clips.clear()
     h.held.clear()
@@ -115,8 +122,6 @@ pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply 
     h.beat = 0.0
     if h.online { device_panic(); device_play(false); device_seek(0.0) }
     host_normalize(mut h)
-    host_history_label(mut h)
-    Reply {}
 }
 
 pub fn host_saved(mut h: Host, path: str) {
@@ -130,19 +135,46 @@ fn host_checkpoint(h: Host, label: str, entry: str) -> HostStep {
     HostStep { project: h.project.clone(), links: h.links.clone(), document: h.document, label: label.clone(), entry: entry.clone() }
 }
 
-fn host_push(mut h: Host, step: HostStep) {
+fn host_append(mut h: Host, step: HostStep) {
     h.previous.push(step.clone())
     let size: u64 = 0
     let drop: u64 = 0
     for i in 0u64..h.previous.len() {
-        size += h.previous[h.previous.len()-1-i].project.len()
+        let prior = h.previous[h.previous.len()-1-i]
+        size += prior.project.len() + prior.links.len()
+        for wave in prior.waves { size += 16*wave.blocks.len() }
         if i > 0 && (size > 134217728 || i >= 128) { drop = h.previous.len()-i; break }
     }
     while drop > 0 { let _ = h.previous.remove(0) ?? HostStep {}; drop -= 1 }
     h.future.clear()
+}
+
+fn host_push(mut h: Host, step: HostStep) {
+    host_append(mut h,step)
     h.generation += 1
     h.document = h.generation
     host_history_label(mut h)
+}
+
+fn host_song_step(h: Host, label: str, entry: str) -> HostStep {
+    HostStep { project: h.project.clone(), document: h.document, label: label.clone(), entry: entry.clone(),
+        switches_song: true, media: h.storage.media.clone(), waves: h.wave_media.clone() }
+}
+
+fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) -> Reply needs { HostIO } {
+    let label = match op {
+        "new" => "New song", "song" => "Open factory song", "recover" => "Recover draft", _ => "Open session"
+    }
+    let step = host_song_step(h,label,"")
+    let old = h.index.clone()
+    let result = if direct { storage_action(mut h,op,request) } else { storage_command(mut h,request,agent) }
+    if result.error != "" || h.document == step.document { return result }
+    let entry = host_entry(step.project,h.project,old,h.index,label,agent,h.generation)
+    step.entry = j_set(entry,"switches_song","true")
+    host_append(mut h,step)
+    host_history_label(mut h)
+    if agent { result.data = agent_status(h) }
+    result
 }
 
 pub fn host_commit(mut h: Host, project: str, label: str) -> Reply needs { HostIO } {
@@ -179,15 +211,28 @@ fn host_travel(mut h: Host, undo: bool) -> Reply needs { HostIO } {
     if undo && h.previous.len() == 0 { return Reply { error: "Nothing to undo" } }
     if !undo && h.future.len() == 0 { return Reply { error: "Nothing to redo" } }
     let step = if undo { h.previous.pop() ?? HostStep {} } else { h.future.pop() ?? HostStep {} }
-    let back = host_checkpoint(h,step.label,step.entry)
+    let back = if step.switches_song { host_song_step(h,step.label,step.entry) } else { host_checkpoint(h,step.label,step.entry) }
     let path = h.path.clone()
+    if step.switches_song {
+        h.storage.media = step.media.clone()
+        path = ""
+    }
     let installed = host_install(mut h,step.project,path,false)
     if installed.error != "" {
+        if step.switches_song { h.storage.media = move back.media }
         if undo { h.previous.push(move step) } else { h.future.push(move step) }
         return installed
     }
     if undo { h.future.push(move back) } else { h.previous.push(move back) }
-    h.links = step.links.clone()
+    if step.switches_song {
+        h.storage.stamp = ""
+        h.storage.link = StorageState {}.link
+        h.storage.due = 0
+        h.storage.warning = ""
+        h.wave_media = move step.waves
+        h.checkpoint = 0
+        host_reset_song(mut h)
+    } else { h.links = step.links.clone() }
     h.document = step.document
     h.generation += 1
     host_history_label(mut h)

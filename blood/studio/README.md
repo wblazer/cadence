@@ -88,6 +88,7 @@ sessions="/path/to/Cadence Sessions"
 python3 -B blood/studio/check/control.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/model/check/editor.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/studio/check/sessions.py "$exe" "$sessions"
+python3 -B blood/studio/check/documents.py "$exe" "$sessions"
 ```
 
 `blood/studio/check/bounces.py EXE SESSIONS CATALOG REFERENCE` compares
@@ -110,6 +111,9 @@ the RIFF header.
   Blood controls the transform and proposal. The editor uses
   third-party wgpu-native (Rust-based), font and windowing libraries.
 - The model and storage modules validate native projects and media.
+  Undoing Open, New or Recover restores the prior music as a detached
+  document. Use Save As to choose a fresh destination. That history step
+  does not reconnect a previous score or grant permission to overwrite it.
   Agent imports use simple managed names, not arbitrary filesystem paths.
   Export and file operations are not real-time tasks. A full WAV export can
   occupy the control loop. No physical driver, latency or hardware
