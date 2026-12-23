@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import stat
 import subprocess as sp
@@ -182,10 +183,178 @@ def listen(mcp):
     print(f"Offline A/B: {analysis['frames']} frames, side A audible, B silent; WAV {len(wav)} bytes, MCP and ctl sha256 {hashlib.sha256(wav).hexdigest()}")
 
 
+def studio_tools(mcp):
+    initial = mcp.call("project")
+    revision = initial["revision"]
+    mcp.call("song", False, name="missing", if_revision=revision)
+    mcp.call("sketch", False, cells="D4\nE4", start=0, if_revision=revision)
+    mcp.call("sketch", False, cells="A4", repeats=9, start=0, if_revision=revision)
+    mcp.call("preview", False, track=1, pitch=128)
+    mcp.call("preview", False, track=1, pitch=60, seconds=15)
+    mcp.call("preview", track=1, pitch=60, seconds=.05)
+    mcp.call("panic")
+    assert mcp.call("note_on", track=1, pitch=61)["data"]["held"] == 1
+    assert mcp.call("note_off", track=1, pitch=61)["data"]["held"] == 0
+    mcp.call("record", False, enabled=True)
+    assert mcp.call("record", enabled=True, if_revision=revision)["data"]["recording"]
+    mcp.call("note_on", track=1, pitch=72)
+    time.sleep(.1)
+    mcp.call("note_off", track=1, pitch=72)
+    recorded = mcp.call("record", enabled=False, if_revision=revision)
+    mcp.call("stop")
+    assert recorded["revision"] > revision and not recorded["data"]["recording"]
+    assert mcp.call("history")["data"]["edits"][0]["author"] == "agent"
+    assert any(note[3] == 72 for note in mcp.call("inspect", clip=2)["data"]["notes"])
+    rev = mcp.call("undo", if_revision=recorded["revision"])["revision"]
+    assert mcp.call("project")["data"] == initial["data"]
+    changes = [{"op": "automate", "track": 1, "param": "pan", "points": [{"beat": 1, "value": -.75}]},
+               {"op": "patch", "track": 1, "patch": {"attack": .021}},
+               {"op": "add_bus", "name": "Return", "tracks": [1], "return_fx": "tape"}]
+    take = mcp.call("propose", label="Space", edits=changes, if_revision=rev)
+    rev = take["revision"]
+    bus, = take["data"]["created"]["tracks"]
+    assert mcp.call("track", track=bus)["data"]["inserts"][0]["kind"] == "tape"
+    assert mcp.call("track", track=1)["data"]["routing"]["sends"][0]["target"] == bus
+    opts = dict(range="custom", start=0, end=.5, sample_rate=24000, if_revision=rev, if_side="b")
+    plan = mcp.call("export", preview=True, **opts)["data"]["bounce"]
+    assert plan["side"] == "b" and plan["sample_rate"] == 24000
+    assert not list(Path(env["CADENCE_HOME"]).rglob("*.wav"))
+    mcp.call("export", False, name="../escape", **opts)
+    mcp.call("compare", side="a")
+    mcp.call("export", False, name="Mix", **opts)
+    mcp.call("compare", side="b")
+    target = Path(mcp.call("export", name="Mix", **opts)["data"]["path"])
+    assert target.parent == Path(env["CADENCE_HOME"], "exports")
+    data = target.read_bytes()
+    assert data[:4] == b"RIFF" and data[8:12] == b"WAVE" and len(data) > 10000
+    mcp.call("export", False, name="Mix", **opts)
+    mcp.call("export", False, name="Mix", overwrite=True)
+    assert target.read_bytes() == data
+    mcp.call("discard", if_revision=rev)
+    assert mcp.call("project")["data"] == initial["data"]
+    print("Preview, panic, note on/off, agent recording and Undo, automation, patch, bus, side-pinned WAV export and no-clobber: OK")
+
+
+def catalog(mcp):
+    mcp.call("save", name="Before")
+    rev = mcp.call("inspect")["revision"]
+    song = mcp.call("song", name="Moth Atlas", if_revision=rev)
+    project = mcp.call("project")["data"]
+    assert project["name"] == "Moth Atlas"
+    sketch = mcp.call("sketch", cells="E4:1/2 G4:1/2 D5 B4 G4", start=0, repeats=2, if_revision=song["revision"])
+    assert sketch["data"]["beats"] == 8
+    clip, = sketch["data"]["created"]["clips"]
+    assert mcp.call("inspect", clip=clip)["data"]["total"] == 10
+    kept = mcp.call("keep", if_revision=sketch["revision"])
+    assert mcp.call("inspect", clip=clip)["data"]["total"] == 10
+    mcp.call("undo", if_revision=kept["revision"])
+    assert mcp.call("project")["data"] == project
+    print("Factory Moth Atlas, two-pass Linen Tines Sketch, ten editable notes, Keep and exact Undo: OK")
+
+
+def private_socket():
+    def refused(target):
+        result = sp.run([EXE, "--serve", "--silent", "--blank"], env={**env, "CADENCE_SOCKET": str(target)},
+                        capture_output=True, timeout=5)
+        assert result.returncode == 1 and b"socket" in result.stderr.lower(), result
+
+    refused("relative.sock")
+    unsafe = Path(root, "public")
+    unsafe.mkdir()
+    unsafe.chmod(0o755)
+    refused(unsafe / "studio.sock")
+    victim = Path(root, "ordinary-file")
+    victim.write_bytes(b"must survive")
+    refused(victim)
+    address.symlink_to(victim)
+    refused(address)
+    assert address.is_symlink() and victim.read_bytes() == b"must survive"
+    address.unlink()
+    with socket.socket(socket.AF_UNIX) as stale:
+        stale.bind(str(address))
+    print("Rejected relative, non-private, ordinary-file and symlink endpoints; left stale socket for startup")
+
+
+def simultaneous(mcp, desk, revision):
+    before = time.monotonic()
+    args = dict(name="cadence_listen", arguments=dict(start=0, beats=16, if_revision=revision, side="b"))
+    for _ in range(3):
+        mcp.send("tools/call", args)
+    jobs = [mcp.seq - 2, mcp.seq - 1]
+    busy = json.loads(mcp.proc.stdout.readline())
+    assert busy["id"] == mcp.seq and "Two offline renders" in busy["result"]["content"][0]["text"], busy
+    mcp.send("notifications/cancelled", dict(requestId=jobs[0]), notify=True)
+    desk.send("discard")
+    assert desk.generation > revision
+    current = mcp.call("inspect")
+    assert current["revision"] == desk.generation and not current["data"]["variation"]
+    elapsed = time.monotonic() - before
+    reply = json.loads(mcp.proc.stdout.readline())
+    assert reply["id"] == jobs[1], reply["id"]
+    got = json.loads(reply["result"]["content"][0]["text"])
+    assert got["revision"] == got["data"]["revision"] == revision
+    assert got["data"]["variation"] == {"side": "b", "label": "Studio test"}
+    assert got["data"]["analysis"]["frames"] == 576000
+    assert mcp.rpc("ping") == {}
+    print(f"Two live renders; third refused, one cancelled. Window discarded and MCP inspected in {elapsed:.3f}s; 12 s of B returned in {time.monotonic()-before:.3f}s with its original revision.")
+
+
+def editor(mcp, source, sdk):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "studio/check"))
+    from control import Feed
+    path = Path(root, "song.cadence")
+    shutil.copy2(source, path)
+    desk = Feed(EXE, Path(root), path)
+    try:
+        frame = desk.wait(lambda m: m["kind"] == "snapshot")
+        assert frame["engine"] == EXE and frame["socket"] == env["CADENCE_SOCKET"]
+        original = mcp.call("project")
+        assert original["revision"] == desk.generation
+        t = original["data"]["tracks"][0]
+        c = t["clips"][0]
+        note = c["notes"][0]["id"]
+        desk.send("select", track=t["id"], clip=c["id"], notes=[note])
+        assert mcp.call("inspect")["data"]["selection"]["notes"] == [note]
+        desk.send("gesture", active=True)
+        request = dict(label="Studio test", edits=[{"op": "tempo", "bpm": 109}], if_revision=desk.generation)
+        assert "hand edit" in mcp.call("propose", False, **request)["error"]
+        mcp.call("select", False, track=t["id"])
+        desk.send("gesture", active=False)
+        desk.send("record", enabled=True)
+        mcp.call("stop", False)
+        mcp.call("record", False, enabled=False, if_revision=desk.generation)
+        mcp.call("note_on", False, track=t["id"], pitch=65)
+        assert mcp.call("inspect")["data"]["transport"]["recording"]
+        desk.send("record", enabled=False)
+        desk.send("stop")
+        if sdk:
+            sp.run(["node", Path(__file__).with_name("sdk.mjs"), sdk, frame["engine"], frame["socket"]],
+                   env=env, check=True, timeout=30)
+        proposed = mcp.call("propose", **request)
+        desk.wait(lambda m: m["kind"] == "snapshot" and m["side"] == "b" and m["bpm"] == 109)
+        assert desk.generation == proposed["revision"]
+        desk.send("hear", side="a")
+        assert mcp.call("project")["data"] == original["data"]
+        desk.send("keep")
+        assert mcp.call("project")["data"]["bpm"] == 109
+        desk.send("undo")
+        assert mcp.call("project")["data"] == original["data"]
+        print("Window protocol and live agent: shared selection, hand edit and musician recording guards, B, hear A, Keep, exact Undo: OK")
+        request["if_revision"] = desk.generation
+        request["edits"] = [{"op": "time_map", "bpm": 64, "map": {"tempos": [], "meters": []}}]
+        take = mcp.call("propose", **request)
+        desk.wait(lambda m: m["kind"] == "snapshot" and m["side"] == "b" and m["generation"] == take["revision"])
+        simultaneous(mcp, desk, take["revision"])
+    finally:
+        desk.close()
+
+
 with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
     address = Path(root, "private", "live.sock")
     address.parent.mkdir(mode=0o700)
     env = dict(os.environ, HOME=root, XDG_RUNTIME_DIR=root, CADENCE_HOME=f"{root}/profile", CADENCE_SOCKET=str(address))
+    env.pop("CADENCE_BLOOD_PROJECT", None)
+    private_socket()
     ctl("inspect", ok=False)
     mcp = Mcp()
     try:
@@ -193,11 +362,16 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
         with sp.Popen([EXE, "--serve", "--silent", "--blank"], env=env) as server:
             try:
                 for _ in range(500):
-                    if address.exists():
-                        break
+                    with socket.socket(socket.AF_UNIX) as probe:
+                        if probe.connect_ex(str(address)) == 0:
+                            break
                     assert server.poll() is None
                     time.sleep(0.01)
+                else:
+                    raise TimeoutError("Studio did not accept connections")
                 assert stat.S_IMODE(address.stat().st_mode) == 0o600
+                duplicate = sp.run([EXE, "--serve", "--silent", "--blank"], env=env, capture_output=True, timeout=5)
+                assert duplicate.returncode == 1 and b"Socket in use" in duplicate.stderr, duplicate
                 with socket.socket(socket.AF_UNIX) as stream:
                     stream.settimeout(5)
                     stream.connect(str(address))
@@ -205,7 +379,19 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                     assert "Err" in json.loads(stream.recv(4096))
                 live(mcp)
                 listen(mcp)
+                studio_tools(mcp)
+                if env.get("CADENCE_CATALOG"):
+                    catalog(mcp)
             finally:
                 server.terminate()
+        assert not address.exists()
     finally:
         mcp.close()
+    if len(sys.argv) > 2:
+        env["CADENCE_SOCKET"] = str(Path(root, "studio.sock"))
+        mcp = Mcp()
+        try:
+            mcp.rpc("initialize", {"protocolVersion": "2025-11-25"})
+            editor(mcp, sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+        finally:
+            mcp.close()

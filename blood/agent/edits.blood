@@ -1,7 +1,7 @@
 namespace host
 
 fn agent_edit_names() -> Vec<str> {
-    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track track add_clip remove_clip duplicate_clip clip split arrange midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
+    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track remove_track duplicate_track move_track add_bus output send duck track patch preset inserts automate add_clip remove_clip duplicate_clip clip split arrange midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
 }
 
 priv fn agent_edit_fields(op: str) -> str {
@@ -21,6 +21,10 @@ priv fn agent_edit_fields(op: str) -> str {
         "remove_track" => "!track:u",
         "duplicate_track" => "!track:u id:u",
         "move_track" => "!track:u !index:u",
+        "add_bus" => "id:u name:s !tracks:ids return_fx:s",
+        "output" => "!track:u target:u",
+        "send" => "!track:u !target:u db:n pre:b",
+        "duck" => "!track:u sidechain:obj",
         "track" => "!track:u name:s color:u muted:b solo:b gain:n pan:n reverb:n delay:n",
         "patch" => "!track:u !patch:obj",
         "preset" => "!track:u !name:s",
@@ -56,6 +60,11 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
         "note" => "Change one note by stable note and clip ID. Supply only fields that should change.",
         "patch" => "Update a track's sound, e.g. patch: {\"tone\":0.55}. Read track first. Only change the requested fields.",
         "track" => "Change mix or track label. Pan goes from -1 (left) to 1 (right). Omit fields to preserve them.",
+        "add_bus" => "Create a bus grouping tracks by ID. For a parallel return use return_fx instead of rerouting the dry signals.",
+        "output" => "Route track to a bus target. Omit target for Master.",
+        "send" => "Send track to a bus target at db. Send pre-fader with pre:true. Omit db to remove the send.",
+        "duck" => "Supply a sidechain with source track ID, threshold_db, ratio, attack and release. Omit sidechain to disable.",
+        "arrange" => "Batch selected clips, e.g. action:{\"kind\":\"duplicate\",\"beats\":4}. Project beats; use as the only edit.",
         "tempo_point" => "Insert a BPM change. ramp:true glides from the previous point; from moves an existing marker.",
         "performance_range" => "Change one controller in [start,end) in clip-relative beats. points is a list of {beat,value}.",
         _ => "Use inside edit or propose. IDs are live project IDs. Time units are quarter-note beats.",

@@ -23,6 +23,9 @@ pub extern service AgentIO {
     fn beat(handle: u64, seconds: f64) -> f64 = "cadence_agent_beat"
     fn render(handle: u64, mut stereo: [f32]) = "cadence_agent_render"
     fn last(handle: u64, mut stereo: [f32], mut duck: [f32]) -> f32 = "cadence_agent_last"
+    fn spawn(handle: u64, payload: [u8], cap: u32) -> u64 = "cadence_agent_spawn"
+    fn ready(worker: u64) -> i32 = "cadence_agent_ready"
+    fn join(worker: u64, mut dst: [u8]) = "cadence_agent_join"
 }
 
 const AGENT_INPUT: u64 = 1048576
@@ -36,6 +39,7 @@ struct AgentSocket {
     input: std.bytes.Bytes = std.bytes.Bytes.new()
     output: str = ""
     sent: u64 = 0
+    worker: u64 = 0
 }
 
 pub struct AgentState {
@@ -46,6 +50,9 @@ pub struct AgentState {
     created: str = "{\"tracks\":[],\"clips\":[],\"notes\":[]}"
     edits: str = "[]"
     entry: str = "null"
+    dispatching: bool = false
+    launched: u64 = 0
+    workers: u64 = 0
 }
 
 fn agent_path() -> str needs { AgentIO, std.sys.Env } {
@@ -56,21 +63,28 @@ fn agent_path() -> str needs { AgentIO, std.sys.Env } {
 }
 
 pub fn agent_start(mut h: Host) -> Reply needs { AgentIO, std.sys.Env } {
-        let path = agent_path()
-        let code = AgentIO.listen(path)
-        if code == 0 { h.socket = path; return Reply {} }
-        h.socket = ""
-        if code == -1 { return Reply { error: "CADENCE_SOCKET must be a short absolute socket path" } }
-        if code == -2 { return Reply { error: "Use a private directory you own (mode 0700) for CADENCE_SOCKET" } }
-        if code == -3 { return Reply { error: "Socket in use or unsafe; choose another CADENCE_SOCKET" } }
-        Reply { error: "Could not bind local studio control" }
+    let path = agent_path()
+    let code = AgentIO.listen(path)
+    if code == 0 { h.socket = path; return Reply {} }
+    h.socket = ""
+    if code == -1 { return Reply { error: "CADENCE_SOCKET must be a short absolute socket path" } }
+    if code == -2 { return Reply { error: "Use a private directory you own (mode 0700) for CADENCE_SOCKET" } }
+    if code == -3 { return Reply { error: "Socket in use or unsafe; choose another CADENCE_SOCKET" } }
+    Reply { error: "Could not bind local studio control" }
 }
 
 pub fn agent_stop(mut h: Host) needs { AgentIO } {
-        for c in h.agent.clients { AgentIO.close(c.fd) }
-        h.agent.clients.clear()
-        AgentIO.stop()
-        h.socket = ""
+    for c in h.agent.clients {
+        if c.worker != 0 {
+            let skip: [u8; 1] = [0u8; 1]
+            AgentIO.join(c.worker,mut skip)
+        }
+        AgentIO.close(c.fd)
+    }
+    h.agent.workers = 0
+    h.agent.clients.clear()
+    AgentIO.stop()
+    h.socket = ""
 }
 
 fn agent_transmit(mut c: AgentSocket) -> i32 needs { AgentIO } {
@@ -101,55 +115,97 @@ fn agent_frame(value: str) -> str {
 
 fn agent_wire_error(reason: str) -> str { "{\"Err\":${j_quote(reason)}}" }
 
+priv fn agent_permission(h: Host, op: str) -> str {
+    if agent_lookup(op).read { return "" }
+    if !h.device.phase.is_empty() { return "A musician is recording or reviewing audio. Wait until the take is added or discarded." }
+    if h.recording && !h.take.author && op != "panic" { return "A musician is recording. Wait for the take to finish." }
+    if h.now < h.hand_until && op != "note_off" && op != "panic" { return "A hand edit is in progress. Wait for the musician to finish and inspect status." }
+    ""
+}
+
 fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs { HostIO } {
     if !j_valid(line) { return agent_wire_error("Invalid JSON request") }
     let problem = agent_check_request(line)
     if !problem.is_empty() { return agent_wire_error(problem) }
     if AgentIO.now() >= deadline || AgentIO.connected(fd) != 1 { return "" }
     let revision = j_get(line, "if_revision")
+    let cmd = j_get(line,"command")
+    let op = j_str(cmd,"op")
+    let denied = agent_permission(h,op)
     let reply = Reply {}
     if !revision.is_empty() && revision != "null" && j_u64(line, "if_revision") != h.generation {
         reply.error = "Stale revision $revision; now ${h.generation}. Inspect status and rebuild the change."
-    } else {
-        reply = host_command(mut h, j_get(line, "command"), true)
+    } else if !denied.is_empty() { reply.error = denied }
+    else {
+        if op == "export" && j_get(cmd,"format").is_empty() { cmd = j_set(cmd,"format","\"wav\"") }
+        h.agent.dispatching = true
+        reply = host_command(mut h,cmd,true)
+        h.agent.dispatching = false
+        if h.agent.launched != 0 { return "" }
     }
+    agent_wire_reply(reply,h.generation)
+}
+
+fn agent_wire_reply(reply: Reply, revision: u64) -> str {
     let ok = reply.error.is_empty()
     let error = if ok { "null" } else { j_quote(reply.error) }
     let data = if ok { reply.data.clone() } else { "null" }
-    let result = "{\"Ok\":{\"ok\":$ok,\"revision\":${h.generation},\"data\":$data,\"error\":$error}}"
+    let result = "{\"Ok\":{\"ok\":$ok,\"revision\":$revision,\"data\":$data,\"error\":$error}}"
     if result.len() > AGENT_OUTPUT { return agent_wire_error("Reply exceeds 8 MiB; inspect a smaller section or track") }
     result
 }
 
 pub fn agent_tick(mut h: Host) needs { HostIO } {
     if h.socket.is_empty() { return }
-        for _ in 0u64..8u64 {
-            let fd = AgentIO.accept()
-            if fd < 0 { break }
-            if h.agent.clients.len() >= 8 {
-                let _ = AgentIO.send(fd, agent_frame(agent_wire_error(AGENT_BUSY)))
-                AgentIO.close(fd)
-            } else {
-                h.agent.clients.push(AgentSocket { fd, deadline: AgentIO.now()+5000 })
-            }
+    for _ in 0u64..8u64 {
+        let fd = AgentIO.accept()
+        if fd < 0 { break }
+        if h.agent.clients.len() >= 8 {
+            let _ = AgentIO.send(fd, agent_frame(agent_wire_error(AGENT_BUSY)))
+            AgentIO.close(fd)
+        } else {
+            h.agent.clients.push(AgentSocket { fd, deadline: AgentIO.now()+5000 })
         }
-        let n = h.agent.clients.len()
-        for _ in 0u64..n {
-            if h.agent.clients.try_remove(0) is .Some(client) {
-                let c = move client
-                if AgentIO.now() >= c.deadline { AgentIO.close(c.fd); continue }
-                if c.output.is_empty() {
-                    let state = agent_receive(mut c, AGENT_INPUT)
-                    if state == 0 { h.agent.clients.push(move c); continue }
-                    if state == -1 || state == -3 { AgentIO.close(c.fd); continue }
-                    let result = if state == -2 { agent_wire_error("Message exceeds 1 MiB") }
-                        else { agent_dispatch(mut h, c.input.to_str() ?? "", c.fd, c.deadline) }
-                    if result.is_empty() { AgentIO.close(c.fd); continue }
-                    c.output = agent_frame(result)
-                    c.deadline = AgentIO.now()+5000
+    }
+    let n = h.agent.clients.len()
+    for _ in 0u64..n {
+        if h.agent.clients.try_remove(0) is .Some(client) {
+            let c = move client
+            if c.worker != 0 {
+                let ready = AgentIO.ready(c.worker)
+                if ready == 0 { h.agent.clients.push(move c); continue }
+                let size = if ready < 0 { 1u64 } else { ready.to_u64() }
+                let data = std.buf.filled<u8>(size,0u8)
+                let dst = std.buf.slice_u8_mut(mut data,0,size)
+                AgentIO.join(c.worker,mut dst)
+                h.agent.workers -= 1
+                c.worker = 0
+                if AgentIO.connected(c.fd) != 1 { AgentIO.close(c.fd); continue }
+                let reply = if ready < 0 { agent_wire_error("Offline analysis failed") }
+                    else { std.text.from_utf8_slice(dst) ?? agent_wire_error("Invalid offline response") }
+                c.output = agent_frame(reply)
+                c.deadline = AgentIO.now()+5000
+            }
+            if AgentIO.now() >= c.deadline { AgentIO.close(c.fd); continue }
+            if c.output.is_empty() {
+                let state = agent_receive(mut c, AGENT_INPUT)
+                if state == 0 { h.agent.clients.push(move c); continue }
+                if state == -1 || state == -3 { AgentIO.close(c.fd); continue }
+                let result = if state == -2 { agent_wire_error("Message exceeds 1 MiB") }
+                    else { agent_dispatch(mut h, c.input.to_str() ?? "", c.fd, c.deadline) }
+                if h.agent.launched != 0 {
+                    c.worker = h.agent.launched
+                    h.agent.launched = 0
+                    h.agent.workers += 1
+                    h.agent.clients.push(move c)
+                    continue
                 }
-                if agent_transmit(mut c) == 0 { h.agent.clients.push(move c) }
-                else { AgentIO.close(c.fd) }
+                if result.is_empty() { AgentIO.close(c.fd); continue }
+                c.output = agent_frame(result)
+                c.deadline = AgentIO.now()+5000
             }
+            if agent_transmit(mut c) == 0 { h.agent.clients.push(move c) }
+            else { AgentIO.close(c.fd) }
         }
+    }
 }

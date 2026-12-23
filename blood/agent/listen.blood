@@ -194,7 +194,25 @@ priv fn agent_render_range(handle: u64, tracks: Vec<str>, start: f64, beats: f64
     Reply { data: "{\"analysis\":$analysis$block}" }
 }
 
-fn agent_listen(h: Host, cmd: str) -> Reply needs { AgentIO } {
+priv fn agent_listen_result(handle: u64, payload: str) -> Reply needs { AgentIO } {
+    defer { AgentIO.release(handle) }
+    let result = agent_render_range(handle,j_items(j_get(payload,"tracks")),j_f64(payload,"start"),j_f64(payload,"beats"),j_f64(payload,"length"),j_bool(payload,"audio"))
+    if !result.error.is_empty() { return result }
+    result.data = j_set(j_set(result.data,"variation",j_get(payload,"variation")),"revision",j_get(payload,"revision"))
+    result
+}
+
+@c_fn("cadence_agent_measure")
+pub fn agent_analyse(handle: u64, src: [u8], mut dst: [u8]) -> i32 needs { AgentIO } {
+    let payload = std.text.from_utf8_slice(src) ?? ""
+    let reply = agent_listen_result(handle,payload)
+    let wire = agent_wire_reply(reply,j_u64(payload,"revision"))
+    if wire.len() > dst.len { return -1 }
+    std.slice.copy_bytes(mut dst,wire).to_i32()
+}
+
+fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO } {
+    if h.agent.workers >= 2 { return Reply { error: "Two offline renders are active; wait for one to finish" } }
     let side = j_str(cmd,"side")
     if !side.is_empty() && h.side.is_empty() { return Reply { error: "No A/B take to listen to" } }
     let project = if side.is_empty() { h.project.clone() } else { host_side(h,side) }
@@ -231,9 +249,23 @@ fn agent_listen(h: Host, cmd: str) -> Reply needs { AgentIO } {
         let issue = std.text.from_utf8_slice(error[0..end]) ?? ""
         return Reply { error: "Offline renderer: $issue" }
     }
-    defer { AgentIO.release(handle) }
-    let result = agent_render_range(handle,j_items(j_get(project,"tracks")),start,beats,length,j_bool(cmd,"audio"))
-    if !result.error.is_empty() { return result }
-    result.data = j_set(j_set(result.data,"variation",variation),"revision","${h.generation}")
-    result
+    let tracks: Vec<str> = []
+    for track in j_items(j_get(project,"tracks")) { tracks.push(agent_pick(track,"name id routing")) }
+    let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"beats\":${agent_number(beats)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"variation\":$variation,\"revision\":${h.generation}}"
+    if !h.agent.dispatching {
+        let buffer = std.buf.filled<u8>(AGENT_OUTPUT,0u8)
+        let space = std.buf.slice_u8_mut(mut buffer,0,AGENT_OUTPUT)
+        let n = agent_analyse(handle,payload,mut space)
+        if n <= 0 { return Reply { error: "Offline analysis failed" } }
+        let frame = std.text.from_utf8_slice(space[0..n.to_u64()]) ?? ""
+        let answer = j_get(frame,"Ok")
+        if answer.is_empty() { return Reply { error: j_str(frame,"Err") } }
+        return Reply { data: j_get(answer,"data"), error: j_str(answer,"error") }
+    }
+    h.agent.launched = AgentIO.spawn(handle,payload,AGENT_OUTPUT.to_u32())
+    if h.agent.launched == 0 {
+        AgentIO.release(handle)
+        return Reply { error: "Could not start offline analysis" }
+    }
+    Reply {}
 }
