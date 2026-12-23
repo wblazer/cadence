@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os
 import hashlib
+import math
 from pathlib import Path
 import struct
 import subprocess
@@ -32,7 +33,13 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / "input.raw").write_bytes(struct.pack("<ff", 0.25, -0.75) * 48000)
     config = root / "asound.conf"
-    config.write_text(f'''pcm.!default {{
+    config.write_text(f'''pcm.monitor {{
+        type file
+        slave.pcm {{ type null }}
+        file "{root}/monitor.raw"
+        format "raw"
+    }}
+    pcm.!default {{
         type file
         slave.pcm {{ type null }}
         file "/dev/null"
@@ -48,3 +55,13 @@ with tempfile.TemporaryDirectory() as tmp:
                    env={**os.environ, "ALSA_CONFIG_PATH": str(config)})
     inspect(root / "mix.wav")
     inspect(next(root.glob("take-*.wav")), True)
+    with wave.open(str(root / "mix.wav")) as full, wave.open(str(root / "cut.wav")) as cut:
+        full.setpos(97)
+        assert cut.getnframes() == 557 and full.readframes(557) == cut.readframes(557)
+    stream = (root / "monitor.raw").read_bytes()
+    peak = 0.0
+    for (sample,) in struct.iter_unpack("<f", stream):
+        assert math.isfinite(sample) and abs(sample) <= 1
+        peak = max(peak, abs(sample))
+    assert peak > 0
+    print(f"ALSA monitor: {len(stream)//8} stereo frames, peak {peak:.6f}")

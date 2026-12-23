@@ -10,7 +10,7 @@ pub extern service DeviceIO {
     fn port(index: i32, capture: i32, mut dst: [u8]) -> i32 = "cadence_device_port"
     fn text(which: i32, mut dst: [u8]) -> i32 = "cadence_device_text"
     fn take(op: i32, name: [u8], side: u32) -> i32 = "cadence_device_take"
-    fn save(project: [u8], media: [u8], target: [u8], rate: u32, capture: i32) -> i32 = "cadence_device_export"
+    fn save(project: [u8], media: [u8], target: [u8], rate: u32, capture: i32, skip: u64, frames: u64, release: f64, overwrite: i32) -> i32 = "cadence_device_export"
     fn stop() = "cadence_device_stop"
 }
 
@@ -171,7 +171,7 @@ priv fn dev_take(mut h: Host, step: str) -> Reply needs { DeviceIO } {
         return Reply {}
     }
     if step == "discard" || (step == "keep" && d.phase == "review") {
-        if step == "keep" && DeviceIO.save("","",h.storage.root,0,1) < 0 { return dev_error() }
+        if step == "keep" && DeviceIO.save("","",h.storage.root,0,1,0,0,0.0,0) < 0 { return dev_error() }
         if d.phase == "recording" { device_play(false) }
         let _ = DeviceIO.take(3,"",0)
         h.device.phase = ""
@@ -227,6 +227,6 @@ pub fn device_action(mut h: Host, action: str, request: str) -> Reply needs { De
 pub fn device_export(project: str, media: str, target: str, rate: u32) -> Reply needs { DeviceIO } {
     let hz = if rate == 0 { 48000u32 } else { rate }
     if hz < 8000 || hz > 192000 { return Reply { error: "Invalid sample rate" } }
-    if DeviceIO.save(project,media,target,hz,0) < 0 { return dev_error() }
+    if DeviceIO.save(project,media,target,hz,0,0,0,0.0,0) < 0 { return dev_error() }
     Reply { message: "Exported ${target}", data: j_quote(target) }
 }

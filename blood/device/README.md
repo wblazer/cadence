@@ -9,6 +9,10 @@ from the other Blood libraries and the host.
 The `host` package stages `device.blood` with its other modules. `DeviceIO`
 belongs in the root provider. The serialized control thread owns one device
 session and can synchronously export with a separate offline renderer.
+`device_bounce` handles preview, full/loop/selection/custom spans and exact
+or release tails. It warms the offline renderer from zero to preserve
+delay and reverb history. The host supplies an authorized absolute target;
+publication uses `RENAME_NOREPLACE` unless explicitly confirmed.
 `device_start` sets the trusted cache directory from storage before loading.
 New projects are prepared before touching the live handle. `device_load`
 errors leave that handle unchanged. After opening a different song the caller
@@ -19,9 +23,13 @@ Silent mode never opens or scans hardware.
 `pcm.c` binds the renderer ABI, threads, ALSA, mapped review buffers and
 transactional file writes. Only the output thread drives live rendering,
 transport and meter reads. Commands enter a bounded FIFO; its producer waits
-when full. The renderer runs outside the mutex; each block publishes a meter
-snapshot and signals any pending swap. The thread is not hard real time:
-the block boundary uses a mutex, review can page fault, and ALSA may block.
+when full. Each completed block publishes a meter
+snapshot. The producer and consumer exchange a third buffer atomically;
+neither can overwrite the other's buffer. A hazard pointer pins the current
+renderer across a block. Only the control thread waits to reclaim the old
+renderer or review mapping. There is no application mutex or heap allocation
+in the steady-state output loop. This is not hard real time: review can page
+fault and the ALSA library can block.
 An interrupted recording exposes its partial audio for review, not silence
 inserted to disguise a dropout. Keep creates a private WAV for the host to
 import at `device.take_beat`. Temporary capture storage and exports need
