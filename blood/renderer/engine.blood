@@ -43,9 +43,11 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
             if patch.get("fx_graph") is .Some(g) { if !g.is_null() { return 2 } }
         }
         if tracks[index].instrument == 10 || tracks[index].layer == 10 { return 3 }
-        if r.get("plugins") is .Some(plugins) {
-            let list = plugins.elems()
-            while list.next(plugins) is .Some(slot) { if !truth(slot, "bypass") { return 4 } }
+        if tracks[index].active != 0 {
+            if r.get("plugins") is .Some(plugins) {
+                let list = plugins.elems()
+                while list.next(plugins) is .Some(slot) { if !truth(slot, "bypass") { return 4 } }
+            }
         }
         if !score_track(r, index, swing, mut notes, mut s.events, mut gestures, mut gi) { return 0 }
         tail = tail.max(tracks[index].release.to_f64() + 2.0)
@@ -120,13 +122,14 @@ priv fn transport(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: 
 }
 
 priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64) {
-    if s.fade < 1.0 { s.fade = (s.fade + 1.0 / (0.003 * s.sr)).min(1.0) }
+    let fading = s.fade < 1.0
+    if fading { s.fade = (s.fade + 1.0 / (0.003 * s.sr)).min(1.0) }
     let tail = 1.0f32
     if s.offline != 0 {
         tail = if s.tick >= s.frames { 0.0 } else { ((s.frames - s.tick - 1).to_f32() / (s.sr * 0.08)).min(1.0) }
     }
     for ch in 0..2 {
-        let x = if s.fade < 1.0 { lerp(s.edge[ch], mixed[ch], s.fade) } else { mixed[ch] }
+        let x = if fading { lerp(s.edge[ch], mixed[ch], s.fade) } else { mixed[ch] }
         s.last[ch] = x
         s.meter[ch] = flush(x.abs().max(s.meter[ch] * s.meter_decay))
         output[pos + ch] = x * tail

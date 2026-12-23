@@ -22,5 +22,8 @@ printf '%s\n' 'Workspace { members: ["std","blood/sound"] }' > "$tmp/workspace.b
 cd "$tmp"
 "$dev" exec blood build --release cadence_sound --emit staticlib --emit-header "$tmp/engine.h" -o "$tmp/libcadence_renderer.a"
 ${CC:-cc} -std=c11 -fPIC -O3 -Wall -Wextra -Werror -I"$tmp" -c "$src/renderer.c" -o renderer.o
-ar rcs libcadence_renderer.a renderer.o
+ld -r --force-group-allocation --whole-archive libcadence_renderer.a renderer.o -o renderer-all.o
+objcopy -w -G 'cadence_renderer_*' renderer-all.o renderer-local.o
+rm libcadence_renderer.a
+ar rcs libcadence_renderer.a renderer-local.o
 cp libcadence_renderer.a "$src/renderer.h" "$out/"

@@ -59,7 +59,12 @@ static void *storage(size_t *budget, size_t n, size_t width) {
     if (!n) n = 1;
     if (n > *budget / width) return NULL;
     *budget -= n * width;
-    return calloc(n, width);
+    void *p = calloc(n, width);
+    if (p) {
+        volatile uint8_t *buf = p;
+        for (size_t off = 0; off < n * width; off += 4096) buf[off] = 0;
+    }
+    return p;
 }
 
 CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len, const char *media_dir,
