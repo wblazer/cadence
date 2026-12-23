@@ -236,20 +236,9 @@ fn phrase_last(h: Host) -> u64 {
     last
 }
 
-fn phrase_reset_steps(mut steps: Vec<HostStep>, scope: u64, clean: str) {
-    for i in 0..steps.len() {
-        if steps[i].node.scope == scope { steps[i].links = clean.clone() }
-    }
-}
-
 pub fn phrase_reset(mut h: Host) {
     let last = phrase_last(h)
-    let clean = if last == 0 { "" } else { std.json.encode(PhraseBook { last }) }
-    h.links = clean.clone()
-    let scope = h.version.scope
-    phrase_reset_steps(mut h.previous,scope,clean)
-    phrase_reset_steps(mut h.future,scope,clean)
-    phrase_reset_steps(mut h.branches,scope,clean)
+    h.links = if last == 0 { "" } else { std.json.encode(PhraseBook { last }) }
 }
 
 pub fn phrase_detach(mut h: Host, before: HostIndex) {
