@@ -1,14 +1,10 @@
 # Five Past · a duet in the gaps
 
-On the unedited **Apricot Radio**, select the first **Call sign** clip (bars 1–4), stopped. Try this exchange. Each musician line is a separate decision.
+On the unedited **Apricot Radio**, select the first **Call sign** clip (bars 1–4), stopped.
 
-**Musician:** Use the cadence skill and its Five Past chart. Loop my phrase without playing. Give me a soft teacup echo five eighth notes late, only where the lead rests. Keep the original intact. Stage B.
+**Musician:** Loop my phrase without playing. Give me a soft teacup echo five eighth notes late, only where the lead rests. Keep the original intact.
 
-**Agent:** B loops bars 1–4. Press **Hear** when you’re ready: two rising taps in bar 2, three descending ones in bar 4. The lead is untouched. Both mixes peaked at −2.8 dBFS here. Keep or discard?
-
-**Musician:** Keep it.
-
-**Agent:** Five Past is one edit. Move the five notes or turn up Teacup’s Morph for more bite.
+**Agent:** Five Past loops bars 1–4. Listen for two rising taps in bar 2 and three descending ones in bar 4. The lead is untouched. Turn up Teacup’s Morph for more bite.
 
 **Musician:** Undo Five Past.
 
@@ -16,7 +12,7 @@ On the unedited **Apricot Radio**, select the first **Call sign** clip (bars 1�
 
 ## Chart for the agent
 
-Read the live score; don’t use these numbers on another phrase or quote the example readings. With the usual guards, make one `propose` called **Five Past**:
+Read the live score; don’t use these numbers on another phrase. Measure beats 0–16 before editing. Use one `cadence_edit` batch labeled **Five Past**, with the current `if_revision`:
 
 **Loop and sound.** `loop` enabled over the selected clip `[0,16)`. `add_track` **Teacup**, instrument `bell`, with the live `next_id`. Target that ID below. Use this `patch` value in a `patch` edit. A short envelope gives the sine a ceramic strike. Morph controls the strike, not the note length.
 
@@ -40,4 +36,4 @@ Read the live score; don’t use these numbers on another phrase or quote the ex
 [[6,82,0.51],[6.5,84,0.42],[14.5,80,0.54],[15.25,79,0.38],[15.5,77,0.47]]
 ```
 
-Check the new clip and graph, then measure both takes over beats 0–16. Leave playback stopped and B pending.
+Check the new clip and graph, then measure beats 0–16 again. Leave playback stopped. One Undo restores the original loop and removes the added track.

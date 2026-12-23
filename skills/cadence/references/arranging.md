@@ -4,7 +4,7 @@ The shared selection has one editor anchor (`selection.clip`) and a list of
 highlighted timeline items (`selection.clips`, anchor first). An empty list
 means no timeline selection, even when the editor shows a clip. Check both the
 list and the revision before acting. Changing the selection does not change
-the revision. Don't take over the musician's selection without permission.
+the revision. Read the IDs back after changing the selection.
 
 ## By hand
 
@@ -27,8 +27,8 @@ the revision. Don't take over the musician's selection without permission.
   menu. **Select touching** includes whole clips. **Isolate loop** first
   cuts at both boundaries across all tracks, then selects only the inside.
   Track automation remains where it was. **Repeat time** and **Remove time**
-  ripple the whole score including tempo, meter and automation in take B.
-  Compare before keeping it; these actions reset the loop to the whole song.
+  ripple the score including tempo, meter and automation.
+  These actions reset the loop to the whole song.
 * Drag a track header up or down to reorder the whole strip. Its clips,
   automation, instruments and effects stay attached.
 
@@ -37,7 +37,7 @@ the revision. Don't take over the musician's selection without permission.
 Inspect first. Replace these IDs with current ones. `cadence_select_clips`
 accepts `{"clips":[42,81],"anchor":81}`; `{"clips":[]}` clears timeline
 focus. Read `cadence_describe` with `operation:"arrange"` for the full edit
-schema. Use a single `arrange` op for the whole group in `cadence_propose`,
+schema. Use a single `arrange` op for the whole group in `cadence_edit`,
 not a sequence of separate commands. For example:
 
 ```json
@@ -63,5 +63,4 @@ track automation lane. To repeat or remove time including automation, use
 `cadence_form` with ordered source blocks, just like the native range menu.
 
 Invalid IDs, impossible moves and unavailable source material reject the
-entire operation. A pending take must be resolved before more group edits.
-Leave the choice of Keep or Discard with the musician.
+entire operation. Verify the new clip IDs and the single undo entry.
