@@ -88,10 +88,10 @@ pub struct Song {
     score_trouble: bool = false
     score_conflict: bool = false
     socket: str = ""
-    side: str = ""
-    proposal: str = ""
     undo: str = ""
     redo: str = ""
+    last_edit: str = ""
+    last_author: str = ""
     next_id: u64 = 1
     track_count: u64 = 0
     engine: str = ""
@@ -171,7 +171,7 @@ pub fn toast(mut s: Studio, message: str) {
 
 /// Transport and focus may pass a pending edit. Everything else waits its turn.
 fn passes(body: str) -> bool {
-    if body.contains("\"op\":\"preview\"") || body.contains("\"op\":\"launcher\"") || body.contains("\"op\":\"history\"") || body.contains("\"op\":\"view\"") || body.contains("\"op\":\"form_chart\"") { return true }
+    if body.contains("\"op\":\"preview\"") || body.contains("\"op\":\"launcher\"") || body.contains("\"op\":\"versions\"") || body.contains("\"op\":\"view\"") || body.contains("\"op\":\"form_chart\"") { return true }
     for name in ["play","pause","stop","seek","select","audition","snapshot","preview","preview_end","device"] {
         if body.contains("\"action\":\"${name}\"") { return true }
     }
@@ -311,6 +311,7 @@ fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
         }
     } else if packet.kind == "notice" {
         settle(mut s,packet.ok,packet.generation)
+        mic_finished(mut s,packet)
         if !packet.ok { s.sh.guard_save = false }
         // An open dialog explains its own refusals beside the thing that failed.
         if packet.text != "" && (packet.ok || packet.id == 0u64 || packet.id == 9001u64 || s.modal == "" && !s.shop.open) {

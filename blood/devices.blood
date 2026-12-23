@@ -1,7 +1,5 @@
 namespace cadence
 
-// Sound card, microphone and MIDI, plus the strip that carries a microphone take from start to keep.
-
 @derive(std.Json)
 pub struct DevOutput { state: str = "", selected: Option<str> = .None, profile: str = "normal", requested_hz: Option<u64> = .None }
 @derive(std.Json)
@@ -49,6 +47,14 @@ pub const A_REC_MENU: u32 = 154
 
 fn device(mut s: Studio, body: str) { send(mut s,"{\"action\":\"device\",\"do\":${body}}") }
 fn mic(mut s: Studio, step: str) { send(mut s,"{\"action\":\"take\",\"step\":\"${step}\"}") }
+
+const MIC_FINISH: u64 = 9184
+
+fn mic_finished(mut s: Studio, reply: Packet) {
+    if reply.id != MIC_FINISH || !reply.ok { return }
+    send(mut s,"{\"generation\":${reply.generation},\"action\":\"take\",\"step\":\"keep\",\"id\":9001}")
+    s.sh.reveal = true
+}
 
 fn port_at(list: [str], name: Option<str>) -> Option<u64> {
     if name is .Some(n) { for i in 0u64..list.len() { if list[i] == n { return .Some(i) } } }
@@ -105,10 +111,10 @@ pub fn devices_act(mut s: Studio, id: u32, arg: u64) -> bool {
         }
         A_DEV_RELEASE => device(mut s,if out.state == "released" || out.state == "unavailable" { "\"retry\"" } else { "\"release\"" })
         A_MIC => { s.dev.open = false; mic(mut s,"start") }
-        A_MIC_STOP => mic(mut s,"stop")
+        A_MIC_STOP => send(mut s,"{\"action\":\"take\",\"step\":\"stop\",\"id\":${MIC_FINISH}}")
         A_MIC_HEAR => mic(mut s,"hear")
         A_MIC_KEEP => { mic(mut s,"keep"); s.sh.reveal = true }
-        A_MIC_DROP => { if arg == 1u64 { s.sh.drop = 0; mic(mut s,"discard") } else { s.sh.drop = s.now+6000000000u64 } }
+        A_MIC_DROP => mic(mut s,"discard")
         _ => {}
     }
     true
@@ -211,17 +217,15 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
     p.overlay = false
 }
 
-/// The microphone take, in the same place an agent's take appears.
 pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
     if s.live.take is .Some(t) {
         let w = minf(620.0,s.width-24.0)
         let a = r((s.width-w)*0.5,l.over.y-62.0,w,52.0)
         p.overlay = true
         card(mut p,a,10.0)
-        hit(mut p,a,A_NOOP,"A microphone take. Your song changes only when you keep it.")
+        hit(mut p,a,A_NOOP,"Microphone")
         let review = t.phase == "review"
         circle(mut p,a.x+18.0,a.y+26.0,5.0,if review { LILAC } else { RED })
-        if s.sh.drop > s.now { draw_drop(mut p,a,A_MIC_DROP); p.overlay = false; return true }
         let words = if review { "Take" } else if t.phase == "opening" { "Opening…" } else if t.phase == "recording" { "Recording" } else { "Finishing…" }
         text(mut p,r(a.x+32.0,a.y+6.0,76.0,22.0),words,WHITE,13.0,2)
         text(mut p,r(a.x+32.0,a.y+25.0,76.0,18.0),"${std.text.fmt_f32_fixed(t.seconds,1)} s",DIM,12.0,1)
@@ -238,11 +242,11 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
             let hear = r(end,a.y+10.0,68.0,32.0)
             button(mut p,hear,if t.hearing { "Stop" } else { "Hear" },t.hearing,LILAC)
             hit(mut p,hear,A_MIC_HEAR,"Play the take with the song")
-            primary(mut p,r(end+74.0,a.y+10.0,72.0,32.0),"Keep",A_MIC_KEEP,"Place it on the timeline as one undoable edit")
+            primary(mut p,r(end+74.0,a.y+10.0,72.0,32.0),"Retry",A_MIC_KEEP,"Save the recording and add it to the timeline")
             let drop = r(end+152.0,a.y+10.0,76.0,32.0)
-            button(mut p,drop,"Discard")
-            hit(mut p,drop,A_MIC_DROP,"Throw this take away")
-        } else { primary(mut p,r(end,a.y+10.0,78.0,32.0),"Stop",A_MIC_STOP,"Stop recording and listen back") }
+            button(mut p,drop,"Set aside")
+            hit(mut p,drop,A_MIC_DROP,"Save the WAV in Imports without adding a clip")
+        } else { primary(mut p,r(end,a.y+10.0,78.0,32.0),"Stop",A_MIC_STOP,"Stop and add the recording to the timeline") }
         p.overlay = false
         return true
     }

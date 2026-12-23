@@ -16,17 +16,14 @@ priv const FILES_Q_REPLACE_SONG: u32 = 3
 priv const FILES_Q_EXPORT: u32 = 4
 priv const FILES_Q_IMPORT: u32 = 5
 priv const FILES_Q_LINK: u32 = 6
-priv const FILES_Q_TAKE: u32 = 7
 priv const FILES_Q_CHECK: u32 = 8
 priv const FILES_Q_RESOLVE: u32 = 9
 priv const FILES_Q_UNLINK: u32 = 10
 
 priv const FILES_ASK_NONE: u32 = 0
 priv const FILES_ASK_REPLACE: u32 = 1
-priv const FILES_ASK_TAKE: u32 = 3
 priv const FILES_ASK_FILE: u32 = 4
 priv const FILES_ASK_CADENCE: u32 = 5
-priv const FILES_ASK_DISCARD: u32 = 6
 priv const FILES_ASK_UNLINK: u32 = 7
 priv const FILES_ASK_LARGE: u32 = 8
 
@@ -81,7 +78,6 @@ pub struct Files {
     preview_for: u64 = 0
     preview_error: str = ""
     preview: FilesBounce = FilesBounce {}
-    review: FilesReview = FilesReview {}
     adv: Vec<f32> = []
     caret_x: f32 = 0.0
     mark_x: f32 = 0.0
@@ -155,7 +151,6 @@ pub fn files_open(mut s: Studio, mode: str) {
     }
     if mode == "import" { s.files.missing_id = files_query(mut s, "{\"op\":\"status\"}") }
     if mode == "export" { s.files.preview_due = s.now + 1 }
-    if mode == "agent" { files_review_ask(mut s) }
 }
 
 /// A hidden export keeps rendering; the shell's status bar reports how it ended.
@@ -338,7 +333,6 @@ fn files_replace_song(mut s: Studio, kind: str, path: str) {
         s.files.error = "Finish recording before opening another song."
         return
     }
-    if !s.song.side.is_empty() { s.files.ask = FILES_ASK_TAKE; files_focus_first(mut s); return }
     files_replace_now(mut s)
 }
 
@@ -372,10 +366,6 @@ fn files_write(mut s: Studio, overwrite: bool) {
     }
     if s.files.mode != "export" && s.live.recording {
         s.files.error = "Finish recording first."
-        return
-    }
-    if s.files.mode != "export" && !s.song.side.is_empty() {
-        s.files.error = "Keep or discard take B first, so the file holds one clear version."
         return
     }
     if s.files.mode == "export" && !s.files.preview_error.is_empty() { return }
@@ -452,8 +442,8 @@ fn files_pick(mut s: Studio) {
 fn files_take(mut s: Studio, path: str) {
     if s.files.mode == "open" { files_replace_song(mut s, "open", path); return }
     if s.files.mode == "tool" { files_close(mut s); shop_file(mut s, path); return }
-    if s.live.recording || !s.song.side.is_empty() {
-        s.files.error = "Finish recording and keep or discard take B before importing."
+    if s.live.recording {
+        s.files.error = "Finish recording before importing."
         return
     }
     let beat = if s.files.playhead { s.live.beat } else { 0.0 }
@@ -507,7 +497,6 @@ fn files_result(mut s: Studio) {
         files_filter(mut s.files)
         return
     }
-    if id == s.files.review.id { files_review_take(mut s, ok, words, data); return }
     if id == s.files.missing_id {
         s.files.missing_id = 0
         if ok { s.files.missing = files_missing(data) }
@@ -546,12 +535,6 @@ fn files_result(mut s: Studio) {
             else { words }
         return
     }
-    if op == FILES_Q_TAKE {
-        if s.files.mode == "agent" && s.song.side.is_empty() { files_close(mut s); return }
-        files_review_ask(mut s, true)
-        files_after_take(mut s)
-        return
-    }
     if op == FILES_Q_RESOLVE { s.files.ask = FILES_ASK_NONE; s.files.score_seen = 0; s.files.score_due = 0; return }
     if op == FILES_Q_LINK { s.files.score_due = 0; s.files.score_seen = 0; return }
     if op == FILES_Q_UNLINK {
@@ -586,19 +569,10 @@ fn files_missing(data: std.json.Value) -> Vec<str> {
     out
 }
 
-fn files_after_take(mut s: Studio) {
-    if s.files.ask != FILES_ASK_TAKE { return }
-    s.files.ask = FILES_ASK_NONE
-    let kind = s.files.target.clone()
-    let path = s.files.target_path.clone()
-    files_replace_song(mut s, kind, path)
-}
-
 fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
     if act == FILES_A_CLOSE {
         if s.files.ask != FILES_ASK_NONE && s.files.op == FILES_Q_NONE { s.files.ask = FILES_ASK_NONE; s.files.error = ""; s.files.focus = FILES_A_FIELD; s.files.focus_arg = if s.files.mode == "open" || s.files.mode == "import" || s.files.mode == "tool" { FILES_F_SEARCH } else { FILES_F_NAME } }
         else {
-            if files_reviewing(s) && s.files.review.looping { let _ = files_query(mut s, "{\"op\":\"cue\",\"enabled\":false}") }
             files_close(mut s)
         }
         return
@@ -639,11 +613,6 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
         s.files.fields[FILES_F_SEARCH] = move typed
         files_filter(mut s.files)
     }
-    else if act == FILES_A_CUE {
-        let on = !s.files.review.looping
-        let at = s.song.generation
-        files_run(mut s, FILES_Q_TAKE, "command", ",\"command\":{\"op\":\"cue\",\"enabled\":$on}", at)
-    }
     else if act == FILES_A_RESOLVE { s.files.error = ""; s.files.ask = if arg == 0 { FILES_ASK_FILE } else { FILES_ASK_CADENCE }; files_focus_first(mut s) }
     else if act == FILES_A_SAFE {
         if s.files.ask == FILES_ASK_FILE || s.files.ask == FILES_ASK_CADENCE {
@@ -651,24 +620,13 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
             let keep = if s.files.ask == FILES_ASK_FILE { "file" } else { "cadence" }
             files_run(mut s, FILES_Q_RESOLVE, "resolve_score", ",\"keep\":\"$keep\"", at)
         }
-        else if s.files.ask == FILES_ASK_UNLINK { files_unlink(mut s, s.song.side.is_empty()) }
+        else if s.files.ask == FILES_ASK_UNLINK { files_unlink(mut s, true) }
         else if s.files.ask == FILES_ASK_LARGE { s.files.large_ok = s.files.preview.zip; let over = s.files.large_over; files_write(mut s, over) }
-        else if s.files.ask == FILES_ASK_DISCARD { s.files.ask = FILES_ASK_NONE }
         else if s.files.ask == FILES_ASK_REPLACE { s.files.ask = FILES_ASK_NONE; s.files.focus = FILES_A_FIELD; s.files.focus_arg = FILES_F_NAME }
-        else { let at = s.song.generation; files_run(mut s, FILES_Q_TAKE, "keep", "", at) }
     }
     else if act == FILES_A_RISK {
         if s.files.ask == FILES_ASK_REPLACE { files_write(mut s, true) }
         else if s.files.ask == FILES_ASK_UNLINK { files_unlink(mut s, false) }
-        else { let at = s.song.generation; files_run(mut s, FILES_Q_TAKE, "discard", "", at) }
-    }
-    else if act == FILES_A_SIDE {
-        let at = s.song.generation
-        if arg < 2 {
-            let side = if arg == 0 { "a" } else { "b" }
-            files_run(mut s, FILES_Q_TAKE, "command", ",\"command\":{\"op\":\"compare\",\"side\":\"$side\"}", at)
-        } else if arg == 3 { files_run(mut s, FILES_Q_TAKE, "keep", "", at) }
-        else { s.files.error = ""; s.files.ask = FILES_ASK_DISCARD; files_focus_first(mut s) }
     }
     else if act == FILES_A_UNLINK { s.files.error = ""; s.files.ask = FILES_ASK_UNLINK; files_focus_first(mut s) }
     else if act == FILES_A_RELOAD { let path = s.song.score_path.clone(); files_replace_song(mut s, "open", path) }
@@ -683,7 +641,7 @@ fn files_show_cursor(mut s: Studio, a: ui.Rect) {
 }
 
 pub fn files_count(s: Studio, list: ui.Rect) -> u64 {
-    if s.files.mode == "link_score" { s.files.score.len() } else if s.files.mode == "agent" { files_review_rows(s, list.w).len() } else { s.files.shown.len() }
+    if s.files.mode == "link_score" { s.files.score.len() } else { s.files.shown.len() }
 }
 
 fn files_inset(s: Studio) -> f32 { if s.files.mode == "agent" { 20.0 } else { 0.0 } }
@@ -742,12 +700,6 @@ fn files_key(mut s: Studio, a: ui.Rect, e: Input) {
         files_show_cursor(mut s, a)
         return
     }
-    if files_reviewing(s) {
-        if e.key == UP_KEY { files_scroll(mut s, a, -44.0) }
-        if e.key == DOWN_KEY { files_scroll(mut s, a, 44.0) }
-        if !e.ctrl && !e.repeat && (e.key == 97u32 || e.key == 98u32) { files_do(mut s, a, FILES_A_SIDE, (e.key - 97u32).to_u64()) }
-        return
-    }
     if s.files.mode == "agent" || s.files.fields.len() < 4 { return }
     if s.files.mode == "link_score" && files_linked(s) {
         if e.key == UP_KEY { files_scroll(mut s, a, -57.0) }
@@ -786,7 +738,6 @@ fn files_key(mut s: Studio, a: ui.Rect, e: Input) {
 pub fn files_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     if e.kind == RESULT { files_result(mut s); return s.modal != "" }
     if s.modal == "" { return false }
-    if e.kind == SYNC { files_review_ask(mut s) }
     if e.kind == SYNC { if s.files.mode == "export" && s.files.preview_for != s.song.generation { files_changed_export(mut s) }; return false }
     if e.kind == CANCEL { s.files.press = 0; return true }
     if e.kind == KEY { files_key(mut s, a, e); return true }

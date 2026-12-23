@@ -56,9 +56,7 @@ test "audio and MIDI use the playhead, browse groups and respect recording" {
     assert drop_issue(s,entries) != ""
     s.live.recording = false
     s.live.beat = 3.5
-    s.song.side = "B"
-    assert drop_issue(s,entries) != ""
-    s.song.side = ""
+    assert drop_issue(s,entries) == ""
     drop_take(mut s,entries)
     assert s.files.shown.len() == 2u64 && s.files.op == 0u32
     drop_take(mut s,drop_entries("file:///tmp/C.mid"))

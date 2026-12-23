@@ -13,19 +13,6 @@ pub struct Field { kind: u32 = 0, id: u64 = 0, text: str = "", caret: u64 = 0, a
 
 pub struct Item { label: str, keys: str = "", id: u32 = 0, arg: u64 = 0, icon: u32 = 0, tint: u32 = 0, danger: bool = false }
 
-@derive(std.Json)
-pub struct Entry {
-    label: str = ""
-    author: str = ""
-    revision: u64 = 0
-    notes_delta: i64 = 0
-    clips_delta: i64 = 0
-}
-@derive(std.Json)
-struct HistoryData { edits: Vec<Entry> = [], redo: Option<Entry> = .None }
-@derive(std.Json)
-struct HistoryPacket { id: u64 = 0, data: Option<HistoryData> = .None }
-
 pub fn field_open(mut s: Studio, kind: u32, id: u64, value: str) {
     s.sh.field = Field { kind, id, text: value.clone(), caret: value.len(), all: true }
 }
@@ -178,7 +165,7 @@ fn draw_guard(mut p: Paint, s: Studio) {
     card(mut p,a,12.0)
     text(mut p,r(a.x+22.0,a.y+18.0,w-44.0,26.0),"Save “${s.song.name}” first?",WHITE,17.0,2)
     let after = if s.sh.guard == "quit" { "closing" } else if s.sh.guard.contains("\"action\":\"new\"") { "starting a new song" } else { "opening another song" }
-    text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "You brought it back, but it isn’t in a file yet." } else { "It has changes that aren’t in the file yet." },DIM,13.0,0)
+    text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "Recovered song · not saved yet" } else { "This song has unsaved changes." },DIM,13.0,0)
     let save = r(a.x+w-138.0,a.y+102.0,116.0,36.0)
     fill(mut p,save,if hot(p,save) { 0xffae88 } else { PEACH },7.0)
     text(mut p,save,"Save",0x251a17,13.5,2,1)
@@ -249,7 +236,7 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     let nums = r(a.x+138.0,a.y+40.0,48.0,46.0)
     fill(mut p,nums,if hot(p,nums) { RULE } else { 0x17171c },7.0)
     text(mut p,nums,"${b.numerator}",WHITE,21.0,2,1)
-    hit(mut p,nums,A_METER_NUM,"Click or scroll for beats per bar from ${stamp(s.song,b.start)} · right-click goes down")
+    hit(mut p,nums,A_METER_NUM,"Beats per bar from ${stamp(s.song,b.start)} · right-click to decrease")
     text(mut p,r(a.x+186.0,a.y+40.0,18.0,46.0),"/",MUTED,20.0,1,1)
     let den = r(a.x+204.0,a.y+40.0,48.0,46.0)
     fill(mut p,den,if hot(p,den) { RULE } else { 0x17171c },7.0)
@@ -266,7 +253,7 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     fill(mut p,r(swing.x+98.0,swing.y+14.0,width*amount,4.0),LILAC,2.0)
     circle(mut p,swing.x+98.0+width*amount,swing.y+16.0,5.0,LILAC)
     text(mut p,r(swing.x+swing.w-52.0,swing.y,42.0,32.0),"${std.f32.round(amount*100.0).to_u64()}%",WHITE,12.0,2,2)
-    hit(mut p,swing,A_SWING,"Drag or scroll for swing across the song · Shift for fine control · double-click for straight time")
+    hit(mut p,swing,A_SWING,"Swing · Shift for fine control · double-click for straight time")
     let add = r(a.x+14.0,a.y+140.0,w-28.0,32.0)
     button(mut p,add,"Add a tempo point at ${stamp(s.song,at)}",true)
     hit(mut p,add,A_TEMPO_ADD,"Tempo can jump here or ramp from the point before")
@@ -367,7 +354,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Mixer", keys: "Ctrl+2", id: A_TAB, arg: 1, icon: I_MIXER },
         Item { label: "Sound editor", keys: "Ctrl+3", id: A_SOUND_PAGE, icon: I_SOUND },
         Item { label: "Automation", keys: "Ctrl+4", id: A_TAB, arg: 3, icon: I_CURVE },
-        Item { label: "History", keys: "Ctrl+5", id: A_TAB, arg: 4, icon: I_CURVE },
+        Item { label: "History and checkpoints", keys: "Ctrl+5", id: A_TAB, arg: 4, icon: I_HISTORY },
         Item { label: "Choose a sound", id: A_SOUND_POP, arg: MO_PRESETS.to_u64(), icon: I_SOUND },
         Item { label: "Save sound", id: A_SOUND_POP, arg: MO_SAVE.to_u64(), icon: I_SAVE },
         Item { label: "Route track · Bus, send or sidechain", id: A_SOUND_POP, arg: MO_ROUTE.to_u64(), icon: I_BUS },
@@ -384,12 +371,12 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Select all clips", keys: "Ctrl+A", id: A_MARK_CLIPS, icon: I_ROLL },
         Item { label: "Select clips in the loop", id: A_MARK_CLIPS, arg: 1, icon: I_LOOP },
         Item { label: "Split clips at the loop edges", id: A_TIME_ISOLATE, icon: I_LOOP },
-        Item { label: "Repeat loop as a take", id: A_TIME_REPEAT, icon: I_LOOP },
-        Item { label: "Remove loop as a take", id: A_TIME_REMOVE, icon: I_LOOP },
+        Item { label: "Repeat loop", id: A_TIME_REPEAT, icon: I_LOOP },
+        Item { label: "Remove loop", id: A_TIME_REMOVE, icon: I_LOOP },
         Item { label: if s.sh.snap_clips { "Turn clip snap off" } else { "Turn clip snap on" }, id: A_TOGGLE_SNAP, icon: I_ROLL },
         Item { label: "Follow playhead", keys: "F", id: A_FOLLOW, icon: I_PLAY },
         Item { label: "Stop stuck notes · Panic", id: A_PANIC, icon: I_STOP },
-        Item { label: "Shortcuts and gestures", keys: "F1", id: A_HELP, icon: I_SEARCH },
+        Item { label: "Shortcuts", keys: "F1", id: A_HELP, icon: I_SEARCH },
         Item { label: "New song", id: A_NEW, icon: I_PLUS },
     ]
     let prefix = lower(q)
@@ -440,17 +427,18 @@ fn draw_help(mut p: Paint, s: Studio) {
     let whole = p.clip
     alpha_fill(mut p,whole,0x0c0c0f,0.5)
     hit(mut p,whole,A_DISMISS)
-    let rows: [str; 42] = [
+    let rows: [str; 44] = [
         "Space","Play or pause",
-        "Ctrl+P","Go to a bar, track or command",
-        "Ctrl+Z · Shift","Undo · redo",
+        "Ctrl+P","Find bars, tracks or commands",
+        "Ctrl+Z · Ctrl+Shift+Z","Undo · redo",
+        "Ctrl+5","History and checkpoints",
         "Tab · Ctrl+1–5","Switch editor",
         "Scroll","Time over clips, tracks over names",
         "Shift+scroll","Always time",
         "Ctrl+scroll","Zoom at the pointer",
         "Ctrl+Shift+scroll","Track height",
         "Middle-drag","Pan both ways",
-        "Shift-drag","Select many clips",
+        "Shift-drag","Select clips",
         "Alt-drag","Copy clips",
         "Ctrl while dragging","Place off the grid",
         "Double-click lane","New clip",
@@ -459,73 +447,25 @@ fn draw_help(mut p: Paint, s: Studio) {
         "S · D · M","Split, duplicate, mute clips",
         "Ctrl+C · Ctrl+V","Copy clips to the playhead",
         "0 · + · −","Fit, zoom in, zoom out",
-        "K · R","Play the typing keyboard, record notes",
+        "K · R","Typing keys · record notes",
         "L · C · F","Loop, metronome, follow",
-        "Right-click","Menus on tracks, clips and the ruler",
+        "Right-click","Track, clip and ruler menus",
     ]
     let two = s.width >= 760.0
-    let per: u64 = if two { 11 } else { 21 }
+    let per: u64 = if two { 11 } else { 22 }
     let rh = minf(28.0,(s.height-90.0)/per.to_f32())
     let w = minf(if two { 780.0 } else { 420.0 },s.width-16.0)
     let h = 58.0+per.to_f32()*rh
     let a = r((s.width-w)*0.5,maxf(8.0,(s.height-h)*0.4),w,h)
     card(mut p,a,12.0)
     hit(mut p,a,A_DISMISS)
-    text(mut p,r(a.x+22.0,a.y+12.0,w-40.0,28.0),"Shortcuts and gestures",WHITE,16.0,2)
-    for i in 0u64..21u64 {
+    text(mut p,r(a.x+22.0,a.y+12.0,w-40.0,28.0),"Shortcuts",WHITE,16.0,2)
+    for i in 0u64..22u64 {
         let col = if i >= per { 1.0 } else { 0.0 }
         let cw = if two { (w-32.0)*0.5 } else { w-32.0 }
         let x = a.x+22.0+col*cw
         let y = a.y+46.0+(i%per).to_f32()*rh
         text(mut p,r(x,y,132.0,rh),rows[i*2],PEACH,12.0,2)
         text(mut p,r(x+134.0,y,cw-142.0,rh),rows[i*2+1],0xd4d3db,12.5,1)
-    }
-}
-
-pub fn history_ask(mut s: Studio) {
-    s.sh.history_gen = s.song.generation
-    send(mut s,"{\"action\":\"command\",\"id\":9101,\"command\":{\"op\":\"history\"}}")
-}
-
-pub fn history_take(mut s: Studio) {
-    let got = std.json.decode<HistoryPacket>(s.result) ?? HistoryPacket {}
-    if got.id != 9101u64 { return }
-    if got.data is .Some(d) { s.sh.history = d.edits.clone() }
-}
-
-fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) {
-    let n = s.sh.history.len()
-    let top = a.y+10.0
-    if n == 0u64 && s.song.redo == "" {
-        text(mut p,r(a.x,a.y+a.h*0.5-24.0,a.w,24.0),"Every edit you or an agent makes lands here",DIM,14.0,1,1)
-        text(mut p,r(a.x,a.y+a.h*0.5+2.0,a.w,22.0),"Click an entry to step back to it",MUTED,12.5,1,1)
-        return
-    }
-    let y = top-s.sh.history_scroll
-    if s.song.redo != "" {
-        let row = r(a.x+12.0,y,a.w-24.0,34.0)
-        if hot(p,row) { fill(mut p,row,PANEL,6.0) }
-        icon(mut p,I_REDO,row.x+18.0,y+17.0,MUTED,14.0)
-        text(mut p,r(row.x+38.0,y,row.w-50.0,34.0),"Redo ${s.song.redo}",MUTED,13.0,1)
-        hit(mut p,row,A_REDO,"Bring this edit back")
-        y += 36.0
-    }
-    for i in 0u64..n {
-        if y > a.y+a.h { break }
-        if y+36.0 >= a.y {
-            let e = s.sh.history[i]
-            let row = r(a.x+12.0,y,a.w-24.0,34.0)
-            let agent = e.author == "agent"
-            fill(mut p,row,if hot(p,row) { RAISED } else if i == 0u64 { PANEL } else { BG },6.0)
-            circle(mut p,row.x+18.0,y+17.0,if i == 0u64 { 5.0 } else { 3.5 },if agent { LILAC } else { PEACH })
-            text(mut p,r(row.x+38.0,y,maxf(40.0,row.w-230.0),34.0),e.label,if i == 0u64 { WHITE } else { 0xd4d3db },13.0,if i == 0u64 { 2 } else { 1 })
-            let change = ""
-            if e.notes_delta != 0 { change = "${if e.notes_delta > 0 { "+" } else { "−" }}${e.notes_delta.abs()} notes" }
-            else if e.clips_delta != 0 { change = "${if e.clips_delta > 0 { "+" } else { "−" }}${e.clips_delta.abs()} clips" }
-            if row.w > 330.0 { text(mut p,r(row.x+row.w-190.0,y,110.0,34.0),change,MUTED,12.0,1,2) }
-            text(mut p,r(row.x+row.w-74.0,y,62.0,34.0),if agent { "Agent" } else { "You" },if agent { LILAC } else { DIM },12.0,1,2)
-            hit(mut p,row,A_HISTORY_ROW,if i == 0u64 { "The song as it stands" } else { "Undo ${i} edit${if i == 1u64 { "" } else { "s" }} to return here" },i)
-        }
-        y += 36.0
     }
 }

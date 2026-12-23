@@ -345,8 +345,7 @@ fn mix_presets(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
             shown += 1
             if b.y > list.y+list.h || b.y+b.h < list.y { continue }
             fill(mut p,b,PANEL,6.0)
-            text(mut p,r(b.x+12.0,b.y,b.w-206.0,b.h),name,WHITE,13.0,2)
-            mix_chip(mut p,mut h,r(b.x+b.w-186.0,b.y+4.0,96.0,28.0),"Compare A/B",MA_COMPARE,0u64,i,true,LILAC)
+            text(mut p,r(b.x+12.0,b.y,b.w-104.0,b.h),name,WHITE,13.0,2)
             mix_chip(mut p,mut h,r(b.x+b.w-84.0,b.y+4.0,78.0,28.0),"Load",MA_RECALL,0u64,i,true,PEACH)
         }
         p.clip = keep
@@ -651,7 +650,6 @@ fn mix_print(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         if s.live.task_id != 0u64 { mix_chip(mut p,mut h,r(foot.x+foot.w-110.0,foot.y,110.0,32.0),"Stop printing",MA_PRINT_STOP,s.live.task_id) }
         return
     }
-    if s.song.side != "" { text(mut p,r(a.x,a.y,a.w,34.0),"Keep or discard the take first.",DIM,12.5); return }
     if mix_pair(s) is .Some(pair) {
         let (print,source) = pair
         mix_print_strip(mut p,s,r(a.x,a.y,a.w,34.0),print,"Mute print",DIM)
@@ -840,8 +838,7 @@ fn mix_pop_act(mut s: Studio, h: MixHit) {
             s.mix.row = 0
         }
         34 => { s.mix.saved = h.n == 1u64; s.mix.offset = 0.0 }
-        35 => mix_recall(mut s,h.n,false)
-        36 => mix_recall(mut s,h.n,true)
+        35 => mix_recall(mut s,h.n)
         37 => {
             if i == s.song.tracks.len() { return }
             for x in mix_route(s.song.tracks[i]).sends {
@@ -876,13 +873,12 @@ fn mix_pop_act(mut s: Studio, h: MixHit) {
     }
 }
 
-fn mix_recall(mut s: Studio, i: u64, propose: bool) {
+fn mix_recall(mut s: Studio, i: u64) {
     if i >= s.mix.patches.len() { return }
     let name = mix_stem(s.mix.patches[i])
     let at = mix_find(s,s.track)
-    if !propose && at < s.song.tracks.len() { s.mix.naming = name.clone(); s.mix.before = s.song.tracks[at].patch.clone() }
-    send(mut s,"{\"action\":\"command\",\"command\":{\"op\":\"recall_patch\",\"track\":${s.track},\"name\":${quote(name)},\"propose\":${propose}}}")
-    if propose { mix_close(mut s) }
+    if at < s.song.tracks.len() { s.mix.naming = name.clone(); s.mix.before = s.song.tracks[at].patch.clone() }
+    send(mut s,"{\"action\":\"command\",\"command\":{\"op\":\"recall_patch\",\"track\":${s.track},\"name\":${quote(name)}}}")
 }
 
 fn mix_shorten(v: str) -> str {

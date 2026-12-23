@@ -741,17 +741,6 @@ pub fn grid_twist(g: GridGraph, kind: u64, bpm: f32) -> (GridGraph, str) {
     (next,why)
 }
 
-/// What a take did to a module, or "" when it is untouched.
-pub fn grid_delta(before: GridGraph, n: GridNode) -> str {
-    if !grid_has(before,n.id) { return "New" }
-    let old = grid_unit_of(before,n.id)
-    if old.kind != n.unit.kind { return "Replaced" }
-    for i in 0u64..3u64 { if old.src[i] != n.unit.src[i] { return "Rewired" } }
-    if grid_encode_unit(old) != grid_encode_unit(n.unit) { "Edited" } else { "" }
-}
-
-// ---- values ----
-
 /// Knob travel. Wide ranges move by ratio or cube so the musical middle has room.
 pub fn grid_travel(p: GridParam, v: f32) -> f32 {
     if p.min > 0.0 && p.max/p.min > 80.0 { return clamp(std.f32.ln(v/p.min)/std.f32.ln(p.max/p.min),0.0,1.0) }

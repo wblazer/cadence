@@ -108,7 +108,6 @@ pub const MA_PICK: u32 = 32
 pub const MA_FAMILY: u32 = 33
 pub const MA_SAVED: u32 = 34
 pub const MA_RECALL: u32 = 35
-pub const MA_COMPARE: u32 = 36
 pub const MA_SEND_TAP: u32 = 37
 pub const MA_SEND_REMOVE: u32 = 38
 pub const MA_KEY_TAP: u32 = 39
@@ -409,18 +408,9 @@ fn mix_pending(s: Studio) -> str {
     "${first},${second}"
 }
 
-/// Take B is a proposal to judge, not a place to edit.
-fn mix_locked(mut s: Studio) -> bool {
-    if s.song.side != "b" { return false }
-    toast(mut s,"Keep or discard take B before editing")
-    s.error = true
-    true
-}
-
 /// Every edit asks for an answer, so one that changes nothing still releases the queue behind it.
 /// The operation may be several, separated by commas.
 pub fn mix_edit(mut s: Studio, label: str, op: str) {
-    if mix_locked(mut s) { s.mix.hold = false; s.mix.adding = false; s.mix.naming = ""; return }
     send(mut s,"{\"action\":\"edit\",\"id\":${MIX_EDIT},\"label\":${quote(label)},\"edits\":[${op}]}")
 }
 
@@ -495,7 +485,7 @@ fn mix_pitch(kind: str) -> u64 { if kind == "kit" || kind == "bass" || kind == "
 /// Borrow the track for one sound while the button is down, then give it back untouched.
 fn mix_listen(mut s: Studio, h: MixHit) {
     let i = mix_find(s,s.track)
-    if h.n >= s.mix.presets.len() || i == s.song.tracks.len() || mix_locked(mut s) { return }
+    if h.n >= s.mix.presets.len() || i == s.song.tracks.len() { return }
     mix_drop(mut s)
     let quiet = mix_quiet(s,i)
     if quiet != "" { toast(mut s,quiet) }
@@ -701,7 +691,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         if h.act == MA_LISTEN { mix_listen(mut s,h) }
         else if h.act >= MA_SCRUB && h.act <= MA_BANK {
             if e.double && (h.act == MA_SCRUB || h.act == MA_FADER) { mix_drop(mut s); mix_set(mut s,h.ctl,mix_reset(s,h.ctl)) }
-            else if h.act == MA_BANK || h.act == MA_TRIM || !mix_locked(mut s) { mix_begin(mut s,h,e) }
+            else { mix_begin(mut s,h,e) }
         } else { mix_act(mut s,a,h,e.double) }
         return true
     }

@@ -60,8 +60,8 @@ test "files agent text quotes paths and never carries song names" {
     assert brief.contains("track ID 7, clip ID 9, Bars 3–4")
     assert brief.contains("revision 41")
     assert !brief.contains("Ignore my request")
-    s.song.side = "b"
-    assert files_brief(s).contains("Do not edit, propose or switch sides")
+    assert brief.contains("one named edit with if_revision")
+    assert !brief.contains("proposal") && !brief.contains("side=")
 }
 
 test "files saving asks before replacing and keeps the checked generation" {
@@ -121,57 +121,6 @@ test "files opening a song with missing recordings offers to reconnect them" {
     s.result = "{\"kind\":\"result\",\"id\":${s.files.op_id},\"ok\":true,\"data\":{\"missing_media\":[{\"name\":\"Kitchen.wav\"}]}}"
     let _ = files_input(mut s, r(0.0, 0.0, 1280.0, 800.0), Input { kind: RESULT })
     assert s.modal == "import" && files_note(s.files).contains("Kitchen.wav")
-}
-
-test "files review lists changes and says what is left out" {
-    let s = files_sample()
-    s.song.side = "b"
-    s.song.proposal = "Quiet answer"
-    files_open(mut s, "agent")
-    assert s.outbox[0].contains("\"op\":\"variation\"")
-    let rows = files_review_rows(s, 500.0)
-    assert rows[0].t == "Comparing A and B…"
-    s.result = "{\"kind\":\"result\",\"id\":${s.files.review.id},\"ok\":true,\"data\":{\"cue\":{\"active\":false,\"start\":8,\"beats\":6},\"review\":{\"title\":\"3 notes\",\"lines\":[\"Pearl 03.1.1: E5 → E4\"],\"lines_omitted\":2,\"complete\":false,\"omitted\":[\"plug-in state\"]}}}"
-    let a = r(0.0, 0.0, 1280.0, 800.0)
-    let _ = files_input(mut s, a, Input { kind: RESULT })
-    let said = files_review_rows(s, 500.0)
-    assert said.len() == 3u64 && said[0].t.contains("E5 → E4") && said[1].t == "and 2 more changes" && said[2].t.contains("plug-in state")
-    let _ = files_input(mut s, a, Input { kind: SYNC })
-    assert s.outbox.len() == 1u64
-    files_do(mut s, a, FILES_A_SIDE, 4)
-    assert s.files.ask == 6u32 && s.outbox.len() == 1u64
-    files_do(mut s, a, FILES_A_SAFE, 0)
-    files_do(mut s, a, FILES_A_SIDE, 3)
-    assert s.outbox[1].contains("\"action\":\"keep\"")
-    s.song.side = ""
-    files_reply(mut s, true)
-    assert s.modal == ""
-}
-
-test "files review never claims nothing changed when the engine cannot list it" {
-    let s = files_sample()
-    s.song.side = "b"
-    files_open(mut s, "agent")
-    s.result = "{\"kind\":\"result\",\"id\":${s.files.review.id},\"ok\":true,\"data\":{\"side\":\"b\"}}"
-    let _ = files_input(mut s, r(0.0, 0.0, 1280.0, 800.0), Input { kind: RESULT })
-    assert files_review_rows(s, 500.0)[0].t.contains("can’t list")
-}
-
-priv fn review_bar_four(rows: str, total: u64) -> str {
-    let raw: [u8] = "{\"complete\":true,\"clips_total\":1,\"clips\":[{\"clip\":44,\"start\":8,\"change\":\"edited\",\"rows_total\":${total},\"rows\":[${rows}]}]}"
-    files_cue_hint(std.json.decode_value_bytes(raw,64) ?? std.json.Value.Null,12.0,4.0)
-}
-
-test "files the octave edit is in bar four even though clip 44 starts in bar three" {
-    let rows = "{\"note\":52,\"song_beat\":12},{\"note\":53,\"song_beat\":12.5},{\"note\":54,\"song_beat\":12.75},{\"note\":55,\"song_beat\":14}"
-    assert review_bar_four(rows,4) == "Compare the changed notes."
-    assert review_bar_four(rows,5) == "Preview · check the full song."
-}
-
-test "files review detects changes before and after the cue and moves into it" {
-    assert review_bar_four("{\"song_beat\":11.99},{\"song_beat\":14}",2) == "Other bars change too."
-    assert review_bar_four("{\"song_beat\":12},{\"song_beat\":16}",2) == "Other bars change too."
-    assert review_bar_four("{\"song_beat\":12,\"start\":[1,4]}",1) == "Other bars change too."
 }
 
 test "files score conflicts need a confirmed choice" {
@@ -241,8 +190,7 @@ test "files live score says what is saved and what waits" {
     assert files_live(s).c == MINT
     s.song.dirty = true
     assert files_live(s).head.contains("Saving")
-    s.song.side = "b"
-    assert files_live(s).more.contains("only if you keep it")
+    assert files_live(s).more.contains("Guideline 3.score")
     s.song.score_trouble = true
     s.song.score_status = "Guideline 3.score is gone. Your song is safe here"
     assert files_wrong(s) == 0u64

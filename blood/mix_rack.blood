@@ -573,13 +573,13 @@ fn mix_rack_act(mut s: Studio, h: MixHit) {
             if from >= rack.len() || h.n >= rack.len() { return }
             rack.swap(from,h.n)
             mix_edit(mut s,"Move plug-in",mix_rack_op(track,rack))
-            if s.song.side != "b" { mix_rack_open(mut s,h.n) }
+            mix_rack_open(mut s,h.n)
         }
         47 => {
             let kept: Vec<MixPlug> = []
             for k in 0u64..rack.len() { if k != h.n { kept.push(rack[k].clone()) } }
             mix_edit(mut s,"Remove plug-in",mix_rack_op(track,kept))
-            if s.song.side != "b" { mix_rack_open(mut s,if h.n > 0u64 { h.n-1 } else { 0u64 }) }
+            mix_rack_open(mut s,if h.n > 0u64 { h.n-1 } else { 0u64 })
         }
         48 => {
             let open = !s.mix.rack.browse || rack.len() == 0u64
@@ -597,7 +597,7 @@ fn mix_rack_act(mut s: Studio, h: MixHit) {
             if !instrument { next.push(slot) }
             let at = if instrument { 0u64 } else { next.len()-1 }
             mix_edit(mut s,"Insert plug-in",mix_rack_op(track,next))
-            if s.song.side != "b" { mix_rack_open(mut s,at); s.mix.rack.adding = true }
+            mix_rack_open(mut s,at); s.mix.rack.adding = true
         }
         50 => {
             let k = s.mix.rack.slot

@@ -15,12 +15,6 @@ pub struct Circuit {
     wet: f32 = 1.0
     macros: [f32; 5] = [0.3,0.15,0.65,0.12,0.35]
     traces: Vec<GridTrace> = []
-    // The A side of a take, so B can show what it changed.
-    before: GridGraph = GridGraph {}
-    compare: bool = false
-    judged: str = ""
-    was: Vec<GridWas> = []
-    known: bool = false
     library: Vec<GridGraph> = []
     effects: Vec<GridGraph> = []
     asked: bool = false
@@ -68,9 +62,6 @@ pub struct Circuit {
     dry: Vec<(u64, f32)> = []
 }
 
-/// Another track's circuits as they were on side A.
-pub struct GridWas { track: u64, raw: str }
-
 @derive(Copy)
 pub struct GridHit {
     a: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
@@ -93,7 +84,6 @@ pub const GA_DOCK: u32 = 9
 pub const GA_PLAY: u32 = 10
 pub const GA_BYPASS: u32 = 11
 pub const GA_WET: u32 = 12
-pub const GA_TRY: u32 = 13
 pub const GA_USE: u32 = 14
 pub const GA_CLOSE: u32 = 15
 pub const GA_JUMP: u32 = 16
@@ -132,7 +122,6 @@ pub const GD_CABLE: u32 = 7
 
 const GRID_EDIT: u64 = 710001
 const GRID_LIBRARY: u64 = 710002
-const GRID_PROPOSE: u64 = 710003
 
 @derive(std.Json)
 struct GridEntry { graph: GridWireGraph = GridWireGraph {} }
@@ -194,9 +183,6 @@ fn grid_fresh(mut s: Studio) {
     grid_load(mut s)
 }
 
-/// Take B is for judging. Its circuit can be heard and read, not edited.
-pub fn grid_judging(s: Studio) -> bool { s.song.side == "b" }
-
 fn grid_slot(raw: str, effect: bool) -> (bool, Option<GridGraph>, GridPatch) {
     let patch = std.json.decode<GridPatch>(raw) ?? GridPatch {}
     let found: Option<GridGraph> = .None
@@ -219,26 +205,10 @@ fn grid_load(mut s: Studio) {
     s.circuit.active = found is .Some(_)
     s.circuit.strange = there && found is .None
     if found is .Some(g) { s.circuit.graph = g.clone() } else { grid_preview_preset(mut s) }
-    s.circuit.compare = grid_judging(s) && s.circuit.known
-    s.circuit.before = GridGraph {}
-    if s.circuit.compare {
-        let old = ""
-        for w in s.circuit.was { if w.track == s.track { old = w.raw.clone() } }
-        if old != "" { let (_,g,_) = grid_slot(old,s.circuit.effect); if g is .Some(v) { s.circuit.before = v.clone() } }
-    }
     if s.circuit.selected != 0u64 && !grid_has(s.circuit.graph,s.circuit.selected) { s.circuit.selected = 0; s.circuit.range = 0 }
     if s.circuit.cable.side != GJ_NONE && grid_source(s.circuit.graph,s.circuit.cable) == 0u64 { s.circuit.cable = GridJack {}; if s.circuit.dock == GD_CABLE { s.circuit.dock = GD_BOARD } }
     if s.circuit.at.node != 0u64 && !grid_has(s.circuit.graph,s.circuit.at.node) && s.circuit.dock == GD_SOURCE { s.circuit.dock = GD_BOARD }
     if s.circuit.wire.node != 0u64 && !grid_has(s.circuit.graph,s.circuit.wire.node) { s.circuit.wire = GridJack {} }
-    if s.circuit.compare && s.circuit.judged != s.song.proposal {
-        // A new take opens on what it changed.
-        s.circuit.judged = s.song.proposal.clone()
-        if s.circuit.before.nodes.len() > 0u64 {
-            let first: u64 = 0
-            for n in s.circuit.graph.nodes { if n.id == s.circuit.selected && grid_delta(s.circuit.before,n) != "" { first = n.id; break }; if first == 0u64 && grid_delta(s.circuit.before,n) != "" { first = n.id } }
-            if first != 0u64 { s.circuit.selected = first; let a = grid_area(layout(s)); grid_reveal(mut s,a) }
-        }
-    } else if s.song.proposal == "" { s.circuit.judged = "" }
     grid_refresh(mut s)
 }
 
@@ -263,13 +233,6 @@ fn grid_sig(s: Studio) -> str {
     "${if c.active { grid_encode(c.graph) } else { "-" }} ${num(c.wet)} ${num(c.macros[0])} ${num(c.macros[1])} ${num(c.macros[2])} ${num(c.macros[3])} ${num(c.macros[4])}"
 }
 
-fn grid_locked(mut s: Studio) -> bool {
-    if !grid_judging(s) { return false }
-    toast(mut s,"Keep or discard take B before editing")
-    s.error = true
-    true
-}
-
 fn grid_op(track: u64, patch: str) -> str { "{\"op\":\"patch\",\"track\":${track},\"patch\":{${patch}}}" }
 
 fn grid_commit(mut s: Studio, label: str, patch: str) {
@@ -285,7 +248,6 @@ fn grid_field(s: Studio) -> str { "\"${if s.circuit.effect { "fx_graph" } else {
 
 /// Installs a changed circuit as one Undo step.
 fn grid_put(mut s: Studio, g: GridGraph, label: str) {
-    if grid_locked(mut s) { return }
     let fresh = !s.circuit.active
     s.circuit.graph = g.clone()
     s.circuit.active = true
@@ -296,19 +258,9 @@ fn grid_put(mut s: Studio, g: GridGraph, label: str) {
     grid_commit(mut s,label,patch)
 }
 
-fn grid_try(mut s: Studio, g: GridGraph, label: str) {
-    if s.song.proposal != "" { toast(mut s,"Keep or discard the current take before trying another"); s.error = true; return }
-    let patch = "\"${if s.circuit.effect { "fx_graph" } else { "graph" }}\":${grid_encode(g)}"
-    if s.circuit.effect && (!s.circuit.active || s.circuit.wet == 0.0) { patch.push(",\"fx_wet\":1") }
-    s.circuit.dock = GD_BOARD
-    s.circuit.selected = 0
-    send(mut s,"{\"action\":\"command\",\"id\":${GRID_PROPOSE},\"command\":{\"op\":\"propose\",\"label\":${quote(label)},\"edits\":[${grid_op(s.circuit.track,patch)}]}}")
-}
-
 fn grid_refuse(mut s: Studio, why: str) { toast(mut s,why); s.error = true }
 
 fn grid_route(mut s: Studio, j: GridJack, source: u64) {
-    if grid_locked(mut s) { return }
     let g = s.circuit.graph.clone()
     let (next,why) = grid_connect(g,j,source,s.circuit.effect)
     s.circuit.wire = GridJack {}
@@ -324,7 +276,6 @@ fn grid_route(mut s: Studio, j: GridJack, source: u64) {
 }
 
 fn grid_delete(mut s: Studio, id: u64) {
-    if grid_locked(mut s) { return }
     let g = s.circuit.graph.clone()
     let (next,why) = grid_remove(g,id,s.circuit.effect)
     if why != "" { grid_refuse(mut s,why); return }
@@ -338,7 +289,6 @@ fn grid_delete(mut s: Studio, id: u64) {
 
 /// Adds a module after the selected one, or into the selected cable.
 fn grid_place(mut s: Studio, at: u64) {
-    if grid_locked(mut s) { return }
     let g = s.circuit.graph.clone()
     let effect = s.circuit.effect
     let into = s.circuit.cable
@@ -577,18 +527,11 @@ fn grid_piano(mut s: Studio, e: Input) -> bool {
 fn grid_mine(body: str) -> bool { body.contains("\"id\":${GRID_EDIT}") }
 
 fn grid_sync(mut s: Studio) {
-    if !grid_judging(s) {
-        s.circuit.known = true
-        let was: Vec<GridWas> = []
-        for t in s.song.tracks { if t.patch.contains("\"nodes\"") { was.push(GridWas { track: t.id, raw: t.patch.clone() }) } }
-        s.circuit.was = move was
-    }
     if !s.circuit.open { return }
     let i = track_index(s)
     if s.track != s.circuit.track || i == s.song.tracks.len() { grid_drop(mut s); grid_fresh(mut s); return }
     let raw = s.song.tracks[i].patch.clone()
-    let judged = s.circuit.compare
-    if raw == s.circuit.raw && judged == (grid_judging(s) && s.circuit.known) {
+    if raw == s.circuit.raw {
         if s.circuit.retry != "" { let body = s.circuit.retry.clone(); s.circuit.retry = ""; send(mut s,body) }
         return
     }
@@ -630,7 +573,6 @@ fn grid_result(mut s: Studio) -> bool {
         } else { s.circuit.asked = false }
         return true
     }
-    if reply.id == GRID_PROPOSE { return true }
     if reply.id != GRID_EDIT { return false }
     if !reply.ok {
         if reply.stale && !s.circuit.retried && s.circuit.body != "" {

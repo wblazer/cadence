@@ -73,7 +73,7 @@ fn midi_page(mut s: Studio, page: u64) {
 }
 
 fn midi_locked(s: Studio) -> bool {
-    s.live.recording || s.live.take is .Some(_) || s.song.proposal != "" || s.jam.open
+    s.live.recording || s.live.take is .Some(_) || s.jam.open
 }
 
 fn midi_selected_clip(s: Studio) -> u64 {

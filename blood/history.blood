@@ -1,0 +1,191 @@
+namespace cadence
+
+const A_HISTORY_FILTER: u32 = 275
+const A_CHECKPOINT: u32 = 276
+const F_CHECKPOINT: u32 = 8
+const HISTORY_WRITE: u64 = 9183
+
+@derive(std.Json)
+pub struct Version {
+    version: u64
+    parent: u64 = 0
+    label: str = ""
+    author: str = ""
+    checkpoint: str = ""
+    children: Vec<u64> = []
+    preferred: u64 = 0
+}
+
+@derive(std.Json)
+pub struct History {
+    total: u64 = 0
+    current: u64 = 0
+    saved: u64 = 0
+    return_version: u64 = 0
+    offset: u64 = 0
+    next_offset: u64 = 0
+    versions: Vec<Version> = []
+}
+
+@derive(std.Json)
+struct HistoryPacket { data: Option<History> = .None }
+
+fn history_page(mut s: Studio, offset: u64) {
+    s.sh.history_id += 1
+    let id = s.sh.history_id
+    command(mut s,id,"{\"op\":\"versions\",\"offset\":${offset},\"limit\":256}")
+}
+
+fn history_ask(mut s: Studio) {
+    s.sh.history_gen = s.song.generation
+    s.sh.history = History {}
+    s.sh.history_rows.clear()
+    s.sh.history_scroll = 0.0
+    history_page(mut s,0)
+}
+
+fn history_filter(mut s: Studio) {
+    s.sh.history_rows.clear()
+    s.sh.history_scroll = 0.0
+    for i in 0u64..s.sh.history.versions.len() {
+        let v = s.sh.history.versions[i]
+        if s.sh.history_filter == 1u64 && v.children.len() == 1u64 { continue }
+        if s.sh.history_filter == 2u64 && v.checkpoint == "" { continue }
+        s.sh.history_rows.push(i)
+    }
+}
+
+fn history_take(mut s: Studio) {
+    let reply = std.json.decode<Packet>(s.result) ?? Packet {}
+    if reply.id == HISTORY_WRITE && reply.ok {
+        if s.song.generation == reply.generation { history_ask(mut s) }
+        return
+    }
+    if reply.id != s.sh.history_id || reply.generation != s.sh.history_gen || !reply.ok { return }
+    let got = std.json.decode<HistoryPacket>(s.result) ?? HistoryPacket {}
+    if got.data is .Some(d) {
+        if d.offset != s.sh.history.versions.len() { return }
+        if d.offset == 0u64 { s.sh.history = d.clone() }
+        else {
+            for v in d.versions { s.sh.history.versions.push(v.clone()) }
+            s.sh.history.next_offset = d.next_offset
+        }
+        let scroll = s.sh.history_scroll
+        history_filter(mut s)
+        s.sh.history_scroll = scroll
+        if d.next_offset > d.offset { history_page(mut s,d.next_offset) }
+    }
+}
+
+fn history_checkpoint(s: Studio) -> str {
+    for e in s.sh.history.versions { if e.version == s.sh.history.current { return e.checkpoint.clone() } }
+    ""
+}
+
+fn history_write(mut s: Studio, generation: u64, body: str) {
+    if generation != s.song.generation { toast(mut s,"Song changed · check History"); return }
+    send(mut s,"{\"generation\":${generation},\"id\":${HISTORY_WRITE},\"action\":\"command\",\"command\":{${body}}}")
+}
+
+fn history_name(mut s: Studio, generation: u64, name: str) {
+    if name == "" || name == history_checkpoint(s) { return }
+    history_write(mut s,generation,"\"op\":\"checkpoint\",\"name\":${quote(name)}")
+}
+
+fn history_restore(mut s: Studio, version: u64) {
+    if version == 0u64 || version == s.sh.history.current { return }
+    let generation = s.sh.history_gen
+    history_write(mut s,generation,"\"op\":\"restore\",\"version\":${version}")
+}
+
+fn history_label(e: Version) -> str {
+    if e.checkpoint != "" { e.checkpoint.clone() } else if e.label != "" { e.label.clone() } else { "Start" }
+}
+
+fn history_reference(h: History, version: u64) -> str {
+    for e in h.versions { if e.version == version { return history_label(e) } }
+    "earlier version"
+}
+
+fn history_order(h: History, i: u64) -> u64 { std.num.max(h.total,h.versions.len())-i }
+
+fn history_parent(h: History, i: u64) -> u64 {
+    for j in i+1u64..h.versions.len() {
+        if h.versions[j].version == h.versions[i].parent {
+            return j
+        }
+    }
+    h.versions.len()
+}
+
+fn history_header(a: ui.Rect) -> f32 { if a.w < 430.0 { 82.0 } else { 46.0 } }
+
+fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
+    let h = s.sh.history
+    let x = a.x+12.0
+    let right = a.x+a.w-12.0
+    let y = a.y+8.0
+    let narrow = a.w < 620.0
+    let compact = a.w < 430.0
+    let tabs = if compact { right-x } else if narrow { 190.0f32 } else { 260.0f32 }
+    segment(mut p,r(x,y,tabs,30.0),["All","Branches","Named"],s.sh.history_filter,A_HISTORY_FILTER,"")
+    let left = if compact { x } else { x+tabs+10.0 }
+    if compact { y += 36.0 }
+    let back = h.return_version != 0u64 && h.return_version != h.current
+    if s.sh.field.kind == F_CHECKPOINT {
+        draw_field(mut p,s,r(left,y,right-left,30.0))
+        if s.sh.field.text == "" { text(mut p,r(left+10.0,y,right-left-14.0,30.0),"Checkpoint name  ↵",MUTED,12.5) }
+    } else if h.current != 0u64 {
+        let w: f32 = if narrow { 106.0 } else { 136.0 }
+        small(mut p,r(right-w,y,w,30.0),if history_checkpoint(s) == "" { "+ Checkpoint" } else { "Rename" },false,A_CHECKPOINT,"Name this version")
+        if back {
+            let label = history_reference(h,h.return_version)
+            let width = minf(250.0,right-w-left-10.0)
+            small(mut p,r(right-w-width-8.0,y,width,30.0),if width < 144.0 { "Return" } else { "Return to ${label}" },true,A_HISTORY_ROW,"Return to ${label}",h.return_version)
+        }
+    }
+    let top = a.y+history_header(a)
+    fill(mut p,r(x,top-1.0,right-x,1.0),RULE)
+    p.clip = r(a.x,top,a.w,maxf(0.0,a.h-history_header(a)))
+    if s.sh.history_rows.len() == 0u64 {
+        text(mut p,p.clip,if h.current == 0u64 || h.next_offset > 0u64 { "Loading history…" } else { "No checkpoints yet" },DIM,13.0,1,1)
+    }
+    let at = top+4.0-s.sh.history_scroll
+    for i in s.sh.history_rows {
+        if at >= a.y+a.h { break }
+        if at+36.0 > top {
+            let e = h.versions[i]
+            let row = r(x,at,right-x,36.0)
+            let current = e.version == h.current
+            let agent = e.author == "agent"
+            let c = if current { MINT } else if agent { LILAC } else { PEACH }
+            let title = history_label(e)
+            let fork = e.children.len() > 1u64
+            let status = if current { "Current" } else if fork { "${e.children.len()} paths" } else if e.version == h.saved { "Saved" } else if e.children.len() == 0u64 { "Branch" } else if e.parent == h.current { "Next" } else { "" }
+            let name = if e.checkpoint == "" || narrow { title } else { "${title}   ·   ${e.label}" }
+            fill(mut p,row,if hot(p,row) { RAISED } else if current { PANEL } else { BG },6.0)
+            let parent = history_parent(h,i)
+            if s.sh.history_filter == 0u64 {
+                if i > 0u64 && h.versions[i-1].parent == e.version { line(mut p,x+14.0,at-1.0,x+14.0,at+18.0,RULE,1.5) }
+                if parent == i+1u64 && parent < h.versions.len() { line(mut p,x+14.0,at+18.0,x+14.0,at+37.0,RULE,1.5) }
+            }
+            if fork {
+                line(mut p,x+14.0,at+18.0,x+21.0,at+11.0,c,1.5)
+                circle(mut p,x+21.0,at+11.0,2.5,c)
+            }
+            circle(mut p,x+14.0,at+18.0,if current { 5.0 } else { 3.0 },c)
+            if !compact { text(mut p,r(x+32.0,at,42.0,36.0),"${history_order(h,i)}",if current { MINT } else { DIM },12.0,1) }
+            let meta = if narrow { 144.0f32 } else { 360.0f32 }
+            let inset: f32 = if compact { 28.0 } else { 74.0 }
+            text(mut p,r(x+inset,at,row.w-meta-inset-6.0,36.0),name,if e.checkpoint != "" { PEACH } else { WHITE },13.0,if current || e.checkpoint != "" { 2 } else { 1 })
+            if !narrow && parent < h.versions.len() {
+                text(mut p,r(right-meta,at,206.0,36.0),"From ${history_order(h,parent)} · ${history_label(h.versions[parent])}",DIM,12.0,1)
+            }
+            text(mut p,r(right-144.0,at,76.0,36.0),status,if current { MINT } else { DIM },12.0,2,2)
+            text(mut p,r(right-64.0,at,52.0,36.0),if agent { "Agent" } else { "You" },if agent { LILAC } else { DIM },12.0,1,2)
+            hit(mut p,row,A_HISTORY_ROW,if current { "Current version" } else { "Restore ${title}" },e.version)
+        }
+        at += 38.0
+    }
+    p.clip = a
+}
