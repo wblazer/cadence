@@ -141,6 +141,10 @@ priv fn storage_install(dir: i32, tmp: str, fd: i32, file: str, expected: str, m
 
 priv fn storage_atomic(path: str, text: str, expected: str) -> StorageFile needs { StorageOS } {
     if text.is_empty() || text.len() > STORAGE_LIMIT { return StorageFile { error: "File must be non-empty and at most 160 MiB." } }
+    storage_atomic_bytes(path,text,expected)
+}
+
+priv fn storage_atomic_bytes(path: str, text: [u8], expected: str) -> StorageFile needs { StorageOS } {
     let dir = StorageOS.dir(storage_dir(path),0)
     if dir < 0 { return StorageFile { error: "Cannot open folder for $path" } }
     defer { StorageOS.close(dir) }
