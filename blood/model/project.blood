@@ -19,6 +19,7 @@ priv struct ModelDoc {
     body: str = ""
     tracks: Vec<ModelTrack> = []
     media: str = ""
+    samples: Map<u64,ModelSample> = Map.new()
 }
 
 @derive(std.Json)
@@ -126,6 +127,12 @@ priv fn model_load(project: str) -> ModelDoc fails { ModelError } {
     if !doc.media.is_empty() {
         model_assert(doc.media.starts_with("["),"Expected media array")?
         doc.body = j_set(doc.body,"media","")
+        let sources = j_items(doc.media)
+        model_assert(sources.len() <= 4096,"Too many audio sources")?
+        for m in sources {
+            let sample = model_sample(j_get(m,"sample"))?
+            doc.samples.insert(j_u64(m,"id"),sample)
+        }
     }
     for track in tracks {
         let clips = model_list(track,"clips")?
@@ -182,11 +189,20 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     model_bool(p,"metronome")?
     model_range(p,"swing",0.0,1.0)?
     model_range(p,"master",0.0,2.0)?
+    model_midi_check(doc)?
     let seen: Set<u64> = Set.new()
     let next: u64 = 1
     let clips: u64 = 0
     let notes: u64 = 0
-    for source in j_items(doc.media) { model_register(mut seen,mut next,j_u64(source,"id"))? }
+    let frames: u64 = 0
+    let used: Set<u64> = Set.new()
+    let sources = j_items(doc.media)
+    for source in sources {
+        let id = j_u64(source,"id")
+        model_register(mut seen,mut next,id)?
+        let sample = doc.samples.lookup(id) ?? ModelSample { rate: 0, frames: 0, linked: false }
+        if !sample.linked { frames += sample.frames }
+    }
     for t in doc.tracks {
         model_register(mut seen,mut next,t.id)?
         model_name(j_str(t.body,"name"))?
@@ -198,15 +214,37 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         model_bool(t.body,"muted")?
         model_bool(t.body,"solo")?
         model_assert(model_in(j_str(j_get(t.body,"patch"),"instrument"),MODEL_INSTRUMENTS),"Unknown instrument")?
+        let patch = j_get(t.body,"patch")
+        if model_some(patch,"sample") {
+            let sample = model_sample(j_get(patch,"sample"))?
+            if !sample.linked { frames += sample.frames }
+        }
+        if model_some(t.body,"sample_source") {
+            let id = j_u64(t.body,"sample_source")
+            model_assert(model_sampler(t.body) && doc.samples.contains(id),"Invalid sampler source")?
+            used.insert(id)
+        }
         clips += t.clips.len()
         model_assert(clips <= 4096,"Up to 4096 clips per song")?
         for clip in t.clips {
             model_register(mut seen,mut next,j_u64(clip,"id"))?
             model_name(j_str(clip,"name"))?
             model_bool(clip,"muted")?
+            model_performance_check(clip)?
             let start = model_number(clip,"start")?
             let span = model_number(clip,"length")?
             model_assert(start >= 0.0 && span >= MODEL_MIN_BEAT && start+span <= length+1e-8,"Clip must fit the song")?
+            if model_some(clip,"audio") {
+                let audio = j_get(clip,"audio")
+                model_audio_check(audio,model_duration(p,start,span),doc.samples)?
+                if model_some(audio,"original") {
+                    let original = j_get(audio,"original")
+                    model_assert(j_u64(original,"source") != j_u64(audio,"source"),"Stretch cannot reference itself")?
+                    model_audio_check(original,model_number(original,"seconds")?,doc.samples)?
+                    if model_some(original,"linear_pitch") { model_range(original,"linear_pitch",-24.0,24.0)? }
+                }
+                model_sources(clip,mut used)
+            }
             let ns = std.json.decode<Vec<ModelNote>>(j_get(clip,"notes")) catch {
                 std.json.Bad { .. } => { fail ModelError { reason: "Malformed notes" } },
             }
@@ -220,6 +258,8 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
             }
         }
     }
+    model_assert(frames <= 9600000,"Samples exceed 9600000 frames")?
+    for m in sources { model_assert(used.contains(j_u64(m,"id")),"Unreferenced audio source")? }
     next
 }
 

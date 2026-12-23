@@ -1,0 +1,198 @@
+namespace host
+
+priv const MODEL_MIDI: str = "{\"channel\":null,\"track\":null,\"clip\":null,\"mappings\":[]}"
+priv const MODEL_EXPRESSION: str = "{\"bend\":0,\"modulation\":0,\"expression\":127,\"brightness\":64,\"pressure\":0}"
+
+priv fn model_midi_source(channel: u64, cc: u64) fails { ModelError } {
+    model_assert(channel >= 1 && channel <= 16,"Use MIDI channels 1–16")?
+    model_assert(cc < 120 && cc != 64,"Use CC 0–119 except sustain")?
+}
+
+priv fn model_midi_check(doc: ModelDoc) fails { ModelError } {
+    let m = j_get(doc.body,"midi")
+    if m.is_empty() { return }
+    model_assert(m.starts_with("{"),"Malformed MIDI setup")?
+    if model_some(m,"channel") { model_midi_source(model_integer(m,"channel")?,0)? }
+    if model_some(m,"track") { let _ = model_track_at(doc,j_u64(m,"track"))? }
+    if model_some(m,"clip") {
+        let (i,j) = model_clip_at(doc,j_u64(m,"clip"))?
+        model_assert(doc.tracks[i].id == j_u64(m,"track") && !model_some(doc.tracks[i].clips[j],"audio"),"Pin a MIDI clip on the chosen track")?
+    }
+    let inputs: Set<u64> = Set.new()
+    let targets: Set<str> = Set.new()
+    if j_get(m,"mappings") == "" { return }
+    for link in model_list(m,"mappings")? {
+        let ch = model_integer(link,"channel")?
+        let cc = model_integer(link,"cc")?
+        model_midi_source(ch,cc)?
+        let track = j_u64(link,"track")
+        let _ = model_track_at(doc,track)?
+        let param = j_str(link,"param")
+        model_assert(model_in(param,MODEL_PARAMS),"Unknown MIDI Learn parameter")?
+        model_assert(inputs.insert(ch*128+cc) && targets.insert("$track/$param"),"Duplicate MIDI controller or target")?
+    }
+}
+
+priv fn model_midi_store(mut doc: ModelDoc, midi: str) {
+    if !model_some(midi,"channel") && !model_some(midi,"track") && !model_some(midi,"clip") && j_items(j_get(midi,"mappings")).is_empty() && j_keys(midi).len() <= 4 {
+        doc.body = j_set(doc.body,"midi","")
+    } else { doc.body = j_set(doc.body,"midi",midi) }
+}
+
+priv fn model_unpin(mut doc: ModelDoc, track: u64, clip: u64) {
+    let m = j_get(doc.body,"midi")
+    if m.is_empty() { return }
+    if track != 0 {
+        let mappings: Vec<str> = []
+        for link in j_items(j_get(m,"mappings")) {
+            if j_u64(link,"track") != track { mappings.push(link.clone()) }
+        }
+        m = j_set(m,"mappings",j_array(mappings))
+        if j_u64(m,"track") == track { m = j_set(j_set(m,"track","null"),"clip","null") }
+    }
+    if clip != 0 && j_u64(m,"clip") == clip { m = j_set(m,"clip","null") }
+    model_midi_store(mut doc,m)
+}
+
+priv fn model_midi_edit(mut doc: ModelDoc, edit: str, op: str) fails { ModelError } {
+    let midi = model_or(doc.body,"midi",MODEL_MIDI)
+    if op == "midi_route" {
+        for key in ["channel","track","clip"] { midi = j_set(midi,key,model_or(edit,key,"null")) }
+    } else {
+        let ch = model_integer(edit,"channel")?
+        let cc = model_integer(edit,"cc")?
+        model_midi_source(ch,cc)?
+        let track = j_u64(edit,"track")
+        let param = j_str(edit,"param")
+        model_assert(model_some(edit,"track") == model_some(edit,"param"),"Choose both track and parameter")?
+        let out: Vec<str> = []
+        for link in j_items(j_get(midi,"mappings")) {
+            if j_u64(link,"channel") == ch && j_u64(link,"cc") == cc { continue }
+            if j_u64(link,"track") == track && j_str(link,"param") == param { continue }
+            out.push(link.clone())
+        }
+        if model_some(edit,"track") { out.push(j_set(edit,"op","")) }
+        midi = j_set(midi,"mappings",j_array(out))
+    }
+    model_midi_store(mut doc,midi)
+}
+
+@derive(std.Json, Copy, std.Eq)
+priv struct ModelState {
+    bend: i64 = 0
+    modulation: u64 = 0
+    expression: u64 = 127
+    brightness: u64 = 64
+    pressure: u64 = 0
+}
+
+@derive(std.Json, Copy)
+priv struct ModelPerformance { beat: f64, state: ModelState }
+
+priv fn model_performance_check(clip: str) fails { ModelError } {
+    let raw = j_get(clip,"performance")
+    if raw == "" { return }
+    let values = std.json.decode<Vec<ModelPerformance>>(raw) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Malformed MIDI expression" } },
+    }
+    model_assert(values.is_empty() || !model_some(clip,"audio"),"Expression needs a MIDI clip")?
+    let length = j_f64(clip,"length")
+    let prev: f64 = -1.0
+    for point in values {
+        let s = point.state
+        model_assert(s.bend >= -8192 && s.bend <= 8191 && s.modulation < 128 && s.expression < 128 && s.brightness < 128 && s.pressure < 128,"Use 14-bit signed bend and 7-bit controller values")?
+        model_assert(point.beat > prev && point.beat >= 0.0 && point.beat < length,"Expression must be ordered, unique and inside the clip")?
+        prev = point.beat
+    }
+}
+
+priv fn model_store_list(obj: str,key: str,values: Vec<str>) -> str {
+    if values.is_empty() { return j_set(obj,key,"") }
+    j_set(obj,key,j_array(values))
+}
+
+priv fn model_performance_slice(clip: str, start: f64, length: f64) -> str {
+    let points = j_items(j_get(clip,"performance"))
+    if points.is_empty() { return clip.clone() }
+    let out: Vec<str> = []
+    let prior = ""
+    for p in points {
+        let beat = j_f64(p,"beat")
+        if beat < start { prior = j_get(p,"state"); continue }
+        if beat == start { prior = "" }
+        if beat-start >= length { break }
+        out.push(j_set(p,"beat",model_num(beat-start)))
+    }
+    if (std.json.decode<ModelState>(prior) ?? ModelState {}) != (ModelState {}) {
+        out.insert(0,"{\"beat\":0,\"state\":$prior}") ?? ()
+    }
+    model_store_list(clip,"performance",out)
+}
+
+priv fn model_performance(clip: str, edit: str, op: str) -> str fails { ModelError } {
+    let brush = model_list(edit,"points")?
+    if op == "performance" {
+        for point in brush {
+            model_keys(point,"beat state")?
+            model_keys(j_get(point,"state"),"bend modulation expression brightness pressure")?
+        }
+        return model_store_list(clip,"performance",brush)
+    }
+    model_assert(!model_some(clip,"audio"),"Expression needs a MIDI clip")?
+    model_performance_check(clip)?
+    let lane = j_str(edit,"controller")
+    model_assert(model_in(lane,"bend modulation expression brightness pressure"),"Unknown controller")?
+    let start = model_number(edit,"start")?
+    let end = model_number(edit,"end")?
+    let length = j_f64(clip,"length")
+    model_assert(start >= 0.0 && end > start && end <= length,"Use a nonempty range inside the MIDI clip")?
+    let last: f64 = -1.0
+    for point in brush {
+        model_keys(point,"beat value")?
+        let b = model_number(point,"beat")?
+        let v = model_number(point,"value")?
+        model_assert(b < end && b > last && (last >= 0.0 || b == start),"Begin at start and order controller steps strictly before end")?
+        model_assert(v == v.floor() && (if lane == "bend" { v >= -8192.0 && v <= 8191.0 } else { v >= 0.0 && v <= 127.0 }),"Invalid controller value")?
+        last = b
+    }
+    let points = j_items(j_get(clip,"performance"))
+    let out: Vec<str> = []
+    let source: u64 = 0
+    let step: u64 = 0
+    let input = MODEL_EXPRESSION.clone()
+    while source < points.len() && j_f64(points[source],"beat") < start {
+        input = j_get(points[source],"state")
+        out.push(points[source].clone())
+        source += 1
+    }
+    let prev = std.json.decode<ModelState>(input) ?? ModelState {}
+    let value = j_get(MODEL_EXPRESSION,lane)
+    let at = start
+    while at < end {
+        let p = "{}"
+        if source < points.len() && j_f64(points[source],"beat") == at {
+            p = points[source].clone()
+            input = j_get(p,"state")
+            source += 1
+        }
+        if step < brush.len() && j_f64(brush[step],"beat") == at {
+            let integer = j_f64(brush[step],"value").to_i64()
+            value = "$integer"
+            step += 1
+        }
+        let state = j_set(input,lane,value)
+        let now = std.json.decode<ModelState>(state) ?? ModelState {}
+        if now != prev {
+            out.push(j_set(j_set(p,"beat",model_num(at)),"state",state))
+            prev = now
+        }
+        at = end
+        if source < points.len() { at = at.min(j_f64(points[source],"beat")) }
+        if step < brush.len() { at = at.min(j_f64(brush[step],"beat")) }
+    }
+    if prev != (std.json.decode<ModelState>(input) ?? ModelState {}) && end < length && (source == points.len() || j_f64(points[source],"beat") > end) {
+        out.push("{\"beat\":${model_num(end)},\"state\":$input}")
+    }
+    while source < points.len() { out.push(points[source].clone()); source += 1 }
+    model_store_list(clip,"performance",out)
+}

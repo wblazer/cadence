@@ -39,7 +39,16 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "master" => "gain",
         "add_track" => "id name instrument color",
         "track" => "track name color muted solo gain pan reverb delay",
+        "midi_route" => "channel track clip",
+        "midi_learn" => "channel cc track param",
+        "performance" => "clip points",
+        "performance_range" => "clip controller start end points",
         "add_clip" => "track id name start length notes",
+        "remove_clip" => "clip",
+        "duplicate_clip" => "clip id track start",
+        "clip" => "clip track name start length muted audio",
+        "split" => "clip beat id",
+        "arrange" => "clips action",
         "add_notes" | "replace_notes" | "remove_notes" | "reverse" => "clip notes",
         "note" => "clip note start length pitch velocity",
         "transpose" => "clip notes semitones",
@@ -139,6 +148,14 @@ priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) need
             doc.body = j_set(doc.body,op,j_get(edit,key))
         },
         "add_track" | "add_clip" => model_add(mut doc,mut ids,edit,op)?,
+        "remove_clip" | "duplicate_clip" | "clip" | "split" => model_clip_edit(mut doc,mut ids,edit,op)?,
+        "arrange" => model_arrange(mut doc,mut ids,edit)?,
+        "midi_route" | "midi_learn" => model_midi_edit(mut doc,edit,op)?,
+        "performance" | "performance_range" => {
+            let (i,j) = model_clip_at(doc,j_u64(edit,"clip"))?
+            doc.tracks[i].clips[j] = model_performance(doc.tracks[i].clips[j],edit,op)?
+            doc.tracks[i].dirty = true
+        },
         "track" => {
             let i = model_track_at(doc,j_u64(edit,"track"))?
             doc.tracks[i].body = model_fields(doc.tracks[i].body,edit,"name color muted solo gain pan reverb delay")
@@ -160,6 +177,7 @@ pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs 
         model_assert(!batch.is_empty() && batch.len() <= 1024,"Use 1–1024 edits per change")?
         let doc = model_load(project)?
         let next = model_check(doc)?
+        let pins = model_pins(doc)
         let ids = ModelIds { next: if next_id > next { next_id } else { next } }
         let ops: Vec<str> = []
         for edit in batch {
@@ -176,6 +194,7 @@ pub fn model_apply(project: str, next_id: u64, edits: str) -> ModelChange needs 
             model_one(mut doc,mut ids,batch[i],ops[i])?
         }
         model_sort(mut doc)
+        model_reconcile(mut doc,pins)
         let _ = model_check(doc)?
         ModelChange { data: model_pack(doc), created: std.json.encode(ids.created) }
     } catch {
