@@ -119,6 +119,7 @@ fn agent_wire_error(reason: str) -> str { "{\"Err\":${j_quote(reason)}}" }
 
 priv fn agent_permission(h: Host, op: str) -> str {
     if agent_lookup(op).read || op == "panic" || op == "note_off" { return "" }
+    if op != "launch" && j_bool(takes_launcher(h),"active") { return "Clip launcher owns playback. Finish the jam or go back to the timeline first." }
     if !h.device.phase.is_empty() { return "A musician is recording or reviewing audio. Wait until the take is added or discarded." }
     if h.recording && !h.take.author { return "A musician is recording. Wait for the take to finish." }
     if h.now < h.hand_until { return "A hand edit is in progress. Wait for the musician to finish and inspect status." }
@@ -126,6 +127,34 @@ priv fn agent_permission(h: Host, op: str) -> str {
         return "Keep or discard the take first. Ask the musician before changing the shared song."
     }
     ""
+}
+
+priv fn agent_export_receipt(h: Host, data: str) -> str needs { StorageOS } {
+    let plan = j_get(data,"bounce")
+    if plan == "" { return data.clone() }
+    if j_get(plan,"variation") == "" {
+        plan = j_set(plan,"variation",if h.side == "" { "null" } else { j_quote(h.take_label) })
+    }
+    if j_str(plan,"format") == "wav" {
+        let pcm = j_u64(plan,"frames")*6
+        plan = j_set(plan,"pcm_bytes","$pcm")
+        plan = j_set(plan,"fits_wav","${pcm+128 <= 4294967295}")
+    }
+    let result = j_set(data,"bounce",plan)
+    if j_bool(data,"preview") { return result }
+    if j_get(data,"rendered_revision") == "" { result = j_set(result,"rendered_revision","${h.generation}") }
+    let path = j_str(data,"path")
+    let folder = "${h.storage.root}/exports"
+    if j_get(data,"bytes") != "" || !path.starts_with("$folder/") { return result }
+    let dir = StorageOS.dir(folder,0)
+    if dir < 0 { return result }
+    defer { StorageOS.close(dir) }
+    let fd = StorageOS.open(dir,path[folder.len()+1..],0)
+    if fd < 0 { return result }
+    defer { StorageOS.close(fd) }
+    let size = StorageOS.size(fd)
+    if size >= 0 { result = j_set(result,"bytes","$size") }
+    result
 }
 
 fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs { HostIO } {
@@ -147,9 +176,11 @@ fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs {
         reply = host_command(mut h,cmd,true)
         h.agent.dispatching = false
         if h.agent.launched != 0 { return "" }
-        if reply.error.is_empty() && reply.data == "null" && (op == "new" || op == "song" || op == "open" || op == "recover") {
+        let opened = reply.data == "null" && host_one_of(op,["new","song","open","recover"])
+        if reply.error.is_empty() && (opened || op == "return_to_source") {
             reply.data = agent_status(h)
         }
+        if reply.error.is_empty() && op == "export" { reply.data = agent_export_receipt(h,reply.data) }
     }
     agent_wire_reply(reply,h.generation)
 }
