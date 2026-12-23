@@ -19,7 +19,7 @@ struct MidiControls {
 }
 
 fn midi_can_control(h: Host) -> bool {
-    !h.recording && !h.previewing && h.side == "" && h.device.phase == "" && h.hand_until <= h.now
+    !h.recording && !h.previewing && h.device.phase == "" && h.hand_until <= h.now
 }
 
 pub fn midi_busy(h: Host) -> bool {
@@ -114,7 +114,7 @@ fn midi_control(mut h: Host, channel: u64, cc: u8, value: u8) -> bool needs { Ho
 
 priv fn midi_commit_controls(mut h: Host) -> Reply needs { HostIO } {
     if !h.midi.controls.pending { return Reply {} }
-    if !midi_can_control(h) || h.generation != h.midi.revision || h.side != h.midi.side {
+    if !midi_can_control(h) || h.generation != h.midi.revision {
         h.midi.controls = MidiControls {}
         return Reply {}
     }

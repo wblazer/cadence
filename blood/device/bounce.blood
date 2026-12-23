@@ -29,7 +29,6 @@ priv struct DeviceSong {
 @derive(std.Json)
 priv struct DevicePlan {
     song: str
-    side: str
     range: str
     selection_clips: u64
     start: f64
@@ -73,8 +72,7 @@ pub fn device_plan(h: Host, request: str, format: str) -> Reply {
     if budget != "" && budget != "null" && (format != "stems" || q.preview) {
         return Reply { error: "Use max_zip_bytes only when writing a stems ZIP, not during preview" }
     }
-    let side = if h.side == "" { "a" } else { h.side.clone() }
-    if q.if_side != "" && q.if_side != side { return Reply { error: "The selected side changed" } }
+    if q.if_side != "" { return Reply { error: "Use the current revision instead of if_side" } }
     if q.sample_rate < 8000 || q.sample_rate > 192000 { return Reply { error: "Choose a sample rate from 8 to 192 kHz" } }
     if q.range != "custom" && (q.start is .Some || q.end is .Some) { return Reply { error: "Use a custom range to set start and end" } }
     let song = std.json.decode<DeviceSong>(h.project) catch {
@@ -96,7 +94,7 @@ pub fn device_plan(h: Host, request: str, format: str) -> Reply {
             end = 0.0
             for id in ids {
                 let (i,k) = host_index_clip(h.index,id)
-                if i >= h.index.tracks.len() { return Reply { error: "Selection is not available on this side" } }
+                if i >= h.index.tracks.len() { return Reply { error: "Selection is no longer available" } }
                 let c = h.index.tracks[i].clips[k]
                 start = start.min(c.start)
                 end = end.max(c.start+c.length).min(song.length)
@@ -124,7 +122,7 @@ pub fn device_plan(h: Host, request: str, format: str) -> Reply {
     let total = if tail == "exact" { stop } else { ((seconds+release)*rate).round().to_u64() }
     let frames = total-first
     let plan = DevicePlan {
-        song: song.name, side, format: format.clone(), range: q.range, selection_clips: clips, start, end,
+        song: song.name, format: format.clone(), range: q.range, selection_clips: clips, start, end,
         start_position: dev_stamp(clock,start), end_position: dev_stamp(clock,end),
         source_beats: song.length, tail, solo_count: solo, start_frame: first, end_frame: stop,
         tail_frames: total-stop, frames, sample_rate: q.sample_rate, duration_seconds: frames.to_f64()/rate,

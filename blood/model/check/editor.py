@@ -32,8 +32,8 @@ def check(desk, root, original, presets):
     assert json.loads(output.read_bytes()) == original
     print("Piano roll: shifted exactly one note and undid the move")
 
-    desk.send("command", command=dict(op="sketch", cells="C4 . G4:2", repeats=2, start=0))
-    desk.send("keep")
+    sketch_edit = desk.send("command", command=dict(op="sketch", cells="C4 . G4:2", repeats=2, start=0))
+    assert sketch_edit["data"]["committed"] and sketch_edit["data"]["undo"]["author"] == "you"
     desk.send("save")
     after = json.loads(output.read_bytes())
     sketch = after["tracks"][-1]
@@ -47,7 +47,7 @@ def check(desk, root, original, presets):
     desk.send("save")
     assert json.loads(output.read_bytes()) == after
     desk.send("undo")
-    print("Sketch: staged and kept the actual preset with four notes; one Undo / Redo")
+    print("Sketch: applied the actual preset with four notes; one Undo / Redo")
 
     bus = dict(op="add_bus", return_fx="reverb", tracks=[track["id"]])
     desk.send("edit", label="Make return", edits=[bus])

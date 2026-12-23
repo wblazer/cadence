@@ -70,6 +70,10 @@ fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } 
     }
     h.index = move index
     h.length = h.index.length
+    if h.beat > h.length {
+        h.beat = h.length
+        if h.online { device_seek(h.beat) }
+    }
     h.bpm = h.index.bpm
     let conductor = j_get(project,"conductor")
     let tempo = std.json.encode<f64>(h.index.bpm)

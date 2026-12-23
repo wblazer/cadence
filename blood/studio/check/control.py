@@ -83,48 +83,44 @@ def proposal(desk, original):
     assert not desk.command("view", start=8, beats=8)["follow"]
     assert desk.command("view", follow=True)["start"] == 0
     desk.send("select", track=a["id"])
-    lift = desk.command("propose", label="Lift", edits=[dict(op="tempo_point", beat=11, bpm=147.5)])
-    assert lift["cue"]["start"] == 7.5 and lift["cue"]["beats"] == 8.5, lift
-    desk.command("cue", enabled=True)
-    assert desk.pulse()["view"]["start"] == 7.5
-    desk.send("discard")
+    edits = [dict(op="tempo_point", beat=11, bpm=147.5)]
+    desk.send("command", ok=False, command=dict(op="propose", label="Lift", edits=edits))
+    assert desk.command("project") == original
+    lift = desk.command("edit", label="Lift", edits=edits)
+    assert lift["undo"]["label"] == "Lift" and desk.command("project") != original
+    desk.send("undo")
+    assert desk.command("project") == original
     assert desk.pulse()["view"]["follow"]
-    late = desk.command("propose", label="Late answer", edits=[dict(op="duplicate_clip", clip=clips[0], start=16)])
-    assert late["cue"]["timeline_beats"] >= 32
+    late = desk.command("edit", label="Late answer", edits=[dict(op="duplicate_clip", clip=clips[0], start=16)])
+    assert late["created"]["clips"] and desk.command("project")["length"] >= 32
     desk.send("seek", beat=24)
-    assert desk.command("compare", side="a")["beat"] == 24
+    assert abs(desk.pulse()["beat"] - 24) < 0.01
     desk.send("seek", beat=23)
     assert abs(desk.pulse()["beat"] - 23) < 0.01
-    desk.send("discard")
+    desk.send("undo")
     assert desk.pulse()["beat"] <= original["length"]
     desk.send("seek", beat=3)
     assert abs(desk.pulse()["beat"] - 3) < 0.01
-    for commit in (False, True):
-        take = desk.command("propose", label="Shift pan", edits=[dict(op="track", track=b["id"], pan=0.43)])
-        assert take["side"] == "b" and take["cue"]["beats"] > 0
-        desk.send("select", track=b["id"])
-        cue = desk.command("cue", enabled=True)
-        assert cue["comparison"]["active"] and cue["playing"]
-        desk.wait(lambda m: m["kind"] == "pulse" and m["playing"] and m["beat"] > cue["beat"])
-        assert desk.command("compare", side="a")["side"] == "a"
+    take = desk.command("edit", label="Shift pan", edits=[dict(op="track", track=b["id"], pan=0.43)])
+    assert take["changed"] and take["undo"]["label"] == "Shift pan"
+    desk.send("select", track=b["id"])
+    for playing in (False, True):
+        if playing:
+            desk.send("play")
+            desk.wait(lambda m: m["kind"] == "pulse" and m["playing"] and m["beat"] > 3)
+        desk.send("undo")
         assert desk.pulse()["track"] == a["id"]
-        desk.send("hear", side="b")
+        desk.command("redo", version=take["version"])
         assert desk.pulse()["track"] == b["id"]
-        desk.send("hear", side="a")
-        if commit:
-            assert desk.command("keep")["kept"] == "Shift pan"
-            assert desk.pulse()["track"] == b["id"]
-            desk.send("undo")
-        else:
-            ended = desk.command("cue", enabled=False)
-            assert not ended["playing"] and abs(ended["beat"] - 3) < 0.01
-            assert desk.command("discard")["discarded"]
-            assert desk.pulse()["track"] == a["id"]
         after = desk.pulse()
-        assert not after["playing"] and abs(after["beat"] - 3) < 0.01
+        assert after["playing"] == playing
+        if not playing:
+            assert abs(after["beat"] - 3) < 0.01
     desk.send("stop")
+    desk.send("undo")
+    assert desk.command("project") == original
     desk.send("select", track=a["id"])
-    print("Anchor and follow, conductor cue, late A/B clock, independent focus, Discard, Keep on A and paused restore: OK")
+    print("Anchor and follow, immediate conductor edit, late clip, independent version focus, live and paused navigation: OK")
 
 
 def check(desk, root, original):

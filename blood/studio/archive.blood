@@ -5,6 +5,7 @@ struct HostRecord {
     node: HostVersion
     focus: HostFocus
     links: str
+    @std.Json(raw: true) missing: str = "[]"
     @std.Json(raw: true) project: str
 }
 
@@ -29,18 +30,20 @@ fn host_archive_path(h: Host, create: bool) -> str needs { StorageOS, TakesIO } 
     "$folder/$key"
 }
 
-fn host_record(node: HostVersion, focus: HostFocus, links: str, project: str, ids: Set<u64>) -> str {
+fn host_record(node: HostVersion, focus: HostFocus, links: str, project: str, ids: Set<u64>, offline: Set<str>, saved: u64) -> str {
     let item = node.clone()
     if !ids.contains(item.parent) { item.parent = 0; item.entry = "null" }
     if !ids.contains(item.preferred) { item.preferred = 0 }
     let head = "{\"node\":${std.json.encode(item)},\"focus\":${std.json.encode(focus)},\"links\":${j_quote(links)}"
-    "$head,\"project\":$project}"
+    if node.version == saved { return "$head,\"missing\":[],\"project\":${std.hash.crc32_from(0,project)}}" }
+    "$head,\"missing\":${storage_missing_for(offline,project)},\"project\":$project}"
 }
 
-fn host_records(steps: Vec<HostStep>, ids: Set<u64>, mut records: Vec<str>, mut seen: Set<str>, cache: str) needs { StorageOS } {
+fn host_records(steps: Vec<HostStep>, ids: Set<u64>, mut records: Vec<str>, mut seen: Set<str>, cache: str, saved: u64) needs { StorageOS } {
     for step in steps {
         if !ids.contains(step.document) { continue }
-        records.push(host_record(step.node,step.focus,step.links,step.project,ids))
+        records.push(host_record(step.node,step.focus,step.links,step.project,ids,step.offline,saved))
+        if step.document == saved { continue }
         if step.media == "" || step.media == cache { continue }
         for sample in storage_samples(step.project) {
             let key = storage_binding(sample)
@@ -67,12 +70,15 @@ fn host_persist(mut h: Host) -> bool needs { StorageOS, TakesIO } {
     }
     if !ids.contains(h.checkpoint) { return false }
     let back = if h.document != h.checkpoint { h.document } else if ids.contains(h.return_version) { h.return_version } else { 0u64 }
-    let records: Vec<str> = [host_record(h.version,host_capture_focus(h),h.links,h.project,ids)]
+    let records: Vec<str> = [host_record(h.version,host_capture_focus(h),h.links,h.project,ids,h.storage.offline,h.checkpoint)]
     let seen: Set<str> = Set.new()
+    if h.document == h.checkpoint {
+        for sample in storage_samples(h.project) { seen.insert(storage_binding(sample)) }
+    }
     let cache = "${h.storage.root}/media"
-    host_records(h.previous,ids,mut records,mut seen,cache)
-    host_records(h.future,ids,mut records,mut seen,cache)
-    host_records(h.branches,ids,mut records,mut seen,cache)
+    host_records(h.previous,ids,mut records,mut seen,cache,h.checkpoint)
+    host_records(h.future,ids,mut records,mut seen,cache,h.checkpoint)
+    host_records(h.branches,ids,mut records,mut seen,cache,h.checkpoint)
     let text = "{\"format\":1,\"path\":${j_quote(h.path)},\"stamp\":${j_quote(h.storage.stamp)},\"saved\":${h.checkpoint},\"back\":$back,\"next_id\":${h.next_id},\"records\":${j_array(records)}}"
     let write = storage_atomic(path,text,h.version_stamp)
     if write.error != "" { return false }
@@ -100,10 +106,11 @@ fn host_archive_ok(data: HostArchive, h: Host) -> bool {
                 for copy in link.repeats { if copy.notes.len() != link.shared.len() { return false } }
             }
         }
-        if item.project.len() > STORAGE_LIMIT || !item.project.starts_with("{") { return false }
         if node.version == data.saved {
-            if h.project.trim() != item.project.trim() { return false }
+            if item.project != "${std.hash.crc32_from(0,h.project)}" && h.project.trim() != item.project.trim() { return false }
             anchor = true
+        } else if item.project.len() > STORAGE_LIMIT || !item.project.starts_with("{") {
+            return false
         }
         parents.insert(node.version,node.parent)
     }
@@ -157,8 +164,10 @@ fn host_resume(mut h: Host) needs { HostIO } {
                 h.links = item.links.clone()
                 host_restore_focus(mut h,item.focus)
             } else {
+                let offline = h.storage.offline.clone()
+                for key in j_items(item.missing) { offline.insert(key.clone()) }
                 h.branches.push(HostStep { document: node.version, node, project: item.project.clone(), focus: item.focus.clone(),
-                    media: h.storage.media.clone(), links: item.links.clone(), archived: true })
+                    media: h.storage.media.clone(), links: item.links.clone(), archived: true, offline })
             }
         }
     }

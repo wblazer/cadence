@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check routed comparison cues and the window and managed MIDI destinations."""
+"""Check routed edits by ear and the window and managed MIDI destinations."""
 
 import json
 import os
@@ -13,10 +13,15 @@ from control import Feed
 
 def cue(desk, edit, start):
     before = desk.command("project")
-    plan = desk.command("propose", label="Listen", edits=[edit])["cue"]
-    assert plan["start"] == start, plan
-    desk.send("discard")
+    audio = desk.command("listen", start=start, beats=2)["analysis"]
+    assert not audio["silent"]
+    receipt = desk.command("edit", label="Mix", edits=[edit])
+    assert receipt["undo"]["label"] == "Mix"
+    changed = desk.command("listen", start=start, beats=2)["analysis"]
+    assert changed["rms_dbfs"] != audio["rms_dbfs"]
+    desk.send("undo")
     assert desk.command("project") == before
+    assert desk.command("listen", start=start, beats=2)["analysis"] == audio
 
 
 def check(desk, root, song):
@@ -46,7 +51,7 @@ def check(desk, root, song):
     assert data == (root / "score.mid").read_bytes() == (root / "score.midi").read_bytes()
     assert data[:14] == struct.pack(">4sIHHH", b"MThd", 6, 1, 3, 960)
     assert data.count(b"MTrk") == 3 and data.count(b"\xff\x2f\x00") == 3
-    print("Solo bus, silent layers, rising gain, muted B and selection cues; identical type-1 MIDI to .mid, .midi and managed, 960 PPQ")
+    print("Solo bus, silent layers, rising gain, mute and exact Undo; identical type-1 MIDI to .mid, .midi and managed, 960 PPQ")
 
 
 def fixture(source):

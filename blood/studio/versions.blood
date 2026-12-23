@@ -136,6 +136,16 @@ fn host_checkout(mut h: Host, id: u64, op: str) -> Reply needs { HostIO } {
     if op == "redo" && h.branches[i].node.parent != h.document { return Reply { error: "Choose a child of the current version" } }
     let step = h.branches.remove(i) ?? HostStep {}
     let cross = step.node.scope != h.version.scope
+    if step.archived && (step.project.contains("\"disk\"") || step.project.contains("\\u")) {
+        let scan = StorageScan { offline: step.offline.clone() }
+        let checked = storage_media_files(step.project,step.media,"${h.storage.root}/media","",mut scan)
+        if checked.error != "" {
+            h.branches.push(move step)
+            return checked
+        }
+        step.offline = move scan.offline
+        step.waves = move scan.peaks
+    }
     let back = if cross { host_song_step(h,"","") } else { host_checkpoint(h,"","") }
     let path = if cross { "" } else { h.path.clone() }
     h.storage.media = step.media.clone()
@@ -156,6 +166,17 @@ fn host_checkout(mut h: Host, id: u64, op: str) -> Reply needs { HostIO } {
         h.checkpoint = 0
         h.version_stamp = ""
         host_reset_song(mut h)
+    } else if step.archived {
+        for wave in step.waves {
+            let found = false
+            for known in h.wave_media {
+                if known.id == wave.id && known.frames == wave.frames && known.rate == wave.rate && known.crc32 == wave.crc32 {
+                    found = true
+                    break
+                }
+            }
+            if !found { h.wave_media.push(wave.clone()) }
+        }
     }
     let label = if op == "undo" { h.version.label.clone() } else if step.node.checkpoint != "" { step.node.checkpoint.clone() } else { step.node.label.clone() }
     if op == "undo" { step.node.preferred = h.document }
@@ -169,6 +190,7 @@ fn host_checkout(mut h: Host, id: u64, op: str) -> Reply needs { HostIO } {
     h.version_dirty = true
     host_paths(mut h)
     host_history_label(mut h)
+    if storage_missing(h,h.project) != "[]" { host_notice(mut h,0,false,false,STORAGE_RELINK) }
     let what = match op { "undo" => "Undo", "redo" => "Redo", _ => "Restored" }
     Reply { data: "{\"label\":${j_quote(label)},\"version\":${h.document}}", message: "$what · $label" }
 }

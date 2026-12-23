@@ -123,13 +123,16 @@ def main(executable, sessions):
             shutil.copyfile(Path(sessions) / "Salt Glass" / stack.name, stack)
             fresh.send("open", path=str(stack))
             pick = dict(op="comp", clip=153, action=dict(kind="pick", lane=2, start=4, end=6))
-            proposal = fresh.command("propose", label="Try the second lane", edits=[pick])
-            assert proposal["cue"]["start"] == 4 and proposal["cue"]["beats"] == 4
-            fresh.command("cue", enabled=True)
+            original_stack = fresh.command("project")
+            applied = fresh.command("edit", label="Use the second lane", edits=[pick])
+            assert applied["changed"] and fresh.command("project") != original_stack
+            fresh.send("seek", beat=4)
             assert fresh.pulse()["beat"] >= 4
-            fresh.send("discard")
+            fresh.send("stop")
+            fresh.send("undo")
+            assert fresh.command("project") == original_stack
             assert fresh.pulse()["beat"] == 0
-            print("Comp pick cues its bar, not the entire recording: OK")
+            print("Comp pick applied directly; seek, Stop and single Undo: OK")
             generation = fresh.generation
             fresh.send("comp", do="open", clip=153, generation=generation-1, ok=False)
             fresh.send("comp", do="open", clip=153)

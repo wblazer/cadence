@@ -132,7 +132,7 @@ pub fn host_key(mut h: Host, track: u64, pitch: u64, velocity: f64, duration: u6
 }
 
 fn host_begin_recording(mut h: Host) -> Reply needs { HostIO } {
-    if h.recording || h.previewing || h.side != "" || h.device.phase != "" { return Reply { error: "Finish the current take or edit first" } }
+    if h.recording || h.previewing || h.device.phase != "" { return Reply { error: "Finish the current take or edit first" } }
     let midi = j_get(h.project,"midi")
     let track = j_u64(midi,"track")
     if track == 0 { track = h.track }

@@ -52,13 +52,12 @@ def linked(desk, root, score):
     desk.send("new")
     ask = dict(op="sketch", cells="C4:1/2 G4:1/2 D5+B5!0.7 . G4<0.02", repeats=2, start=0)
     reply = desk.send("command", command=ask)
-    assert reply["data"]["side"] == "b"
-    desk.send("keep")
+    assert reply["data"]["committed"] and reply["data"]["undo"]["notes_delta"] == 10
     target = root / "sketch.cadence"
     desk.send("save_as", path=str(target))
     notes = json.loads(target.read_bytes())["tracks"][-1]["clips"][0]["notes"]
     assert len(notes) == 10 and notes[-1]["start"] == 6.98
-    print("Sketch B kept: 10 notes including chord, repeat and nudge")
+    print("Sketch committed: 10 notes including chord, repeat and nudge")
     target.write_bytes(b"outside change")
     desk.send("save", ok=False)
     assert target.read_bytes() == b"outside change"

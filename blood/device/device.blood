@@ -170,7 +170,7 @@ priv fn dev_scan(count: i32, capture: i32) -> Vec<str> needs { DeviceIO } {
 priv fn dev_take(mut h: Host, step: str) -> Reply needs { DeviceIO } {
     let d = h.device
     if step == "start" {
-        if d.phase != "" || h.recording || h.side != "" { return Reply { error: "Finish the take or comparison first" } }
+        if d.phase != "" || h.recording { return Reply { error: "Finish recording first" } }
         let side = j_u64(d.channels,"mono").to_u32()
         if DeviceIO.take(0,d.input,side) < 0 { return dev_error() }
         h.device.take_beat = h.beat

@@ -45,7 +45,7 @@ priv fn takes_count(clock: str, at: f64, meter: str, mut run: TakesPunch) -> str
 
 fn takes_arm(mut h: Host) -> Reply needs { HostIO } {
     if !h.online || h.silent || h.device.state != "streaming" { return Reply { error: "Connect an output to record against the song" } }
-    if h.device.phase != "" || h.recording || h.side != "" { return Reply { error: "Finish recording first" } }
+    if h.device.phase != "" || h.recording { return Reply { error: "Finish recording first" } }
     if j_bool(h.takes.axis.lead,"muted") { return Reply { error: "Unmute the lead before punching in" } }
     if storage_missing(h,h.takes.draft) != "[]" { return Reply { error: "Restore missing audio before punching in" } }
     let a = h.takes.a

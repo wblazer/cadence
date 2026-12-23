@@ -206,7 +206,7 @@ priv fn plugins_probe(op: str, binary: str, id: str, until: u64) -> str needs { 
 
 priv fn plugins_change(mut h: Host, request: str, trust: bool) -> Reply needs { HostIO } {
     if h.plugins.invalid { return Reply { error: "Correct the invalid plug-in shelf and restart before changing trust" } }
-    if h.recording || h.device.phase != "" || h.side != "" || h.plugins.print.active {
+    if h.recording || h.device.phase != "" || h.plugins.print.active {
         return Reply { error: "Finish the take or print before changing plug-in trust" }
     }
     let path = j_str(request,"path")

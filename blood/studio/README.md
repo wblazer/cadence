@@ -148,6 +148,7 @@ python3 -B blood/studio/check/lossless.py "$exe" "$sessions/Low Tide/Low Tide.ca
 python3 -B blood/studio/check/score_mix.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/studio/check/scale.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
 python3 -B blood/studio/check/versions.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
+python3 -B blood/studio/check/version_audio.py "$exe"
 python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
 python3 -B blood/takes/check/recovery.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
@@ -203,10 +204,17 @@ the RIFF header.
   Agent imports use simple managed names, not arbitrary filesystem paths.
   Native version trees live in the private library's `versions/` folder,
   not the project. They are tied to the saved path, file identity and content.
-  A copy, outside replacement or different profile starts separate history.
-  Reopening loads the saved music, not an unsaved branch. History retains
-  up to 256 versions and targets 128 MiB of prior state, preferring named
-  versions when pruning. Save a separate copy to keep a permanent milestone.
+  Save As writes the current tree for the new path. A filesystem copy,
+  outside replacement or different profile starts separate history.
+  Once a song has a saved path, the studio writes history on Save, naming
+  a checkpoint, switching songs and normal close. Naming a checkpoint
+  does not save the song. Reopening loads the saved music; use History
+  (Ctrl+5) to return to another version. There is no per-edit crash guarantee.
+  History keeps at most 256 versions and targets 128 MiB of previous state;
+  the private archive must fit in 160 MiB. Named versions get preference,
+  not permanent storage. Old branches may need audio from the private
+  media cache or the song's `.media` folder. To keep or move a milestone,
+  restore it, Save As a separate project and keep its media with it.
   Large documents may show
   only part of the note data in the window. File operations, exports and
   Cadenza runs can occupy the control loop. No physical driver, latency or hardware

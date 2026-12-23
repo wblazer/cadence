@@ -74,18 +74,15 @@ def check(desk, root, song):
         else:
             assert before[:4] == b"fLaC"
             assert int.from_bytes(before[18:26], "big") & ((1 << 36)-1) == preview["frames"]
-        print(fmt, "selection, receipt, path confinement, side pin and no-clobber: OK")
-    desk.command("propose", label="Tempo test", edits=[dict(op="tempo", bpm=81)])
-    for side in ("b", "a"):
-        desk.command("compare", side=side)
-        plan = desk.command("export", format="midi", range="loop", if_side=side, preview=True)["bounce"]
-        assert plan["side"] == side and plan["variation"] == "Tempo test"
-        if side == "b":
-            duration = plan["duration_seconds"]
-        else:
-            assert duration != plan["duration_seconds"]
-    desk.send("discard")
-    print("A/B loop conductor preview: OK")
+        print(fmt, "selection, receipt, path confinement, retired side guard and no-clobber: OK")
+    before = desk.command("export", format="midi", range="loop", preview=True)["bounce"]
+    desk.command("edit", label="Tempo test", edits=[dict(op="tempo", bpm=81)])
+    plan = desk.command("export", format="midi", range="loop", preview=True)["bounce"]
+    assert "side" not in plan and "variation" not in plan
+    assert before["duration_seconds"] != plan["duration_seconds"]
+    desk.send("undo")
+    assert before == desk.command("export", format="midi", range="loop", preview=True)["bounce"]
+    print("Loop conductor preview follows direct change and Undo: OK")
     for t in song["tracks"]:
         t["muted"] = True
     silent = root / "silent.cadence"

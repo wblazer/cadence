@@ -34,7 +34,7 @@ def check(desk, root, song, slot):
     for action in ["edit", "preview"]:
         assert "approved" in desk.send(action, ok=False, edits=rack)["text"]
     assert "approved" in desk.send("command", ok=False, command=dict(
-        op="propose", label="Unapproved", edits=rack))["text"]
+        op="edit", label="Unapproved", edits=rack))["text"]
     for op in ["print_track", "print_plugins"]:
         desk.send("command", ok=False, command=dict(op=op, track=first["id"]))
     desk.send("command", ok=False, command=dict(op="listen", beats=1))

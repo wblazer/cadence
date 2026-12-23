@@ -141,12 +141,16 @@ pub fn storage_offline(h: Host, sample: str) -> bool {
 }
 
 pub fn storage_missing(h: Host, project: str) -> str {
-    if h.storage.offline.len() == 0 { return "[]" }
+    storage_missing_for(h.storage.offline,project)
+}
+
+priv fn storage_missing_for(offline: Set<str>, project: str) -> str {
+    if offline.len() == 0 { return "[]" }
     let active: Vec<str> = []
     let seen: Set<str> = Set.new()
     for sample in storage_samples(project) {
         let key = storage_binding(sample)
-        if h.storage.offline.contains(key) && seen.insert(key.clone()) { active.push(move key) }
+        if offline.contains(key) && seen.insert(key.clone()) { active.push(move key) }
     }
     j_array(active)
 }
@@ -176,6 +180,7 @@ priv fn storage_media_files(project: str, source: str, cache: str, target: str, 
             continue
         }
         seen.insert(id.clone(),key.clone())
+        if scan.offline.contains(key) { continue }
         let path = "$source/$name"
         let stamp = if source == "" { "" } else { storage_current(path) }
         if source != "" && stamp == "" && !storage_unused(source) && !storage_unused(path) {
@@ -186,6 +191,9 @@ priv fn storage_media_files(project: str, source: str, cache: str, target: str, 
                 let loaded = storage_stream(path,sample,-1,true,mut scan.peaks)
                 if loaded.error == "" { continue }
                 if storage_current(path) != stamp { return loaded }
+            } else if cache != "" {
+                let cached = storage_stream("$cache/$name",sample,-1,true,mut scan.peaks)
+                if cached.error == "" { continue }
             }
             scan.offline.insert(move key)
         } else {

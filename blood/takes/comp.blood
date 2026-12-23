@@ -36,7 +36,7 @@ pub struct TakesState {
 pub fn takes_busy(h: Host) -> bool { h.takes.axis.id != 0 || h.takes.jam.phase != "" }
 
 fn takes_ready(h: Host) -> bool {
-    !takes_busy(h) && h.side == "" && h.device.phase == "" && !h.recording && !h.previewing && h.hand_until <= h.now && !h.imports.active
+    !takes_busy(h) && h.device.phase == "" && !h.recording && !h.previewing && h.hand_until <= h.now && !h.imports.active
 }
 
 fn takes_pause(mut h: Host) needs { DeviceIO } {
@@ -58,7 +58,7 @@ fn takes_start(mut h: Host, beat: f64) needs { DeviceIO } {
 }
 
 priv fn takes_open(mut h: Host, request: str) -> Reply needs { HostIO } {
-    if !takes_ready(h) { return Reply { error: "Finish the edit, jam, recording or comparison first" } }
+    if !takes_ready(h) { return Reply { error: "Finish the edit, jam or recording first" } }
     let id = if j_get(request,"clip") == "" { h.clip } else { j_u64(request,"clip") }
     let axis = takes_axis(h.project,h.clock,id)
     if axis.id == 0 { return Reply { error: "Select an audio lead to punch or comp" } }

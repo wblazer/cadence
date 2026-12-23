@@ -124,10 +124,9 @@ def exercise(exe, fixture, root, mode):
         rack = [dict(op="plugin_rack", track=1, plugins=[slot])]
         path.write_bytes(b"changed since approval")
         desk.call("edit", ok=False, edits=rack)
-        desk.command("propose", ok=False, label="Changed", edits=rack)
+        desk.command("edit", ok=False, label="Changed", edits=rack)
         shutil.copyfile(fixture, path)
-        desk.command("propose", label="Calibration", edits=rack)
-        desk.command("keep")
+        assert desk.command("edit", label="Calibration", edits=rack)["changed"]
         desk.call("command", ok=False, generation=desk.generation-1, command=dict(op="print_plugins", track=1))
         original = desk.command("project")
         clock = desk.command("conductor", beat=8)

@@ -36,7 +36,6 @@ pub struct MidiState {
     controls: MidiControls = MidiControls {}
     check_at: u64 = 0
     revision: u64 = 0
-    side: str = ""
     setup: str = "{}"
     clip: u64 = 0
     count: u64 = 0
@@ -81,7 +80,7 @@ pub fn midi_status(h: Host) -> str {
     }
     let out = "{\"port\":${midi_optional(m.output.label)},\"busy\":false,\"error\":${midi_optional(m.output.error)},\"track\":${midi_id(p.track)},\"channel\":${p.channel},\"live\":${p.thru}}"
     let learn = if m.learn == "" { "null" } else { "[${m.target},${j_quote(m.learn)}]" }
-    let setup = if m.revision != h.generation || m.side != h.side { midi_setup(h.project) } else { m.setup.clone() }
+    let setup = if m.revision != h.generation { midi_setup(h.project) } else { m.setup.clone() }
     let monitor = midi_destination(h,setup)
     let input = "\"input\":${midi_optional(m.input.label)},\"busy\":false,\"error\":${midi_optional(m.input.error)},\"setup\":${setup},\"output\":${out}"
     let state = "\"monitor_track\":${midi_id(monitor)},\"record_clip\":${midi_id(midi_clip(h,setup))},\"activity\":${j_quote(m.activity)},\"learn\":${learn}"
@@ -238,11 +237,10 @@ priv fn midi_setup(project: str) -> str {
 }
 
 fn midi_sync(mut h: Host) needs { HostIO } {
-    let changed = h.midi.revision != h.generation || h.midi.side != h.side
+    let changed = h.midi.revision != h.generation
     if changed {
-        if h.side != "" || h.midi.side == "" { midi_resume(h) }
+        midi_resume(h)
         h.midi.revision = h.generation
-        h.midi.side = h.side.clone()
         h.midi.setup = midi_setup(h.project)
         h.midi.controls = MidiControls {}
         h.midi.learn = ""

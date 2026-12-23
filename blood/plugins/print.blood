@@ -217,7 +217,7 @@ priv fn plugins_render(mut job: PluginPrint) needs { HostIO } fails { ImportProb
 pub fn plugins_tick(mut h: Host) needs { HostIO } {
     if !h.plugins.print.active { return }
     if h.generation != h.plugins.print.revision || h.track != h.plugins.print.track || h.clip != h.plugins.print.clip ||
-        plugins_rate(h).to_u64() != h.plugins.print.sink.rate || h.side != "" || h.previewing ||
+        plugins_rate(h).to_u64() != h.plugins.print.sink.rate || h.previewing ||
         h.hand_until > h.now || h.recording || h.device.phase != "" {
         plugins_end(mut h,"cancelled","Print cancelled · Song, selection or setup changed")
         return

@@ -70,10 +70,6 @@ pub struct Host {
     silent: bool = false
     engine: str = ""
     now: u64 = 0
-    side: str = ""
-    proposal: str = ""
-    take_label: str = ""
-    take_agent: bool = false
     links: str = ""
     score_path: str = ""
     score_status: str = ""

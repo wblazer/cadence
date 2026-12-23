@@ -28,7 +28,7 @@ def relink(s):
     clip = s.command("status")["selection"]["clip"]
     job = s.command("stretch", seconds=1.25)
     wait(s,job["job"])
-    s.command("keep")
+    assert s.command("project")["media"]
     s.command("import",name=original.name,sampler=True)
     path, doc = s.saved()
     s.send("new")
@@ -103,9 +103,12 @@ def relink(s):
         file.unlink()
     s.send("open",path=str(saved))
     assert not missing(s)
+    display = s.command("project")
     assert s.command("stretch",clip=clip,restore=True)["state"] == "ready"
     assert min(s.send("wave",clip=clip,bins=10)["data"]["peaks"]) > .36
-    s.command("discard")
+    s.command("undo")
+    assert s.command("project") == display
+    assert s.saved()[1] == fixed
     s.send("new")
     for item in fixed["media"]:
         if item["id"] == current["id"]:

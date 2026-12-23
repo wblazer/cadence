@@ -13,7 +13,7 @@ Select a clip and open **Agent** (Ctrl+Shift+A). Cadence has no built-in model. 
 
    At the prompt, copy **OpenCode** from Cadence’s Agent panel. Paste the single JSON line in the terminal and press Enter. This supplies the connection for one launch without editing settings. Your usual OpenCode profile and session storage still apply.
 3. Ask: “Load the cadence skill if available, then call `studio_cadence_inspect` with `{}`. Tell me the song, clip ID, bars and revision. Read only.” Match the song and clip to Cadence **before any writes**. If they differ, stop, recopy from the right window and relaunch.
-4. Ask: “Add a quiet answer in the rests on a new track. Leave the melody untouched. Name the edit Quiet answer.” Check the new part in the editor. Undo steps back; use Versions to return to a different branch.
+4. Ask: “Add a quiet answer in the rests on a new track. Leave the melody untouched. Name the edit Quiet answer.” Check the new part in the editor. Undo steps back; use History (Ctrl+5) to return to a different branch.
 
 For a model-free adapter check, substitute `opencode mcp list` for `opencode` in step 2. Even the wrong socket can show **connected**. To check the actual song, use the read-only test command from the Agent panel.
 

@@ -249,10 +249,8 @@ pub fn view_snapshot(h: Host) -> str {
 
 fn view_phrase_frame(h: Host, data: str) -> str {
     let phrases = j_get(data,"phrases")
-    let pending = j_get(data,"pending")
     if !phrases.starts_with("[") { return view_problem(h,"Linked repeats view unavailable") }
-    if pending == "" { pending = "null" }
-    let frame = "{\"kind\":\"phrases\",\"generation\":${h.generation},\"phrases\":${phrases},\"pending\":${pending}}"
+    let frame = "{\"kind\":\"phrases\",\"generation\":${h.generation},\"phrases\":${phrases}}"
     if frame.len() > VIEW_LIMIT { return view_problem(h,"Too many linked repeats to show") }
     frame
 }
