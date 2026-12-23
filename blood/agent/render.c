@@ -34,6 +34,10 @@ void cadence_agent_render(uintptr_t r, float *dst, size_t samples) {
     cadence_renderer_render((CadenceRenderer *)r, dst, samples / 2);
 }
 
+int32_t cadence_agent_failed(uintptr_t r) {
+    return cadence_renderer_failed((CadenceRenderer *)r);
+}
+
 float cadence_agent_last(uintptr_t r, float *tracks, size_t samples, float *duck, size_t count) {
     return cadence_renderer_last((CadenceRenderer *)r, tracks, duck, samples / 2 < count ? samples / 2 : count);
 }

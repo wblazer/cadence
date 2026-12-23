@@ -175,6 +175,9 @@ priv fn agent_render_range(handle: u64, tracks: Vec<str>, start: f64, beats: f64
         }
         if audio { std.buf.set<f32>(mut mono,i,(frame[0]+frame[1])*0.5f32) }
     }
+    if AgentIO.failed(handle) != 0 {
+        return Reply { error: "Offline render failed. Check media and plug-ins before trying again." }
+    }
     let rows: Vec<str> = []
     for i in 0u64..n {
         let source = j_get(j_get(j_get(tracks[i],"routing"),"duck"),"source")
@@ -216,6 +219,9 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO } {
     let side = j_str(cmd,"side")
     if !side.is_empty() && h.side.is_empty() { return Reply { error: "No A/B take to listen to" } }
     let project = if side.is_empty() { h.project.clone() } else { host_side(h,side) }
+    if storage_missing(h,project) != "[]" {
+        return Reply { error: "Missing audio. Relink each source with the matching original or collected WAV before listening." }
+    }
     let length = j_f64(project,"length")
     let variation = "null"
     if !h.side.is_empty() {
