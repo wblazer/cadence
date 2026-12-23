@@ -19,6 +19,7 @@ pub struct PluginsClock {
     failed: u8 = 0
     frame: u64 = 0
     serial: u64 = 3
+    previous: f64 = 0.0
 }
 
 @repr(C)
@@ -46,6 +47,8 @@ pub struct PluginRack {
     notes: u64 = 0
     held: [PluginHeld;128] = [PluginHeld {};128]
     count: u64 = 0
+    attacks: [u64;128] = [0;128]
+    queued: u64 = 0
     next: i32 = 0
     received: u64 = 0
     pending: [f32;512] = [0.0;512]
@@ -77,6 +80,9 @@ priv fn plugins_delay(row: std.json.DocNode, sr: u32) -> u64 needs { RackIO } {
 priv fn plugins_layout(rows: std.json.DocNode, sr: u32, mut layout: Layout) -> bool needs { RackIO } {
     let delay = 0u64
     let enabled = false
+    let blocks = 16777216u64/(2*rows.len()+3)/256
+    if blocks < 3 { return false }
+    let limit = std.num.min(sr.to_u64(),(blocks-3)*256)
     let it = rows.elems()
     while it.next(rows) is .Some(row) {
         if truth(row,"muted") { continue }
@@ -84,7 +90,7 @@ priv fn plugins_layout(rows: std.json.DocNode, sr: u32, mut layout: Layout) -> b
         if printed >= 0.0 {
             if printed > 1.0 { return false }
             enabled = true
-            delay = std.num.max(delay,(printed*sr.to_f64()).round().to_u64())
+            delay = std.num.max(delay,std.num.min(limit,(printed*sr.to_f64()).round().to_u64()))
         }
         if row.get("plugins") is .Some(slots) {
             if slots.len() > 64 { return false }
@@ -92,14 +98,14 @@ priv fn plugins_layout(rows: std.json.DocNode, sr: u32, mut layout: Layout) -> b
             while list.next(slots) is .Some(slot) {
                 if !truth(slot,"bypass") {
                     enabled = true
-                    delay = std.num.max(delay,plugins_delay(row,sr))
+                    let latency = plugins_delay(row,sr)
+                    if latency <= limit { delay = std.num.max(delay,latency) }
                     break
                 }
             }
         }
     }
     if !enabled { return true }
-    if delay > sr.to_u64() { return false }
     layout.racks = rows.len()
     layout.alignment = (2*rows.len()+3)*(768+((delay+255)/256)*256)
     layout.alignment <= 16777216
@@ -134,6 +140,8 @@ priv fn plugins_prepare(rows: std.json.DocNode, tracks: [Track], mut s: Session,
         let i = index
         index += 1
         if truth(row,"muted") { continue }
+        let printed = number(row,"print_latency",0.0)
+        if s.offline != 0 && (printed*s.sr.to_f64()).round() > (s.plugins.delay-768).to_f64() { return false }
         let Option.Some(slots) = row.get("plugins") else { continue }
         let list = slots.elems()
         let enabled = false
@@ -144,13 +152,16 @@ priv fn plugins_prepare(rows: std.json.DocNode, tracks: [Track], mut s: Session,
         }
         if !enabled { continue }
         let latency = plugins_delay(row,s.sr.to_u32())
-        if latency+768 > s.plugins.delay { return false }
+        if latency > s.sr.to_u64() || latency+768 > s.plugins.delay {
+            if s.offline != 0 { return false }
+            continue
+        }
         let handle = plugins_connect(slots,s.sr.to_u32(),latency)
         if handle == 0 && s.offline != 0 { return false }
         racks[i].handle = handle
         racks[i].latency = latency
         racks[i].reset = 1
-        if handle != 0 && s.offline == 0 { RackIO.watch(handle,tracks[i].id,s.plugins.delay) }
+        if handle != 0 { RackIO.watch(handle,if s.offline == 0 { tracks[i].id } else { 0 },s.plugins.delay) }
     }
     true
 }
@@ -186,28 +197,31 @@ priv fn plugins_note(mut r: PluginRack, frame: u64, held: PluginHeld, velocity: 
     r.notes += 1
 }
 
+priv fn plugins_token(v: Player) -> u64 {
+    if v.live == 0 { v.hit.id } else { 0x8000000000000000u64 + v.hit.seed.to_u64() }
+}
+
 priv fn plugins_notes(s: Session, voices: [Player], now: f64, mut racks: [PluginRack]) {
     let frame = s.plugins.frame
+    let wrapped = frame != 0 && s.beat < s.plugins.previous
     for i in 0..s.active {
         let idx = voices[i].hit.track
-        if racks[idx].instrument == 0 || voices[i].voice.released != 0 || now >= voices[i].hit.off { continue }
-        let token = if voices[i].live == 0 { voices[i].hit.id } else { 0x8000000000000000u64 + voices[i].hit.seed.to_u64() }
+        if racks[idx].instrument == 0 || racks[idx].handle == 0 || racks[idx].failed != 0 ||
+            voices[i].voice.released != 0 || now >= voices[i].hit.off { continue }
+        let token = plugins_token(voices[i])
         let found = false
         for k in 0..racks[idx].count {
-            if racks[idx].held[k].token == token {
+            if racks[idx].held[k].token == token && (!wrapped || voices[i].live != 0) {
                 racks[idx].held[k].seen = frame
                 found = true
                 break
             }
         }
         if found { continue }
-        if racks[idx].count == 128 { racks[idx].failed = 1; continue }
-        let pos = racks[idx].count
-        racks[idx].next = (racks[idx].next%2147483646)+1
-        let held = PluginHeld { token,key: voices[i].hit.key,seen: frame,id: racks[idx].next }
-        racks[idx].held[pos] = held
-        racks[idx].count += 1
-        plugins_note(mut racks[idx],frame,held,voices[i].hit.velocity)
+        if racks[idx].queued == 128 { racks[idx].failed = 1; continue }
+        let pos = racks[idx].queued
+        racks[idx].attacks[pos] = i
+        racks[idx].queued += 1
     }
     for i in 0..racks.len() {
         let k = 0u64
@@ -218,5 +232,16 @@ priv fn plugins_notes(s: Session, voices: [Player], now: f64, mut racks: [Plugin
             racks[i].count -= 1
             racks[i].held[k] = racks[i].held[racks[i].count]
         }
+        for j in 0..racks[i].queued {
+            if racks[i].count == 128 { racks[i].failed = 1; break }
+            let idx = racks[i].attacks[j]
+            let pos = racks[i].count
+            racks[i].next = (racks[i].next%2147483646)+1
+            let held = PluginHeld { token: plugins_token(voices[idx]),key: voices[idx].hit.key,seen: frame,id: racks[i].next }
+            racks[i].held[pos] = held
+            racks[i].count += 1
+            plugins_note(mut racks[i],frame,held,voices[idx].hit.velocity)
+        }
+        racks[i].queued = 0
     }
 }

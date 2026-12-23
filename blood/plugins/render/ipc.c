@@ -99,7 +99,7 @@ void cadence_audio_plugins_report(uint64_t handle, uint64_t missed, int failed) 
 }
 
 int cadence_plugins_health(uint64_t track, uint64_t *out, size_t n) {
-    if (n != 2) return 0;
+    if (!track || n != 2) return 0;
     int found = 0;
     pthread_mutex_lock(&lock);
     for (Channel *c = live; c; c = c->next) {
@@ -153,8 +153,9 @@ void cadence_plugins_stop(uint64_t handle) {
     atomic_fetch_sub(&workers,1);
 }
 
-uint64_t cadence_plugins_start(const uint8_t *data, size_t n) {
-    if (!n || n > 33554432 || cadence_plugins_landlock() < 3) return 0;
+uint64_t cadence_plugins_start_bounded(const uint8_t *data, size_t n, uint64_t timeout_ms) {
+    if (!timeout_ms || timeout_ms > 6000 || !n || n > 33554432 || cadence_plugins_landlock() < 3) return 0;
+    int64_t deadline = now() + timeout_ms;
     char path[PATH_MAX];
     ssize_t len = readlink("/proc/self/exe", path, sizeof(path)-1);
     if (len <= 0 || len >= (ssize_t)sizeof(path)-1) return 0;
@@ -171,7 +172,7 @@ uint64_t cadence_plugins_start(const uint8_t *data, size_t n) {
         return 0;
     }
     c->fd = sv[0];
-    c->deadline = now()+6000;
+    c->deadline = deadline;
     posix_spawn_file_actions_t a;
     if (posix_spawn_file_actions_init(&a)) goto failed;
     char *argv[] = {path, NULL}, *env[] = {NULL};
@@ -193,6 +194,10 @@ failed:
     if (sv[1] >= 0) close(sv[1]);
     cadence_plugins_stop((uintptr_t)c);
     return 0;
+}
+
+uint64_t cadence_plugins_start(const uint8_t *data, size_t n) {
+    return cadence_plugins_start_bounded(data, n, 6000);
 }
 
 int cadence_plugins_reply(uint64_t handle, uint8_t *data, size_t n) {

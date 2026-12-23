@@ -5,7 +5,7 @@ pub layer PluginsIO = { PluginsImage, PluginsOS }
 pub extern service PluginsOS {
     fn path(path: [u8], mut dst: [u8]) -> i32 = "cadence_plugins_realpath"
     fn abi() -> i32 = "cadence_plugins_landlock"
-    fn start(data: [u8]) -> u64 = "cadence_plugins_start"
+    fn start(data: [u8], timeout_ms: u64) -> u64 = "cadence_plugins_start_bounded"
     fn reply(handle: u64, mut data: [u8]) -> i32 = "cadence_plugins_reply"
     fn stop(handle: u64) = "cadence_plugins_stop"
     fn clear() = "cadence_plugins_clear"
@@ -182,9 +182,11 @@ priv fn plugins_inspect(input: str) -> Reply needs { PluginsIO } {
     Reply { data: "{\"path\":${j_quote(path)},\"sha256\":\"$sha\",\"format\":\"${plugins_format(path)}\"}" }
 }
 
-priv fn plugins_probe(op: str, binary: str, id: str) -> str needs { PluginsOS } {
+priv fn plugins_probe(op: str, binary: str, id: str, until: u64) -> str needs { HostIO } {
     let request = "{\"op\":\"$op\",\"rate\":48000,\"devices\":[{\"binary\":$binary,\"clap_id\":${j_quote(id)}}]}"
-    let handle = PluginsOS.start(request)
+    let now = std.sys.Clock.now()
+    if now >= until { return "" }
+    let handle = PluginsOS.start(request,std.num.min(6000u64,(until-now)/1000000))
     if handle == 0 { return "" }
     defer { PluginsOS.stop(handle) }
     let data = std.bytes.Bytes.new()
@@ -229,13 +231,13 @@ priv fn plugins_change(mut h: Host, request: str, trust: bool) -> Reply needs { 
     if trust {
         let binary = "{\"path\":${j_quote(path)},\"sha256\":\"$sha\"}"
         let until = std.sys.Clock.now()+20000000000u64
-        let ids = std.json.decode<Vec<str>>(plugins_probe("list",binary,"")) ?? []
-        if ids.is_empty() || ids.len() > 1024 { return Reply { error: "No compatible plug-in factory. Check the module, isolated worker and Linux sandbox." } }
+        let ids = std.json.decode<Vec<str>>(plugins_probe("list",binary,"",until)) ?? []
+        if ids.is_empty() || ids.len() > 2048 { return Reply { error: "No compatible plug-in factory. Check the module, isolated worker and Linux sandbox." } }
         let size = 0u64
         for key in ids {
             if std.sys.Clock.now() >= until { break }
             if key.is_empty() || !plugins_text(key,512) { continue }
-            let desc = plugins_probe("probe",binary,key)
+            let desc = plugins_probe("probe",binary,key,until)
             if desc.is_empty() || !plugins_descriptor(desc) || j_str(desc,"clap_id") != key { continue }
             size += desc.len()
             if size > 33554432 { return Reply { error: "Plug-in descriptors exceed the 32 MiB shelf budget" } }

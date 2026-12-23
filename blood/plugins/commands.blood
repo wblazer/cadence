@@ -4,39 +4,85 @@ priv fn plugins_rate(h: Host) -> u32 {
     if h.device.requested == 0 { 48000 } else { h.device.requested }
 }
 
-priv fn plugins_match(slot: str, before: str, agent: bool) -> bool {
-    if !agent && j_bool(slot,"bypass") { return true }
-    for old in j_items(before) {
-        if j_str(slot,"id") != j_str(old,"id") || j_str(slot,"name") != j_str(old,"name") ||
-            j_str(slot,"kind") != j_str(old,"kind") || j_get(slot,"params") != j_get(old,"params") { continue }
-        if j_bool(slot,"bypass") { return true }
-        if !agent && !j_bool(old,"bypass") && j_get(old,"wet") == j_get(slot,"wet") { return true }
+priv fn plugins_same_params(a: str, b: str) -> bool {
+    if a == b { return true }
+    let left = j_items(a)
+    let right = j_items(b)
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() {
+        let x = left[i]
+        let y = right[i]
+        if j_u64(x,"id") != j_u64(y,"id") || j_f64(x,"value") != j_f64(y,"value") { return false }
+        let xm = j_get(x,"motion")
+        let ym = j_get(y,"motion")
+        if (xm == "" || xm == "null") != (ym == "" || ym == "null") || j_f64(x,"motion") != j_f64(y,"motion") { return false }
     }
-    false
+    true
+}
+
+priv fn plugins_wet(slot: str) -> f64 {
+    if j_get(slot,"wet") == "" { 1.0 } else { j_f64(slot,"wet") }
+}
+
+priv fn plugins_match(slot: str, before: Vec<str>, mut used: [u8], agent: bool) -> bool {
+    let bypass = j_bool(slot,"bypass")
+    if agent && !bypass { return false }
+    let match_at = before.len()
+    for i in 0..before.len() {
+        if used[i] != 0 { continue }
+        let old = before[i]
+        if j_str(slot,"id") != j_str(old,"id") || j_str(slot,"name") != j_str(old,"name") ||
+            j_str(slot,"kind") != j_str(old,"kind") || !plugins_same_params(j_get(slot,"params"),j_get(old,"params")) { continue }
+        if !bypass && (j_bool(old,"bypass") || plugins_wet(old) != plugins_wet(slot)) { continue }
+        match_at = i
+        if bypass == j_bool(old,"bypass") { break }
+    }
+    if match_at == before.len() { return false }
+    used[match_at] = 1
+    true
 }
 
 pub fn plugins_check(h: Host, edits: str, agent: bool) -> str needs { HostIO } {
+    let checked: Set<str> = Set.new()
     for edit in j_items(edits) {
         if j_str(edit,"op") != "plugin_rack" { continue }
         let raw = j_get(edit,"plugins")
         let invalid = plugin_rack_check(raw)
         if invalid != "" { return invalid }
         let current = j_find(j_get(h.project,"tracks"),j_u64(edit,"track"))
+        let before = j_items(j_get(current,"plugins"))
+        let used: [u8;64] = [0;64]
+        if before.len() > used.len() { return "Invalid existing plug-in rack" }
         for slot in j_items(raw) {
-            if plugins_match(slot,j_get(current,"plugins"),agent) { continue }
+            if plugins_match(slot,before,mut used,agent) { continue }
             let entry = plugins_lookup(h,j_str(slot,"id"))
             if entry == "" { return "Not on this musician’s approved plug-in shelf" }
             let error = plugins_slot_error(j_get(entry,"descriptor"),slot)
             if error != "" { return error }
+            let binary = j_get(entry,"binary")
+            if !j_bool(slot,"bypass") && checked.insert(j_str(binary,"sha256")) && !plugins_available(binary) {
+                return "Plug-in changed, missing or unavailable in this sandbox. Review the file before editing."
+            }
         }
     }
     ""
 }
 
+priv fn plugins_available(binary: str) -> bool needs { PluginsIO } {
+    let bytes = 0u64
+    PluginsOS.abi() >= 3 && plugins_digest(j_str(binary,"path"),-1,mut bytes) == j_str(binary,"sha256")
+}
+
 priv fn plugins_catalog(h: Host, command: str) -> Reply needs { PluginsOS } {
     let id = j_str(command,"id")
-    let offset = j_u64(command,"offset")
+    let offset = 0u64
+    if j_get(command,"offset") != "" {
+        offset = std.json.decode<u64>(j_get(command,"offset")) catch {
+            std.json.Bad { .. } => return Reply { error: "Use a nonnegative offset" }
+        }
+    }
     let limit = if j_get(command,"limit") == "" { 48u64 } else { j_u64(command,"limit") }
+    if j_get(command,"id") != "" && id.is_empty() { return Reply { error: "Choose an approved plug-in identity" } }
     if limit < 1 || limit > 256 { return Reply { error: "Use limit 1–256" } }
     let rate = plugins_rate(h)
     let head = "{\"offset\":$offset,\"sample_rate\":$rate"
