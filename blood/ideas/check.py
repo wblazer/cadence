@@ -1,0 +1,75 @@
+"""Exercise Ideas through the live studio window protocol in a temporary profile."""
+
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "studio/check"))
+from control import Feed
+
+
+def reject(desk, op, **args):
+    revision = desk.generation
+    msg = desk.send("command", ok=False, command=dict(op=op, **args))
+    assert revision == desk.generation, msg
+
+
+def compare(desk, original, receipt):
+    assert receipt["side"] == "b" and receipt["summary"] and receipt["beats"] > 0
+    assert receipt["cue"]["beats"] > 0 and receipt["review"]["changed"]
+    alternative = desk.command("project")
+    assert alternative != original
+    reject(desk, "chords", degrees=[1])
+    desk.command("compare", side="a")
+    assert desk.command("project") == original
+    desk.command("compare", side="b")
+    assert desk.command("project") == alternative
+    desk.command("keep")
+    assert desk.command("project") == alternative
+    desk.command("undo")
+    assert desk.command("project") == original
+    return alternative
+
+
+def chords(desk, original):
+    revision = desk.generation
+    palette = desk.command("chord_palette", key="F♯ minor", clip=2)
+    assert palette["key"] == "F#m" and palette["suggested_key"] == "Dm"
+    assert palette["chords"][0]["notes"] == ["F#", "A", "C#"]
+    assert palette["suggested"] == [6, 6, 3, 6] and palette["basis"] == "clip"
+    assert desk.command("chord_palette", key="Bb")["chords"][0]["notes"] == ["Bb", "D", "F"]
+    reject(desk, "chord_palette", key="X#")
+    reject(desk, "chords", degrees=[8])
+    reject(desk, "chords", degrees=[], clip=2)
+    assert desk.generation == revision and desk.command("project") == original
+    for feel, expected in [("hold", 12), ("pulse", 36), ("ripple", 32)]:
+        take = desk.command("chords", clip=2, key="F#m", degrees=[1, 6, 3, 7], feel=feel)
+        assert len(take["created"]["notes"]) == expected
+        song = compare(desk, original, take)
+        assert song["tracks"][:-1] == original["tracks"]
+        clip = song["tracks"][-1]["clips"][0]
+        assert clip["length"] == 16 and clip["name"] == "F#m D A E"
+        assert all(48 <= n["pitch"] <= 70 for n in clip["notes"])
+        print(take["summary"], "A/B, Keep and Undo OK")
+
+
+def main(exe, sessions):
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        song = root / "Low Tide.cadence"
+        shutil.copyfile(Path(sessions) / "Low Tide" / song.name, song)
+        desk = Feed(Path(exe).resolve(), root, song)
+        try:
+            desk.pulse()
+            original = desk.command("project")
+            chords(desk, original)
+        finally:
+            desk.close()
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
