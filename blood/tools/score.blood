@@ -160,6 +160,16 @@ priv fn tools_curve(lane: ToolsLane, start: f64, length: f64, end: f64) -> str f
     }
     tools_require(points.len() <= 4096,"${lane.name} exceeds 4096 points with retained and boundary points")?
     points.sort_by { a,b => if a.beat < b.beat { .Less } else if a.beat > b.beat { .Greater } else { .Equal } }
+    let same = points.len() == lane.original.len()
+    if same {
+        for i in 0..points.len() {
+            if points[i].beat != lane.original[i].beat || points[i].value != lane.original[i].value {
+                same = false
+                break
+            }
+        }
+        if same { return "" }
+    }
     for i in 1..points.len() {
         if points[i-1].beat == points[i].beat { fail ToolsError { message: "Duplicate ${lane.name} point; use one value per beat" } }
     }
@@ -202,12 +212,14 @@ priv fn tools_finish(s: ToolsScore, mut summary: ToolsSummary) -> str fails { To
     let patch = "{}"
     for lane in s.lanes {
         if lane.points.len() > 0 {
-            summary.points += lane.points.len()
-            summary.lanes.push(lane.name.clone())
             let points = tools_curve(lane,s.start,s.length,s.end)?
-            edits.push("{\"op\":\"automate\",\"track\":${s.track},\"param\":\"${lane.name}\",\"points\":$points}")
+            if points != "" {
+                summary.points += lane.points.len()
+                summary.lanes.push(lane.name.clone())
+                edits.push("{\"op\":\"automate\",\"track\":${s.track},\"param\":\"${lane.name}\",\"points\":$points}")
+            }
         }
-        if lane.mixed {
+        if lane.mixed && lane.mix != lane.base {
             summary.mix.push(lane.name.clone())
             let value = std.json.encode(lane.mix)
             if " gain pan reverb delay ".contains(" ${lane.name} ") { mix = j_set(mix,lane.name,value) }

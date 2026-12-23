@@ -47,6 +47,16 @@ test "automation replaces only the selected span with boundary anchors" {
     assert j_f64(pts[5],"beat") == 12.0
 }
 
+test "unchanged mix and automation do not create edits" {
+    let project = "{\"length\":4,\"tracks\":[{\"id\":1,\"gain\":0.7,\"clips\":[{\"id\":2,\"start\":0,\"length\":4}],\"automation\":[{\"param\":\"pan\",\"points\":[{\"beat\":1,\"value\":0.5}]}]}]}"
+    let s = tools_score(project,1,2,[],"clip")?
+    tools_param(mut s,0.0,true,0.0,0.7)?
+    tools_param(mut s,1.0,false,1.0,0.5)?
+    let summary = ToolsSummary {}
+    assert (tools_finish(s,mut summary) ?? "") == ""
+    assert summary.mix.len() == 0 && summary.points == 0
+}
+
 test "factory programs run as bounded numeric instructions" {
     provide { ToolsIO } {
         let project = "{\"length\":16,\"tracks\":[{\"id\":1,\"clips\":[{\"id\":2,\"start\":3,\"length\":5,\"notes\":[{\"id\":3,\"start\":1,\"length\":1,\"pitch\":65,\"velocity\":0.6}]}]}]}"

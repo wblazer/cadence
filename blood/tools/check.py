@@ -108,15 +108,17 @@ def factories(s):
         entry = s.command("extension", id=key)
         assert entry["selection"]["clip"] == 2 and entry["builtin"]
         source = entry["source"]
+        before = s.rev
         check = s.command("check_extension", source=source, seed=9)
-        assert not check["staged"] and check["writes"] == entry["writes"]
-        assert s.command("variation") is None
+        assert check["writes"] == entry["writes"] and check["applied"] is False and s.rev == before
         args = dict(id=key, generation=entry["generation"], clip=2, notes=[], seed=9)
-        staged = s.command("run_extension", **args)
-        assert staged["summary"] == check["summary"] and staged["side"] == "b"
-        assert s.command("compare", side="a")["side"] == "a"
+        result = s.command("run_extension", **args)
+        assert result["summary"] == check["summary"] and result["committed"] and s.rev == before + 1
+        edit = s.command("history")["edits"][0]
+        assert edit["author"] == "you" and edit["label"] == "Extension · " + entry["manifest"]["name"]
+        s.command("undo")
         assert s.command("clip", clip=2) == original
-        s.command("discard")
+        s.command("select", track=1, clip=2, notes=[])
         print(key, hashlib.sha256(source.encode()).hexdigest(), check["summary"])
 
 
@@ -159,16 +161,80 @@ def workshop(s, root):
     return file
 
 
-def agent(s, file):
-    key = "local.lantern"
+def author(s, root, key, source):
+    schema = {row["name"]: row["inputSchema"] for row in s.rpc("tools/list", {})["tools"]}
+    spec = schema["cadence_install_extension"]
+    assert set(spec["required"]) == {"source", "if_revision", "generation"}
+    assert spec["properties"]["replace"]["type"] == "boolean"
+    assert schema["cadence_extension"]["properties"]["previous"]["type"] == "boolean"
+    history = s.call("history")
+    tree = s.call("versions")
+    before = s.rev
+    generation = s.call("extensions")["generation"]
+    args = dict(generation=generation, source=source)
+    assert "if_revision" in s.call("install_extension", False, **args)
+    s.call("install_extension", False, source=source, if_revision=before)
+    args["if_revision"] = before
+    for override in [dict(path="/tmp/file"), dict(replace=True), dict(replace="false"),
+                     dict(if_revision=before-1), dict(generation=0), dict(source=source + " " * 65536),
+                     dict(source=source.replace(key, "cadence.orbit")), dict(source=source.replace(key, "../outside")),
+                     dict(source=source.replace("add(t", "shell(t")), dict(source="not a program")]:
+        s.call("install_extension", False, **{**args, **override})
+    s.call("extension", False, id=key)
+    added = s.call("install_extension", **args)
+    file = root / "library/extensions" / added["file"]
+    assert file.name == f"{key}.cadenza" and file.read_text() == source
+    assert added["id"] == key and added["changed"] and not added["replaced"] and added["writes"] == ["add_notes"]
+    assert added["generation"] > generation
+    s.call("extension", False, id=key, previous=True)
+    s.call("extension", False, id="cadence.orbit", previous=True)
+    s.call("install_extension", False, **args)
+    args["generation"] = added["generation"]
+    same = s.call("install_extension", **args)
+    assert not same["changed"] and not same["replaced"]
+    revised = source.replace("1.0.0", "1.1.0").replace("+ .25", "+ .75")
+    args.update(generation=same["generation"], source=revised)
+    s.call("install_extension", False, **args)
+    s.call("install_extension", False, replace=False, **args)
+    args["replace"] = True
+    s.call("install_extension", False, **{**args, "source": revised.replace("add(t", "shell(t")})
+    assert file.read_text() == source
+    file.write_text(source + "\n")
+    assert "disk" in s.call("install_extension", False, **args)
+    assert file.read_text() == source + "\n"
+    file.write_text(source)
+    s.call("extension", False, id=key, previous=True)
+    updated = s.call("install_extension", **args)
+    assert updated["replaced"] and file.read_text() == revised
+    archive = file.parent / ".versions" / key / "1"
+    assert archive.read_text() == source
+    archive.write_text(source.replace(key, "local.other"))
+    s.call("extension", False, id=key, previous=True)
+    archive.write_text(source)
+    prev = s.call("extension", id=key, previous=True)
+    assert prev["previous"] and prev["source"] == source and prev["generation"] == updated["generation"]
+    assert s.call("extension", id=key)["source"] == revised
+    args.update(source=prev["source"], generation=prev["generation"])
+    assert s.call("install_extension", **args)["replaced"] and file.read_text() == source
+    assert s.call("extension", id=key, previous=True)["source"] == revised
+    assert s.call("history") == history and s.call("versions") == tree and s.rev == before
+    print("MCP: managed install, no-clobber, lock-time exact bytes, invalid and stale writes, previous/restore without song history: OK")
+    return file
+
+
+def agent(s, root):
+    key = "local.glow"
+    source = SOURCE.replace("local.lantern", key)
     notes = s.call("clip", clip=2)["notes"]
     one = [notes[0]["id"]]
     s.call("select", track=1, clip=2, notes=one)
     before = s.rev
-    result = s.call("check_extension", source=SOURCE)
-    assert result["summary"]["added"] == 1 and not result["staged"] and before == s.rev
+    result = s.call("check_extension", source=source)
+    assert result["summary"]["added"] == 1 and result["applied"] is False and before == s.rev
+    s.call("extension", False, id=key)
+    file = author(s, root, key, source)
     entry = s.call("extension", id=key)
-    assert entry["source"] == SOURCE and entry["selection"]["notes"] == one
+    assert entry["source"] == source and entry["selection"]["notes"] == one
     args = dict(id=key, generation=entry["generation"], clip=2, notes=one)
     assert "if_revision" in s.call("run_extension", False, **args)
     args["if_revision"] = before
@@ -178,30 +244,52 @@ def agent(s, file):
     s.call("extensions", refresh=True)
     assert "catalog changed" in s.call("run_extension", False, **args).lower()
     args["generation"] = s.call("extension", id=key)["generation"]
-    assert s.rev == before and s.call("variation") is None
-    stage = s.call("run_extension", params={"up": 7}, **args)
-    assert stage["side"] == "b" and stage["summary"]["added"] == 1
+    assert s.rev == before and s.call("clip", clip=2)["notes"] == notes
+    base = s.call("versions")
+    a = s.call("listen", start=0, beats=4, if_revision=s.rev)["analysis"]
+    result = s.call("run_extension", params={"up": 7}, **args)
+    assert result["committed"] and result["summary"]["added"] == 1 and s.rev == before + 1
     after = s.call("clip", clip=2)["notes"]
     assert len(after) == 20 and all(n in after for n in notes)
     new = next(n for n in after if n not in notes)
     assert new["pitch"] == notes[0]["pitch"] + 7 and new["start"] == notes[0]["start"] + .25
-    assert s.call("variation")["entry"]["author"] == "agent"
-    s.call("run_extension", False, **{**args, "if_revision": s.rev})
-    a, b = [s.call("listen", side=side, start=0, beats=4, if_revision=s.rev)["analysis"] for side in "ab"]
+    edit = s.call("history")["edits"][0]
+    assert edit["author"] == "agent" and edit["label"] == "Extension · Lantern"
+    tree = s.call("versions")
+    assert tree["current"] == result["version"] and tree["total"] == base["total"] + 1
+    node = next(n for n in tree["versions"] if n["version"] == tree["current"])
+    assert node["parent"] == base["current"] and node["author"] == "agent" and node["label"] == edit["label"]
+    s.call("run_extension", False, **args)
+    b = s.call("listen", start=0, beats=4, if_revision=s.rev)["analysis"]
     assert a["frames"] == b["frames"] and not a["silent"] and not b["silent"]
     assert a["tracks"][0]["rms_dbfs"] != b["tracks"][0]["rms_dbfs"]
     assert a["tracks"][1:] == b["tracks"][1:]
-    print("Listen:", a["frames"], "frames per side; track 1 RMS dBFS", a["tracks"][0]["rms_dbfs"],
+    print("Listen:", a["frames"], "frames before and after; track 1 RMS dBFS", a["tracks"][0]["rms_dbfs"],
           "→", b["tracks"][0]["rms_dbfs"], "; all remaining track measurements identical")
-    s.call("keep", if_revision=s.rev)
     assert s.call("clip", clip=2)["notes"] == after
-    path = Path(s.call("save", name="Scoped take")["path"])
-    assert "local.lantern" not in path.read_text()
+    path = Path(s.call("save", name="Scoped take", if_revision=s.rev)["path"])
+    assert key not in path.read_text()
     assert json.loads(path.read_text())["tracks"][0]["clips"][0]["notes"] == after
     s.call("undo", if_revision=s.rev)
     assert s.call("clip", clip=2)["notes"] == notes
-    assert file.read_text() == SOURCE
-    print("MCP: dry-run, guards, stage B, author, single Keep and Undo, selected-only notes: OK")
+    s.call("redo", if_revision=s.rev)
+    assert s.call("clip", clip=2)["notes"] == after
+    s.call("undo", if_revision=s.rev)
+    assert s.call("clip", clip=2)["notes"] == notes
+    s.call("select", track=1, clip=2, notes=one)
+    args["if_revision"] = s.rev
+    alternate = s.call("run_extension", params={"up": 3}, **args)
+    assert s.call("clip", clip=2)["notes"] != after
+    branch = s.call("versions")
+    parent = next(n for n in branch["versions"] if n["version"] == base["current"])
+    assert {alternate["version"], result["version"]} <= set(parent["children"])
+    s.call("restore", if_revision=s.rev, version=result["version"])
+    assert s.call("clip", clip=2)["notes"] == after
+    s.call("undo", if_revision=s.rev)
+    assert s.call("clip", clip=2)["notes"] == notes
+    assert file.read_text() == source
+    print("MCP: dry-run, guards, immediate edit, author, one new version, Undo/Redo, sibling restore, selected-only notes: OK")
+    return file
 
 
 def scope(s):
@@ -228,6 +316,7 @@ if (1 || time(9999)) && selected == 2 && count == 2 {
     row = s.send("tool", do="install", source=source)
     velocities = []
     for seed in [7, 7, 8]:
+        s.command("select", track=1, clip=2, notes=[5, 3])
         receipt = s.command("run_extension", id=row["id"], generation=row["generation"], clip=2, notes=[3, 5], seed=seed)
         assert receipt["summary"] == dict(added=1, removed=1, changed=1, points=2, lanes=["pan"], mix=["gain", "tone"])
         now = s.command("clip", clip=2)["notes"]
@@ -241,7 +330,7 @@ if (1 || time(9999)) && selected == 2 && count == 2 {
         lane = next(lane for lane in track["automation"] if lane["param"] == "pan")
         assert lane["points"][-1] == dict(beat=20, value=.123456789)
         assert 16 < lane["points"][-2]["beat"] < 16.001
-        s.command("discard")
+        s.command("undo")
         assert s.command("clip", clip=2)["notes"] == original
     assert velocities[0] == velocities[1] != velocities[2]
     assert abs(velocities[0] - ((7 * 1664525 + 1013904223) % 2**32) / 2**32) < 1e-7
@@ -278,8 +367,8 @@ def guards(s):
     err = s.command("check_extension", False, source=header+"for i in 65536 {for j in 65536 {}}")
     assert "budget" in err, err
     elapsed = time.monotonic()-start
-    assert s.command("clip", clip=2) == initial and s.rev == before and s.command("variation") is None
-    print(f"Guarded {len(bad)} bad programs and {len(headers)} headers, oversized source and no-op; budget refused in {elapsed:.3f}s; A unchanged")
+    assert s.command("clip", clip=2) == initial and s.rev == before
+    print(f"Guarded {len(bad)} bad programs and {len(headers)} headers, oversized source and no-op; budget refused in {elapsed:.3f}s; song unchanged")
 
 
 def disk_guards(s, root, file):
@@ -342,9 +431,9 @@ def main():
         try:
             factories(s)
             file = workshop(s, root)
-            agent(s, file)
-            guards(s)
             disk_guards(s, root, file)
+            managed = agent(s, root)
+            guards(s)
             scope(s)
         finally:
             s.close()
@@ -353,10 +442,13 @@ def main():
             assert s.command("extension", id="local.lantern")["source"] == SOURCE
             previous = s.send("tool", do="review", previous="local.lantern")
             assert previous["manifest"]["version"] == "1.0.1"
+            assert s.call("extension", id="local.glow", previous=True)["manifest"]["version"] == "1.1.0"
             print("Restart: installed source and previous version intact")
             file.unlink()
+            managed.unlink()
             s.command("extensions", refresh=True)
             s.command("extension", False, id="local.lantern")
+            s.command("extension", False, id="local.glow")
             saved = json.loads((root / "library/projects/Scoped take.cadence").read_text())
             s.command("open", name="Scoped take")
             notes = s.command("clip", clip=2)["notes"]
