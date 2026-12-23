@@ -1,0 +1,229 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct Part {
+    phase: [f32; 6] = [0.0; 6]
+    band: [f32; 2] = [0.0; 2]
+    low: [f32; 2] = [0.0; 2]
+    a1: f32 = 0.0
+    a2: f32 = 0.0
+    a3: f32 = 0.0
+    step: f32 = 0.0
+    drum: Drum = Drum {}
+    done: u8 = 0
+    kind: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Voice {
+    level: f32 = 0.0
+    env: f32 = 0.0
+    gain: f32 = 0.0
+    pitch: f32 = 0.0
+    pan: [f32; 2] = [0.0; 2]
+    fall: [f32; 3] = [0.0; 3]
+    layer: f32 = 0.0
+    cut: f32 = 0.0
+    phase: f32 = 0.0
+    rng: u32 = 0
+    rising: u32 = 0
+    released: u32 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Target {
+    off: f64 = 0.0
+    velocity: f32 = 0.0
+    motion: f32 = 0.0
+    morph: f32 = 0.0
+    width: f32 = 0.0
+    fm: f32 = 0.0
+    ratio: f32 = 0.0
+    lfo: f32 = 0.0
+    lfo_step: f32 = 0.0
+    gain: f32 = 0.0
+    layer: f32 = 0.0
+    smooth: f32 = 0.0
+    pitch: f32 = 0.0
+    pan: [f32; 2] = [0.0; 2]
+    rates: [f32; 3] = [0.0; 3]
+    attack: f32 = 0.0
+    sustain: f32 = 0.0
+    decay: f32 = 0.0
+    release: f32 = 0.0
+    choke: f32 = 0.0
+    wave_a: u32 = 0
+    wave_b: u32 = 0
+    tone: f32 = 0.0
+    resonance: f32 = 0.0
+}
+
+@inline
+priv fn flush(x: f32) -> f32 {
+    if x.abs() > 1e-17 { x } else { 0.0 }
+}
+
+@inline
+priv fn lerp(x: f32, y: f32, w: f32) -> f32 {
+    x + (y - x) * w
+}
+
+@inline
+priv fn sine(t: f32) -> f32 {
+    let x = (0.25 - (wrap(t + 0.25) - 0.5).abs()) * std.f32.TAU
+    let z = x * x
+    x * (1.0 + z * (-0.16666667 + z * (0.008333331 + z * (-0.000198409 + z * (2.7526e-6 - z * 2.388e-8)))))
+}
+
+@inline
+priv fn sat(value: f32) -> f32 {
+    let x = clamp(value, -3.0, 3.0)
+    let z = x * x
+    x * (27.0 + z) / (27.0 + 9.0 * z)
+}
+
+@inline
+priv fn saw(t: f32, dt: f32) -> f32 {
+    2.0 * t - 1.0 - blep(t, dt)
+}
+
+@inline
+priv fn square(t: f32, dt: f32, duty: f32) -> f32 {
+    let level: f32 = if t < duty { 2.0 } else { 0.0 }
+    level - 2.0 * duty + blep(t, dt) - blep(wrap(t - duty), dt)
+}
+
+priv fn wave(kind: u32, t: f32, dt: f32, n: f32, duty: f32) -> f32 {
+    match kind {
+        0 => sine(t),
+        1 => 1.0 - 4.0 * (t - 0.5).abs(),
+        2 => saw(t, dt),
+        3 => square(t, dt, duty) * 0.76,
+        _ => n,
+    }
+}
+
+priv fn play_part(mut p: Part, mut v: Voice, m: Target) -> [f32; 2] {
+    let n = random_sample(mut v.rng)
+    if p.done != 0 { return [0.0; 2] }
+    if p.kind == 9 {
+        let signal = drum_tick(mut p.drum, n, m.tone, m.morph, v.pitch)
+        p.done = flag(p.drum.amp[0].max(p.drum.amp[1]) < 0.00015)
+        return signal
+    }
+    let dt = (p.step * v.pitch).min(0.44)
+    let decay = v.fall[0]
+    let pluck = v.fall[1]
+    let transient = v.fall[2]
+    let morph = m.morph
+    let motion = m.motion
+    let lfo = m.lfo
+    let fm = m.fm
+    let side: f32 = 0.0
+    let mono = match p.kind {
+        1 => {
+            p.phase[0] = wrap(p.phase[0] + dt)
+            p.phase[1] = wrap(p.phase[1] + (2.0 + 0.003 * motion) * dt)
+            p.phase[2] = wrap(p.phase[2] + 7.013 * dt)
+            let tine = sine(p.phase[2]) * (0.09 + 0.58 * morph) * (0.44 * pluck + transient) * m.velocity
+            let index = (0.08 + 0.47 * morph + fm) * m.velocity * (0.14 + decay + 0.6 * pluck)
+            let reed = sine(p.phase[0] + index * 0.29 * sine(p.phase[1]))
+            side = 0.048 * sine(p.phase[1] + lfo * 0.07) * decay
+            0.239 * (reed * (0.57 + 0.43 * decay) + tine + n * transient * 0.065)
+        },
+        2 => {
+            p.phase[0] = wrap(p.phase[0] + dt)
+            let fundamental = sine(p.phase[0] + fm * 0.15 * sine(p.phase[0] * 2.0))
+            0.36 * sat((1.4 + 1.8 * morph) * (fundamental + morph * 0.31 * sine(p.phase[0] * 2.0)))
+        },
+        3 => {
+            p.phase[0] = wrap(p.phase[0] + dt)
+            p.phase[1] = wrap(p.phase[1] + 2.0 * dt * (1.0 + 0.004 * motion))
+            let body = sine(p.phase[0] + fm * 0.25 * sine(p.phase[1]))
+            let edge = lerp(saw(p.phase[0], dt), square(p.phase[1], dt * 2.0, 0.41 + lfo * 0.18 * motion), morph)
+            0.36 * sat(body * 1.18 - (0.31 + 0.57 * morph) * edge)
+        },
+        4 => {
+            let string: f32 = 0.0
+            for i in 0..6 {
+                let k = (i + 1).to_f32()
+                let step = dt * k * (1.0 + 0.00015 * morph * (k * k - 1.0))
+                p.phase[i] = wrap(p.phase[i] + step)
+                if step < 0.46 {
+                    let weight: f32 = if i == 0 { 1.0 } else {
+                        let pick = sine(k * (0.185 - morph * 0.124))
+                        pick * (0.72 * pluck + 0.48 * decay) * (1.0 + fm) / k
+                    }
+                    string += weight * sine(p.phase[i])
+                }
+            }
+            side = sine(p.phase[1]) * 0.012 * pluck
+            0.26 * (string * (0.25 * decay + 0.75 * pluck) + n * (0.15 + 0.18 * m.velocity) * transient)
+        },
+        5 => {
+            let drift = 0.0015 + 0.0065 * morph
+            let cloud: [f32; 2] = [0.0; 2]
+            let detune: [f32; 6] = [-1.0, 0.77, 0.41, -0.31, 0.0, 0.0]
+            for i in 0..6 {
+                let step = dt * (1.0 + drift * detune[i] + motion * 0.0019 * lfo)
+                let t = wrap(p.phase[i] + step)
+                p.phase[i] = t
+                let value = if i < 4 {
+                    lerp(saw(t, step), 1.0 - 4.0 * (t - 0.5).abs(), morph * 0.72)
+                } else {
+                    sine(t + fm * 0.14 * sine(t * 2.0))
+                }
+                cloud[i & 1] += value
+            }
+            side = (cloud[0] - cloud[1]) * 0.071
+            (cloud[0] + cloud[1]) * 0.065
+        },
+        6 => {
+            let vibrato = 1.0 + lfo * motion * (1.0 - pluck) * 0.021
+            p.phase[0] = wrap(p.phase[0] + dt * vibrato)
+            p.phase[1] = wrap(p.phase[1] + dt * vibrato * 1.0047)
+            let duty = 0.28 + 0.2 * morph + motion * lfo * 0.19
+            let a = square(p.phase[0], dt, duty)
+            let b = saw(p.phase[1], dt)
+            side = 0.051 * (a - b)
+            0.29 * sat(1.2 * lerp(a, b, morph) + (0.41 + fm) * sine(p.phase[0] + 0.17 * fm * sine(p.phase[1] * 2.0)))
+        },
+        7 => {
+            p.phase[0] = wrap(p.phase[0] + dt)
+            p.phase[1] = wrap(p.phase[1] + dt * (2.0 + 0.712 * morph))
+            p.phase[2] = wrap(p.phase[2] + dt * 4.166)
+            let ring = sine(p.phase[1]) * (0.15 + morph * 0.33 + fm) * m.velocity * decay
+            let chime = sine(p.phase[0] + ring + 0.075 * pluck * sine(p.phase[2]))
+            side = 0.037 * sine(p.phase[2]) * decay
+            0.237 * (chime + 0.28 * sine(p.phase[1]) * pluck) * (0.16 + 0.84 * decay)
+        },
+        _ => {
+            let b_step = (dt * m.ratio).min(0.46)
+            p.phase[0] = wrap(p.phase[0] + dt)
+            p.phase[1] = wrap(p.phase[1] + b_step)
+            let duty = 0.47 + lfo * 0.31 * motion
+            let b = wave(m.wave_b, p.phase[1], b_step, n, duty)
+            let pm = fm * fm * b * (0.42 + 0.55 * pluck)
+            let a = wave(m.wave_a, wrap(p.phase[0] + pm), dt, n, duty)
+            side = 0.18 * (b - a) * morph * (1.0 - morph)
+            0.304 * lerp(a, b, morph)
+        },
+    }
+    voice_filter(mut p, [mono - side, mono + side], v.env)
+}
+
+priv fn voice_filter(mut p: Part, input: [f32; 2], env: f32) -> [f32; 2] {
+    let out = input
+    for i in 0..2 {
+        let diff = out[i] - p.low[i]
+        let bp = p.a1 * p.band[i] + p.a2 * diff
+        let lp = p.low[i] + p.a2 * p.band[i] + p.a3 * diff
+        p.band[i] = flush(2.0 * bp - p.band[i])
+        p.low[i] = flush(2.0 * lp - p.low[i])
+        out[i] = lp * env
+    }
+    out
+}

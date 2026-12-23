@@ -1,0 +1,27 @@
+#ifndef CADENCE_RENDERER_H
+#define CADENCE_RENDERER_H
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct CadenceRenderer CadenceRenderer;
+
+CadenceRenderer *cadence_renderer_new(const uint8_t *json, size_t len, const char *media_dir,
+                                      uint32_t sample_rate, int offline, char *error, size_t cap);
+CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len, const char *media_dir,
+                                                 const char *cache_dir, uint32_t sample_rate,
+                                                 int offline, char *error, size_t cap);
+void cadence_renderer_free(CadenceRenderer *r);
+uint64_t cadence_renderer_frames(const CadenceRenderer *r);
+size_t cadence_renderer_tracks(const CadenceRenderer *r);
+void cadence_renderer_seek(CadenceRenderer *r, double beat);
+void cadence_renderer_play(CadenceRenderer *r, int playing);
+void cadence_renderer_panic(CadenceRenderer *r);
+void cadence_renderer_note(CadenceRenderer *r, uint64_t track, uint8_t key, float velocity);
+void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames);
+double cadence_renderer_beat(const CadenceRenderer *r);
+int cadence_renderer_playing(const CadenceRenderer *r);
+void cadence_renderer_meters(const CadenceRenderer *r, float master[2], float *tracks, size_t count);
+double cadence_renderer_seconds_at(const CadenceRenderer *r, double beat);
+double cadence_renderer_beat_at(const CadenceRenderer *r, double seconds);
+float cadence_renderer_last(const CadenceRenderer *r, float *tracks, float *duck, size_t count);
+#endif

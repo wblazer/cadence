@@ -1,0 +1,203 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct Player {
+    hit: Note = Note {}
+    a: Part = Part {}
+    b: Part = Part {}
+    voice: Voice = Voice {}
+    target: Target = Target {}
+    held: f32 = 0.0
+    tick: u32 = 0
+    gesture: Gesture = Gesture {}
+    live: u8 = 0
+}
+
+priv fn note_hz(key: i32) -> f32 needs { Math } {
+    440.0 * Math.exp2((key.to_f32() - 69.0) * (1.0 / 12.0))
+}
+
+priv fn random_sample(mut rng: u32) -> f32 {
+    let x = rng
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    rng = x
+    x.to_i32().to_f32() / 2147483648.0
+}
+
+priv fn coeff(seconds: f32, sr: f32) -> f32 needs { Dsp } {
+    1.0 - Dsp.exponential(-1.0 / (seconds * sr))
+}
+
+priv fn new_part(kind: u32, key: i32, velocity: f32, lane: MixLane, sr: f32, elapsed: f64) -> Part needs { Math, Dsp } {
+    let freq = note_hz(key)
+    let phase = (elapsed * freq.to_f64()).fract().to_f32()
+    let p = Part {
+        kind: kind, step: freq / sr,
+        phase: [wrap(phase), wrap(phase), wrap(phase + 0.22), wrap(phase + 0.41), wrap(phase), wrap(phase + 0.33)],
+    }
+    if kind == 9 {
+        p.drum = drum_new(std.num.min(std.num.max(key, 0), 127), velocity, lane, sr)
+        p.done = flag(elapsed > 0.005)
+    }
+    p
+}
+
+priv fn start_voice(mut p: Player, hit: Note, t: Track, lane: MixLane, sr: f32, elapsed: f64, live: bool) needs { Math, Dsp } {
+    let rng = std.num.max(hit.seed, 1)
+    let held = random_sample(mut rng)
+    let age = elapsed.to_f32()
+    let attack = t.attack.max(0.0008)
+    let decay = t.decay.max(0.003)
+    let rising = age < attack
+    let level = if rising { age / attack } else { lerp(t.sustain, 1.0, Dsp.exponential(-4.5 * (age - attack) / decay)) }
+    let gain = hit.velocity * (0.57 + 0.43 * hit.velocity)
+    let v = Voice {
+        rng: rng, env: level, rising: flag(rising).to_u32(), pitch: 1.0, pan: [1.0; 2], cut: 1.0,
+        gain: if elapsed > 0.0 { 0.0 } else { gain }, layer: t.layer_mix,
+        phase: wrap(0.22 * lane.motion * held + (elapsed * t.lfo_rate.to_f64()).fract().to_f32()),
+    }
+    let m = Target {
+        off: hit.off, velocity: hit.velocity, fm: t.fm, ratio: t.ratio, lfo_step: t.lfo_rate / sr,
+        gain: gain, layer: t.layer_mix, smooth: coeff(0.002, sr), wave_a: t.wave_a, wave_b: t.wave_b,
+        attack: 1.0 / (attack * sr), sustain: t.sustain, decay: coeff(decay / 4.5, sr),
+        release: coeff(t.release.max(0.008) / 7.0, sr),
+    }
+    let times: [f32; 3] = [0.97, 0.125 + 0.36 * t.decay, 0.009]
+    for i in 0..3 {
+        v.fall[i] = Dsp.exponential(-age / times[i])
+        m.rates[i] = Dsp.exponential(-1.0 / (sr * times[i]))
+    }
+    p = Player {
+        hit: hit, a: new_part(t.instrument, hit.key, hit.velocity, lane, sr, elapsed),
+        voice: v, target: m, held: held, live: flag(live),
+    }
+    if t.layer != 0 { p.b = new_part(t.layer, hit.key + t.semitones, hit.velocity, lane, sr, elapsed) }
+}
+
+priv fn tune(mut part: Part, m: Target, env: f32, pluck: f32, sr: f32) needs { Math, Dsp } {
+    if part.kind == 9 { return }
+    let freq = part.step * sr
+    let t = m.tone
+    let bright = 0.6 + 0.48 * m.velocity
+    let base = match part.kind {
+        3 => freq * 0.93 + 64.0 * Math.exp2(t * 5.9) * (0.35 + 1.9 * pluck),
+        2 => freq * 1.4 + t * 500.0,
+        4 => freq * 1.25 + 105.0 * Math.exp2(t * 6.4) * (0.3 + 2.8 * pluck),
+        5 => freq * 0.7 + 160.0 * Math.exp2(t * 6.2) * (0.52 + 0.6 * env),
+        1 | 7 => freq * 1.4 + 375.0 * Math.exp2(t * 5.65),
+        10 => 140.0 * Math.exp2(t * 7.5),
+        _ => freq * 0.72 + 135.0 * Math.exp2(t * 6.9) * (0.65 + env * 0.9),
+    }
+    let a = coefficients(base * bright, 1.46 - 1.22 * m.resonance, sr)
+    part.a1 = a[0]
+    part.a2 = a[1]
+    part.a3 = a[2]
+}
+
+priv fn expression(hit: Note, gestures: [Gesture], beat: f64) -> Gesture {
+    let lo = hit.first
+    let hi = lo + hit.gestures
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if gestures[mid].beat <= beat - hit.clip { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == hit.first { Gesture {} } else { gestures[lo - 1] }
+}
+
+priv fn modulate(mut p: Player, t: Track, lane: MixLane, sr: f32) needs { Math, Dsp } {
+    let m = p.target
+    let e = p.gesture
+    let pan = 0.0f32
+    let amp = 1.0f32
+    let bend = e.bend.to_f32() / 4096.0
+    m.tone = lane.tone
+    m.morph = lane.morph
+    m.resonance = lane.resonance
+    m.motion = lane.motion
+    m.width = lane.width
+    m.lfo = sine(p.voice.phase)
+    if e.wheel != 0 { bend += e.wheel.to_f32() * (0.37 / 127.0) * sine(p.tick.to_f32() * (5.5 / sr)) }
+    m.tone += (e.brightness.to_f32() - 64.0) / 128.0 + e.pressure.to_f32() * (0.4 / 127.0)
+    m.tone += m.lfo * m.motion * 0.13
+    for i in 0..t.route_count {
+        let r = t.mods[i]
+        let source = match r.source {
+            0 => m.lfo, 1 => m.velocity, 2 => p.voice.env, 3 => (p.hit.key.to_f32() - 60.0) / 60.0, _ => p.held,
+        }
+        let signal = source * r.amount
+        match r.target {
+            0 => { m.tone += signal },
+            1 => { bend += signal * 12.0 },
+            2 => { pan += signal },
+            3 => { amp += signal },
+            _ => { m.morph += signal },
+        }
+    }
+    pan = clamp(pan, -1.0, 1.0)
+    amp = clamp(amp, 0.0, 2.0) * (e.expression.to_f32() / 127.0)
+    m.tone = clamp(m.tone, 0.0, 1.0)
+    m.morph = clamp(m.morph, 0.0, 1.0)
+    m.pitch = Math.exp2(clamp(bend, -24.0, 24.0) * (1.0 / 12.0))
+    m.pan = [Dsp.sqrt(1.0 - pan) * amp, Dsp.sqrt(1.0 + pan) * amp]
+    tune(mut p.a, m, p.voice.env, p.voice.fall[1], sr)
+    if p.b.kind != 0 { tune(mut p.b, m, p.voice.env, p.voice.fall[1], sr) }
+    p.target = m
+}
+
+priv fn attack_decay(mut v: Voice, m: Target, first: bool) {
+    if v.released != 0 {
+        v.env = flush(v.env * (1.0 - m.release))
+    } else if v.rising != 0 {
+        v.env = (v.env + m.attack).min(1.0)
+        if v.env >= 1.0 { v.rising = 0 }
+    } else {
+        v.env = flush(lerp(v.env, m.sustain, m.decay))
+    }
+    if first {
+        v.pitch = m.pitch
+        v.pan = m.pan
+    } else {
+        v.pitch = lerp(v.pitch, m.pitch, 0.135)
+        for i in 0..2 { v.pan[i] = lerp(v.pan[i], m.pan[i], 0.135) }
+    }
+    v.gain = lerp(v.gain, m.gain, m.smooth)
+}
+
+priv fn stereo(mut v: Voice, m: Target, frame: [f32; 2]) -> [f32; 2] {
+    for i in 0..3 { v.fall[i] = flush(v.fall[i] * m.rates[i]) }
+    v.phase = wrap(v.phase + m.lfo_step)
+    if m.choke != 0.0 { v.cut = (v.cut - m.choke).max(0.0) }
+    let mid = (frame[0] + frame[1]) * 0.5
+    let side = (frame[1] - frame[0]) * m.width * 0.5
+    let gain = v.gain * v.cut
+    let left = (mid - side) * v.pan[0] * gain
+    let right = (mid + side) * v.pan[1] * gain
+    v.level = left.abs().max(right.abs()).max(v.level * 0.997)
+    [left, right]
+}
+
+@overflow(wrap)
+priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures: [Gesture], beat: f64, now: f64) -> bool needs { Math, Dsp } {
+    if now >= p.hit.off { p.voice.released = 1 }
+    if (p.tick & 15) == 0 {
+        if p.hit.gestures > 0 && p.voice.released == 0 { p.gesture = expression(p.hit, gestures, beat) }
+        modulate(mut p, t, lane, sr)
+    }
+    attack_decay(mut p.voice, p.target, p.tick == 0)
+    let frame = play_part(mut p.a, mut p.voice, p.target)
+    if p.b.kind != 0 {
+        let other = play_part(mut p.b, mut p.voice, p.target)
+        p.voice.layer = lerp(p.voice.layer, p.target.layer, p.target.smooth)
+        for i in 0..2 { frame[i] = lerp(frame[i], other[i], p.voice.layer) }
+    }
+    p.tick += 1
+    let signal = stereo(mut p.voice, p.target, frame)
+    for i in 0..2 { lane.input[i] += signal[i] }
+    let silent = p.voice.released != 0 && p.voice.env < 0.0001
+    let a_done = p.a.done != 0 || (silent && p.a.kind != 9)
+    let b_done = p.b.kind == 0 || p.b.done != 0 || (silent && p.b.kind != 9)
+    p.voice.cut > 0.0 && !(a_done && b_done)
+}

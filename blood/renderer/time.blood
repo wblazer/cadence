@@ -1,0 +1,164 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct Tempo {
+    beat: f64 = 0.0
+    bpm: f64 = 112.0
+    origin: f64 = 0.0
+    slope: f64 = 0.0
+    scale: f64 = 0.0
+    ramp: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Signature {
+    beat: f64 = 0.0
+    width: f64 = 4.0
+    pulse: f64 = 1.0
+    index: f64 = 0.0
+}
+
+priv fn duration(a: Tempo, b: Tempo, beat: f64) -> f64 needs { Dsp } {
+    let distance = beat - a.beat
+    let seconds = distance * 60.0 / a.bpm
+    if b.ramp != 0 && a.bpm != b.bpm && distance > 0.0 {
+        let ratio = distance / (b.beat - a.beat) * ((b.bpm - a.bpm) / a.bpm)
+        if ratio != 0.0 { return seconds * (Dsp.log1p(ratio) / ratio) }
+    }
+    seconds
+}
+
+priv fn tempo_node(n: std.json.DocNode) -> Tempo {
+    Tempo { beat: number(n, "beat", 0.0), bpm: number(n, "bpm", 0.0), ramp: flag(truth(n, "ramp")) }
+}
+
+priv fn seconds_at(root: std.json.DocNode, beat: f64) -> f64 needs { Dsp } {
+    let a = Tempo { bpm: number(root, "bpm", 112.0) }
+    let origin = 0.0f64
+    let sum = 0.0f64
+    let error = 0.0f64
+    if root.get("conductor") is Option.Some(c) {
+        if c.get("tempos") is Option.Some(points) {
+            let it = points.elems()
+            while it.next(points) is Option.Some(n) {
+                let b = tempo_node(n)
+                if beat < b.beat { return origin + sum + duration(a, b, beat) }
+                let dt = duration(a, b, b.beat)
+                if a.beat == 0.0 {
+                    origin = dt
+                } else {
+                    let delta = dt - error
+                    let next = sum + delta
+                    error = (next - sum) - delta
+                    sum = next
+                }
+                a = b
+            }
+        }
+    }
+    origin + sum + duration(a, Tempo {}, beat)
+}
+
+priv fn prepare_time(root: std.json.DocNode, sr: f64, mut tempi: [Tempo], mut meters: [Signature]) -> bool needs { Dsp } {
+    let bpm = number(root, "bpm", 112.0)
+    if bpm < 30.0 || bpm > 300.0 { return false }
+    tempi[0] = Tempo { bpm: bpm, scale: 1.0 / sr }
+    meters[0] = Signature {}
+    let Option.Some(c) = root.get("conductor") else { return true }
+    if c.get("tempos") is Option.Some(points) {
+        let it = points.elems()
+        let i = 0u64
+        let sum = 0.0f64
+        let error = 0.0f64
+        while it.next(points) is Option.Some(n) {
+            let a = tempi[i]
+            let b = tempo_node(n)
+            if b.beat <= a.beat || b.bpm < 30.0 || b.bpm > 300.0 { return false }
+            let dt = duration(a, b, b.beat)
+            if i == 0 { b.origin = dt } else {
+                let delta = dt - error
+                let next = sum + delta
+                error = (next - sum) - delta
+                sum = next
+                b.origin = tempi[1].origin + sum
+            }
+            if b.ramp != 0 && b.bpm != a.bpm {
+                let slope = (b.bpm - a.bpm) / (60.0 * (b.beat - a.beat))
+                if !slope.is_finite() { return false }
+                tempi[i].slope = slope
+                tempi[i].scale = 2.0 * Dsp.expm1(0.5 / sr * slope) / slope
+            }
+            b.scale = 1.0 / sr
+            i += 1
+            tempi[i] = b
+        }
+    }
+    if c.get("meters") is Option.Some(points) {
+        let it = points.elems()
+        let i = 0u64
+        while it.next(points) is Option.Some(n) {
+            let a = meters[i]
+            let beat = number(n, "beat", -1.0)
+            let num = unsigned(n, "numerator", 0)
+            let den = unsigned(n, "denominator", 0)
+            if beat < a.beat || num == 0 || num > 255 || den == 0 || den > 128 || (den & (den - 1)) != 0 { return false }
+            let whole = ((beat - a.beat) / a.width).floor()
+            let extra: f64 = if a.beat + whole * a.width < beat { 1.0 } else { 0.0 }
+            let pulse = 4.0 / den.to_f64()
+            i += 1
+            meters[i] = Signature { beat: beat, pulse: pulse, width: pulse * num.to_f64(), index: a.index + whole + extra }
+        }
+    }
+    true
+}
+
+priv fn tempo_index(t: [Tempo], at: f64, seconds: bool) -> u64 {
+    let lo = 0u64
+    let hi = t.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        let pos = if seconds { t[mid].origin } else { t[mid].beat }
+        if pos <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+@export("cadence_audio_seconds")
+pub fn to_seconds(t: [Tempo], beat: f64) -> f64 needs { Dsp } {
+    let i = tempo_index(t, beat, false)
+    let next = if i + 1 < t.len() { t[i + 1] } else { Tempo {} }
+    t[i].origin + duration(t[i], next, beat)
+}
+
+@export("cadence_audio_beat")
+pub fn to_beat(t: [Tempo], seconds: f64) -> f64 needs { Dsp } {
+    let i = tempo_index(t, seconds, true)
+    let a = t[i]
+    let dt = seconds - a.origin
+    let offset = dt * a.bpm / 60.0
+    if a.slope != 0.0 && dt > 0.0 {
+        let b = t[i + 1]
+        let x = (b.bpm - a.bpm) * dt / (60.0 * (b.beat - a.beat))
+        if x != 0.0 { return a.beat + offset * (Dsp.expm1(x) / x) }
+    }
+    a.beat + offset
+}
+
+priv fn measure(meters: [Signature], beat: f64) -> Signature {
+    let lo = 0u64
+    let hi = meters.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if meters[mid].beat <= beat { lo = mid } else { hi = mid }
+    }
+    let m = meters[lo]
+    let n = ((beat - m.beat) / m.width).floor().max(0.0)
+    let end = m.beat + (n + 1.0) * m.width
+    m.beat += n * m.width
+    m.index += n
+    if hi < meters.len() { end = end.min(meters[hi].beat) }
+    m.width = end - m.beat
+    m
+}

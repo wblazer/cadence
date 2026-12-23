@@ -1,0 +1,11 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct GridInsert {
+    wet: f32 = 0.0
+}
+
+fn grid_insert(mut fx: GridInsert, input: [f32; 2], beat: f64, smooth: f32) -> [f32; 2] {
+    input
+}
