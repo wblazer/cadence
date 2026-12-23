@@ -1,0 +1,187 @@
+namespace host
+
+priv struct IdeasScore {
+    next: u64
+    clips: u64 = 0
+    notes: u64 = 0
+    copies: Vec<str> = []
+    removals: Vec<str> = []
+    edits: Vec<str> = []
+    rates: Map<u64,u64> = Map.new()
+}
+
+priv fn ideas_cut_notes(mut score: IdeasScore, c: IdeasClip, swing: f32, from: f64, start: f64, length: f64, keep: bool) -> Vec<IdeasNote> fails { IdeasError } {
+    let notes: Vec<IdeasNote> = []
+    for n in c.notes {
+        let lo = n.start.max(from)
+        let hi = (n.start+n.length).min(from+length)
+        if hi <= lo+1e-8 { continue }
+        let at = lo-from
+        let held = if lo == n.start && hi >= n.start+n.length-1e-8 { n.length } else { hi-lo }
+        ideas_require(held >= 1.0/3840.0,"A cut leaves too little of a note in “${c.name}”. Move the boundary.")?
+        if ideas_onset(start+at,swing) >= start+length && ideas_onset(c.start+n.start,swing) < c.start+c.length {
+            fail IdeasError { reason: "Swing would push a note out of “${c.name}”. Move the cut or reduce swing." }
+        }
+        score.notes += 1
+        ideas_require(score.notes <= 65536,"This order needs more than 65536 notes.")?
+        if !keep { notes.push(IdeasNote { start: at, length: held, pitch: n.pitch, velocity: n.velocity }) }
+    }
+    notes
+}
+
+priv fn ideas_cut_audio(score: IdeasScore, clock: str, c: IdeasClip, from: f64, to: f64, whole: bool) -> str fails { IdeasError } {
+    let audio = c.audio.clone()
+    if !whole {
+        let offset = model_seconds_at(clock,c.start)
+        let lo = model_seconds_at(clock,from)-offset
+        let hi = model_seconds_at(clock,to)-offset
+        let duration = model_seconds_at(clock,c.start+c.length)-offset
+        audio = model_audio_slice(audio,lo,hi,duration)
+        let rate = score.rates.get(j_u64(audio,"source")) ?? 0u64
+        ideas_require((hi-lo)*j_f64(audio,"speed")*rate.to_f64() >= 1.0-1e-8,"A cut leaves less than one frame in “${c.name}”.")?
+    }
+    audio = j_set(j_set(audio,"original",""),"print_end","")
+    for field in ["fade_in_range","fade_out_range"] {
+        if j_get(audio,field) == "" { audio = j_set(audio,field,"[0.0,1.0]") }
+    }
+    audio
+}
+
+priv fn ideas_cut_clip(mut score: IdeasScore, clock: str, track: u64, c: IdeasClip, runs: Vec<IdeasRun>, swing: f32) fails { IdeasError } {
+    let stop = c.start+c.length
+    let reuse = runs.len()
+    for i in 0u64..runs.len() {
+        if runs[i].from <= c.start+1e-8 && stop <= runs[i].to+1e-8 { reuse = i; break }
+    }
+    if reuse == runs.len() { score.removals.push("{\"op\":\"remove_clip\",\"clip\":${c.id}}") }
+    let copy = c.takes != "null" || j_u64(c.audio,"print_end") > 0 || j_get(c.audio,"original").starts_with("{")
+    for i in 0u64..runs.len() {
+        let r = runs[i]
+        let from = r.from.max(c.start)
+        let to = r.to.min(stop)
+        if from+1e-8 >= to { continue }
+        score.clips += 1
+        ideas_require(score.clips <= 4096,"This order needs too many clips (limit 4096).")?
+        let start = r.start+(from-r.from)
+        let muted = r.mute || c.muted
+        let keep = i == reuse
+        let id = if keep { c.id } else { score.next }
+        let whole = from <= c.start+1e-8 && to >= stop-1e-8
+        let length = if whole { c.length } else { to-from }
+        ideas_require(length >= 1.0/3840.0,"A cut leaves too little of “${c.name}”. Move the boundary.")?
+        let notes = ideas_cut_notes(mut score,c,swing,from-c.start,start,length,keep)?
+        if !keep {
+            score.next += 1
+            if copy {
+                score.copies.push("{\"op\":\"duplicate_clip\",\"clip\":${c.id},\"id\":$id,\"start\":${std.json.encode(c.start)}}")
+            } else {
+                score.edits.push(j_set(ideas_clip(track,start,length,c.name,notes),"id","$id"))
+                if c.performance != "[]" {
+                    let sliced = model_performance_slice("{\"performance\":${c.performance}}",from-c.start,length)
+                    let points = j_get(sliced,"performance")
+                    if points != "" && points != "[]" { score.edits.push("{\"op\":\"performance\",\"clip\":$id,\"points\":$points}") }
+                }
+            }
+        }
+        let update = ""
+        if !keep && c.audio != "null" {
+            let audio = ideas_cut_audio(score,clock,c,from,to,whole)?
+            update = ",\"length\":${std.json.encode(length)},\"audio\":$audio"
+        }
+        if (keep || copy) && (start-c.start).abs() > 1e-8 { update.push(",\"start\":${std.json.encode(start)}") }
+        if !update.is_empty() || muted != (keep && c.muted) {
+            score.edits.push("{\"op\":\"clip\",\"clip\":$id,\"muted\":$muted$update}")
+        }
+        ideas_require(score.copies.len()+score.edits.len()+score.removals.len() <= 1022,"Too many cuts for one take. Use fewer or longer sections.")?
+    }
+}
+
+priv fn ideas_order(p: IdeasSong, order: Vec<IdeasBlock>) -> (f64,f64) fails { IdeasError } {
+    let audible = ideas_audible(p)
+    let length = 0.0f64
+    let changed = -1.0f64
+    let music = false
+    let tracks: Set<u64> = Set.new()
+    for t in p.tracks { tracks.insert(t.id) }
+    for i in 0u64..order.len() {
+        let b = order[i]
+        let n = i+1
+        ideas_require(b.start >= 0.0 && b.beats >= 0.0625 && b.start+b.beats <= p.length+1e-8,"Section $n must fit the original and span at least 1/16 beat.")?
+        ideas_require(b.mute.len() <= p.tracks.len(),"Too many mutes in section $n.")?
+        let mute: Set<u64> = Set.new()
+        for id in b.mute {
+            ideas_require(tracks.contains(id) && mute.insert(id),"Unknown or duplicate track $id in section $n.")?
+        }
+        let s = ideas_section(p,audible,b)
+        if !s.layers.is_empty() {
+            let any = false
+            for id in s.layers { if !mute.contains(id) { any = true; break } }
+            ideas_require(any,"Leave a layer playing in section $n.")?
+            music = true
+        }
+        if changed < 0.0 && ((b.start-length).abs() > 1e-8 || !b.mute.is_empty()) { changed = length }
+        length += b.beats
+    }
+    ideas_require(length >= 0.25 && length <= 16384.0,"Keep the song within 0.25–16384 beats.")?
+    ideas_require(music,"Nothing would play. Check the sections, mute, solo and gain.")?
+    (length,if changed < 0.0 { length } else { changed })
+}
+
+priv fn ideas_form(h: Host, p: IdeasSong, command: str) -> IdeasPlan fails { IdeasError } {
+    let raw = j_get(command,"order")
+    let entries = j_items(raw)
+    ideas_require(!entries.is_empty() && entries.len() <= 64,"Choose 1–64 sections.")?
+    for entry in entries {
+        for key in j_keys(entry) { ideas_require(host_one_of(key,["start","beats","mute"]),"Unknown section field '$key'")? }
+    }
+    let order = std.json.decode<Vec<IdeasBlock>>(raw) catch { std.json.Bad { .. } => { fail IdeasError { reason: "Invalid form order" } } }
+    let (length,changed) = ideas_order(p,order)?
+    let timeline = ideas_runs(order,0)
+    let score = IdeasScore { next: h.next_id }
+    let clock = ideas_timing(h.clock,p.length,timeline,mut score.edits)?
+    let rates_loaded = false
+    for t in p.tracks {
+        let runs = ideas_runs(order,t.id)
+        for c in t.clips {
+            if !rates_loaded && c.audio != "null" {
+                for source in j_items(j_get(h.project,"media")) {
+                    score.rates.insert(j_u64(source,"id"),j_u64(j_get(source,"sample"),"sample_rate"))
+                }
+                rates_loaded = true
+            }
+            if c.muted { ideas_cut_clip(mut score,h.clock,t.id,c,timeline,p.swing)? }
+            else { ideas_cut_clip(mut score,h.clock,t.id,c,runs,p.swing)? }
+        }
+        if timeline.len() != 1 || timeline[0].from != 0.0 || (length-p.length).abs() > 1e-8 {
+            ideas_automate(mut score.edits,t,timeline)?
+        }
+    }
+    ideas_require(!score.edits.is_empty() || !score.removals.is_empty() || (length-p.length).abs() > 1e-8,"That’s the original. Repeat, move or change a section first.")?
+    ideas_require(score.copies.len()+score.edits.len()+score.removals.len() <= 1022,"Too many cuts for one take. Use fewer or longer sections.")?
+    let edits = move score.copies
+    for edit in score.removals { edits.push(edit.clone()) }
+    for edit in score.edits { edits.push(edit.clone()) }
+    edits.push("{\"op\":\"length\",\"beats\":${std.json.encode(length)}}")
+    edits.push("{\"op\":\"loop\",\"start\":0,\"end\":${std.json.encode(length)},\"enabled\":${p.looping}}")
+    let bars = model_bars_until(clock,length)
+    let units = "${ideas_fixed(length)} beats"
+    if (length-model_bar_start(clock,bars)).abs() < 1e-8 { units = if bars == 1 { "1 bar" } else { "$bars bars" } }
+    let start = (changed-4.0).max(0.0)
+    if !j_items(j_get(j_get(clock,"conductor"),"meters")).is_empty() {
+        let bar = ideas_measure(clock,changed)
+        start = if bar == 0 { 0.0f64 } else { model_bar_start(clock,bar-1) }
+    }
+    let plural = if order.len() == 1 { "" } else { "s" }
+    let looping = if p.looping { "on" } else { "off" }
+    IdeasPlan { label: "Form · $units · ${order.len()} section$plural",
+        summary: "$units · ${score.clips} clips · whole song loop $looping", start, beats: length.max(p.length)-start, edits: move edits }
+}
+
+priv fn ideas_focus_form(mut h: Host, at: f64, preferred: u64) {
+    let p = std.json.decode<IdeasSong>(h.project) catch { std.json.Bad { .. } => return }
+    let i = ideas_measure(h.clock,at)
+    let start = model_bar_start(h.clock,i)
+    let bar = IdeasBlock { start, beats: model_bar_start(h.clock,i+1)-start }
+    let section = ideas_section(p,ideas_audible(p),bar,preferred,at)
+    if section.focus != 0 { let _ = host_select(mut h,"{\"clip\":${section.focus}}",false) }
+}

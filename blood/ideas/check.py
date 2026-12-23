@@ -56,6 +56,31 @@ def chords(desk, original):
         print(take["summary"], "A/B, Keep and Undo OK")
 
 
+def form(desk, original):
+    before = desk.generation
+    auto = desk.command("form_chart")
+    bars = desk.command("form_chart", bars=1)
+    assert auto["shape"] == "Song arc" and len(auto["suggested"]) == 7
+    assert auto["roles"] == ["Intro", "Groove", "Band", "Break", "Lift", "Return", "Coda"]
+    assert [b["beats"] for b in bars["original"]] == [4, 3.5, 3.5, 3, 2]
+    assert [s["notes"] for s in bars["sections"]] == [26, 25, 25, 23, 14]
+    reject(desk, "form_chart", bars=0)
+    for order in [[], bars["original"], [{"start": 0, "beats": 17}],
+                  [{"start": 0, "beats": 4, "mute": [1, 1]}],
+                  [{"start": 0, "beats": 4, "mute": bars["sections"][0]["layers"]}]]:
+        reject(desk, "form", order=order)
+    assert desk.generation == before
+    take = desk.command("form", order=auto["suggested"])
+    assert take["length"] == take["cue"]["timeline_beats"] == 62
+    assert not desk.command("listen", side="b", start=46, beats=2)["analysis"]["silent"]
+    song = compare(desk, original, take)
+    assert [t["id"] for t in song["tracks"] if t["clips"] and t["clips"][0]["muted"]] == auto["suggested"][0]["mute"]
+    assert song["conductor"] != original["conductor"]
+    assert song["loop_end"] == 62 and not song["looping"]
+    assert song["tracks"][0]["clips"][0]["performance"]
+    print(take["summary"], "mixed meters, B-only late Listen, expression, mutes and Undo OK")
+
+
 def ideas(desk, original):
     reject(desk, "idea", kind="start")
     reject(desk, "idea", kind="answer", clip=99999999)
@@ -108,6 +133,7 @@ def main(exe, sessions):
             desk.pulse()
             original = desk.command("project")
             chords(desk, original)
+            form(desk, original)
             ideas(desk, original)
         finally:
             desk.close()

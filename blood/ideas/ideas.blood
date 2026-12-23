@@ -207,6 +207,17 @@ priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostI
     let p = std.json.decode<IdeasSong>(h.project) catch {
         std.json.Bad { .. } => { fail IdeasError { reason: "Cannot read the song for Ideas" } }
     }
+    if op == "form_chart" { return Reply { data: ideas_chart(p,h.clock,command)? } }
+    if op == "form" {
+        let preferred = h.track
+        let plan = ideas_form(h,p,command)?
+        let reply = ideas_stage(mut h,plan,agent)
+        if reply.error == "" {
+            ideas_focus_form(mut h,plan.start,preferred)
+            reply.data = j_set(reply.data,"length",std.json.encode(h.length))
+        }
+        return reply
+    }
     let raw = j_get(command,"clip")
     let id = h.clip
     if raw != "" && raw != "null" {
