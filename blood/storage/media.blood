@@ -41,8 +41,7 @@ priv fn storage_stream(path: str, sample: str, out: i32, collect: bool, mut peak
     let frames = j_u64(disk,"frames")
     let rate = j_u64(sample,"sample_rate")
     let want = j_get(disk,"crc32")
-    if !path.starts_with("/") || !storage_audio_id(j_str(disk,"id")) || frames == 0 || frames > 536870906 ||
-        rate < 8000 || rate > 192000 || want == "" || j_get(sample,"pcm_f32le") != "" {
+    if !path.starts_with("/") || storage_binding(sample) == "" {
         return Reply { error: "Invalid external media description for ${j_str(sample,"name")}." }
     }
     let dir = StorageOS.dir(storage_dir(path),0)
@@ -114,39 +113,87 @@ priv fn storage_copy_audio(source: str, sample: str, target: str, name: str) -> 
     Reply { error: move installed.error }
 }
 
-priv fn storage_media(project: str, source: str, cache: str, target: str) -> Reply needs { StorageOS } {
-    let peaks: Vec<ViewDiskPeaks> = []
-    storage_media_files(project,source,cache,target,mut peaks)
+priv const STORAGE_RELINK: str = "Missing or damaged audio. Import the original recording or its collected WAV to relink, then use Save As."
+
+priv fn storage_binding(sample: str) -> str {
+    let disk = j_get(sample,"disk")
+    let id = j_str(disk,"id")
+    let frames = j_u64(disk,"frames")
+    let crc = j_u64(disk,"crc32")
+    let rate = j_u64(sample,"sample_rate")
+    if !storage_audio_id(id) || frames == 0 || frames > 536870906 || crc > 4294967295 ||
+        j_get(disk,"crc32") != "$crc" || rate < 8000 || rate > 192000 || j_get(sample,"pcm_f32le") != "" { return "" }
+    "{\"id\":\"$id\",\"frames\":$frames,\"crc32\":$crc,\"sample_rate\":$rate}"
 }
 
-priv fn storage_media_files(project: str, source: str, cache: str, target: str, mut peaks: Vec<ViewDiskPeaks>) -> Reply needs { StorageOS } {
-    if !project.contains("\"disk\"") && !project.contains("\\u") { return Reply {} }
+priv fn storage_samples(project: str) -> Vec<str> {
+    if !project.contains("\"disk\"") && !project.contains("\\u") { return [] }
     let samples: Vec<str> = []
     for item in j_items(j_get(project,"media")) { samples.push(j_get(item,"sample")) }
-    for track in j_items(j_get(project,"tracks")) { samples.push(j_get(j_get(track,"patch"),"sample")) }
-    if j_get(project,"patch") != "" { samples.push(j_get(j_get(project,"patch"),"sample")) }
-    let found = false
-    for sample in samples {
+    let tracks = j_get(project,"tracks")
+    for track in j_items(tracks) { samples.push(j_get(j_get(track,"patch"),"sample")) }
+    if tracks == "" { samples.push(j_get(j_get(project,"patch"),"sample")) }
+    samples
+}
+
+pub fn storage_offline(h: Host, sample: str) -> bool {
+    h.storage.offline.len() > 0 && h.storage.offline.contains(storage_binding(sample))
+}
+
+pub fn storage_missing(h: Host, project: str) -> str {
+    if h.storage.offline.len() == 0 { return "[]" }
+    let active: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for sample in storage_samples(project) {
+        let key = storage_binding(sample)
+        if h.storage.offline.contains(key) && seen.insert(key.clone()) { active.push(move key) }
+    }
+    j_array(active)
+}
+
+priv struct StorageScan {
+    peaks: Vec<ViewDiskPeaks> = []
+    offline: Set<str> = Set.new()
+}
+
+priv fn storage_media(project: str, source: str, cache: str, target: str) -> Reply needs { StorageOS } {
+    let scan = StorageScan {}
+    storage_media_files(project,source,cache,target,mut scan)
+}
+
+priv fn storage_media_files(project: str, source: str, cache: str, target: str, mut scan: StorageScan) -> Reply needs { StorageOS } {
+    let seen: Map<str,str> = Map.new()
+    for sample in storage_samples(project) {
         let disk = j_get(sample,"disk")
         if disk == "" || disk == "null" { continue }
         let id = j_str(disk,"id")
-        if !storage_audio_id(id) { return Reply { error: "Invalid media ID." } }
+        let key = storage_binding(sample)
+        if key == "" { return Reply { error: "Invalid external media description." } }
         let name = "$id.wav"
-        let path = if source != "" && storage_current("$source/$name") != "" { "$source/$name" } else { "$cache/$name" }
-        let duplicate = false
-        for wave in peaks {
-            if wave.id != id { continue }
-            if wave.frames != j_u64(disk,"frames") || wave.crc32 != j_u64(disk,"crc32") || wave.rate != j_u64(sample,"sample_rate") {
-                return Reply { error: "Conflicting references to $name." }
-            }
-            duplicate = true
-            break
+        let previous = seen.lookup(id) ?? ""
+        if previous != "" {
+            if previous != key { return Reply { error: "Conflicting references to $name." } }
+            continue
         }
-        if duplicate { continue }
-        let copied = if target == "" { storage_stream(path,sample,-1,true,mut peaks) } else { storage_copy_audio(path,sample,target,name) }
-        if copied.error != "" { return copied }
-        found = true
+        seen.insert(id.clone(),key.clone())
+        let path = "$source/$name"
+        let stamp = if source == "" { "" } else { storage_current(path) }
+        if source != "" && stamp == "" && !storage_unused(source) && !storage_unused(path) {
+            return Reply { error: "Unsafe or unreadable audio: $path. Use a regular file, not a link." }
+        }
+        if target == "" {
+            if stamp != "" {
+                let loaded = storage_stream(path,sample,-1,true,mut scan.peaks)
+                if loaded.error == "" { continue }
+                if storage_current(path) != stamp { return loaded }
+            }
+            scan.offline.insert(move key)
+        } else {
+            let from = if stamp == "" { "$cache/$name" } else { path.clone() }
+            let copied = storage_copy_audio(from,sample,target,name)
+            if copied.error != "" { return copied }
+        }
     }
-    if found && !target.is_empty() { return Reply { data: j_quote(target) } }
+    if seen.len() > 0 && !target.is_empty() { return Reply { data: j_quote(target) } }
     Reply {}
 }

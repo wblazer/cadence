@@ -61,14 +61,14 @@ priv fn storage_remembered(memory: StorageMemory, reference: StoragePage, base: 
     now
 }
 
-priv fn storage_resume(mut h: Host, page: StoragePage, base: str, next: u64, path: str, move peaks: Vec<ViewDiskPeaks>) -> bool needs { HostIO } fails { StorageProblem } {
+priv fn storage_resume(mut h: Host, page: StoragePage, base: str, next: u64, path: str) -> bool needs { HostIO } fails { StorageProblem } {
     let (memory,stamp) = storage_recall(h.storage.root,path)
     let latest = storage_remembered(memory,page,base,next) catch { StorageProblem { .. } => return false }
     let previous = storage_page(memory.past[0].text,latest.music.project,next) catch { StorageProblem { .. } => return false }
     let incoming = storage_page(page.text,latest.music.project,next)?
     let restored = storage_merge(previous.music.project,latest.music.project,incoming.music.project) ?? ""
     if restored == incoming.music.project && page.text != previous.text { return false }
-    let result = storage_replace(mut h,latest.music.project,"","$path.cadence","",false,move peaks)
+    let result = storage_replace(mut h,latest.music.project,"","$path.cadence.media","",false)
     storage_require(result.error == "",result.error)?
     h.score_path = path.clone()
     h.storage.link.memory_stamp = stamp.clone()

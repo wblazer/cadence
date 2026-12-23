@@ -1,0 +1,77 @@
+namespace host
+
+test "unavailable disk sources are scoped to a validated open, including Save As and history" {
+    provide { HostIO } {
+        let h = Host {}
+        assert storage_start(mut h).error == ""
+        defer { storage_stop(mut h) }
+        let root = h.storage.root.clone()
+        let original = storage_read("$root/lost.cadence",STORAGE_LIMIT).text
+        let source = j_get(j_items(j_get(original,"media"))[0],"sample")
+        let patch = j_get(j_get(j_items(j_get(original,"tracks"))[0],"patch"),"sample")
+        let expected = storage_read("$root/expected.json",4096).text
+        assert storage_missing(h,original) == "[]"
+        for name in ["lost","empty","broken","header","invalid"] {
+            let opened = storage_load(mut h,"$root/$name.cadence",false)
+            if opened.error != "" { std.sys.Stdio.eprintln(opened.error) }
+            assert opened.error == "" && opened.message.contains("Save As")
+            assert h.project == original && h.wave_media.len() == 0
+            assert storage_missing(h,h.project) == expected
+            assert storage_offline(h,source) && storage_offline(h,patch)
+            assert !storage_offline(h,j_set(source,"sample_rate","8000"))
+            for key in ["id","frames","crc32"] {
+                let disk = j_set(j_get(source,"disk"),key,"0")
+                assert !storage_offline(h,j_set(source,"disk",disk))
+            }
+            assert storage_save(mut h,"$root/no.cadence",false).error != ""
+            assert storage_backup(mut h) != ""
+            assert storage_action(mut h,"link_score","{\"path\":${j_quote("$root/no.score")}}").error != ""
+        }
+        let prior = h.storage.media.clone()
+        let generation = h.generation
+        for name in ["conflict","badcrc","badid","symlink","hardlink","folder","pipe","indirect/path/real"] {
+            let rejected = storage_load(mut h,"$root/$name.cadence",false)
+            if rejected.error == "" { std.sys.Stdio.eprintln(name) }
+            assert rejected.error != ""
+            assert h.generation == generation && h.storage.media == prior && storage_missing(h,h.project) == expected
+        }
+        h.recording = true
+        assert storage_load(mut h,"$root/real.cadence",false).error != ""
+        h.recording = false
+        assert h.generation == generation && h.storage.media == prior && storage_missing(h,h.project) == expected
+        let repaired = storage_read("$root/repaired.cadence",STORAGE_LIMIT).text
+        assert storage_missing(h,repaired) == "[]"
+        assert host_commit(mut h,repaired,"Relink").error == ""
+        assert storage_save(mut h,"$root/fixed.cadence",false).error == "" && !h.dirty
+        let stamp = h.storage.stamp.clone()
+        assert host_travel(mut h,true).error == "" && h.dirty && h.project == original
+        assert storage_missing(h,h.project) == expected && h.storage.media == "$root/fixed.cadence.media"
+        assert storage_save(mut h,"$root/fixed.cadence",true).error != "" && storage_current("$root/fixed.cadence") == stamp
+        assert host_travel(mut h,false).error == "" && !h.dirty && h.project == repaired
+        assert storage_missing(h,h.project) == "[]" && h.storage.stamp == stamp
+        assert storage_save(mut h,"$root/fixed.cadence",true).error == ""
+        assert storage_load(mut h,"$root/real.cadence",false).error == ""
+        assert storage_missing(h,original) == "[]" && h.wave_media.len() == 1 && !storage_offline(h,source)
+        assert storage_load(mut h,"$root/lost.cadence",true).error == "" && h.dirty && h.path == ""
+        assert storage_offline(h,source)
+        assert storage_new(mut h,"{}").error == "" && !storage_offline(h,source)
+        assert host_commit(mut h,j_set(h.project,"name","\"Draft\""),"Rename").error == ""
+        storage_tick(mut h)
+        h.now += 949
+        storage_tick(mut h)
+        assert storage_unused("$root/Last session.cadence")
+        h.now += 1
+        storage_tick(mut h)
+        assert storage_read("$root/Last session.cadence",STORAGE_LIMIT).text == h.project
+        let score = "$root/test.score"
+        assert storage_action(mut h,"open","{\"path\":${j_quote(score)}}").error == ""
+        let before = h.generation
+        let outside = std.text.replace(h.storage.link.page.text,"D5 E5!","D5 C5!")
+        let edit = storage_atomic(score,outside,h.storage.link.page.stamp)
+        assert edit.error == "" && outside != h.storage.link.page.text
+        h.storage.link.page.stamp = edit.stamp.clone()
+        assert storage_action(mut h,"save","{}").error != ""
+        for _ in 0..12 { h.now += 100; storage_tick(mut h) }
+        assert h.generation > before && !h.score_trouble && h.storage.link.page.text == outside
+    }
+}
