@@ -39,6 +39,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running stretch by job ID from inspect.stretch. This never discards a ready B.", false),
         agent_spec("export", "name:s format:wav sample_rate:u range:range if_side:side start:n end:n tail:tail preview:b overwrite:b", "Export WAV to the managed Exports folder. Use preview:true to calculate size without writing. Selection means clip bounds, not solo. Ask before writing or replacing. Pin if_revision and if_side.", false),
         agent_spec("variation", "clip:u offset:u limit:limit", "Compare A and B by stable IDs regardless of the selected side. Pass clip and offset to page changed rows.", true),
+        agent_spec("takes", "!clip:u offset:u limit:limit", "Page the heard audio clip's take lanes and comp picks, not an editor draft. Use propose with a comp edit to audition a change. No microphone access.", true),
         agent_spec("edit", "label:s !edits:edits", "Apply one ordered edit batch immediately as one undo step. Ask first; prefer propose.", false),
         agent_spec("propose", "!label:s !edits:edits", "Stage a named batch as B, leaving A intact. Check variation and let the musician choose.", false),
         agent_spec("sketch", "!cells:s !start:n repeats:repeats", "Stage a line of score cells (E4:1/2 G4:1/2 D5 B4 G4) as ordinary editable notes on a new Linen Tines track in B. Up to 120 bytes and 64 beats including repeats; start is in project beats. Let the musician decide whether to keep.", false),

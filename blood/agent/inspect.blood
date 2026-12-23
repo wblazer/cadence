@@ -209,6 +209,7 @@ pub fn agent_status(h: Host) -> str {
     let dragging = h.now < h.hand_until || (!h.midi.panel && midi_busy(h))
     out.push(",\"selection\":$selection,\"selected_note_count\":${h.notes.len()},\"dragging\":$dragging,\"transport\":${host_transport(h)},\"view\":${host_view(h)},\"undo\":$undo,\"redo\":${agent_get(history,"redo","null")},\"dirty\":${h.dirty},\"variation\":${agent_variation_info(h)}")
     out.push(",\"stretch\":${imports_status(h)}")
+    out.push(",\"take_editor\":${takes_status(h)}")
     if h.midi.panel { out.push(",\"editing_dialog\":true") }
     if !missing.is_empty() {
         out.push(",\"missing_media\":${j_array(missing)},\"relink\":\"Import the matching original audio or collected WAV for each missing source, then save under a new name.\"")

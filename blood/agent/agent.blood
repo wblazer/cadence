@@ -51,6 +51,7 @@ pub fn agent_stage(mut h: Host, label: str, project: str, edits: str, created: s
     }
     h.agent.created = created.clone()
     h.agent.edits = edits.clone()
+    host_cue_edits(mut h,edits)
     h.agent.phrase = "null"
     h.agent.pending_links = ""
     h.agent.entry = host_entry(host_original(h),project,prior,h.index,label,agent,h.generation)
