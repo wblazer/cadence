@@ -82,6 +82,46 @@ def smf(*tracks, tpq=480):
             + b"".join(b"MTrk" + struct.pack(">I", len(t)) + t for t in tracks))
 
 
+def vlq(n):
+    out = [n % 128]
+    while n >= 128:
+        n //= 128
+        out.insert(0, 128 + n % 128)
+    return bytes(out)
+
+
+def native_map(s):
+    clock = {"tempos":[{"beat":2,"bpm":90,"ramp":True}],
+             "meters":[{"beat":0,"numerator":7,"denominator":8}]}
+    tag = b"}CadenceTime:1:" + json.dumps([120,clock]).encode()
+    data = b"\0\xff\x7f" + vlq(len(tag)) + tag + bytes.fromhex("00 ff5804 07030c08 00 ff5103 07a120")
+    step = int(960 * math.sqrt(.0008 / (60*15/90**2)))
+    last = 0
+    tick = 1
+    written = 500000/960
+    while tick < 1920:
+        end = min(1920, tick+step)
+        seconds = -4*math.log1p(-end/(960*8))
+        micros = round((seconds*1e6-written)*960/(end-tick))
+        data += vlq(tick-last) + b"\xff\x51\x03" + micros.to_bytes(3,"big")
+        written += micros*(end-tick)/960
+        last, tick = tick, end
+    data += vlq(tick-last) + bytes.fromhex("ff5103 0a2c2b 00 ff2f00")
+    notes = bytes.fromhex("00 903c40 8740 803c00 00 ff2f00")
+    path = s.imports / "timing.midi"
+    path.write_bytes(smf(data,notes,tpq=960))
+    s.agent("import", name=path.name)
+    doc = s.saved()[1]
+    assert doc["bpm"] == 120 and doc["conductor"] == clock, doc["conductor"]["tempos"][:3]
+    s.send("undo")
+    path.write_bytes(smf(data.replace(bytes.fromhex("07a120"),bytes.fromhex("0927c0"),1),notes,tpq=960))
+    s.agent("import", name=path.name)
+    doc = s.saved()[1]
+    assert doc["bpm"] == 100 and len(doc["conductor"]["tempos"]) > 10
+    s.send("undo")
+    print("SMF 960 PPQN: restored tagged 7/8 linear ramp; changed standard tempo wins over stale tag")
+
+
 def midi(s):
     path = s.root / "controls.mid"
     clock = bytes.fromhex("00 ff5103 07a120 00 ff5804 03021808 8360 ff5103 0f4240 00 ff2f00")
@@ -144,6 +184,7 @@ def codecs(s):
     before = s.generation
     receipt = s.agent("import", name="Room.FLAC", alongside=["Room.AIFF", "Room.MP3"], beat=2)
     assert len(receipt["created"]["clips"]) == 3 and s.generation == before+1
+    assert receipt["selection"]["clip"] == receipt["created"]["clips"][0]
     _, song = s.saved()
     assert len(song["tracks"]) == 4
     s.send("undo")
@@ -238,4 +279,4 @@ def run(exe, tests):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], [midi, codecs, disk, microphone])
+    run(sys.argv[1], [midi, native_map, codecs, disk, microphone])

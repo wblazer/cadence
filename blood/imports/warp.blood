@@ -107,7 +107,14 @@ fn imports_frames(sample: str) -> u64 {
     if count == 0 { imports_embedded(sample) } else { count }
 }
 
-fn imports_region(original: str) -> str { j_set(j_set(original,"seconds",""),"linear_pitch","") }
+fn imports_region(original: str) -> str {
+    let audio = j_set(j_set(original,"seconds",""),"linear_pitch","")
+    for key in ["fade_in_range","fade_out_range"] {
+        let range = std.json.decode<Vec<f64>>(j_get(audio,key)) ?? []
+        if range.len() == 2 && range[0] == 0.0 && range[1] == 1.0 { audio = j_set(audio,key,"") }
+    }
+    audio
+}
 
 fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem } {
     let id = ask.clip ?? h.clip
@@ -143,9 +150,9 @@ fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem
         p.input = imports_region(original)
         p.duration = p.seconds
     } else if musical {
-        imports_require(ask.seconds is .None,"Choose only one length")?
+        imports_require(ask.seconds is .None,"Choose one target: positive bars, beats, seconds or restore")?
         if ask.bars is .Some(bars) {
-            imports_require(ask.beats is .None && bars > 0 && bars <= 524288,"Choose a positive bar count without beats")?
+            imports_require(ask.beats is .None && bars > 0 && bars <= 524288,"Choose one target: positive bars, beats, seconds or restore")?
             let index = model_bars_until(h.clock,start)
             if index != 0 && model_bar_start(h.clock,index) > start { index -= 1 }
             p.beats = model_bar_start(h.clock,index+bars)-start

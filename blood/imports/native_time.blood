@@ -1,0 +1,111 @@
+namespace host
+
+@derive(std.Json, Copy)
+priv struct SmfMeter { beat: f64, numerator: u64, denominator: u64 }
+
+@derive(std.Json)
+priv struct SmfNative { tempos: Vec<ImportTempo> = [], meters: Vec<SmfMeter> = [] }
+
+priv fn smf_seconds(map: Vec<ImportTempo>, starts: Vec<f64>, tick: u64) -> f64 {
+    let beat = tick.to_f64()/960.0
+    let lo = 0u64
+    let hi = map.len()
+    while hi > lo+1 {
+        let mid = (lo+hi)/2
+        if map[mid].beat <= beat { lo = mid } else { hi = mid }
+    }
+    let a = map[lo]
+    let elapsed = (beat-a.beat)*60.0/a.bpm
+    if lo+1 < map.len() && map[lo+1].ramp {
+        let b = map[lo+1]
+        let ratio = (beat-a.beat)/(b.beat-a.beat)*((b.bpm-a.bpm)/a.bpm)
+        if ratio != 0.0 { elapsed *= ratio.log1p()/ratio }
+    }
+    starts[lo]+elapsed
+}
+
+priv fn smf_match(map: Vec<ImportTempo>, starts: Vec<f64>, actual: Map<u64,u64>) -> bool {
+    let expected: Map<u64,u64> = Map.new()
+    expected.insert(0,(60000000.0/map[0].bpm).round().to_u64())
+    for i in 1u64..map.len() {
+        let a = map[i-1]
+        let b = map[i]
+        let start = (a.beat*960.0).round().to_u64()
+        let end = (b.beat*960.0).round().to_u64()
+        if b.ramp && end > start && a.bpm != b.bpm {
+            let delta = (a.bpm-b.bpm).abs()/((end-start).to_f64()/960.0)
+            let bpm = a.bpm.min(b.bpm)
+            let curve = 60.0*delta/(bpm*bpm)
+            let step = ((0.0008/curve).sqrt()*960.0).floor().max(1.0).min(end.to_f64()).to_u64()
+            let cursor = start+1
+            let elapsed = smf_seconds(map,starts,cursor)
+            let residual = (elapsed-smf_seconds(map,starts,start))*1000000.0-(60000000.0/a.bpm).round()/960.0
+            while cursor < end {
+                let next = imports_min(cursor+step,end)
+                let duration = next.to_f64()/960.0-cursor.to_f64()/960.0
+                let at = smf_seconds(map,starts,next)
+                let us = (at-elapsed)*1000000.0+residual
+                let tempo = (us/duration).round().max(200000.0).min(2000000.0)
+                if (actual.lookup(cursor) ?? 0u64) != tempo.to_u64() { return false }
+                expected.insert(cursor,tempo.to_u64())
+                residual = us-tempo*duration
+                cursor = next
+                elapsed = at
+            }
+        }
+        expected.insert(end,(60000000.0/b.bpm).round().to_u64())
+    }
+    if actual.len() != expected.len() { return false }
+    for point in map {
+        let tick = (point.beat*960.0).round().to_u64()
+        if (expected.lookup(tick) ?? 0u64) != (actual.lookup(tick) ?? 0u64) { return false }
+    }
+    true
+}
+
+fn smf_native(raw: str, tempos: Map<u64,u64>, meters: Map<u64,u64>, mut batch: ImportBatch) -> bool {
+    if raw.len() > 1048576 || !j_valid(raw) { return false }
+    let parts = j_items(raw)
+    if parts.len() != 2 { return false }
+    let bpm = std.json.decode<f64>(parts[0]) ?? 0.0
+    if !(bpm >= 30.0 && bpm <= 300.0) { return false }
+    let conductor = std.json.decode<SmfNative>(parts[1]) catch { std.json.Bad { .. } => return false }
+    let signatures: Map<u64,u64> = Map.new()
+    signatures.insert(0,1026)
+    let last: f64 = -1.0
+    for m in conductor.meters {
+        let den = m.denominator
+        if !(m.beat > last && m.beat <= 16384.0 && m.beat >= 0.0 && m.numerator > 0 && m.numerator <= 255 &&
+            den > 0 && den <= 128 && (den & (den-1)) == 0) { return false }
+        let power = 0u64
+        while den > 1 { den /= 2; power += 1 }
+        last = m.beat
+        signatures.insert((m.beat*960.0).round().to_u64(),m.numerator*256+power)
+    }
+    if signatures.len() != meters.len() || (meters.lookup(0) ?? 0u64) != (signatures.lookup(0) ?? 0u64) { return false }
+    for m in conductor.meters {
+        let tick = (m.beat*960.0).round().to_u64()
+        if (meters.lookup(tick) ?? 0u64) != (signatures.lookup(tick) ?? 0u64) { return false }
+    }
+    let a = ImportTempo { beat: 0.0, bpm }
+    let map: Vec<ImportTempo> = [a]
+    let starts: Vec<f64> = [0.0]
+    let elapsed: f64 = 0.0
+    let correction: f64 = 0.0
+    for b in conductor.tempos {
+        if !(b.bpm >= 30.0 && b.bpm <= 300.0 && b.beat > a.beat && b.beat <= 16384.0) { return false }
+        let ratio = (b.bpm-a.bpm)/a.bpm
+        let span = (b.beat-a.beat)*60.0/a.bpm*(if b.ramp && ratio != 0.0 { ratio.log1p()/ratio } else { 1.0 })
+        let change = span-correction
+        let total = elapsed+change
+        correction = (total-elapsed)-change
+        elapsed = total
+        starts.push(total)
+        map.push(b)
+        a = b
+    }
+    if !smf_match(map,starts,tempos) { return false }
+    batch.end = last.max(a.beat)
+    batch.clock = "{\"bpm\":${imports_num(bpm)},\"conductor\":${std.json.encode(conductor)}}"
+    true
+}
