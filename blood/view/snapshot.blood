@@ -1,0 +1,181 @@
+namespace host
+
+priv const VIEW_LIMIT: u64 = 4194304
+
+@derive(std.Json)
+struct ViewDisk { frames: u64 }
+
+@derive(std.Json)
+struct ViewSample {
+    name: str
+    sample_rate: u64
+    pcm_f32le: str = ""
+    disk: Option<ViewDisk> = .None
+}
+
+@derive(std.Json)
+struct ViewMedia { id: u64, sample: ViewSample }
+
+@derive(std.Json)
+struct ViewClip {
+    id: u64
+    name: str = ""
+    start: f64 = 0.0
+    length: f64 = 16.0
+    muted: bool = false
+    @std.Json(raw: true) audio: str = "null"
+    @std.Json(raw: true) notes: str = "[]"
+    @std.Json(raw: true) performance: str = "[]"
+}
+
+@derive(std.Json)
+struct ViewTrack {
+    id: u64
+    name: str = "Keys"
+    color: u64 = 0
+    gain: f32 = 0.7
+    pan: f32 = 0.0
+    muted: bool = false
+    solo: bool = false
+    reverb: f32 = 0.1
+    delay: f32 = 0.0
+    sample_source: Option<u64> = .None
+    @std.Json(raw: true) print_source: str = "null"
+    @std.Json(raw: true) patch: str = "{}"
+    @std.Json(raw: true) routing: str = "{}"
+    @std.Json(raw: true) automation: str = "[]"
+    @std.Json(raw: true) inserts: str = "[]"
+    @std.Json(raw: true) plugins: str = "[]"
+    clips: Vec<ViewClip> = []
+}
+
+@derive(std.Json)
+struct ViewProject {
+    name: str = "Untitled"
+    bpm: f64 = 112.0
+    length: f64 = 64.0
+    loop_start: f64 = 0.0
+    loop_end: f64 = 64.0
+    looping: bool = true
+    metronome: bool = false
+    swing: f32 = 0.0
+    master: f32 = 0.85
+    @std.Json(raw: true) inserts: str = "[]"
+    @std.Json(raw: true) conductor: str = "{}"
+    media: Vec<ViewMedia> = []
+    tracks: Vec<ViewTrack>
+}
+
+@derive(std.Json)
+struct ViewPreset { name: str, @std.Json(raw: true) patch: str }
+
+priv fn view_voice(t: ViewTrack, instrument: str, presets: Vec<ViewPreset>) -> str {
+    let plugins = j_items(t.plugins)
+    if plugins.len() > 0 && !j_bool(plugins[0],"bypass") && j_str(plugins[0],"kind") == "instrument" {
+        return j_str(plugins[0],"name")
+    }
+    let graph = j_str(j_get(t.patch,"graph"),"name")
+    if graph != "" { return graph }
+    if instrument == "sampler" {
+        let sample = j_str(j_get(t.patch,"sample"),"name")
+        if sample != "" { return sample }
+    }
+    for preset in presets { if t.patch == preset.patch { return preset.name.clone() } }
+    match instrument {
+        "keys" => "Keys", "kit" => "Kit", "bass" => "Bass", "sub" => "Sub", "pluck" => "Pluck",
+        "pad" => "Pad", "lead" => "Lead", "bell" => "Bell", "synth" => "Synth", "sampler" => "Sampler",
+        _ => instrument.clone(),
+    }
+}
+
+priv fn view_source(s: ViewSample) -> str {
+    if s.sample_rate == 0 { return "null" }
+    let frames = if s.disk is .Some(d) { d.frames } else { s.pcm_f32le.len() * 3 / 32 }
+    let seconds = frames.to_f64() / s.sample_rate.to_f64()
+    "{\"name\":${j_quote(s.name)},\"seconds\":${std.json.encode(seconds)},\"peaks\":[]}"
+}
+
+priv fn view_sampler(t: ViewTrack, media: Vec<ViewMedia>, instrument: str) -> str {
+    if instrument != "sampler" && j_str(t.patch,"layer") != "sampler" { return "null" }
+    let embedded = std.json.decode<Option<ViewSample>>(j_get(t.patch,"sample")) ?? .None
+    if embedded is .Some(s) { return view_source(s) }
+    let id = t.sample_source ?? 0u64
+    for c in t.clips {
+        if id != 0 { break }
+        id = j_u64(c.audio,"source")
+    }
+    for m in media { if m.id == id { return view_source(m.sample) } }
+    "null"
+}
+
+priv fn view_clip(c: ViewClip, count: u64, show: bool) -> str {
+    let notes = if show { c.notes.clone() } else { "[]" }
+    let perf = if show { c.performance.clone() } else { "[]" }
+    if notes.len() + perf.len() > VIEW_LIMIT { return "" }
+    "{\"id\":${c.id},\"name\":${j_quote(c.name)},\"start\":${std.json.encode(c.start)},\"length\":${std.json.encode(c.length)},\"muted\":${c.muted},\"audio\":${c.audio != "null"},\"region\":${c.audio},\"peaks\":[],\"note_count\":${count},\"performance\":${perf},\"notes\":${notes}}"
+}
+
+priv fn view_row(t: ViewTrack, media: Vec<ViewMedia>, presets: Vec<ViewPreset>, clips: str) -> str {
+    let instrument = j_str(t.patch,"instrument")
+    if instrument == "" { instrument = "keys" }
+    let voice = view_voice(t,instrument,presets)
+    let sample = view_sampler(t,media,instrument)
+    let patch = j_set(t.patch,"sample","")
+    let row = "{\"id\":${t.id},\"name\":${j_quote(t.name)},\"voice\":${j_quote(voice)},\"color\":${t.color},\"instrument\":${j_quote(instrument)},\"muted\":${t.muted},\"solo\":${t.solo},\"gain\":${std.json.encode(t.gain)},\"pan\":${std.json.encode(t.pan)},\"reverb\":${std.json.encode(t.reverb)},\"delay\":${std.json.encode(t.delay)}"
+    "${row},\"patch\":${patch},\"sample\":${sample},\"routing\":${t.routing},\"automation\":${t.automation},\"inserts\":${t.inserts},\"plugins\":${t.plugins},\"print_source\":${t.print_source},\"clips\":${clips}}"
+}
+
+priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: str) -> str {
+    let tempos = j_get(p.conductor,"tempos")
+    let meters = j_get(p.conductor,"meters")
+    if tempos == "" { tempos = "[]" }
+    if meters == "" { meters = "[]" }
+    let out = std.text.Builder.with_capacity(4096)
+    out.push_str("{\"kind\":\"snapshot\",\"generation\":${h.generation},\"next_id\":${h.next_id},\"name\":${j_quote(p.name)},\"path\":${j_quote(h.path)},\"socket\":${j_quote(h.socket)},\"engine\":${j_quote(h.engine)},\"projects\":${j_quote(h.projects)},\"partial\":${j_quote(partial)}")
+    out.push_str(",\"score_path\":${j_quote(h.score_path)},\"score_status\":${j_quote(h.score_status)},\"score_trouble\":${h.score_trouble},\"score_conflict\":${h.score_conflict},\"side\":${j_quote(h.side)},\"proposal\":${j_quote(h.proposal)},\"undo\":${j_quote(h.undo)},\"redo\":${j_quote(h.redo)},\"dirty\":${h.dirty}")
+    out.push_str(",\"bpm\":${std.json.encode(p.bpm)},\"length\":${std.json.encode(p.length)},\"loop_start\":${std.json.encode(p.loop_start)},\"loop_end\":${std.json.encode(p.loop_end)},\"looping\":${p.looping},\"metronome\":${p.metronome},\"swing\":${std.json.encode(p.swing)},\"master\":${std.json.encode(p.master)},\"inserts\":${p.inserts},\"tempos\":${tempos},\"meters\":${meters},\"track_count\":${p.tracks.len()},\"tracks\":[")
+    for i in 0u64..p.tracks.len() {
+        let t = p.tracks[i]
+        let clips = std.text.Builder.with_capacity(512)
+        clips.push_byte('[')
+        for j in 0u64..t.clips.len() {
+            let c = t.clips[j]
+            let count = if i < h.index.tracks.len() && j < h.index.tracks[i].clips.len() && h.index.tracks[i].clips[j].id == c.id {
+                h.index.tracks[i].clips[j].notes.len()
+            } else { j_items(c.notes).len() }
+            let part = view_clip(c,count,partial != "notes" || h.clip == c.id)
+            if part == "" || out.len() + clips.len() + part.len() > VIEW_LIMIT { return "" }
+            if j > 0 { clips.push_byte(',') }
+            clips.push_str(part)
+        }
+        clips.push_byte(']')
+        if i > 0 { out.push_byte(',') }
+        out.push_str(view_row(t,p.media,presets,clips.finish()))
+        if out.len() + 2 > VIEW_LIMIT { return "" }
+    }
+    out.push_str("]}")
+    if out.len() > VIEW_LIMIT { return "" }
+    out.finish()
+}
+
+priv fn view_problem(h: Host, text: str) -> str {
+    "{\"kind\":\"notice\",\"generation\":${h.generation},\"id\":0,\"ok\":false,\"stale\":false,\"text\":${j_quote(text)}}"
+}
+
+pub fn view_snapshot(h: Host) -> str {
+    let p = std.json.decode<ViewProject>(h.project) catch {
+        std.json.Bad { expected, .. } => { return view_problem(h,"Cannot show project: expected ${expected}") }
+    }
+    let presets = std.json.decode<Vec<ViewPreset>>(h.presets) ?? []
+    let first = if p.media.len() > 0 || h.project.contains("\"pcm_f32le\"") { "peaks" } else { "" }
+    for partial in [first,"notes"] {
+        let frame = view_song(h,p,presets,partial)
+        if frame != "" { return frame }
+    }
+    view_problem(h,"This song is too large to show here · It still plays and saves")
+}
+
+pub fn view_phrases(h: Host) -> str {
+    if h.links != "" { return view_problem(h,"Linked repeats view unavailable") }
+    "{\"kind\":\"phrases\",\"generation\":${h.generation},\"phrases\":[],\"pending\":null}"
+}
