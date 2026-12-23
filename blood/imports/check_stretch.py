@@ -6,10 +6,12 @@ import binascii
 import math
 import struct
 import sys
+import tempfile
 import time
 import wave
+from pathlib import Path
 
-from check import mono, run
+from check import Studio, mono, run
 
 
 def wait(s, job, expected="ready"):
@@ -153,6 +155,16 @@ def disk(s):
     s.send("undo")
     assert set(s.media.iterdir()) == cache and s.saved()[1] == original
     s.send("select",clip=clip)
+    material = original["media"][0]["sample"]["disk"]["id"] + ".wav"
+    bound = s.saved()[0]
+    sidecar = Path(str(bound)+".media")/material
+    before = s.generation
+    job = s.command("stretch",seconds=33)["job"]
+    with sidecar.open("ab") as changed:
+        changed.write(b"\0")
+    wait(s,job,"failed")
+    assert s.generation == before and set(s.media.iterdir()) == cache
+    sidecar.write_bytes((s.media/material).read_bytes())
     job = s.command("stretch",seconds=36,semitones=3)["job"]
     wait(s,job)
     assert len(set(s.media.iterdir())-cache) == 1
@@ -171,8 +183,25 @@ def disk(s):
     assert s.saved()[1] == original
     s.send("redo")
     assert s.saved()[1] == changed and saved.exists()
-    print("Disk: 32s reversed trim → 36s / 288,000 frames; stale job, author, selection and revision guards; no temporary files or edits after cancellation/discard")
+    print("Disk: 32s reversed trim → 36s / 288,000 frames; stale job, author, selection and revision guards; no temporary files or edits after cancellation/discard or concurrent source change")
+
+
+def closing(exe):
+    with tempfile.TemporaryDirectory() as tmp:
+        s = Studio(str(Path(exe).resolve()), Path(tmp))
+        try:
+            source = s.root / "long.wav"
+            mono(source,32)
+            s.send("import",path=str(source))
+            before = set(s.media.iterdir())
+            s.command("stretch",seconds=80)
+            assert set(s.media.iterdir()) != before
+        finally:
+            s.close()
+        assert set(s.media.iterdir()) == before
+        print("Closing an active disk job removed its temporary file")
 
 
 if __name__ == "__main__":
     run(sys.argv[1], [pitch, drums, disk])
+    closing(sys.argv[1])
