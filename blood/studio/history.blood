@@ -223,7 +223,7 @@ pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
         host_swap_focus(mut h,focus)
         h.side = side.clone()
     }
-    Reply { data: "{\"side\":${j_quote(side)}}" }
+    Reply { data: "{\"side\":${j_quote(side)},\"beat\":${std.json.encode(h.beat)}}" }
 }
 
 fn host_end_take(mut h: Host) {
