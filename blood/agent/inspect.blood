@@ -223,7 +223,6 @@ pub fn agent_status(h: Host) -> str {
 }
 
 fn agent_inspect(h: Host, command: str, op: str) -> Reply {
-    if op == "status" { return Reply { data: agent_status(h) } }
     if op == "conductor" { return agent_conductor(h,command) }
     let tracks = j_get(h.project,"tracks")
     if op == "track" {
