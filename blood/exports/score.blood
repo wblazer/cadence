@@ -1,0 +1,175 @@
+namespace host
+
+@derive(std.Json, Copy)
+struct ExportsTempo { beat: f64, bpm: f64, ramp: bool = false }
+@derive(std.Json, Copy)
+struct ExportsMeter { beat: f64 = 0.0, numerator: u64 = 4, denominator: u64 = 4 }
+@derive(std.Json)
+struct ExportsMap { tempos: Vec<ExportsTempo> = [], meters: Vec<ExportsMeter> = [] }
+@derive(std.Json, Copy)
+struct ExportsNote { pitch: u8, start: f64, length: f64, velocity: f32 }
+@derive(std.Json, Copy)
+struct ExportsPoint { beat: f64, state: MidiExpression }
+@derive(std.Json)
+struct ExportsClip {
+    start: f64
+    length: f64
+    muted: bool = false
+    notes: Vec<ExportsNote> = []
+    performance: Vec<ExportsPoint> = []
+    @std.Json(raw: true) audio: str = "null"
+}
+@derive(std.Json)
+struct ExportsPatch {
+    instrument: str = "keys"
+    @std.Json(raw: true) fx_graph: str = "null"
+}
+@derive(std.Json)
+struct ExportsRoute { output: Option<u64> = .None, sends: Vec<ExportsSend> = [] }
+@derive(std.Json)
+struct ExportsSend { target: u64 }
+@derive(std.Json)
+struct ExportsTrack {
+    id: u64
+    name: str
+    muted: bool = false
+    solo: bool = false
+    delay: f64 = 0.0
+    reverb: f64 = 0.0
+    patch: ExportsPatch
+    routing: ExportsRoute = ExportsRoute {}
+    clips: Vec<ExportsClip> = []
+    @std.Json(raw: true) automation: str = "[]"
+    @std.Json(raw: true) plugins: str = "[]"
+}
+@derive(std.Json)
+struct ExportsSong {
+    name: str
+    bpm: f64
+    length: f64
+    conductor: ExportsMap = ExportsMap {}
+    tracks: Vec<ExportsTrack>
+    master: f64 = 0.85
+    @std.Json(raw: true) inserts: str = "[]"
+}
+
+struct ExportsNode {
+    feeds: Vec<u64> = []
+    inputs: u64 = 0
+    receives: bool = false
+    downstream: bool = false
+    upstream: bool = false
+    heard: bool = false
+    main: bool = false
+    audible: bool = false
+}
+
+priv fn exports_wet(track: ExportsTrack) -> bool {
+    let delay = track.delay > 0.0
+    let reverb = track.reverb > 0.0
+    for lane in j_items(track.automation) {
+        let kind = j_str(lane,"param")
+        if kind != "reverb" && kind != "delay" { continue }
+        let active = false
+        for p in j_items(j_get(lane,"points")) { if j_f64(p,"value") > 0.0 { active = true; break } }
+        if kind == "delay" { delay = active } else { reverb = active }
+    }
+    delay || reverb
+}
+
+fn exports_routes(tracks: Vec<ExportsTrack>) -> Vec<ExportsNode> {
+    let ids: Map<u64,u64> = Map.new()
+    let solo = false
+    let nodes: Vec<ExportsNode> = []
+    for i in 0..tracks.len() {
+        ids.insert(tracks[i].id,i)
+        if tracks[i].solo { solo = true }
+        nodes.push(ExportsNode {})
+    }
+    for i in 0..tracks.len() {
+        let selected = (!solo || tracks[i].solo) && !tracks[i].muted
+        nodes[i].upstream = selected
+        nodes[i].downstream = selected
+        let route = tracks[i].routing
+        let edges: Vec<u64> = []
+        if route.output is .Some(id) { edges.push(id) }
+        for send in route.sends { edges.push(send.target) }
+        for id in edges {
+            let .Some(to) = ids.lookup(id) else { return [] }
+            nodes[to].receives = true
+            if tracks[i].muted || tracks[to].muted { continue }
+            nodes[i].feeds.push(to)
+            nodes[to].inputs += 1
+        }
+    }
+    let order: Vec<u64> = []
+    for i in 0..nodes.len() { if nodes[i].inputs == 0 { order.push(i) } }
+    let rank = 0u64
+    while rank < order.len() {
+        let i = order[rank]
+        for k in 0..nodes[i].feeds.len() {
+            let to = nodes[i].feeds[k]
+            if nodes[i].downstream { nodes[to].downstream = true }
+            nodes[to].inputs -= 1
+            if nodes[to].inputs == 0 { order.push(to) }
+        }
+        rank += 1
+    }
+    if rank != tracks.len() { return [] }
+    while rank > 0 {
+        rank -= 1
+        let i = order[rank]
+        nodes[i].main = nodes[i].downstream && tracks[i].routing.output is .None
+        nodes[i].heard = nodes[i].main || (nodes[i].downstream && exports_wet(tracks[i]))
+        for k in 0..nodes[i].feeds.len() {
+            let to = nodes[i].feeds[k]
+            if nodes[to].upstream { nodes[i].upstream = true }
+            if (nodes[i].downstream || nodes[to].upstream) && nodes[to].heard { nodes[i].heard = true }
+        }
+        nodes[i].audible = nodes[i].upstream && nodes[i].heard
+    }
+    nodes
+}
+
+struct ExportsClock {
+    bpm: f64
+    length: f64
+    map: ExportsMap = ExportsMap {}
+    cropped: bool
+}
+
+fn exports_clock(song: ExportsSong, start: f64, end: f64) -> ExportsClock {
+    let length = end-start
+    if start == 0.0 && end == song.length {
+        return ExportsClock { bpm: song.bpm, length, map: song.conductor.clone(), cropped: false }
+    }
+    let original = "{\"bpm\":${std.json.encode(song.bpm)},\"conductor\":${std.json.encode(song.conductor)}}"
+    let cut = ExportsClock { bpm: model_bpm_at(original,start), length, cropped: true }
+    for t in song.conductor.tempos {
+        if t.beat <= start { continue }
+        if t.beat >= end {
+            if t.ramp { cut.map.tempos.push(ExportsTempo { beat: length, bpm: model_bpm_at(original,end), ramp: true }) }
+            break
+        }
+        cut.map.tempos.push(ExportsTempo { beat: t.beat-start, bpm: t.bpm, ramp: t.ramp })
+    }
+    let first = ExportsMeter {}
+    let next = model_bar_start(original,model_bars_until(original,start))
+    let boundary = false
+    for m in song.conductor.meters {
+        if m.beat <= start { first = m }
+        if m.beat == next { boundary = true }
+    }
+    first.beat = 0.0
+    if first.numerator != 4 || first.denominator != 4 { cut.map.meters.push(first) }
+    if next > start && next < end && !boundary {
+        first.beat = next-start
+        cut.map.meters.push(first)
+    }
+    for m in song.conductor.meters {
+        if m.beat > start && m.beat < end {
+            cut.map.meters.push(ExportsMeter { beat: m.beat-start, numerator: m.numerator, denominator: m.denominator })
+        }
+    }
+    cut
+}

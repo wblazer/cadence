@@ -71,6 +71,19 @@ fail:
     return 0;
 }
 
+int cadence_exports_write(uint64_t handle, uint64_t offset, const uint8_t *data, size_t n) {
+    Output *out = (Output *)(uintptr_t)handle;
+    while (n) {
+        ssize_t wrote = pwrite(out->fd, data, n, offset);
+        if (wrote < 0 && errno == EINTR) continue;
+        if (wrote <= 0) return 0;
+        offset += wrote;
+        data += wrote;
+        n -= wrote;
+    }
+    return 1;
+}
+
 int64_t cadence_exports_finish(uint64_t handle, int commit, int replace) {
     Output *out = (Output *)(uintptr_t)handle;
     struct stat st, tmp;

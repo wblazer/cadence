@@ -1,0 +1,147 @@
+namespace host
+
+@derive(Copy)
+priv struct ExportsEvent {
+    tick: u64
+    rank: u64
+    kind: u8
+    a: u8
+    b: u8 = 0
+}
+
+@derive(Copy)
+priv struct ExportsGesture { beat: f64, rank: u64, state: MidiExpression = MidiExpression {} }
+
+priv fn exports_program(kind: str) -> u8 {
+    match kind {
+        "keys" => 4, "bass" => 33, "sub" => 38, "pluck" => 25, "pad" => 89,
+        "lead" => 80, "bell" => 10, "synth" => 81, _ => 0,
+    }
+}
+
+priv fn exports_expression(mut events: Vec<ExportsEvent>, at: u64, mut old: MidiExpression, new: MidiExpression) {
+    let rank = 128u64+5*events.len()
+    if old.bend != new.bend {
+        let bend = (new.bend+8192).to_u32()
+        events.push(ExportsEvent { tick: at, rank, kind: 224, a: (bend & 127).to_u8(), b: (bend >> 7).to_u8() })
+    }
+    if old.modulation != new.modulation { events.push(ExportsEvent { tick: at, rank: rank+1, kind: 176, a: 1, b: new.modulation }) }
+    if old.expression != new.expression { events.push(ExportsEvent { tick: at, rank: rank+2, kind: 176, a: 11, b: new.expression }) }
+    if old.brightness != new.brightness { events.push(ExportsEvent { tick: at, rank: rank+3, kind: 176, a: 74, b: new.brightness }) }
+    if old.pressure != new.pressure { events.push(ExportsEvent { tick: at, rank: rank+4, kind: 208, a: new.pressure }) }
+    old = new
+}
+
+priv fn exports_performance(mut events: Vec<ExportsEvent>, mut points: Vec<ExportsGesture>, start: f64, end: f64, ticks: u64, cut: bool) {
+    points.sort_by { a,b =>
+        if a.beat < b.beat { .Less } else if a.beat > b.beat { .Greater } else { a.rank.cmp(b.rank) }
+    }
+    let old = MidiExpression {}
+    let cursor = 0u64
+    if cut {
+        while cursor < points.len() && points[cursor].beat <= start { cursor += 1 }
+        if cursor > 0 { exports_expression(mut events,0,mut old,points[cursor-1].state) }
+    }
+    for i in cursor..points.len() {
+        if cut && points[i].beat >= end { break }
+        let at = exports_tick(points[i].beat-start)
+        if cut && at >= ticks { at = ticks-1 }
+        exports_expression(mut events,at,mut old,points[i].state)
+    }
+    if cut { exports_expression(mut events,ticks,mut old,MidiExpression {}) }
+}
+
+priv fn exports_part(mut out: std.bytes.Bytes, track: ExportsTrack, channel: u8, start: f64, end: f64, cut: bool, preview: bool) -> bool {
+    let ticks = exports_tick(end-start)
+    let events: Vec<ExportsEvent> = []
+    let points: Vec<ExportsGesture> = []
+    let found = false
+    for clip in track.clips {
+        if clip.muted { continue }
+        for note in clip.notes {
+            if note.velocity <= 0.0 { continue }
+            let beat = clip.start+note.start
+            let off = beat+note.length
+            if beat >= end || off <= start {
+                if cut || preview { continue }
+            } else { found = true }
+            if preview { return true }
+            let on = exports_tick((beat-start).max(0.0))
+            let stop = exports_tick(off-start)
+            if cut && on >= ticks { on = ticks-1 }
+            if cut && stop > ticks { stop = ticks }
+            if stop <= on { stop = on+1 }
+            let volume = (note.velocity*127.0).round().max(1.0).min(127.0).to_u8()
+            let rank = 4294967296u64+note.pitch.to_u64()*128+volume.to_u64()
+            events.push(ExportsEvent { tick: on, rank, kind: 144, a: note.pitch, b: volume })
+            events.push(ExportsEvent { tick: stop, rank: note.pitch.to_u64(), kind: 128, a: note.pitch })
+        }
+        if !preview && !clip.performance.is_empty() {
+            for p in clip.performance {
+                let rank = points.len()+1
+                points.push(ExportsGesture { beat: clip.start+p.beat, rank, state: p.state })
+            }
+            points.push(ExportsGesture { beat: clip.start+clip.length, rank: 0 })
+        }
+    }
+    if preview { return false }
+    exports_performance(mut events,mut points,start,end,ticks,cut)
+    events.sort_by { a,b => if a.tick == b.tick { a.rank.cmp(b.rank) } else { a.tick.cmp(b.tick) } }
+    let first = exports_begin(mut out,track.name)
+    out.push_byte(0)
+    out.push_byte(192+channel)
+    out.push_byte(exports_program(track.patch.instrument))
+    let last = 0u64
+    let status = 0u8
+    for e in events {
+        exports_vlq(mut out,e.tick-last)
+        if e.kind != status { out.push_byte(e.kind+channel); status = e.kind }
+        out.push_byte(e.a)
+        if e.kind != 208 { out.push_byte(e.b) }
+        last = e.tick
+    }
+    exports_end(mut out,first,last,ticks)
+    found
+}
+
+fn exports_midi(project: str, plan: str, preview: bool, mut out: std.bytes.Bytes) -> Reply {
+    let song = std.json.decode<ExportsSong>(project) catch {
+        std.json.Bad { .. } => return Reply { error: "Cannot read MIDI tracks" },
+    }
+    let nodes = exports_routes(song.tracks)
+    if nodes.len() != song.tracks.len() { return Reply { error: "Cannot resolve MIDI routing" } }
+    let start = j_f64(plan,"start")
+    let end = j_f64(plan,"end")
+    let clock = exports_clock(song,start,end)
+    let ticks = exports_tick(clock.length)
+    if ticks == 0 { return Reply { error: "Select at least one MIDI tick (1/960 beat)" } }
+    let count = 1u64
+    for node in nodes { if node.audible { count += 1 } }
+    if count > 65535 { return Reply { error: "Solo fewer tracks to fit a MIDI file" } }
+    if !preview {
+        out.push_str("MThd")
+        out.push_u32_be(6)
+        out.push_u16_be(1)
+        out.push_u16_be(count.to_u16())
+        out.push_u16_be(960)
+        exports_conductor(mut out,song.name,clock)
+    }
+    let melodic = 0u8
+    let notes = false
+    for i in 0..nodes.len() {
+        if !nodes[i].audible { continue }
+        let ch = 9u8
+        if song.tracks[i].patch.instrument != "kit" {
+            ch = if melodic >= 9 { melodic+1 } else { melodic }
+            melodic = (melodic+1)%15
+        }
+        if exports_part(mut out,song.tracks[i],ch,start,end,clock.cropped,preview) { notes = true }
+    }
+    let info = plan.clone()
+    for field in ["start_frame","end_frame","tail_frames","frames","sample_rate"] { info = j_set(info,field,"") }
+    let original = "{\"bpm\":${std.json.encode(song.bpm)},\"conductor\":${std.json.encode(song.conductor)}}"
+    info = j_set(info,"duration_seconds",std.json.encode(model_seconds_at(original,end)-model_seconds_at(original,start)))
+    info = j_set(info,"scope",j_quote("Audible score notes and performance, tempo and meter. No audio, sounds or mix."))
+    info = j_set(j_set(j_set(info,"ticks","$ticks"),"ppq","960"),"has_notes",std.json.encode(notes))
+    Reply { data: info }
+}
