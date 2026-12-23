@@ -1,4 +1,6 @@
 #include "renderer.h"
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,4 +36,55 @@ void cadence_agent_render(uintptr_t r, float *dst, size_t samples) {
 
 float cadence_agent_last(uintptr_t r, float *tracks, size_t samples, float *duck, size_t count) {
     return cadence_renderer_last((CadenceRenderer *)r, tracks, duck, samples / 2 < count ? samples / 2 : count);
+}
+
+extern int32_t cadence_agent_measure(uintptr_t, const uint8_t *, size_t, uint8_t *, size_t);
+
+struct Worker {
+    pthread_t thread;
+    uintptr_t handle;
+    size_t len, capacity;
+    uint8_t *input, *output;
+    _Atomic int32_t result;
+};
+
+static void *run(void *arg) {
+    struct Worker *w = arg;
+    int32_t n = cadence_agent_measure(w->handle, w->input, w->len, w->output, w->capacity);
+    atomic_store(&w->result, n > 0 && (size_t)n <= w->capacity ? n : -1);
+    return NULL;
+}
+
+uintptr_t cadence_agent_spawn(uintptr_t handle, const uint8_t *src, size_t len, uint32_t capacity) {
+    struct Worker *w = calloc(1, sizeof *w);
+    if (!w) return 0;
+    w->handle = handle;
+    w->len = len;
+    w->capacity = capacity;
+    w->input = malloc(len);
+    w->output = malloc(capacity);
+    atomic_init(&w->result, 0);
+    if (w->input && w->output) {
+        memcpy(w->input, src, len);
+        if (!pthread_create(&w->thread, NULL, run, w)) return (uintptr_t)w;
+    }
+    free(w->input);
+    free(w->output);
+    free(w);
+    return 0;
+}
+
+int32_t cadence_agent_ready(uintptr_t worker) {
+    struct Worker *w = (struct Worker *)worker;
+    return atomic_load(&w->result);
+}
+
+void cadence_agent_join(uintptr_t worker, uint8_t *dst, size_t capacity) {
+    struct Worker *w = (struct Worker *)worker;
+    pthread_join(w->thread, NULL);
+    int32_t n = atomic_load(&w->result);
+    if (n > 0 && (size_t)n <= capacity) memcpy(dst, w->output, n);
+    free(w->input);
+    free(w->output);
+    free(w);
 }
