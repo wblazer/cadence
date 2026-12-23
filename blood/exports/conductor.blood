@@ -1,0 +1,146 @@
+namespace host
+
+fn exports_tick(beat: f64) -> u64 { (beat*960.0).round().to_u64() }
+
+fn exports_vlq(mut out: std.bytes.Bytes, value: u64) {
+    if value >= 2097152 { out.push_byte((128 | ((value >> 21) & 127)).to_u8()) }
+    if value >= 16384 { out.push_byte((128 | ((value >> 14) & 127)).to_u8()) }
+    if value >= 128 { out.push_byte((128 | ((value >> 7) & 127)).to_u8()) }
+    out.push_byte((value & 127).to_u8())
+}
+
+priv fn exports_meta(mut out: std.bytes.Bytes, kind: u8, value: str) {
+    out.push_byte(255)
+    out.push_byte(kind)
+    exports_vlq(mut out,value.len())
+    out.push_str(value)
+}
+
+fn exports_begin(mut out: std.bytes.Bytes, title: str) -> u64 {
+    out.push_str("MTrk")
+    out.push_u32_be(0)
+    let first = out.len()
+    out.push_byte(0)
+    exports_meta(mut out,3,title)
+    first
+}
+
+fn exports_end(mut out: std.bytes.Bytes, first: u64, last: u64, ticks: u64) {
+    exports_vlq(mut out,if last < ticks { ticks-last } else { 0 })
+    exports_meta(mut out,47,"")
+    let size = (out.len()-first).to_u32()
+    out.put_u32_be(first-4,size)
+}
+
+@derive(Copy)
+priv struct ExportsChange { tick: u64, value: u32 }
+
+priv fn exports_change(mut list: Vec<ExportsChange>, tick: u64, value: u32) {
+    let n = list.len()
+    if n > 0 && list[n-1].tick == tick { list[n-1].value = value }
+    else { list.push(ExportsChange { tick, value }) }
+}
+
+priv fn exports_elapsed(a: ExportsTempo, b: ExportsTempo, delta: f64) -> f64 {
+    let duration = delta*60.0/a.bpm
+    if b.ramp && delta > 0.0 && a.bpm != b.bpm {
+        let ratio = delta/(b.beat-a.beat)*((b.bpm-a.bpm)/a.bpm)
+        if ratio != 0.0 { duration *= ratio.log1p()/ratio }
+    }
+    duration
+}
+
+priv fn exports_seconds(points: Vec<ExportsTempo>, starts: Vec<f64>, tick: u64) -> f64 {
+    let beat = tick.to_f64()/960.0
+    let lo = 0u64
+    let hi = points.len()
+    while hi > lo+1 {
+        let mid = (lo+hi)/2
+        if points[mid].beat <= beat { lo = mid } else { hi = mid }
+    }
+    let a = points[lo]
+    if hi == points.len() { return starts[lo]+(beat-a.beat)*60.0/a.bpm }
+    starts[lo]+exports_elapsed(a,points[hi],beat-a.beat)
+}
+
+priv fn exports_tempos(clock: ExportsClock) -> Vec<ExportsChange> {
+    let points: Vec<ExportsTempo> = [ExportsTempo { beat: 0.0, bpm: clock.bpm }]
+    let starts: Vec<f64> = [0.0]
+    let correction = 0.0f64
+    for b in clock.map.tempos {
+        let i = points.len()-1
+        let a = points[i]
+        let delta = exports_elapsed(a,b,b.beat-a.beat)-correction
+        let total = starts[i]+delta
+        correction = (total-starts[i])-delta
+        starts.push(total)
+        points.push(b)
+    }
+    let changes: Vec<ExportsChange> = []
+    exports_change(mut changes,0,(60000000.0/clock.bpm).round().to_u32())
+    for i in 1u64..points.len() {
+        let a = points[i-1]
+        let b = points[i]
+        let start = exports_tick(a.beat)
+        let end = exports_tick(b.beat)
+        if b.ramp && end > start && a.bpm != b.bpm {
+            let slope = (b.bpm-a.bpm).abs()/((end-start).to_f64()/960.0)
+            let low = b.bpm.min(a.bpm)
+            let curve = 60.0*slope/(low*low)
+            let step = ((0.0008/curve).sqrt()*960.0).floor().max(1.0).min(end.to_f64()).to_u64()
+            let tick = start+1
+            let elapsed = exports_seconds(points,starts,tick)
+            let error = (elapsed-exports_seconds(points,starts,start))*1000000.0-(60000000.0/a.bpm).round()/960.0
+            while tick < end {
+                let next = if tick+step < end { tick+step } else { end }
+                let at = exports_seconds(points,starts,next)
+                let duration = next.to_f64()/960.0-tick.to_f64()/960.0
+                let us = (at-elapsed)*1000000.0+error
+                let value = (us/duration).round().max(200000.0).min(2000000.0)
+                exports_change(mut changes,tick,value.to_u32())
+                error = us-value*duration
+                tick = next
+                elapsed = at
+            }
+        }
+        exports_change(mut changes,end,(60000000.0/b.bpm).round().to_u32())
+    }
+    changes
+}
+
+fn exports_conductor(mut out: std.bytes.Bytes, title: str, clock: ExportsClock) {
+    let first = exports_begin(mut out,title)
+    let changes = exports_tempos(clock)
+    let meters: Vec<ExportsChange> = [ExportsChange { tick: 0, value: 0x04021808 }]
+    for m in clock.map.meters {
+        let den = m.denominator
+        let power = 0u32
+        while den > 1 { den /= 2; power += 1 }
+        let clicks = 96u32 >> power
+        if clicks == 0 { clicks = 1 }
+        exports_change(mut meters,exports_tick(m.beat),(m.numerator.to_u32()<<24) | (power<<16) | (clicks<<8) | 8)
+    }
+    let tempo = 0u64
+    let meter = 0u64
+    let last = 0u64
+    while tempo < changes.len() || meter < meters.len() {
+        let speed = meter == meters.len() || (tempo < changes.len() && changes[tempo].tick <= meters[meter].tick)
+        let event = if speed { changes[tempo] } else { meters[meter] }
+        exports_vlq(mut out,event.tick-last)
+        if speed {
+            out.push_u24_be(0xff5103)
+            out.push_u24_be(event.value)
+            tempo += 1
+        } else {
+            out.push_u24_be(0xff5804)
+            out.push_u32_be(event.value)
+            if meter == 0 && (!clock.map.tempos.is_empty() || !clock.map.meters.is_empty()) {
+                out.push_byte(0)
+                exports_meta(mut out,127,"}CadenceTime:1:[${std.json.encode(clock.bpm)},${std.json.encode(clock.map)}]")
+            }
+            meter += 1
+        }
+        last = event.tick
+    }
+    exports_end(mut out,first,last,exports_tick(clock.length))
+}
