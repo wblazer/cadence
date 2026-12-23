@@ -1,0 +1,94 @@
+namespace cadence_sound
+
+priv fn plugins_delayed(s: Session, alignment: [f32]) -> f64 {
+    let delay = s.plugins.delay
+    if delay == 0 || s.plugins.frame < delay { return s.beat }
+    let pos = s.plugins.frame%delay*3
+    let lo = alignment[pos].to_bits().to_u64()
+    let hi = alignment[pos+1].to_bits().to_u64()
+    std.f64.from_bits((hi << 32) | lo)
+}
+
+priv fn plugins_read(mut r: PluginRack, target: u64, offline: i32, mut memory: [f32], start: u64, back: u64) needs { RackIO } {
+    let serial: [f64;1] = [0.0;1]
+    for retry in 0..8 {
+        if r.received == 0 {
+            let result = RackIO.receive(r.handle,offline,mut serial,mut r.pending)
+            if result < 0 { r.failed = 1; return }
+            if result == 0 { break }
+            if !serial[0].is_finite() || serial[0] < 1.0 || serial[0] > (target+3).to_f64() ||
+                serial[0] != serial[0].round() { r.failed = 1; return }
+            r.received = serial[0].to_u64()
+        }
+        if r.received > target { break }
+        let received = r.received
+        r.received = 0
+        if received < target { continue }
+        for sample in r.pending {
+            if !sample.is_finite() || sample.abs() > 64.0 { r.failed = 1; return }
+        }
+        let base = start*2+memory.len()-back*2
+        for k in 0..512 { memory[(base+k)%memory.len()] = r.pending[k] }
+        r.late = 0
+        return
+    }
+    r.missed += 1
+    r.late += 1
+    if offline != 0 { r.failed = 1 }
+}
+
+priv fn plugins_step(mut r: PluginRack, mut memory: [f32], mut lane: MixLane, clock: PluginsClock,
+                     offline: i32, beat: f64, bpm: f64, seconds: f64, playing: u8, sr: f32) needs { RackIO } {
+    let phase = clock.frame%clock.delay
+    let offset = phase%256
+    let left = lane.input[0]
+    let right = lane.input[1]
+    if offset == 0 && r.handle != 0 && r.failed == 0 {
+        if offline == 0 && clock.frame >= 768 {
+            plugins_read(mut r,clock.serial-3,offline,mut memory,phase,768+r.latency)
+            if r.late*256 >= (sr*0.75).to_u64() { r.failed = 1 }
+        }
+        r.time = [beat,bpm,seconds,playing.to_f64(),r.reset.to_f64(),lane.motion.to_f64(),0.0,clock.serial.to_f64()]
+    }
+    lane.input[0] = if clock.frame >= clock.delay { memory[2*phase] } else { 0.0 }
+    lane.input[1] = if clock.frame >= clock.delay { memory[2*phase+1] } else { 0.0 }
+    memory[2*phase] = left
+    memory[2*phase+1] = right
+    if r.handle == 0 { return }
+    r.audio[offset*2] = left
+    r.audio[offset*2+1] = right
+    if offset != 255 { return }
+    if r.failed == 0 {
+        r.time[6] = r.notes.to_f64()
+        let status = RackIO.send(r.handle,offline,r.time,r.audio,r.events)
+        if status < 0 { r.failed = 1 }
+        if status == 1 && offline != 0 {
+            plugins_read(mut r,clock.serial,offline,mut memory,phase-255,r.latency)
+        }
+        r.reset = flag(status != 1)
+        if status != 1 { r.count = 0 }
+    }
+    r.notes = 0
+    if offline == 0 { RackIO.report(r.handle,r.missed,r.failed.to_i32()) }
+}
+
+priv fn plugins_frame(mut s: Session, mut racks: [PluginRack], mut alignment: [f32], mut lanes: [MixLane],
+                      mut click: f32, mut mix_beat: f64, bpm: f64) needs { RackIO } {
+    let length = s.plugins.delay
+    let pos = s.plugins.frame%length*3
+    let previous = plugins_delayed(s,alignment)
+    let out = if s.plugins.frame < length { 0.0f32 } else { alignment[pos+2] }
+    let bits = s.beat.to_bits()
+    alignment[pos] = std.f32.from_bits((bits & 0xffffffff).to_u32())
+    alignment[pos+1] = std.f32.from_bits((bits >> 32).to_u32())
+    alignment[pos+2] = click
+    click = out
+    mix_beat = previous
+    for i in 0..racks.len() {
+        let base = length*(3+2*i)
+        plugins_step(mut racks[i],mut alignment[base..base+length*2],mut lanes[i],s.plugins,s.offline.to_i32(),s.beat,bpm,s.seconds,s.playing,s.sr)
+        if racks[i].failed != 0 && s.offline != 0 { s.plugins.failed = 1 }
+    }
+    s.plugins.frame += 1
+    if s.plugins.frame%256 == 0 { s.plugins.serial += 1 }
+}

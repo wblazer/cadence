@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -15,13 +16,102 @@
 #include <time.h>
 #include <unistd.h>
 
-typedef struct {
+typedef struct Channel {
     int fd;
     pid_t pid;
     int64_t deadline;
+    uint64_t track, delay;
+    _Atomic uint64_t missed;
+    _Atomic int failed;
+    struct Channel *next;
 } Channel;
 
+typedef struct Record {
+    uint8_t id[64];
+    size_t len;
+    struct Record *next;
+    uint8_t data[];
+} Record;
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static Record *records;
+static Channel *live;
 static _Atomic int workers;
+
+void cadence_plugins_clear(void) {
+    pthread_mutex_lock(&lock);
+    while (records) {
+        Record *r = records;
+        records = r->next;
+        free(r);
+    }
+    for (Channel *c = live; c; c = c->next) {
+        atomic_store(&c->failed, 1);
+        shutdown(c->fd, SHUT_RDWR);
+        kill(c->pid, SIGKILL);
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+int cadence_plugins_register(const uint8_t *id, size_t n, const uint8_t *data, size_t len) {
+    if (n != 64 || !len || len > 32768) return -1;
+    Record *r = malloc(sizeof *r + len);
+    if (!r) return -1;
+    memcpy(r->id, id, n);
+    memcpy(r->data, data, len);
+    r->len = len;
+    pthread_mutex_lock(&lock);
+    r->next = records;
+    records = r;
+    pthread_mutex_unlock(&lock);
+    return 0;
+}
+
+int cadence_audio_plugins_lookup(const uint8_t *id, size_t n, uint8_t *dst, size_t cap) {
+    if (n != 64) return -1;
+    int len = -1;
+    pthread_mutex_lock(&lock);
+    for (Record *r = records; r; r = r->next) {
+        if (r->len <= cap && !memcmp(r->id,id,n)) {
+            memcpy(dst,r->data,r->len);
+            len = r->len;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return len;
+}
+
+void cadence_audio_plugins_watch(uint64_t handle, uint64_t track, uint64_t delay) {
+    Channel *c = (Channel *)handle;
+    pthread_mutex_lock(&lock);
+    c->track = track;
+    c->delay = delay;
+    c->next = live;
+    live = c;
+    pthread_mutex_unlock(&lock);
+}
+
+void cadence_audio_plugins_report(uint64_t handle, uint64_t missed, int failed) {
+    Channel *c = (Channel *)handle;
+    atomic_store(&c->missed, missed);
+    if (failed && !atomic_exchange(&c->failed,1)) kill(c->pid,SIGKILL);
+}
+
+int cadence_plugins_health(uint64_t track, uint64_t *out, size_t n) {
+    if (n != 2) return 0;
+    int found = 0;
+    pthread_mutex_lock(&lock);
+    for (Channel *c = live; c; c = c->next) {
+        if (c->track != track) continue;
+        out[0] = c->delay;
+        out[1] = atomic_load(&c->missed);
+        found = atomic_load(&c->failed) ? -1 : 1;
+        break;
+    }
+    pthread_mutex_unlock(&lock);
+    return found;
+}
 
 static int64_t now(void) {
     struct timespec t;
@@ -47,6 +137,11 @@ int cadence_plugins_landlock(void) {
 void cadence_plugins_stop(uint64_t handle) {
     Channel *c = (Channel *)handle;
     if (!c) return;
+    pthread_mutex_lock(&lock);
+    Channel **p = &live;
+    while (*p && *p != c) p = &(*p)->next;
+    if (*p) *p = c->next;
+    pthread_mutex_unlock(&lock);
     close(c->fd);
     if (c->pid > 0) {
         if (!waitpid(c->pid, NULL, WNOHANG)) {
