@@ -12,6 +12,7 @@ CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len
                                                  int offline, char *error, size_t cap);
 void cadence_renderer_free(CadenceRenderer *r);
 uint64_t cadence_renderer_frames(const CadenceRenderer *r);
+uint64_t cadence_renderer_release_at(CadenceRenderer *r, double end_beat);
 size_t cadence_renderer_tracks(const CadenceRenderer *r);
 void cadence_renderer_seek(CadenceRenderer *r, double beat);
 void cadence_renderer_play(CadenceRenderer *r, int playing);

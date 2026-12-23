@@ -64,9 +64,24 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
         notes[i].last_off = last
     }
     s.frames = ((to_seconds(tempi, length) + tail) * sr.to_f64()).round().to_u64()
+    s.tail = tail
     locate(mut s, tempi, 0.0)
     session[0] = s
     1
+}
+
+@export("cadence_audio_release")
+pub fn release_at(mut session: [Session], tempi: [Tempo], end: f64) -> u64 needs { Dsp } {
+    if session.len() != 1 || session[0].offline == 0 || session[0].tick != 0 || session[0].playing != 0 { return 0 }
+    if !end.is_finite() || end <= 0.0 || end > session[0].length { return 0 }
+    let seconds = to_seconds(tempi, end)
+    let rate = session[0].sr.to_f64()
+    let frame = (seconds * rate).round().to_u64()
+    if frame == 0 { return 0 }
+    session[0].stop = if end == session[0].length { 0.0 } else { end }
+    session[0].stop_frame = frame
+    session[0].frames = ((seconds + session[0].tail) * rate).round().to_u64()
+    session[0].frames
 }
 
 priv fn reset_audio(mut s: Session) {

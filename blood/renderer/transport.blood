@@ -15,6 +15,9 @@ pub struct Session {
     loop_start: f64 = 0.0
     loop_end: f64 = 64.0
     frames: u64 = 0
+    tail: f64 = 0.0
+    stop: f64 = 0.0
+    stop_frame: u64 = 0
     events: u64 = 0
     active: u64 = 0
     cursor: u64 = 0
@@ -154,8 +157,8 @@ priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [No
 
 priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player]) -> bool needs { Math, Dsp } {
     let looping = s.looping != 0 && s.offline == 0 && s.after_loop == 0
-    let end = if looping { s.loop_end } else { s.length }
-    let wrap_now = s.beat + 0.5 * s.step >= end
+    let end = if s.stop > 0.0 { s.stop } else if looping { s.loop_end } else { s.length }
+    let wrap_now = if s.stop > 0.0 { s.tick >= s.stop_frame } else { s.beat + 0.5 * s.step >= end }
     if wrap_now {
         for i in 0..s.active {
             if voices[i].live == 0 { voices[i].voice.released = 1 }

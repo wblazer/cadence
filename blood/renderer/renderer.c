@@ -108,6 +108,9 @@ CadenceRenderer *cadence_renderer_new(const uint8_t *json, size_t len, const cha
 }
 
 uint64_t cadence_renderer_frames(const CadenceRenderer *r) { return r->session.frames; }
+uint64_t cadence_renderer_release_at(CadenceRenderer *r, double end_beat) {
+    return cadence_audio_release(&r->session, 1, r->tempi, r->layout.tempos, end_beat);
+}
 size_t cadence_renderer_tracks(const CadenceRenderer *r) { return r->layout.tracks; }
 double cadence_renderer_beat(const CadenceRenderer *r) { return r->session.beat; }
 int cadence_renderer_playing(const CadenceRenderer *r) { return r->session.playing; }

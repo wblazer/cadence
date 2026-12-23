@@ -20,8 +20,8 @@ static int compare(const void *a, const void *b) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 4) {
-        fprintf(stderr, "Usage: check PROJECT.cadence RATE RAW_FLOAT_FILE_OR_DASH\n");
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "Usage: check PROJECT.cadence RATE RAW_FLOAT_FILE_OR_DASH [END_BEAT]\n");
         return 1;
     }
     FILE *f = fopen(argv[1], "rb");
@@ -40,6 +40,10 @@ int main(int argc, char **argv) {
     if (!r) {
         fprintf(stderr, "%s\n", error);
         return 1;
+    }
+    if (argc == 5) {
+        double end = strtod(argv[4], NULL);
+        assert(cadence_renderer_release_at(r, end));
     }
     uint64_t frames = cadence_renderer_frames(r);
     assert(frames && !cadence_renderer_playing(r));
