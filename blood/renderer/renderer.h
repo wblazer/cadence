@@ -22,6 +22,8 @@ void cadence_renderer_seek(CadenceRenderer *r, double beat);
 void cadence_renderer_play(CadenceRenderer *r, int playing);
 void cadence_renderer_panic(CadenceRenderer *r);
 void cadence_renderer_note(CadenceRenderer *r, uint64_t track, uint8_t key, float velocity);
+void cadence_renderer_expression(CadenceRenderer *r, uint64_t track, int32_t bend,
+                                 uint8_t modulation, uint8_t expression, uint8_t brightness, uint8_t pressure);
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames);
 double cadence_renderer_beat(const CadenceRenderer *r);
 int cadence_renderer_playing(const CadenceRenderer *r);

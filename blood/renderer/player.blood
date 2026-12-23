@@ -75,6 +75,7 @@ priv fn start_voice(mut p: Player, hit: Note, t: Track, lane: MixLane, sr: f32, 
         hit: hit, a: new_part(t.instrument, hit.key, hit.velocity, lane, sr, elapsed),
         voice: v, target: m, held: held, live: flag(live),
     }
+    if live { p.gesture = lane.live }
     if t.program.count > 0 { grid_start(mut p.grid, t.program, hit.key.to_f32(), hit.velocity, hit.seed) }
     if t.layer != 0 { p.b = new_part(t.layer, hit.key + t.semitones, hit.velocity, lane, sr, elapsed) }
     if t.instrument == 10 { p.a.head = media_start(t.sample, hit.key, elapsed, sr) }

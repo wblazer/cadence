@@ -3,11 +3,14 @@ namespace cadence_sound
 priv extern service AudioEntry {
     @c_symbol("cadence_audio_block")
     fn keep() -> std.ffi.CFn<u64>
+    @c_symbol("cadence_audio_expression")
+    fn expression() -> std.ffi.CFn<u64>
 }
 
 @export("cadence_audio_prepare")
 pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tracks: [Track], mut lanes: [MixLane], mut notes: [Note], mut tempi: [Tempo], mut meters: [Signature], mut points: [Point], mut gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], mut takes: [Take], mut picks: [Pick], mut pcm: [f32], mut sources: [MediaSource], dir: [u8], cache: [u8]) -> u32 needs { Math, Dsp, AudioEntry, MixMath, MediaFS } {
     let _ = AudioEntry.keep()
+    let _ = AudioEntry.expression()
     if session.len() != 1 || voices.len() == 0 || tracks.len() != lanes.len() { return 0 }
     let doc = std.json.Doc.parse_bytes(bytes) catch { std.json.Bad { .. } => { return 0 } }
     let root = doc.root()
@@ -140,7 +143,10 @@ priv fn transport(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: 
         s.fx_beat = s.beat
         reset_audio(mut s)
     }
-    if cmd == 4 { reset_audio(mut s) }
+    if cmd == 4 {
+        reset_audio(mut s)
+        for i in 0..lanes.len() { lanes[i].live = Gesture {} }
+    }
     if cmd == 5 {
         for i in 0..s.active {
             if voices[i].live != 0 && voices[i].hit.key == key.to_i32() && tracks[voices[i].hit.track].id == id {
@@ -157,6 +163,22 @@ priv fn transport(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: 
                 return
             }
         }
+    }
+}
+
+@c_fn("cadence_audio_expression", signal_safe: true)
+pub fn live_expression(tracks: [Track], mut lanes: [MixLane], mut voices: [Player], id: u64, bend: i32, modulation: u8, level: u8, brightness: u8, pressure: u8) {
+    if bend < -8192 || bend > 8191 || modulation > 127 || level > 127 || brightness > 127 || pressure > 127 { return }
+    for i in 0..tracks.len() {
+        if tracks[i].id != id { continue }
+        let e = Gesture { bend: bend.to_i16(), wheel: modulation, expression: level, brightness: brightness, pressure: pressure }
+        lanes[i].live = e
+        for j in 0..voices.len() {
+            if voices[j].live != 0 && voices[j].voice.released == 0 && voices[j].hit.track == i {
+                voices[j].gesture = e
+            }
+        }
+        return
     }
 }
 

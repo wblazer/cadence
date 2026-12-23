@@ -11,7 +11,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef struct { double value; uint64_t track; int32_t op; uint8_t key; } Command;
+typedef struct {
+    double value;
+    uint64_t track;
+    int32_t op, bend;
+    uint8_t key, modulation, expression, brightness, pressure;
+} Command;
 typedef struct { double beat; int playing; unsigned consumed; } Cursor;
 typedef struct {
     CadenceRenderer *renderer;
@@ -263,14 +268,24 @@ int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media,
     return rc;
 }
 
-void cadence_device_control(int32_t op, double value, uint64_t track, uint8_t key) {
+static void enqueue(Command cmd) {
     if (!running) return;
     unsigned slot = head;
     while (slot-tail == 256 && !exited) usleep(50);
     if (exited) return;
-    queue[slot % 256] = (Command){value, track, op, key};
+    queue[slot % 256] = cmd;
     head = slot+1;
-    if (op == 2) position = length;
+    if (cmd.op == 2) position = length;
+}
+
+void cadence_device_control(int32_t op, double value, uint64_t track, uint8_t key) {
+    enqueue((Command){.value = value, .track = track, .op = op, .key = key});
+}
+
+void cadence_device_expression(uint64_t track, int32_t bend, uint8_t modulation, uint8_t expression,
+                               uint8_t brightness, uint8_t pressure) {
+    enqueue((Command){.track = track, .op = 4, .bend = bend, .modulation = modulation,
+                      .expression = expression, .brightness = brightness, .pressure = pressure});
 }
 
 uint64_t cadence_device_tracks(void) { return live ? live->tracks : 0; }

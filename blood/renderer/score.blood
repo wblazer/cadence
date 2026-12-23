@@ -62,6 +62,7 @@ pub struct Track {
 @repr(C)
 @derive(Copy)
 pub struct MixLane {
+    live: Gesture = Gesture {}
     input: [f32; 2] = [0.0; 2]
     level: [f32; 2] = [0.0; 2]
     delay: f32 = 0.0

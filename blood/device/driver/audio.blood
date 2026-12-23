@@ -6,7 +6,12 @@ pub struct Command {
     value: f64 = 0.0
     track: u64 = 0
     op: i32 = 0
+    bend: i32 = 0
     key: u8 = 0
+    modulation: u8 = 0
+    expression: u8 = 127
+    brightness: u8 = 64
+    pressure: u8 = 0
 }
 
 priv extern service Audio {
@@ -23,6 +28,7 @@ priv extern service Audio {
     fn seek(handle: u64, beat: f64) = "cadence_renderer_seek"
     fn panic(handle: u64) = "cadence_renderer_panic"
     fn note(handle: u64, track: u64, key: u8, velocity: f32) = "cadence_renderer_note"
+    fn expression(handle: u64, track: u64, bend: i32, modulation: u8, expression: u8, brightness: u8, pressure: u8) = "cadence_renderer_expression"
 }
 
 priv fn limit(x: f32) -> f32 {
@@ -46,6 +52,7 @@ pub fn output_loop(frames: u64) -> i32 needs { Audio } {
                 1 => Audio.seek(r,c.value),
                 2 => Audio.panic(r),
                 3 => Audio.note(r,c.track,c.key,c.value.to_f32()),
+                4 => Audio.expression(r,c.track,c.bend,c.modulation,c.expression,c.brightness,c.pressure),
                 _ => {},
             }
         }

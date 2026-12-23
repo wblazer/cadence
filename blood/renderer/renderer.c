@@ -148,6 +148,13 @@ void cadence_renderer_panic(CadenceRenderer *r) { command(r, 4, 0, 0, 0); }
 void cadence_renderer_note(CadenceRenderer *r, uint64_t track, uint8_t key, float velocity) {
     command(r, 5, track, key, velocity);
 }
+extern void cadence_audio_expression(const cadence_sound_Track *, size_t, cadence_sound_MixLane *, size_t,
+                                     cadence_sound_Player *, size_t, uint64_t, int32_t, uint8_t, uint8_t, uint8_t, uint8_t);
+void cadence_renderer_expression(CadenceRenderer *r, uint64_t track, int32_t bend,
+                                 uint8_t modulation, uint8_t expression, uint8_t brightness, uint8_t pressure) {
+    cadence_audio_expression(r->tracks, r->layout.tracks, r->lanes, r->layout.tracks, r->voices, r->session.active,
+                             track, bend, modulation, expression, brightness, pressure);
+}
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames) {
     if (frames && frames <= SIZE_MAX / (2 * sizeof(float))) {
         cadence_audio_block(STORAGE(r), stereo, frames * 2, 0, 0, 0, 0);
