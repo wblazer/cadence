@@ -1,0 +1,182 @@
+namespace host
+
+@derive(std.Json)
+struct HostNote { id: u64 }
+
+@derive(std.Json)
+struct HostClip {
+    id: u64
+    start: f64
+    length: f64
+    notes: Vec<HostNote> = []
+    @std.Json(raw: true) audio: str = "null"
+}
+
+@derive(std.Json)
+struct HostTrack { id: u64, clips: Vec<HostClip> = [] }
+
+@derive(std.Json)
+struct HostIndex {
+    tracks: Vec<HostTrack> = []
+    length: f64 = 0.0
+    bpm: f64 = 0.0
+}
+
+fn host_index_track(index: HostIndex, id: u64) -> u64 {
+    for i in 0u64..index.tracks.len() { if index.tracks[i].id == id { return i } }
+    index.tracks.len()
+}
+
+fn host_index_clip(index: HostIndex, id: u64) -> (u64,u64) {
+    for i in 0u64..index.tracks.len() {
+        for k in 0u64..index.tracks[i].clips.len() {
+            if index.tracks[i].clips[k].id == id { return (i,k) }
+        }
+    }
+    (index.tracks.len(),0u64)
+}
+
+fn host_first(index: HostIndex, t: u64) -> u64 {
+    if t < index.tracks.len() && index.tracks[t].clips.len() > 0 { index.tracks[t].clips[0].id } else { 0u64 }
+}
+
+fn host_clip_notes(index: HostIndex, clip: u64, ids: Vec<u64>) -> Vec<u64> {
+    let keep: Vec<u64> = []
+    if ids.len() == 0 { return keep }
+    let (i,k) = host_index_clip(index,clip)
+    if i == index.tracks.len() { return keep }
+    let selected: Set<u64> = Set.new()
+    for id in ids { let _ = selected.insert(id) }
+    for note in index.tracks[i].clips[k].notes {
+        if selected.contains(note.id) { keep.push(note.id) }
+    }
+    keep
+}
+
+fn host_normalize(mut h: Host) {
+    let (i,_) = host_index_clip(h.index,h.clip)
+    if i < h.index.tracks.len() { h.track = h.index.tracks[i].id }
+    else {
+        let t = host_index_track(h.index,h.track)
+        if t == h.index.tracks.len() { t = 0 }
+        h.track = if h.index.tracks.len() > 0 { h.index.tracks[t].id } else { 0u64 }
+        h.clip = host_first(h.index,t)
+    }
+    h.notes = host_clip_notes(h.index,h.clip,h.notes)
+    let kept: Vec<u64> = []
+    for id in h.clips {
+        let (row,_) = host_index_clip(h.index,id)
+        if row < h.index.tracks.len() { kept.push(id) }
+    }
+    h.clips = move kept
+}
+
+fn host_focus(mut h: Host, created: str) {
+    let clips = std.json.decode<Vec<u64>>(j_get(created,"clips")) ?? []
+    let tracks = std.json.decode<Vec<u64>>(j_get(created,"tracks")) ?? []
+    if clips.len() > 0 || tracks.len() > 0 {
+        h.clip = if clips.len() > 0 { clips[0] } else { 0u64 }
+        if tracks.len() > 0 { h.track = tracks[0] }
+        h.notes.clear()
+        h.clips.clear()
+        host_normalize(mut h)
+    } else {
+        let ids = std.json.decode<Vec<u64>>(j_get(created,"notes")) ?? []
+        let selected = host_clip_notes(h.index,h.clip,ids)
+        if selected.len() > 0 { h.notes = move selected }
+    }
+}
+
+fn host_optional_id(id: u64) -> str { if id == 0 { "null" } else { "${id}" } }
+
+pub fn host_selection(h: Host) -> str {
+    let clips = if h.clips.len() == 0 && h.clip != 0 { "[${h.clip}]" } else { std.json.encode(h.clips) }
+    "{\"track\":${host_optional_id(h.track)},\"clip\":${host_optional_id(h.clip)},\"notes\":${std.json.encode(h.notes)},\"clips\":${clips},\"panel\":${j_quote(h.panel)},\"grid_fx\":${h.grid_fx}}"
+}
+
+@derive(std.Json)
+struct HostSelect {
+    track: Option<u64> = .None
+    clip: Option<u64> = .None
+    panel: Option<str> = .None
+    notes: Option<Vec<u64>> = .None
+    grid_fx: Option<bool> = .None
+    clips: Vec<u64> = []
+    anchor: Option<u64> = .None
+}
+
+fn host_select(mut h: Host, command: str, group: bool) -> Reply {
+    let ask = std.json.decode<HostSelect>(command) catch {
+        std.json.Bad { .. } => { return Reply { error: "Invalid selection" } }
+    }
+    let track = h.track
+    let clip = h.clip
+    let target = ask.track ?? 0u64
+    let part = ask.clip ?? 0u64
+    let panel = ask.panel ?? h.panel.clone()
+    if panel != "notes" && panel != "sound" && panel != "mix" && panel != "automation" && panel != "history" && panel != "grid" {
+        return Reply { error: "Unknown panel" }
+    }
+    if group {
+        if ask.clips.len() == 0 { return Reply { error: "Select at least one clip" } }
+        part = ask.anchor ?? ask.clips[0]
+        let all: Set<u64> = Set.new()
+        for id in ask.clips {
+            let (i,_) = host_index_clip(h.index,id)
+            if i == h.index.tracks.len() || !all.insert(id) { return Reply { error: "Invalid clip group" } }
+        }
+        if !all.contains(part) { return Reply { error: "Anchor not in selection" } }
+    }
+    if target != 0 {
+        let t = host_index_track(h.index,target)
+        if t == h.index.tracks.len() { return Reply { error: "No track ${target}" } }
+        if track != target { track = target; clip = host_first(h.index,t) }
+    }
+    if part != 0 {
+        let (i,_) = host_index_clip(h.index,part)
+        if i == h.index.tracks.len() { return Reply { error: "No clip ${part}" } }
+        track = h.index.tracks[i].id
+        if target != 0 && target != track { return Reply { error: "Clip belongs to another track" } }
+        clip = part
+    }
+    if ask.notes is .Some(ids) {
+        if clip == 0 { return Reply { error: "Select a clip first" } }
+        let keep = host_clip_notes(h.index,clip,ids)
+        let valid: Set<u64> = Set.new()
+        for id in keep { let _ = valid.insert(id) }
+        for id in ids { if !valid.contains(id) { return Reply { error: "Some notes are not in this clip" } } }
+        h.notes = move keep
+    } else if clip != h.clip { h.notes.clear() }
+    if group || target != 0 || part != 0 || ask.notes is .Some { h.clips = ask.clips.clone() }
+    if clip != h.clip && h.partial { h.refresh = true }
+    h.track = track
+    h.clip = clip
+    h.panel = move panel
+    h.grid_fx = ask.grid_fx ?? h.grid_fx
+    Reply { data: host_selection(h) }
+}
+
+pub fn host_view(h: Host) -> str { h.viewport.clone() }
+
+fn host_set_view(mut h: Host, command: str) -> Reply {
+    let next = h.viewport.clone()
+    for key in ["start","beats","track_offset","follow","grid","record_snap","param","octave"] {
+        let value = j_get(command,key)
+        if value == "" || value == "null" { continue }
+        if key == "start" || key == "beats" || key == "grid" || key == "octave" {
+            let v = std.json.decode<f64>(value) ?? -100.0
+            if key == "start" && (v < 0.0 || v >= h.length) || key == "beats" && (v < 0.25 || v > 1048576.0) || key == "grid" && (v < 0.015625 || v > 4.0) || key == "octave" && (v < -1.0 || v > 8.0 || v.floor() != v) {
+                return Reply { error: "Invalid ${key}" }
+            }
+        } else if key == "track_offset" {
+            if (std.json.decode<u64>(value) ?? h.index.tracks.len()) >= h.index.tracks.len() { return Reply { error: "Invalid track offset" } }
+        } else if key == "param" {
+            if j_str(command,key) == "" { return Reply { error: "Invalid parameter" } }
+        } else if value != "true" && value != "false" { return Reply { error: "Invalid ${key}" } }
+        next = j_set(next,key,value)
+    }
+    if j_get(command,"follow") == "" && (j_get(command,"start") != "" || j_get(command,"beats") != "") { next = j_set(next,"follow","false") }
+    h.viewport = move next
+    if h.by_agent { h.directed += 1 }
+    Reply { data: host_view(h) }
+}

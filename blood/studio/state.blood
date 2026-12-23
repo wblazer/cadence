@@ -1,0 +1,106 @@
+namespace host
+
+pub layer HostIO = { DeviceIO, StorageOS, AgentIO, std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+
+pub struct Reply {
+    error: str = ""
+    data: str = "null"
+    message: str = ""
+}
+
+struct HostStep {
+    project: str = ""
+    links: str = ""
+    entry: str = ""
+    label: str = ""
+    document: u64 = 0
+}
+
+struct HostHeld {
+    track: u64
+    pitch: u8
+    velocity: f32
+    beat: f64
+    until: u64
+}
+
+pub struct Host {
+    project: str = ""
+    generation: u64 = 0
+    next_id: u64 = 1
+    path: str = ""
+    projects: str = ""
+    socket: str = ""
+    dirty: bool = false
+    undo: str = ""
+    redo: str = ""
+    track: u64 = 0
+    clip: u64 = 0
+    notes: Vec<u64> = []
+    clips: Vec<u64> = []
+    panel: str = "notes"
+    beat: f64 = 0.0
+    playing: bool = false
+    recording: bool = false
+    silent: bool = false
+    engine: str = ""
+    now: u64 = 0
+    side: str = ""
+    proposal: str = ""
+    take_label: str = ""
+    take_agent: bool = false
+    links: str = ""
+    score_path: str = ""
+    score_status: str = ""
+    score_trouble: bool = false
+    score_conflict: bool = false
+    refresh: bool = false
+    hand_until: u64 = 0
+    storage: StorageState = StorageState {}
+    agent: AgentState = AgentState {}
+    device: DeviceState = DeviceState {}
+    previous: Vec<HostStep> = []
+    future: Vec<HostStep> = []
+    document: u64 = 0
+    checkpoint: u64 = 0
+    other: str = ""
+    by_agent: bool = false
+    online: bool = false
+    previewing: bool = false
+    partial: bool = false
+    index: HostIndex = HostIndex {}
+    grid_fx: bool = false
+    directed: u64 = 0
+    viewport: str = "{\"start\":0,\"beats\":16,\"track_offset\":0,\"follow\":false,\"grid\":0.25,\"record_snap\":false,\"param\":\"gain\",\"octave\":4}"
+    held: Vec<HostHeld> = []
+    replies: Vec<str> = []
+    pulse_due: u64 = 0
+    watch_devices: bool = false
+    device_due: u64 = 0
+    device_frame: str = ""
+    watch_phrases: bool = false
+    length: f64 = 0.0
+    bpm: f64 = 0.0
+}
+
+pub fn host_send(mut h: Host, frame: str) {
+    if frame == "" { return }
+    if frame.len() > 4194304 {
+        let id = j_u64(frame,"id")
+        h.replies.push("{\"kind\":\"notice\",\"id\":${id},\"generation\":${h.generation},\"ok\":false,\"text\":\"Reply exceeds 4 MiB · request a smaller page\"}\n")
+    } else if frame.contains("\n") || frame.contains("\r") {
+        let one = std.text.replace(std.text.replace(frame,"\n"," "),"\r"," ")
+        h.replies.push("${one}\n")
+    } else {
+        h.replies.push("${frame}\n")
+    }
+}
+
+fn host_notice(mut h: Host, id: u64, ok: bool, stale: bool, text: str) {
+    host_send(mut h,"{\"kind\":\"notice\",\"id\":${id},\"generation\":${h.generation},\"ok\":${ok},\"stale\":${stale},\"text\":${j_quote(text)}}")
+}
+
+fn host_report(mut h: Host, reply: Reply) {
+    if reply.error != "" { host_notice(mut h,0,false,false,reply.error) }
+    else if reply.message != "" { host_notice(mut h,0,true,false,reply.message) }
+}

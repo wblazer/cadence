@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Compose the Blood control-thread packages. Never modify the checkout."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+
+here = Path(__file__).resolve().parent
+blood = here.parent
+platform = blood / "platform"
+sdk = runpy.run_path(str(platform / "dev"))
+work = sdk["work"]
+modules = ("studio", "model", "view", "agent", "storage", "device")
+
+
+def stage(out):
+    dest = work / "blood/studio"
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    sources = []
+    symbols = []
+    for name in modules:
+        root = blood / name
+        if not root.is_dir():
+            raise SystemExit(f"Missing Blood module: {name}")
+        symbols.append(f"cadence_{name}_*")
+        for path in sorted(root.iterdir()):
+            if path.suffix == ".blood" and not path.name.endswith("_tests.blood") and path.name != "package.blood":
+                shutil.copyfile(path, dest / f"{name}_{path.name}")
+            elif path.suffix in (".c", ".h"):
+                (dest / name).mkdir(exist_ok=True)
+                shutil.copyfile(path, dest / name / path.name)
+                if path.suffix == ".c":
+                    sources.append(f"{name}/{path.name}")
+    notation = work / "blood/score"
+    if notation.exists():
+        shutil.rmtree(notation)
+    notation.mkdir()
+    for root in (blood / "score", blood / "storage/notation"):
+        for path in root.glob("*.blood"):
+            if not path.name.endswith("_tests.blood"):
+                shutil.copyfile(path, notation / path.name)
+    for pattern in ("*.h", "libcadence_*.a"):
+        for path in out.glob(pattern):
+            shutil.copyfile(path, dest / path.name)
+    libraries = ["cadence_device", "cadence_renderer", "asound", "m", "pthread", "dl", "z"]
+    (dest / "package.blood").write_text(f"""Package {{
+    name: "host"
+    entry: "host.main"
+    caps: [.Env, .Fs, .Clock, .Stdio]
+    deps: [Dep {{ name: "notation" }}]
+    ffi: .Some {{ value: Ffi {{
+        symbols: {json.dumps(symbols)}
+        linux: Link {{
+            c_sources: {json.dumps(sources)}
+            include_dirs: ["."]
+            c_flags: ["-std=gnu23"]
+            ld_flags: ["-L."]
+            libs: {json.dumps(libraries)}
+        }}
+    }} }}
+    batches: [Batch {{ name: "host", include: ["blood/studio/*.blood"] }}]
+}}
+""")
+    (work / "workspace.blood").write_text('Workspace { members: ["std", "blood/score", "blood/studio"] }\n')
+
+
+def main():
+    os.umask(0o077)
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("output", type=Path)
+    p.add_argument("--dev", action="store_true")
+    p.add_argument("--host-only", action="store_true", help="reuse the audio libraries already built in OUTPUT")
+    args = p.parse_args()
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    if not args.host_only:
+        for name in ("renderer", "device"):
+            subprocess.run([blood / name / "build", out], check=True)
+    sdk["base"].mkdir(parents=True, exist_ok=True)
+    with (sdk["base"] / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        sdk["bootstrap"]()
+        env = sdk["environment"]()
+        env["HOME"] = str(sdk["sdk"] / "home")
+        env["XDG_CACHE_HOME"] = str(sdk["sdk"] / "home/.cache")
+        stage(out)
+        result = subprocess.run(["blood", "build", "--dev" if args.dev else "--release", "host.main",
+                                 "-o", out / "cadence-studio"], cwd=work, env=env)
+        raise SystemExit(result.returncode)
+
+
+if __name__ == "__main__":
+    main()

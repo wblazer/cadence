@@ -1,0 +1,244 @@
+namespace host
+
+fn host_history_label(mut h: Host) {
+    h.undo = if h.previous.len() > 0 { h.previous[h.previous.len()-1].label.clone() } else { "" }
+    h.redo = if h.future.len() > 0 { h.future[h.future.len()-1].label.clone() } else { "" }
+    h.dirty = h.document != h.checkpoint
+    h.refresh = true
+}
+
+pub fn host_history(h: Host) -> str {
+    let entries: Vec<str> = []
+    for i in 0u64..h.previous.len() { entries.push(h.previous[h.previous.len()-1-i].entry.clone()) }
+    let redo = if h.future.len() > 0 { h.future[h.future.len()-1].entry.clone() } else { "null" }
+    "{\"edits\":${j_array(entries)},\"redo\":${redo}}"
+}
+
+fn host_totals(index: HostIndex) -> (i64,i64) {
+    let notes: i64 = 0
+    let clips: i64 = 0
+    for track in index.tracks {
+        clips += track.clips.len().to_i64()
+        for part in track.clips { notes += part.notes.len().to_i64() }
+    }
+    (notes,clips)
+}
+
+fn host_entry(before: str, after: str, old: HostIndex, next: HostIndex, label: str, agent: bool, revision: u64) -> str {
+    let (na,ca) = host_totals(old)
+    let (nb,cb) = host_totals(next)
+    let rows: Vec<u64> = []
+    let old_rows = j_items(j_get(before,"tracks"))
+    let new_rows = j_items(j_get(after,"tracks"))
+    for i in 0u64..next.tracks.len() {
+        let id = next.tracks[i].id
+        let k = host_index_track(old,id)
+        if k >= old_rows.len() || i >= new_rows.len() || old_rows[k] != new_rows[i] { rows.push(id) }
+    }
+    for row in old.tracks {
+        if host_index_track(next,row.id) == next.tracks.len() { rows.push(row.id) }
+    }
+    let author = if agent { "agent" } else { "you" }
+    "{\"label\":${j_quote(label)},\"revision\":${revision},\"author\":\"${author}\",\"tracks\":${std.json.encode(rows)},\"notes_delta\":${nb-na},\"clips_delta\":${cb-ca}}"
+}
+
+fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } {
+    let checked = model_validate(project)
+    if checked.error != "" { return checked }
+    let next = std.json.decode<u64>(checked.data) ?? 0u64
+    if next == 0 { return Reply { error: "Invalid next project ID" } }
+    let index = std.json.decode<HostIndex>(project) catch {
+        std.json.Bad { expected, .. } => { return Reply { error: "Invalid timeline: ${expected}" } }
+    }
+    let previous = h.project.clone()
+    let old_path = h.path.clone()
+    h.project = project.clone()
+    h.path = path.clone()
+    if h.online {
+        let loaded = device_load(mut h)
+        if loaded.error != "" {
+            h.project = move previous
+            h.path = move old_path
+            return loaded
+        }
+        host_report(mut h,loaded)
+    }
+    h.index = move index
+    h.length = h.index.length
+    h.bpm = h.index.bpm
+    if next > h.next_id { h.next_id = next }
+    h.previewing = false
+    h.hand_until = 0
+    h.refresh = true
+    host_normalize(mut h)
+    Reply {}
+}
+
+fn host_pending(h: Host) -> str {
+    if h.side != "" { return "Keep or discard the take first" }
+    if h.recording { return "Finish recording first" }
+    ""
+}
+
+pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    let installed = host_install(mut h,project,path)
+    if installed.error != "" { return installed }
+    h.generation += 1
+    h.document = h.generation
+    h.checkpoint = if dirty { 0u64 } else { h.document }
+    h.previous.clear()
+    h.future.clear()
+    h.links = ""
+    h.score_path = ""
+    h.score_status = ""
+    h.score_trouble = false
+    h.score_conflict = false
+    h.track = 0
+    h.clip = 0
+    h.notes.clear()
+    h.clips.clear()
+    h.held.clear()
+    h.playing = false
+    h.beat = 0.0
+    if h.online { device_panic(); device_play(false); device_seek(0.0) }
+    host_normalize(mut h)
+    host_history_label(mut h)
+    Reply {}
+}
+
+pub fn host_saved(mut h: Host, path: str) {
+    h.checkpoint = h.document
+    h.path = path.clone()
+    h.dirty = false
+    h.refresh = true
+}
+
+fn host_checkpoint(h: Host, label: str, entry: str) -> HostStep {
+    HostStep { project: h.project.clone(), links: h.links.clone(), document: h.document, label: label.clone(), entry: entry.clone() }
+}
+
+fn host_push(mut h: Host, step: HostStep) {
+    h.previous.push(step.clone())
+    let size: u64 = 0
+    let drop: u64 = 0
+    for i in 0u64..h.previous.len() {
+        size += h.previous[h.previous.len()-1-i].project.len()
+        if i > 0 && (size > 134217728 || i >= 128) { drop = h.previous.len()-i; break }
+    }
+    while drop > 0 { let _ = h.previous.remove(0) ?? HostStep {}; drop -= 1 }
+    h.future.clear()
+    h.generation += 1
+    h.document = h.generation
+    host_history_label(mut h)
+}
+
+pub fn host_commit(mut h: Host, project: str, label: str) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    if label == "" || label.len() > 256 || label.contains("\n") { return Reply { error: "Use a short label" } }
+    if h.project == project { return Reply { data: "{\"changed\":false}" } }
+    let step = host_checkpoint(h,label,"")
+    let old = h.index.clone()
+    let path = h.path.clone()
+    let installed = host_install(mut h,project,path)
+    if installed.error != "" { return installed }
+    step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)
+    let answer = "{\"changed\":true,\"undo\":${step.entry}}"
+    host_push(mut h,step)
+    Reply { data: answer }
+}
+
+fn host_travel(mut h: Host, undo: bool) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    if undo && h.previous.len() == 0 { return Reply { error: "Nothing to undo" } }
+    if !undo && h.future.len() == 0 { return Reply { error: "Nothing to redo" } }
+    let step = if undo { h.previous.pop() ?? HostStep {} } else { h.future.pop() ?? HostStep {} }
+    let back = host_checkpoint(h,step.label,step.entry)
+    let path = h.path.clone()
+    let installed = host_install(mut h,step.project,path)
+    if installed.error != "" {
+        if undo { h.previous.push(move step) } else { h.future.push(move step) }
+        return installed
+    }
+    if undo { h.future.push(move back) } else { h.previous.push(move back) }
+    h.links = step.links.clone()
+    h.document = step.document
+    h.generation += 1
+    host_history_label(mut h)
+    let what = if undo { "Undo" } else { "Redo" }
+    Reply { data: "{\"label\":${j_quote(step.label)}}", message: "${what} · ${step.label}" }
+}
+
+pub fn host_side(h: Host, side: str) -> str {
+    if side == "a" { return if h.side == "b" { h.other.clone() } else { h.project.clone() } }
+    if side != "b" || h.side == "" { return "" }
+    if h.side == "b" { h.project.clone() } else { h.other.clone() }
+}
+
+pub fn host_original(h: Host) -> str { host_side(h,"a") }
+pub fn host_alternative(h: Host) -> str { host_side(h,"b") }
+
+pub fn host_stage(mut h: Host, project: str, label: str, agent: bool) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    if label == "" || label.len() > 256 || label.contains("\n") { return Reply { error: "Use a short label" } }
+    if project == h.project { return Reply { error: "Take B is identical to A" } }
+    let original = h.project.clone()
+    let path = h.path.clone()
+    let installed = host_install(mut h,project,path)
+    if installed.error != "" { return installed }
+    h.other = move original
+    h.generation += 1
+    h.side = "b"
+    h.take_label = label.clone()
+    h.proposal = label.clone()
+    h.take_agent = agent
+    Reply { data: "{\"side\":\"b\",\"label\":${j_quote(label)}}" }
+}
+
+pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
+    if h.side == "" { return Reply { error: "No proposal to compare" } }
+    if side != "a" && side != "b" { return Reply { error: "Choose A or B" } }
+    if side != h.side {
+        let original = h.project.clone()
+        let next = h.other.clone()
+        let path = h.path.clone()
+        let installed = host_install(mut h,next,path)
+        if installed.error != "" { return installed }
+        h.other = move original
+        h.side = side.clone()
+    }
+    Reply { data: "{\"side\":${j_quote(side)}}" }
+}
+
+fn host_end_take(mut h: Host) {
+    h.other = ""
+    h.side = ""
+    h.take_label = ""
+    h.proposal = ""
+    h.take_agent = false
+    h.refresh = true
+}
+
+pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
+    let heard = host_compare(mut h,"b")
+    if heard.error != "" { return heard }
+    let old = std.json.decode<HostIndex>(h.other) ?? HostIndex {}
+    let entry = host_entry(h.other,h.project,old,h.index,h.take_label,h.take_agent,h.generation+1)
+    let step = HostStep { project: h.other.clone(), label: h.take_label.clone(), links: h.links.clone(), document: h.document, entry }
+    host_push(mut h,step)
+    host_end_take(mut h)
+    agent_kept(mut h)
+    Reply { data: "{\"kept\":true,\"undo\":${step.entry}}", message: "Kept · ${step.label}" }
+}
+
+pub fn host_discard(mut h: Host) -> Reply needs { HostIO } {
+    let heard = host_compare(mut h,"a")
+    if heard.error != "" { return heard }
+    host_end_take(mut h)
+    h.generation += 1
+    Reply { data: "{\"discarded\":true}", message: "Restored original" }
+}
