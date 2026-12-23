@@ -1,0 +1,109 @@
+namespace host
+
+@derive(Copy)
+priv struct IdeasRun {
+    from: f64
+    to: f64
+    start: f64
+    end: f64
+    mute: bool
+}
+
+priv fn ideas_runs(order: Vec<IdeasBlock>, track: u64) -> Vec<IdeasRun> {
+    let out: Vec<IdeasRun> = []
+    let start = 0.0f64
+    for block in order {
+        let muted = false
+        for id in block.mute { if id == track { muted = true; break } }
+        let length = out.len()
+        let end = start+block.beats
+        let to = block.start+block.beats
+        if length > 0 && (out[length-1].to-block.start).abs() < 1e-8 && out[length-1].mute == muted {
+            out[length-1].end = end
+            out[length-1].to = to
+        } else {
+            out.push(IdeasRun { from: block.start, to, start, end, mute: muted })
+        }
+        start = end
+    }
+    out
+}
+
+priv fn ideas_timing(clock: str, length: f64, runs: Vec<IdeasRun>, mut edits: Vec<str>) -> str fails { IdeasError } {
+    if runs.len() == 1 && runs[0].from == 0.0 && runs[0].to == length { return clock.clone() }
+    let source = std.json.decode<ModelMap>(j_get(clock,"conductor")) ?? ModelMap {}
+    if source.tempos.is_empty() && source.meters.is_empty() { return clock.clone() }
+    let map = ModelMap {}
+    let initial = model_bpm_at(clock,runs[0].from)
+    let prior = initial
+    for i in 0u64..runs.len() {
+        let r = runs[i]
+        let bpm = model_bpm_at(clock,r.from)
+        if i != 0 && prior != bpm { map.tempos.push(ModelTempo { beat: r.start, bpm }) }
+        prior = bpm
+        for point in source.tempos {
+            if point.beat <= r.from { continue }
+            if point.beat >= r.to {
+                if point.ramp {
+                    prior = model_bpm_at(clock,r.to)
+                    let jump = i+1 < runs.len() && model_bpm_at(clock,runs[i+1].from) != prior
+                    let beat = if jump { std.f64.from_bits(r.end.to_bits()-1) } else { r.end }
+                    map.tempos.push(ModelTempo { beat, bpm: prior, ramp: true })
+                }
+                break
+            }
+            prior = point.bpm
+            map.tempos.push(ModelTempo { beat: r.start+(point.beat-r.from), bpm: prior, ramp: point.ramp })
+        }
+        if !source.meters.is_empty() {
+            let active = ModelMeter { beat: r.start, numerator: 4, denominator: 4 }
+            for meter in source.meters {
+                if meter.beat > r.from { break }
+                active.numerator = meter.numerator
+                active.denominator = meter.denominator
+            }
+            if i != 0 || active.numerator != 4 || active.denominator != 4 { map.meters.push(active) }
+            for meter in source.meters {
+                if meter.beat <= r.from { continue }
+                if meter.beat >= r.to { break }
+                map.meters.push(ModelMeter { beat: r.start+(meter.beat-r.from), numerator: meter.numerator, denominator: meter.denominator })
+            }
+        }
+        ideas_require(map.tempos.len() <= 65536 && map.meters.len() <= 65536,"Too many conductor changes. Use fewer sections.")?
+    }
+    let raw = std.json.encode(map)
+    if initial != j_f64(clock,"bpm") || !agent_same(raw,std.json.encode(source)) {
+        edits.push("{\"op\":\"time_map\",\"bpm\":${std.json.encode(initial)},\"map\":$raw}")
+    }
+    "{\"bpm\":${std.json.encode(initial)},\"conductor\":$raw}"
+}
+
+priv fn ideas_automate(mut edits: Vec<str>, t: IdeasTrack, runs: Vec<IdeasRun>) fails { IdeasError } {
+    for lane in t.automation {
+        if lane.points.is_empty() { continue }
+        let line: Vec<IdeasPoint> = []
+        for r in runs {
+            let value = ideas_value(lane.points,r.from)
+            let len = line.len()
+            if len > 0 {
+                if line[len-1].value == value { let _ = line.pop() ?? IdeasPoint { beat: 0.0, value: 0.0 } }
+                else { line[len-1].beat = std.f64.from_bits(r.start.to_bits()-1) }
+            }
+            line.push(IdeasPoint { beat: r.start, value })
+            for point in lane.points {
+                if point.beat <= r.from { continue }
+                if point.beat >= r.to { break }
+                line.push(IdeasPoint { beat: r.start+(point.beat-r.from), value: point.value })
+            }
+            line.push(IdeasPoint { beat: r.end, value: ideas_value(lane.points,r.to) })
+            ideas_require(line.len() <= 4096,"Too much ${lane.param} automation on ${t.name}. Try fewer sections.")?
+        }
+        for i in 1u64..line.len() {
+            ideas_require(line[i-1].beat < line[i].beat,"A cut collides with automation on ${t.name}. Move the boundary.")?
+        }
+        let points = std.json.encode(line)
+        if points != std.json.encode(lane.points) {
+            edits.push("{\"op\":\"automate\",\"track\":${t.id},\"param\":${j_quote(lane.param)},\"points\":$points}")
+        }
+    }
+}

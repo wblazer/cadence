@@ -1,0 +1,261 @@
+namespace host
+
+@derive(std.Json)
+priv struct IdeasBlock { start: f64, beats: f64, mute: Vec<u64> = [] }
+
+priv struct IdeasSection {
+    name: str = ""
+    layers: Vec<u64> = []
+    entrances: Vec<f64> = []
+    notes: u64 = 0
+    regions: u64 = 0
+    focus: u64 = 0
+    rank: u64 = 4
+}
+
+priv fn ideas_block_json(b: IdeasBlock) -> str {
+    let mute = if b.mute.is_empty() { "" } else { ",\"mute\":${std.json.encode(b.mute)}" }
+    "{\"start\":${std.json.encode(b.start)},\"beats\":${std.json.encode(b.beats)}$mute}"
+}
+
+priv fn ideas_onset(beat: f64, swing: f32) -> f64 {
+    let grid = (beat*4.0).round()
+    if grid.to_u64()%2 == 1 && (beat*4.0-grid).abs() < 0.25 { beat+swing.to_f64()*0.15 } else { beat }
+}
+
+priv fn ideas_entrance(t: IdeasTrack, b: IdeasBlock, from: f64, to: f64) -> f64 {
+    let lo = b.start.max(from)
+    let hi = (b.start+b.beats).min(to)
+    if ideas_gain(t,lo) > 0.0 { return lo }
+    for line in t.automation {
+        if line.param != "gain" { continue }
+        for i in 1u64..line.points.len() {
+            let a = line.points[i-1]
+            let z = line.points[i]
+            if a.beat >= hi { break }
+            if a.value == 0.0 && z.value > 0.0 && z.beat > lo { return a.beat.max(lo) }
+        }
+    }
+    std.f64.INFINITY
+}
+
+priv fn ideas_section(p: IdeasSong, audible: Vec<bool>, b: IdeasBlock, preferred: u64 = 0, focus: f64 = 0.0) -> IdeasSection {
+    let section = IdeasSection {}
+    let end = b.start+b.beats
+    for i in 0u64..p.tracks.len() {
+        if !audible[i] || p.master <= 0.0 { continue }
+        let t = p.tracks[i]
+        let first = std.f64.INFINITY
+        for c in t.clips {
+            let stop = c.start+c.length
+            if c.muted || c.start >= end-1e-8 || stop <= b.start+1e-8 { continue }
+            let at = std.f64.INFINITY
+            if c.audio != "null" {
+                if j_f64(c.audio,"gain") > 0.0 { at = ideas_entrance(t,b,c.start,stop) }
+                if at.is_finite() { section.regions += 1 }
+            } else {
+                for n in c.notes {
+                    let beat = c.start+n.start
+                    if n.velocity <= 0.0 || beat >= end-1e-8 || beat+n.length <= b.start+1e-8 { continue }
+                    let attack = ideas_onset(beat,p.swing)
+                    if attack >= stop { continue }
+                    let entrance = ideas_entrance(t,b,attack,(attack+n.length).min(stop))
+                    if entrance.is_finite() { section.notes += 1; at = at.min(entrance) }
+                }
+            }
+            if !at.is_finite() { continue }
+            if section.name == "" { section.name = c.name.clone() }
+            first = first.min(at)
+            let rank = if c.start > focus { 2u64 } else { 0u64 }
+            if t.id != preferred { rank += 1 }
+            if stop > focus && rank < section.rank { section.rank = rank; section.focus = c.id }
+        }
+        if first.is_finite() { section.layers.push(t.id); section.entrances.push(first) }
+    }
+    if section.layers.is_empty() { section.name = "Rest" }
+    section
+}
+
+priv fn ideas_part(t: IdeasTrack) -> str {
+    let audio = false
+    let low = 0u64
+    let notes = 0u64
+    let held = 0.0f64
+    let span = 0.0f64
+    for c in t.clips {
+        if c.audio != "null" { audio = true }
+        if c.muted || c.notes.is_empty() { continue }
+        span += c.length
+        for n in c.notes {
+            notes += 1
+            held += n.length
+            if n.pitch < 48 { low += 1 }
+        }
+    }
+    let voice = t.patch.instrument
+    if notes == 0 { return if audio { "audio" } else { "empty" } }
+    if voice == "kit" { return "rhythm" }
+    if voice == "bass" || voice == "sub" || low*3 >= notes*2 { return "bass" }
+    if held > span*1.1 || voice == "pad" { return "chords" }
+    "melody"
+}
+
+priv fn ideas_suggest_layer(s: IdeasSection, parts: Map<u64,u64>, role: u64) -> Vec<u64> {
+    let lead = 0u64
+    let first = std.f64.INFINITY
+    let rhythm = false
+    let pitched = false
+    for i in 0u64..s.layers.len() {
+        let id = s.layers[i]
+        let rank = parts.get(id) ?? 0u64
+        if rank >= (parts.get(lead) ?? 0u64) { lead = id }
+        if rank == 0 { rhythm = true } else { pitched = true }
+        first = first.min(s.entrances[i])
+    }
+    let bed = 0u64
+    let best = 4u64
+    for i in 0u64..s.layers.len() {
+        let id = s.layers[i]
+        if s.entrances[i] > first+0.0625 { continue }
+        let rank = if id == lead { 2u64 } else { 0u64 }
+        if (parts.get(id) ?? 0u64) == 0 { rank += 1 }
+        if rank < best { best = rank; bed = id }
+    }
+    let mute: Vec<u64> = []
+    for id in s.layers {
+        let drums = (parts.get(id) ?? 0u64) == 0
+        let keep = match role {
+            0 => id == bed,
+            1 => s.layers.len() == 2 || id != lead,
+            3 => if rhythm && pitched { drums } else { id == lead },
+            4 => if rhythm && pitched { !drums } else { id != lead },
+            6 => id == lead,
+            _ => true
+        }
+        if !keep { mute.push(id) }
+    }
+    if mute.len() == s.layers.len() { mute.clear() }
+    mute
+}
+
+priv fn ideas_heat(s: IdeasSection) -> u64 { s.layers.len()*100000+s.notes+s.regions }
+
+priv fn ideas_chart(p: IdeasSong, clock: str, command: str) -> str fails { IdeasError } {
+    let automatic = j_get(command,"bars") == "" || j_get(command,"bars") == "null"
+    let last = 0.0f64
+    let width = p.loop_end-p.loop_start
+    let use_loop = automatic && p.looping && (p.loop_start == 0.0 || p.loop_start >= 0.0625) && width >= 0.25 && width <= 32.0
+    let layers: Vec<str> = []
+    let parts: Map<u64,u64> = Map.new()
+    for t in p.tracks {
+        for c in t.clips {
+            last = last.max(c.start+c.length)
+            if c.start < p.loop_start { use_loop = false }
+        }
+        for lane in t.automation {
+            if lane.points.is_empty() { continue }
+            last = last.max(lane.points[lane.points.len()-1].beat)
+            if lane.points[0].beat < p.loop_start { use_loop = false }
+        }
+        let part = ideas_part(t)
+        let rank: u64 = match part { "melody" => 3, "audio" => 2, "chords" => 1, _ => 0 }
+        parts.insert(t.id,rank)
+        layers.push("{\"track\":${t.id},\"name\":${j_quote(t.name)},\"instrument\":${j_quote(t.patch.instrument)},\"part\":\"$part\",\"muted\":${t.muted},\"solo\":${t.solo}}")
+    }
+    let first = 0.0f64
+    if use_loop && last <= p.loop_end+1e-8 { first = p.loop_start; last = p.loop_end }
+    let minimum = (model_bars_until(clock,p.length)+63)/64
+    let span = last-first
+    let short = span <= 32.0+1e-8
+    let bars = j_u64(command,"bars")
+    if automatic {
+        bars = if span <= 4.0+1e-8 || (span <= 8.0+1e-8 && p.tracks.len() == 1) { 1u64 }
+            else if span <= 8.0+1e-8 || (span <= 16.0+1e-8 && p.tracks.len() == 1) { 2u64 }
+            else if short || p.length <= 128.0 { 4u64 } else { 8u64 }
+        if bars < minimum { bars = minimum }
+    }
+    ideas_require(bars >= minimum && bars <= 65535,"Choose at least $minimum bars per section (up to 64 sections).")?
+    let blocks: Vec<IdeasBlock> = []
+    let original: Vec<str> = []
+    let sections: Vec<IdeasSection> = []
+    let rows: Vec<str> = []
+    let heard = ideas_audible(p)
+    let peak = 0u64
+    let begin = if first > 0.0 { 1u64 } else { 0u64 }
+    let count = 0u64
+    let music = true
+    let start = 0.0f64
+    while start < p.length {
+        let end = first
+        if start >= first {
+            let index = ideas_measure(clock,start)
+            let at = model_bar_start(clock,index+bars)
+            end = at+(start-model_bar_start(clock,index)).min(model_bar_start(clock,index+bars+1)-at)
+        }
+        if end-start < 0.0625 { end = model_bar_start(clock,ideas_measure(clock,start+0.0625)+1) }
+        if automatic && short && last >= 0.25 && start < last && end > last-0.25 { end = last }
+        if p.length-end < 0.0625 || blocks.len() == 63 { end = p.length }
+        let b = IdeasBlock { start, beats: end-start }
+        let s = ideas_section(p,heard,b)
+        if start >= first && start < last-1e-8 {
+            count += 1
+            if s.layers.is_empty() { music = false }
+        }
+        if sections.is_empty() || ideas_heat(s) >= ideas_heat(sections[peak]) { peak = sections.len() }
+        rows.push("{\"name\":${j_quote(s.name)},\"layers\":${std.json.encode(s.layers)},\"notes\":${s.notes},\"regions\":${s.regions}}")
+        sections.push(move s)
+        original.push(ideas_block_json(b))
+        blocks.push(move b)
+        start = end
+    }
+    ideas_require(!sections.is_empty() && !sections[peak].layers.is_empty(),"Add a phrase first, or check mute, solo and gain.")?
+    let arc = short && count >= 1 && count <= 2 && music
+    let shape = "Reprise"
+    let suggested: Vec<str> = []
+    let roles: Vec<str> = []
+    if arc {
+        shape = "Song arc"
+        let other = begin+count-1
+        let labels = ["Intro","Groove","Band","Break","Lift","Return","Coda"]
+        let changed = false
+        for i in 0u64..7 {
+            let source = if i >= 2 && i%2 == 0 { other } else { begin }
+            let block = blocks[source].clone()
+            block.mute = ideas_suggest_layer(sections[source],parts,i)
+            if !block.mute.is_empty() { changed = true }
+            suggested.push(ideas_block_json(block))
+            roles.push(labels[i].clone())
+        }
+        if !changed {
+            shape = "Refrain"
+            suggested.clear()
+            roles.clear()
+            for source in [begin,other,begin,begin,other,begin,other,other] {
+                if begin == other && roles.len() == 2 { break }
+                suggested.push(original[source].clone())
+                roles.push(sections[source].name.clone())
+            }
+        }
+    } else {
+        let end = blocks.len()-1
+        let before = end
+        for i in (end/2)..end {
+            if i == peak || i == peak+1 { continue }
+            if before == end || ideas_heat(sections[i]) < ideas_heat(sections[before]) { before = i }
+        }
+        let insert = blocks.len() < 64 && p.length+blocks[peak].beats <= 16384.0
+        if !insert && end > 0 {
+            shape = "Swap"
+            if before == peak { before = (peak+1)%blocks.len() }
+        }
+        for i in 0u64..blocks.len() {
+            if insert && i == before { suggested.push(original[peak].clone()); roles.push("Reprise") }
+            let source = i
+            if !insert && i == before { source = peak }
+            if !insert && i == peak { source = before }
+            suggested.push(original[source].clone())
+            roles.push(sections[source].name.clone())
+        }
+    }
+    "{\"bars\":$bars,\"original\":${j_array(original)},\"sections\":${j_array(rows)},\"layers\":${j_array(layers)},\"shape\":\"$shape\",\"suggested\":${j_array(suggested)},\"roles\":${std.json.encode(roles)},\"looping\":${p.looping},\"start_with_suggestion\":$arc}"
+}
