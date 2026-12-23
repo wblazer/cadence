@@ -4,7 +4,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 
@@ -37,9 +36,9 @@ def check(desk, root):
     desk.send("new")
     desk.send("undo")
     blocked(desk, root)
-    desk.send("open", path=str(root / "real.cadence"), ok=False)
+    desk.send("open", path=str(root / "forged.cadence"), ok=False)
     blocked(desk, root)
-    desk.send("open", path=str(root / "trusted.cadence"))
+    desk.send("open", path=str(root / "real.cadence"))
     desk.send("export", format="wav", sample_rate=8000, range="custom", start=0, end=1,
               tail="exact", path=str(root / "real.wav"))
     assert (root / "real.wav").stat().st_size > 44
@@ -60,7 +59,7 @@ def check(desk, root):
     original = json.loads((root / "lost.cadence").read_bytes())
     item = original["media"][0]
     filename = item["sample"]["disk"]["id"] + ".wav"
-    tape = root / "trusted.cadence.media" / filename
+    tape = root / "real.cadence.media" / filename
     other = root / "broken.cadence.media" / filename
     revision = desk.generation
     desk.send("import", path=str(other), ok=False)
@@ -97,8 +96,6 @@ def main(executable, sessions):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         prepare(root, Path(sessions) / "Printed instruments/Copper Hour.cadence")
-        shutil.copyfile(root / "lost.cadence", root / "trusted.cadence")
-        shutil.copytree(root / "real.cadence.media", root / "trusted.cadence.media")
         desk = Feed(Path(executable).resolve(), root, None)
         try:
             check(desk, root)
