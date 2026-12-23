@@ -13,6 +13,7 @@
     {
       packages.${system} = {
         default = cadence;
+        native = pkgs.callPackage ../studio/native.nix { sdk = cadence; };
         inherit (cadence) engine desk blood;
       }
       // pkgs.lib.optionalAttrs (cadence ? bloodSound) { blood-sound = cadence.bloodSound; };

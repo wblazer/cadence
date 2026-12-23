@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")
+export CADENCE_ENGINE="$root/cadence-studio"
+export CADENCE_CATALOG="$root/catalog"
+export BLOOD_UI_FONTS="$root/fonts"
+case "${1-}" in
+    ctl|mcp|--mcp|--serve|--blood) exec "$CADENCE_ENGINE" "$@" ;;
+    --help|-h)
+        printf '%s\n' 'cadence-native [--silent] [PROJECT.cadence|FILE.score]' \
+            'cadence-native ctl inspect' 'cadence-native mcp' \
+            'cadence-native --serve [--silent] [--blank]'
+        exit ;;
+    --silent) export CADENCE_BLOOD_SILENT=1; shift ;;
+esac
+if (( $# > 1 )); then echo "Choose one project at a time" >&2; exit 2; fi
+if (( $# )); then
+    CADENCE_BLOOD_PROJECT=$(realpath -- "$1")
+    export CADENCE_BLOOD_PROJECT
+fi
+exec "$root/cadence-window"
