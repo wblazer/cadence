@@ -35,4 +35,30 @@ test "verified disk peak blocks cover ranges and reject missing or stale media" 
     assert view_wave(h,"{\"source\":9,\"bins\":4097}").error != ""
     h.wave_media[0].crc32 = 43
     assert view_wave(h,ask).error != ""
+    h.project = "{\"tracks\":[{\"id\":1,\"patch\":{\"instrument\":\"sampler\",\"sample\":{\"name\":\"Link\",\"sample_rate\":48000,\"disk\":${disk}}}}]}"
+    assert j_str(view_snapshot(h),"partial") == "peaks"
+    h.wave_media[0].crc32 = 42
+    assert j_str(view_snapshot(h),"partial") == ""
+}
+
+test "view labels match patch values, then give priority to graphs and live instruments" {
+    let track = "{\"id\":1,\"patch\":{\"tone\":0.3,\"instrument\":\"keys\"}}"
+    let presets = "[{\"name\":\"Soft\",\"patch\":{\"instrument\":\"keys\", \"tone\":0.30,\"wave_a\":\"saw\"}}]"
+    let h = Host { project: "{\"tracks\":[${track}]}", presets }
+    assert j_str(j_find(j_get(view_snapshot(h),"tracks"),1),"voice") == "Soft"
+    let graph = "{\"id\":1,\"patch\":{\"graph\":{\"name\":\"Filter\"}},\"plugins\":[{\"kind\":\"instrument\",\"name\":\"Lead\",\"bypass\":true}]}"
+    h.project = "{\"tracks\":[${graph}]}"
+    assert j_str(j_find(j_get(view_snapshot(h),"tracks"),1),"voice") == "Filter"
+    h.project = std.text.replace(h.project,"true","false")
+    assert j_str(j_find(j_get(view_snapshot(h),"tracks"),1),"voice") == "Lead"
+}
+
+test "phrase frames carry the current revision and pending review" {
+    let h = Host { generation: 58 }
+    let pending = "{\"label\":\"Raise\",\"lines\":[\"2 notes\"]}"
+    let data = "{\"phrases\":[{\"phrase\":1,\"name\":\"Call\",\"beats\":4,\"repeats\":[]}],\"pending\":${pending}}"
+    let frame = view_phrase_frame(h,data)
+    assert j_get(frame,"phrases") == j_get(data,"phrases") && j_get(frame,"pending") == pending
+    assert j_str(frame,"kind") == "phrases" && j_u64(frame,"generation") == h.generation
+    assert j_str(view_phrase_frame(h,"{}"),"kind") == "notice"
 }

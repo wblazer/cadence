@@ -238,6 +238,13 @@ fn view_strip(waves: Vec<ViewWave>, clock: str, clip: ViewClip) -> str {
         let previous = if a.reverse { hi } else { lo }
         let levels: Vec<f32> = []
         let takes = clip.takes ?? ViewTakes {}
+        for lane in takes.lanes {
+            let ready = false
+            for candidate in waves {
+                if candidate.source == lane.audio.source { ready = view_available(candidate); break }
+            }
+            if !ready { return "[]" }
+        }
         for i in 0u64..128u64 {
             let elapsed = model_seconds_at(clock,clip.start+clip.length*(i+1).to_f64()/128.0)-start
             let mid = model_seconds_at(clock,clip.start+clip.length*(i.to_f64()+0.5)/128.0)-start
