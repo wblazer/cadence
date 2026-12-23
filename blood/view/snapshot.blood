@@ -70,6 +70,57 @@ struct ViewProject {
 @derive(std.Json)
 struct ViewPreset { name: str, @std.Json(raw: true) patch: str }
 
+@derive(std.Json)
+priv struct ViewMod { source: str, target: str, amount: f32 }
+
+@derive(std.Json)
+priv struct ViewVoice {
+    instrument: str = "keys"
+    fx_wet: f32 = 1.0
+    layer: Option<str> = .None
+    layer_mix: f32 = 0.35
+    layer_semitones: i32 = 0
+    wave_a: str = "saw"
+    wave_b: str = "triangle"
+    detune: f32 = 7.0
+    interval: i32 = 0
+    morph: f32 = 0.3
+    fm: f32 = 0.08
+    tone: f32 = 0.65
+    resonance: f32 = 0.12
+    motion: f32 = 0.15
+    width: f32 = 0.35
+    attack: f32 = 0.004
+    decay: f32 = 0.35
+    sustain: f32 = 0.6
+    release: f32 = 0.32
+    lfo_rate: f32 = 2.0
+    mods: Vec<ViewMod> = []
+    sample_start: f32 = 0.0
+    sample_end: f32 = 1.0
+}
+
+priv fn view_voice_key(patch: str) -> str {
+    for field in ["graph","fx_graph","sample"] {
+        let value = j_get(patch,field)
+        if value != "" && value != "null" { return "" }
+    }
+    let voice = std.json.decode<ViewVoice>(patch) catch {
+        std.json.Bad { .. } => { return "" }
+    }
+    std.json.encode(voice)
+}
+
+priv fn view_presets(raw: str) -> Vec<ViewPreset> {
+    let names: Vec<ViewPreset> = []
+    let presets = std.json.decode<Vec<ViewPreset>>(raw) ?? []
+    for preset in presets {
+        let patch = view_voice_key(preset.patch)
+        if patch != "" { names.push(ViewPreset { name: preset.name.clone(), patch }) }
+    }
+    names
+}
+
 priv fn view_voice(t: ViewTrack, instrument: str, presets: Vec<ViewPreset>) -> str {
     let plugins = j_items(t.plugins)
     if plugins.len() > 0 && !j_bool(plugins[0],"bypass") && j_str(plugins[0],"kind") == "instrument" {
@@ -81,7 +132,10 @@ priv fn view_voice(t: ViewTrack, instrument: str, presets: Vec<ViewPreset>) -> s
         let sample = j_str(j_get(t.patch,"sample"),"name")
         if sample != "" { return sample }
     }
-    for preset in presets { if t.patch == preset.patch { return preset.name.clone() } }
+    if presets.len() > 0 {
+        let key = view_voice_key(t.patch)
+        for preset in presets { if key == preset.patch { return preset.name.clone() } }
+    }
     match instrument {
         "keys" => "Keys", "kit" => "Kit", "bass" => "Bass", "sub" => "Sub", "pluck" => "Pluck",
         "pad" => "Pad", "lead" => "Lead", "bell" => "Bell", "synth" => "Synth", "sampler" => "Sampler",
@@ -142,6 +196,11 @@ priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: st
             if !view_available(w) { detail = "peaks" }
             waves.push(move w)
         }
+        for t in p.tracks {
+            if !t.patch.contains("\"disk\"") { continue }
+            let inline = std.json.decode<Option<ViewSample>>(j_get(t.patch,"sample")) ?? .None
+            if inline is .Some(s) && s.disk is .Some && !view_available(view_decode(h,s,0)) { detail = "peaks" }
+        }
     }
     let out = std.text.Builder.with_capacity(4096)
     out.push_str("{\"kind\":\"snapshot\",\"generation\":${h.generation},\"next_id\":${h.next_id},\"name\":${j_quote(p.name)},\"path\":${j_quote(h.path)},\"socket\":${j_quote(h.socket)},\"engine\":${j_quote(h.engine)},\"projects\":${j_quote(h.projects)},\"partial\":${j_quote(detail)}")
@@ -180,7 +239,7 @@ pub fn view_snapshot(h: Host) -> str {
     let p = std.json.decode<ViewProject>(h.project) catch {
         std.json.Bad { expected, .. } => { return view_problem(h,"Cannot show project: expected ${expected}") }
     }
-    let presets = std.json.decode<Vec<ViewPreset>>(h.presets) ?? []
+    let presets = view_presets(h.presets)
     for partial in ["","peaks","notes"] {
         let frame = view_song(h,p,presets,partial)
         if frame != "" { return frame }
@@ -188,7 +247,19 @@ pub fn view_snapshot(h: Host) -> str {
     view_problem(h,"This song is too large to show here · It still plays and saves")
 }
 
+fn view_phrase_frame(h: Host, data: str) -> str {
+    let phrases = j_get(data,"phrases")
+    let pending = j_get(data,"pending")
+    if !phrases.starts_with("[") { return view_problem(h,"Linked repeats view unavailable") }
+    if pending == "" { pending = "null" }
+    let frame = "{\"kind\":\"phrases\",\"generation\":${h.generation},\"phrases\":${phrases},\"pending\":${pending}}"
+    if frame.len() > VIEW_LIMIT { return view_problem(h,"Too many linked repeats to show") }
+    frame
+}
+
 pub fn view_phrases(h: Host) -> str {
-    if h.links != "" { return view_problem(h,"Linked repeats view unavailable") }
-    "{\"kind\":\"phrases\",\"generation\":${h.generation},\"phrases\":[],\"pending\":null}"
+    if h.links != "" || (!h.side.is_empty() && h.generation == h.agent.staged && h.agent.pending_links != "") {
+        return view_problem(h,"Linked repeats view unavailable")
+    }
+    view_phrase_frame(h,"{\"phrases\":[]}")
 }
