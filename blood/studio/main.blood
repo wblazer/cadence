@@ -1,0 +1,168 @@
+namespace host
+
+priv extern service StudioIO {
+    fn connect(headless: i32) -> i32 = "cadence_studio_connect"
+    fn quit() -> i32 = "cadence_studio_quit"
+    fn path(mut dst: [u8]) -> i32 = "cadence_studio_path"
+    fn poll(input: i32, output: i32, ms: i32) = "cadence_studio_poll"
+    fn read(mut dst: [u8]) -> i32 = "cadence_studio_read"
+    fn write(bytes: [u8]) -> i32 = "cadence_studio_write"
+}
+
+priv struct HostWire {
+    partial: std.bytes.Bytes = std.bytes.Bytes.new()
+    requests: Vec<str> = []
+    discarding: bool = false
+    offset: u64 = 0
+}
+
+priv fn host_read(mut wire: HostWire) -> bool needs { StudioIO } {
+    let chunk: [u8; 16384] = [0; 16384]
+    let count = StudioIO.read(mut chunk)
+    if count < 0 { return false }
+    let start: u64 = 0
+    for i in 0u64..count.to_u64() {
+        if chunk[i] == 10 {
+            if wire.discarding || wire.partial.len()+i-start > 262144 { wire.requests.push("") }
+            else {
+                wire.partial.push_bytes(chunk[start..i])
+                wire.requests.push(wire.partial.to_str() ?? "")
+            }
+            wire.partial.clear()
+            wire.discarding = false
+            start = i+1
+        }
+    }
+    if wire.partial.len()+count.to_u64()-start > 262144 { wire.discarding = true }
+    if !wire.discarding { wire.partial.push_bytes(chunk[start..count.to_u64()]) }
+    true
+}
+
+priv fn host_flush(mut wire: HostWire, mut h: Host) -> bool needs { StudioIO } {
+    while h.replies.len() > 0 {
+        let data: [u8] = h.replies[0]
+        let written = StudioIO.write(data[wire.offset..data.len()])
+        if written < 0 { return false }
+        wire.offset += written.to_u64()
+        if wire.offset < h.replies[0].len() { break }
+        let _ = h.replies.remove(0) ?? ""
+        wire.offset = 0
+    }
+    true
+}
+
+priv fn host_feed(mut h: Host) needs { HostIO } {
+    if h.replies.len() > 1 { return }
+    if h.refresh {
+        let frame = view_snapshot(h)
+        h.partial = j_str(frame,"partial") == "notes" || j_str(frame,"kind") == "notice"
+        host_send(mut h,frame)
+        if h.watch_phrases {
+            let phrases = view_phrases(h)
+            host_send(mut h,phrases)
+        }
+        h.refresh = false
+        h.pulse_due = 0
+    }
+    if h.watch_devices && h.now >= h.device_due {
+        let devices = device_status(h)
+        if devices != h.device_frame { h.device_frame = devices.clone(); host_send(mut h,devices) }
+        h.device_due = h.now+200
+    }
+    if h.now >= h.pulse_due {
+        let frame = host_pulse(h)
+        host_send(mut h,frame)
+        let live = h.playing || h.held.len() > 0 || h.recording || h.device.phase != "" || h.device.left > 0.0004 || h.device.right > 0.0004
+        h.pulse_due = h.now + (if live { 30u64 } else { 200u64 })
+    }
+}
+
+priv fn host_loop(mut h: Host, headless: bool) needs { HostIO, StudioIO } {
+    let wire = HostWire {}
+    while StudioIO.quit() == 0 {
+        h.now = std.sys.Clock.now()/1000000u64
+        device_tick(mut h)
+        host_timers(mut h)
+        if headless {
+            agent_tick(mut h)
+            storage_tick(mut h)
+            h.replies.clear()
+            StudioIO.poll(0,0,10)
+            continue
+        }
+        if wire.requests.len() == 0 && h.replies.len() < 32 && !host_read(mut wire) { break }
+        let count: u64 = 0
+        while wire.requests.len() > 0 && count < 8 && h.replies.len() < 32 {
+            let line = wire.requests.remove(0) ?? ""
+            host_request(mut h,line)
+            count += 1
+        }
+        agent_tick(mut h)
+        storage_tick(mut h)
+        host_feed(mut h)
+        if !host_flush(mut wire,mut h) { break }
+        let input = if wire.requests.len() == 0 && h.replies.len() < 32 { 1 } else { 0 }
+        let output = if h.replies.len() > 0 { 1 } else { 0 }
+        let ms = if wire.requests.len() > 0 && h.replies.len() < 32 { 0 } else { 10 }
+        StudioIO.poll(input,output,ms)
+    }
+}
+
+priv fn host_open(mut h: Host, blank: bool) needs { HostIO } {
+    let path = std.sys.Env.var("CADENCE_BLOOD_PROJECT") ?? ""
+    if path != "" {
+        let result = storage_action(mut h,"open","{\"action\":\"open\",\"path\":${j_quote(path)}}")
+        host_report(mut h,result)
+        return
+    }
+    if blank { return }
+    let songs = std.json.decode<Vec<str>>(storage_songs()) ?? []
+    if songs.len() == 0 { return }
+    let name = songs[0].clone()
+    for song in songs { if song == "Apricot Radio" { name = song.clone() } }
+    let opened = storage_command(mut h,"{\"op\":\"song\",\"name\":${j_quote(name)}}",false)
+    if opened.error == "" { host_saved(mut h,"") } else { host_report(mut h,opened) }
+}
+
+priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
+    if args.len() == 0 || (args[0] != "--blood" && args[0] != "--serve") { return agent_main().to_u8() }
+    let headless = args[0] == "--serve"
+    if StudioIO.connect(if headless { 1 } else { 0 }) < 0 { std.sys.Stdio.eprintln("Cadence: no editor connection"); return 1 }
+    let bin: [u8; 4096] = [0; 4096]
+    let len = StudioIO.path(mut bin)
+    let path = std.text.from_utf8_slice(bin[0..len.to_u64()]) ?? ""
+    let h = Host { generation: std.sys.Clock.wall().ns.to_u64()/1000u64, now: std.sys.Clock.now()/1000000u64, engine: path }
+    h.silent = (std.sys.Env.var("CADENCE_BLOOD_SILENT") ?? "") == "1"
+    let blank = false
+    for arg in args {
+        if arg == "--silent" { h.silent = true }
+        if arg == "--blank" { blank = true }
+    }
+    let storage = storage_start(mut h)
+    if storage.error != "" { std.sys.Stdio.eprintln(storage.error); return 1 }
+    defer { storage_stop(mut h) }
+    let presets = storage_resource("presets.json")
+    if presets.error == "" && presets.data.trim().starts_with("[") && j_valid(presets.data) { h.presets = move presets.data }
+    let fresh = host_replace(mut h,model_new("Untitled"),"",false)
+    if fresh.error != "" { std.sys.Stdio.eprintln(fresh.error); return 1 }
+    let start = device_start(mut h)
+    if start.error != "" { std.sys.Stdio.eprintln(start.error); return 1 }
+    defer { device_stop() }
+    h.online = true
+    host_report(mut h,start)
+    host_open(mut h,blank)
+    let server = agent_start(mut h)
+    if headless && server.error != "" { std.sys.Stdio.eprintln(server.error); return 1 }
+    host_report(mut h,server)
+    host_loop(mut h,headless)
+    agent_stop(mut h)
+    let finish = host_finish_recording(mut h)
+    if finish.error != "" { std.sys.Stdio.eprintln(finish.error) }
+    device_play(false)
+    device_panic()
+    0
+}
+
+pub fn main() -> u8 {
+    provide { HostIO, StudioIO } { host_run(std.os.args()) }
+}

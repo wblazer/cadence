@@ -66,6 +66,9 @@ fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } 
     h.index = move index
     h.length = h.index.length
     h.bpm = h.index.bpm
+    let conductor = j_get(project,"conductor")
+    let tempo = std.json.encode<f64>(h.index.bpm)
+    h.clock = if conductor == "" { "{\"bpm\":${tempo}}" } else { "{\"bpm\":${tempo},\"conductor\":${conductor}}" }
     if next > h.next_id { h.next_id = next }
     h.previewing = false
     h.hand_until = 0

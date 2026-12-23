@@ -1,0 +1,30 @@
+namespace host
+
+fn host_export_name(name: str) -> str {
+    let base = if name.ends_with(".wav") { name[0..name.len()-4].clone() } else { name.clone() }
+    if base == "" || base != base.trim() || base.starts_with(".") || base.ends_with(".") || std.text.char_count(base) > 64 { return "" }
+    for bad in ["/","\\",":","*","?","\"","<",">","|"] { if base.contains(bad) { return "" } }
+    for i in 0u64..base.len() { if base.byte(i) < 32 || base.byte(i) == 127 { return "" } }
+    "${base}.wav"
+}
+
+fn host_export(h: Host, request: str, chosen: bool) -> Reply needs { HostIO } {
+    let preview = j_bool(request,"preview")
+    if preview && chosen { return Reply { error: "Use the export preview command" } }
+    let target = ""
+    if chosen {
+        target = j_str(request,"path")
+        if !target.starts_with("/") || !target.ends_with(".wav") { return Reply { error: "Choose a .wav destination" } }
+    } else {
+        if j_get(request,"path") != "" { return Reply { error: "Choose a name in Exports, not a path" } }
+        if j_str(request,"format") != "wav" { return Reply { error: "Only WAV export is available here" } }
+        if !preview {
+            let name = j_str(request,"name")
+            if name == "" { name = j_str(h.project,"name") }
+            let filename = host_export_name(name)
+            if filename == "" { return Reply { error: "Use a simple export name, not a path" } }
+            target = "${h.storage.root}/exports/${filename}"
+        }
+    }
+    device_bounce(h,request,target,j_bool(request,"overwrite"))
+}

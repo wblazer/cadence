@@ -1,0 +1,248 @@
+namespace host
+
+struct HostRecording {
+    clip: u64 = 0
+    track: u64 = 0
+    start: f64 = 0.0
+    length: f64 = 0.0
+    grid: f64 = 0.0
+    author: bool = false
+    notes: Vec<str> = []
+    backing: str = ""
+    published: u64 = 0
+    last_beat: f64 = 0.0
+}
+
+pub fn host_transport(h: Host) -> str {
+    let pulse = "{${device_pulse(h)}}"
+    let beat = std.json.encode<f64>(h.beat)
+    let seconds = model_seconds_at(h.clock,h.beat)
+    let sample = (seconds*j_f64(pulse,"sample_rate")).round().to_u64()
+    let take = if !h.recording { "null" } else {
+        "{\"track\":${h.take.track},\"clip\":${h.take.clip},\"notes\":${h.take.notes.len()},\"start\":${std.json.encode(h.take.start)},\"beats\":${std.json.encode(h.take.length)}}"
+    }
+    let status = "\"playing\":${h.playing},\"beat\":${beat},\"seconds\":${std.json.encode(seconds)},\"sample\":${sample},\"bpm\":${std.json.encode(model_bpm_at(h.clock,h.beat))},\"recording\":${h.recording},\"held\":${h.held.len()},\"note_take\":${take}"
+    let meters = "\"master_peak\":[${std.json.encode(h.device.left)},${std.json.encode(h.device.right)}],\"track_peaks\":${std.json.encode(h.device.peaks)}"
+    "{${status},${meters},\"audio_io\":${j_get(device_status(h),"audio")},${device_pulse(h)}}"
+}
+
+fn host_pulse(h: Host) -> str {
+    let indices: Vec<u64> = []
+    for id in h.notes { if indices.len() == 4096 { break }; indices.push(id) }
+    let focus = "\"track\":${h.track},\"clip\":${h.clip},\"notes\":${std.json.encode(indices)},\"panel\":${j_quote(h.panel)},\"view_serial\":${h.directed},\"view\":${h.viewport}"
+    let live = "\"playing\":${h.playing},\"recording\":${h.recording},\"preview\":${h.previewing},\"beat\":${std.json.encode(h.beat)},\"bpm\":${std.json.encode(model_bpm_at(h.clock,h.beat))}"
+    "{\"kind\":\"pulse\",\"generation\":${h.generation},${live},${focus},\"note_clip\":${h.take.clip},\"note_take\":${j_array(h.take.notes)},${device_pulse(h)}}"
+}
+
+fn host_monitor(mut h: Host, project: str) -> Reply needs { HostIO } {
+    let previous = h.project.clone()
+    h.project = project.clone()
+    let result = device_load(mut h)
+    h.project = move previous
+    result
+}
+
+fn host_drop_preview(mut h: Host) -> Reply needs { HostIO } {
+    h.hand_until = 0
+    if h.previewing {
+        let loaded = device_load(mut h)
+        if loaded.error != "" { device_play(false); return loaded }
+        h.previewing = false
+    }
+    Reply {}
+}
+
+fn host_preview(mut h: Host, edits: str) -> Reply needs { HostIO } {
+    let pending = host_pending(h)
+    if pending != "" { return Reply { error: pending } }
+    for edit in j_items(edits) {
+        let op = j_str(edit,"op")
+        let allowed = false
+        for name in ["track","patch","preset","inserts","send","duck","master","swing","clip","automate","performance","performance_range"] {
+            if op == name { allowed = true; break }
+        }
+        if !allowed { return Reply { error: "Preview supports mixer, sound, clip and automation changes" } }
+    }
+    let next = model_edit(h.project,h.next_id,edits)
+    if next.error != "" { return next }
+    let loaded = host_monitor(mut h,next.data)
+    if loaded.error == "" { h.previewing = true; h.hand_until = h.now + 20000 }
+    loaded
+}
+
+fn host_capture_note(mut h: Host, held: HostHeld) {
+    if !h.recording || held.track != h.take.track || held.until != 0 { return }
+    let minimum: f64 = 1.0/3840.0
+    let at = held.beat-h.take.start
+    let start = at-(at/h.take.length).floor()*h.take.length
+    let down = model_seconds_at(h.clock,h.take.start+start)
+    let length = model_beat_at(h.clock,down+(h.now-held.down).to_f64()/1000.0)-h.take.start-start
+    if h.take.grid > 0.0 {
+        let grid = h.take.grid
+        start = (start/grid).round()*grid
+        if start >= h.take.length { start = 0.0 }
+        let slots = (length/grid).round()
+        length = (if slots < 1.0 { 1.0 } else { slots })*grid*0.95
+    }
+    if start > h.take.length-minimum { start = h.take.length-minimum }
+    if length < minimum { length = minimum }
+    if length > h.take.length-start { length = h.take.length-start }
+    h.take.notes.push("{\"start\":${std.json.encode(start)},\"length\":${std.json.encode(length)},\"pitch\":${held.pitch},\"velocity\":${std.json.encode(held.velocity)}}")
+}
+
+fn host_release(mut h: Host, index: u64) needs { HostIO } {
+    let held = h.held.remove(index) catch { std.NotFound { .. } => { return } }
+    device_note(held.track,held.pitch,0.0)
+    host_capture_note(mut h,held)
+}
+
+fn host_release_all(mut h: Host) needs { HostIO } {
+    while h.held.len() > 0 {
+        let last = h.held.len()-1
+        host_release(mut h,last)
+    }
+}
+
+pub fn host_key(mut h: Host, track: u64, pitch: u64, velocity: f64, duration: u64) -> Reply needs { HostIO } {
+    if pitch > 127 || velocity < 0.0 || velocity > 1.0 { return Reply { error: "Use pitch 0–127 and velocity 0–1" } }
+    if velocity > 0.0 && host_index_track(h.index,track) == h.index.tracks.len() { return Reply { error: "No track ${track}" } }
+    let key = pitch.to_u8()
+    for i in 0u64..h.held.len() {
+        if h.held[i].track == track && h.held[i].pitch == key { host_release(mut h,i); break }
+    }
+    if velocity > 0.0 {
+        let until = if duration > 0 { h.now+duration } else { 0u64 }
+        h.held.push(HostHeld { track, pitch: key, velocity: velocity.to_f32(), beat: h.beat, down: h.now, until })
+        device_note(track,key,velocity.to_f32())
+    }
+    Reply {}
+}
+
+fn host_begin_recording(mut h: Host) -> Reply needs { HostIO } {
+    if h.recording || h.previewing || h.side != "" || h.device.phase != "" { return Reply { error: "Finish the current take or edit first" } }
+    let midi = j_get(h.project,"midi")
+    let track = j_u64(midi,"track")
+    if track == 0 { track = h.track }
+    let clip = j_u64(midi,"clip")
+    if clip == 0 { clip = h.clip }
+    let (i,k) = host_index_clip(h.index,clip)
+    if i == h.index.tracks.len() || h.index.tracks[i].id != track { return Reply { error: "Select or draw a clip to record into" } }
+    let part = h.index.tracks[i].clips[k]
+    if part.audio != "null" || part.length < 0.0625 { return Reply { error: "Choose a MIDI clip at least 1/16 beat long" } }
+    let grid = if j_bool(h.viewport,"record_snap") { j_f64(h.viewport,"grid") } else { 0.0 }
+    if grid > part.length { grid = part.length }
+    let start = part.start
+    let length = part.length
+    let backing = j_set(j_set(j_set(h.project,"loop_start",std.json.encode(start)),"loop_end",std.json.encode(start+length)),"looping","true")
+    let loaded = host_monitor(mut h,backing)
+    if loaded.error != "" { return loaded }
+    host_release_all(mut h)
+    h.take = HostRecording { clip, track, start, length, grid, author: h.by_agent, backing: move backing, last_beat: start }
+    h.recording = true
+    h.beat = start
+    h.playing = true
+    device_seek(start)
+    device_play(true)
+    Reply { message: "Recording keys · R to finish" }
+}
+
+fn host_note_edits(take: HostRecording) -> str {
+    "[{\"op\":\"add_notes\",\"clip\":${take.clip},\"notes\":${j_array(take.notes)}}]"
+}
+
+fn host_finish_recording(mut h: Host) -> Reply needs { HostIO } {
+    if !h.recording { return Reply {} }
+    host_release_all(mut h)
+    if h.take.notes.len() == 0 {
+        let loaded = device_load(mut h)
+        if loaded.error != "" { return loaded }
+        h.recording = false
+        h.take = HostRecording {}
+        return Reply { message: "No notes recorded" }
+    }
+    let next = model_edit(h.project,h.next_id,host_note_edits(h.take))
+    if next.error != "" { return next }
+    let previous = h.by_agent
+    h.by_agent = h.take.author
+    h.recording = false
+    let commit = host_commit(mut h,next.data,"Record notes")
+    h.by_agent = previous
+    if commit.error != "" { h.recording = true; return commit }
+    let count = h.take.notes.len()
+    h.take = HostRecording {}
+    Reply { message: "Recorded ${count} notes" }
+}
+
+fn host_timers(mut h: Host) needs { HostIO } {
+    let i: u64 = 0
+    while i < h.held.len() {
+        if h.held[i].until > 0 && h.held[i].until <= h.now { host_release(mut h,i) } else { i += 1 }
+    }
+    if h.hand_until > 0 && h.hand_until <= h.now {
+        let dropped = host_drop_preview(mut h)
+        host_report(mut h,dropped)
+    }
+    if h.recording {
+        if h.beat < h.take.last_beat && h.take.published < h.take.notes.len() {
+            let pass = model_edit(h.take.backing,h.next_id,host_note_edits(h.take))
+            if pass.error == "" {
+                let loaded = host_monitor(mut h,pass.data)
+                host_report(mut h,loaded)
+                if loaded.error == "" { h.take.published = h.take.notes.len() }
+            } else { host_report(mut h,pass) }
+        }
+        h.take.last_beat = h.beat
+    }
+}
+
+@derive(std.Json)
+struct HostNoteRequest {
+    track: u64
+    pitch: u64
+    velocity: f64 = 0.82
+    seconds: f64 = 0.32
+}
+
+fn host_control(mut h: Host, op: str, request: str) -> Reply needs { HostIO } {
+    let message = ""
+    if op == "play" {
+        if h.beat >= h.length { device_seek(0.0); h.beat = 0.0 }
+        device_play(true)
+        h.playing = true
+    } else if op == "pause" || op == "stop" {
+        let finished = host_finish_recording(mut h)
+        message = finished.message.clone()
+        host_release_all(mut h)
+        device_play(false)
+        h.playing = false
+        if op == "stop" { device_seek(0.0); h.beat = 0.0 }
+        if finished.error != "" { return finished }
+    } else if op == "seek" {
+        if h.recording { return Reply { error: "Stop recording before seeking" } }
+        let beat = std.json.decode<f64>(j_get(request,"beat")) ?? -1.0
+        if beat < 0.0 || beat > h.length { return Reply { error: "Seek inside the song" } }
+        host_release_all(mut h)
+        device_seek(beat)
+        h.beat = beat
+    } else if op == "panic" {
+        host_release_all(mut h)
+        device_panic()
+    } else if op == "record" {
+        let enabled = j_get(request,"enabled")
+        if enabled != "" && enabled != "true" && enabled != "false" { return Reply { error: "Invalid record switch" } }
+        let result = if enabled == "true" || (enabled == "" && !h.recording) { host_begin_recording(mut h) } else { host_finish_recording(mut h) }
+        if result.error != "" { return result }
+        message = result.message.clone()
+    } else {
+        let ask = std.json.decode<HostNoteRequest>(request) catch {
+            std.json.Bad { .. } => { return Reply { error: "Invalid note" } }
+        }
+        if op == "preview" && (ask.seconds < 0.01 || ask.seconds > 12.0) { return Reply { error: "Preview length must be 0.01–12 seconds" } }
+        let velocity = if op == "note_off" { 0.0 } else { ask.velocity }
+        if velocity == 0.0 && op != "note_off" && op != "audition" { return Reply { error: "Use a positive velocity" } }
+        let duration = if op == "preview" { (ask.seconds*1000.0).round().to_u64() } else { 0u64 }
+        let played = host_key(mut h,ask.track,ask.pitch,velocity,duration)
+        if played.error != "" { return played }
+    }
+    Reply { data: host_transport(h), message }
+}

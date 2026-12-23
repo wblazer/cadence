@@ -110,14 +110,15 @@ def stage_sources(probe):
             if platform in manifest.parents:
                 continue
             rel = manifest.parent.relative_to(source)
-            if not only or str(rel) == only:
+            if (not only and str(rel) in (".", "score", "sound")) or str(rel) == only:
                 members.append(str(Path("blood") / rel))
         if only and len(members) == 1:
             sys.exit(f"No package in blood/{only}")
     if probe:
         run("rsync", "-a", "--delete", f"{platform}/ffi/", f"{work}/blood/platform/ffi/", "--mkpath")
     else:
-        run("rsync", "-a", "--delete", "--delete-excluded", "--exclude=/platform",
+        selected = [] if only else ["--include=/link/", "--include=/score/", "--include=/sound/", "--exclude=/*/"]
+        run("rsync", "-a", "--delete", "--delete-excluded", *selected, "--exclude=/platform",
             "--exclude=.blood", "--exclude=target", "--exclude=.git", f"{source}/", f"{work}/blood/")
     (work / "workspace.blood").write_text("Workspace { members: " + json.dumps(members) + " }\n")
 

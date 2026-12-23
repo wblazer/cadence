@@ -21,6 +21,7 @@ struct HostHeld {
     pitch: u8
     velocity: f32
     beat: f64
+    down: u64
     until: u64
 }
 
@@ -30,6 +31,7 @@ pub struct Host {
     next_id: u64 = 1
     path: str = ""
     projects: str = ""
+    presets: str = "[]"
     socket: str = ""
     dirty: bool = false
     undo: str = ""
@@ -81,6 +83,8 @@ pub struct Host {
     watch_phrases: bool = false
     length: f64 = 0.0
     bpm: f64 = 0.0
+    clock: str = "{}"
+    take: HostRecording = HostRecording {}
 }
 
 pub fn host_send(mut h: Host, frame: str) {

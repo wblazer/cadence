@@ -165,7 +165,7 @@ fn host_set_view(mut h: Host, command: str) -> Reply {
         if value == "" || value == "null" { continue }
         if key == "start" || key == "beats" || key == "grid" || key == "octave" {
             let v = std.json.decode<f64>(value) ?? -100.0
-            if key == "start" && (v < 0.0 || v >= h.length) || key == "beats" && (v < 0.25 || v > 1048576.0) || key == "grid" && (v < 0.015625 || v > 4.0) || key == "octave" && (v < -1.0 || v > 8.0 || v.floor() != v) {
+            if key == "start" && (v < 0.0 || v >= h.length) || key == "beats" && (v < 0.25 || v > 16384.0) || key == "grid" && (v < 0.015625 || v > 4.0) || key == "octave" && (v < -1.0 || v > 8.0 || v.floor() != v) {
                 return Reply { error: "Invalid ${key}" }
             }
         } else if key == "track_offset" {

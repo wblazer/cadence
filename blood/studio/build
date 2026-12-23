@@ -49,7 +49,7 @@ def stage(out):
     for pattern in ("*.h", "libcadence_*.a"):
         for path in out.glob(pattern):
             shutil.copyfile(path, dest / path.name)
-    libraries = ["cadence_device", "cadence_renderer", "asound", "m", "pthread", "dl", "z"]
+    libraries = ["cadence_device", "cadence_renderer", "asound", "m", "pthread", "dl"]
     (dest / "package.blood").write_text(f"""Package {{
     name: "host"
     entry: "host.main"

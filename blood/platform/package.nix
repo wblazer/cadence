@@ -88,8 +88,16 @@ let
 
   bloodFiles = lib.fileset.toSource {
     root = repo;
-    fileset = lib.fileset.fileFilter (file: file.hasExt "blood" || file.hasExt "c" || file.hasExt "h") (
-      repo + "/blood"
+    fileset = lib.fileset.intersection (lib.fileset.fileFilter (
+      file: file.hasExt "blood" || file.hasExt "c" || file.hasExt "h"
+    ) (repo + "/blood")) (
+      lib.fileset.unions (
+        lib.mapAttrsToList (name: _: repo + "/blood/${name}") (
+          lib.filterAttrs (
+            name: kind: kind == "regular" || builtins.elem name [ "link" "platform" "score" "sound" ]
+          ) (builtins.readDir (repo + "/blood"))
+        )
+      )
     );
   };
 
@@ -194,8 +202,11 @@ let
             blood
             desk
             engine
+            fonts
+            licenses
             shell
             source
+            compiler
             ;
         }
         // lib.optionalAttrs hasSound {
