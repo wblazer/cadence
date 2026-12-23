@@ -51,6 +51,7 @@ priv fn tools_try(mut h: Host, command: str, source: str, check: bool, agent: bo
         if summary.lanes.len() > 0 {
             h.panel = "automation"
             h.viewport = j_set(h.viewport,"param",j_quote(summary.lanes[0]))
+            h.directed += 1
         } else { h.panel = if summary.mix.len() > 0 { "mix" } else { "notes" } }
     }
     reply

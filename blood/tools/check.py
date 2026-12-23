@@ -1,5 +1,6 @@
 """Exercise the window and MCP paths of one real, silent studio in a private profile."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 SOURCE = """@api 1
@@ -185,12 +187,150 @@ def agent(s, file):
     assert new["pitch"] == notes[0]["pitch"] + 7 and new["start"] == notes[0]["start"] + .25
     assert s.call("variation")["entry"]["author"] == "agent"
     s.call("run_extension", False, **{**args, "if_revision": s.rev})
+    a, b = [s.call("listen", side=side, start=0, beats=4, if_revision=s.rev)["analysis"] for side in "ab"]
+    assert a["frames"] == b["frames"] and not a["silent"] and not b["silent"]
+    assert a["tracks"][0]["rms_dbfs"] != b["tracks"][0]["rms_dbfs"]
+    assert a["tracks"][1:] == b["tracks"][1:]
+    print("Listen:", a["frames"], "frames per side; track 1 RMS dBFS", a["tracks"][0]["rms_dbfs"],
+          "→", b["tracks"][0]["rms_dbfs"], "; all remaining track measurements identical")
     s.call("keep", if_revision=s.rev)
     assert s.call("clip", clip=2)["notes"] == after
+    path = Path(s.call("save", name="Scoped take")["path"])
+    assert "local.lantern" not in path.read_text()
+    assert json.loads(path.read_text())["tracks"][0]["clips"][0]["notes"] == after
     s.call("undo", if_revision=s.rev)
     assert s.call("clip", clip=2)["notes"] == notes
     assert file.read_text() == SOURCE
     print("MCP: dry-run, guards, stage B, author, single Keep and Undo, selected-only notes: OK")
+
+
+def scope(s):
+    source = SOURCE.split("for i")[0].replace("local.lantern", "local.test") + """
+if 0 && pitch(9999) { drop(1000); }
+if (1 || time(9999)) && selected == 2 && count == 2 {
+    drop(1);
+    set(1,time(1),beats(1),pitch(1)+1,velocity(1));
+    drop(0);
+    add(time(0),.5,pitch(0)+pick(-1%2,4,7),random());
+    mix(gain,.82);
+    mix(tone,.21);
+    point(pan,0,base(pan));
+    point(pan,length,read(pan,length));
+}
+"""
+    s.command("edit", edits=[dict(op="note", note=4, clip=2, velocity=.123456789),
+                             dict(op="automate", track=1, param="pan", points=[
+                                 dict(beat=0, value=-.25), dict(beat=20, value=.123456789)])])
+    original = s.command("clip", clip=2)["notes"]
+    s.command("select", track=1, clip=2, notes=[5, 3])
+    check = s.send("tool", do="review", source=source)
+    assert check["uses_seed"] and len(check["writes"]) == 5
+    row = s.send("tool", do="install", source=source)
+    velocities = []
+    for seed in [7, 7, 8]:
+        receipt = s.command("run_extension", id=row["id"], generation=row["generation"], clip=2, notes=[3, 5], seed=seed)
+        assert receipt["summary"] == dict(added=1, removed=1, changed=1, points=2, lanes=["pan"], mix=["gain", "tone"])
+        now = s.command("clip", clip=2)["notes"]
+        ids = {n["id"]: n for n in now}
+        assert 3 not in ids and ids[5]["pitch"] == original[2]["pitch"] + 1
+        assert now[0]["pitch"] == original[0]["pitch"] + 7
+        assert [n for n in now if n["id"] in (4, *range(6, 22))] == [original[1], *original[3:]]
+        velocities.append(now[0]["velocity"])
+        track = s.command("track", track=1)
+        assert track["gain"] == .82 and track["patch"]["tone"] == .21
+        lane = next(lane for lane in track["automation"] if lane["param"] == "pan")
+        assert lane["points"][-1] == dict(beat=20, value=.123456789)
+        assert 16 < lane["points"][-2]["beat"] < 16.001
+        s.command("discard")
+        assert s.command("clip", clip=2)["notes"] == original
+    assert velocities[0] == velocities[1] != velocities[2]
+    assert abs(velocities[0] - ((7 * 1664525 + 1013904223) % 2**32) / 2**32) < 1e-7
+    s.command("undo")
+    print("All five write kinds, original ordered reads, selected-only change, short circuit, points, seeded replay and exact exterior preservation: OK")
+
+
+def guards(s):
+    before = s.rev
+    initial = s.command("clip", clip=2)
+    header = SOURCE.split("for i")[0]
+    bad = ["if 0 { fetch(); }", "let a = random(0);", "for x in 1 { x = 2; }",
+           "if 1 { let b = 2; } drop(b);", "let b = 1; let b = 2;", "let seed = 1;",
+           "let a = time(;", "while 1 {}", "for i in 6 {", "let p = 10", "let a = read(pan);",
+           "let x = system(1);", "drop(1,1);", "let k = 1.2.3;", "mix(gain,1/0);", "drop(-1);",
+           "drop(1.5);", "set(count,0,1,60,1);", "mix(pan,sqrt(-1));", "drop(pick(1,0));",
+           "mix(99,0);", "point(gain,1,3);", "add(0,1,59.5,1);", "add(0,tick/2,60,1);",
+           "add(length,1,60,1);", "add(1,1,60,-1);", "mix(pan,clamp(1,3,0));",
+           "point(pan,0,1);point(pan,0,-1);", "for i in 1.5 {}", "for i in 70000 {}",
+           "for i in 4200 {point(tone,i/500,0.5);}", "mix(pan,pow(2,2000));", "mix(pan,0%0);",
+           "mix(tone,read(gain,-1));", "mix(gain,pow(-2,.5));", "let x = " + "!"*50000 + "0;",
+           "let x = " + "max("*12000 + "0;", "if 1 {"*8000, "let x = " + "("*50000 + "0;"]
+    for body in bad:
+        s.command("check_extension", False, source=header+"drop(0);"+body)
+    headers = [("@api 1", "@api 2"), ("@api 1", "@api 1\n@api 1"), ("1.0.0", "1.0.65536"),
+               ("local.lantern", "../tool"), ("@target notes", "@target shell"), ("-12", "nan"),
+               ("1 5 |", "0 5 |"), ("1 5 |", "1 5.5 |"), ("1 5 |", "1 17 |"),
+               ("knob up", "knob count"), ("@api 1", "@api 1\n@run_on_load true"), ("Lantern", "a\u202eb")]
+    for old, new in headers:
+        s.command("check_extension", False, source=SOURCE.replace(old, new))
+    s.command("check_extension", False, source=SOURCE+" "*65536)
+    s.command("check_extension", False, source=header+"mix(gain,base(gain));")
+    start = time.monotonic()
+    err = s.command("check_extension", False, source=header+"for i in 65536 {for j in 65536 {}}")
+    assert "budget" in err, err
+    elapsed = time.monotonic()-start
+    assert s.command("clip", clip=2) == initial and s.rev == before and s.command("variation") is None
+    print(f"Guarded {len(bad)} bad programs and {len(headers)} headers, oversized source and no-op; budget refused in {elapsed:.3f}s; A unchanged")
+
+
+def disk_guards(s, root, file):
+    folder = file.parent
+    other = root / "incoming.cadenza"
+    other.write_text(SOURCE.replace("local.lantern", "local.outside"))
+    (folder / "link.cadenza").symlink_to(other)
+    (folder / "hard.cadenza").hardlink_to(other)
+    os.mkfifo(folder / "pipe.cadenza")
+    (folder / "huge.cadenza").write_bytes(b" "*65537)
+    (folder / "invalid.cadenza").write_bytes(b"\xff")
+    (folder / "reserved.cadenza").write_text(SOURCE.replace("local.lantern", "cadence.orbit"))
+    (folder / "dup.cadenza").write_text(SOURCE)
+    (folder / ".hidden.cadenza").write_text(SOURCE)
+    (folder / "not.cadence").write_text(SOURCE)
+    (folder / "subdir").mkdir()
+    (folder / "subdir/test.cadenza").write_text(SOURCE)
+    rows = s.call("extensions", refresh=True)
+    assert len(rows["extensions"]) == 6 and len(rows["issues"]) == 8, rows
+    assert s.send("tool", do="review", source=SOURCE)["blocked"] == "duplicate"
+    s.send("tool", False, do="install", source=SOURCE, replace=True)
+    s.call("extension", False, id="local.lantern")
+    s.call("extension", False, id="cadence.orbit", path=str(other))
+    for name in ["link", "hard", "pipe", "huge", "invalid"]:
+        s.send("tool", False, do="review", path=str(folder / (name+".cadenza")))
+    for name in ["link", "hard", "pipe", "huge", "invalid", "reserved", "dup", ".hidden"]:
+        (folder / (name+".cadenza")).unlink()
+    revised = SOURCE.replace("1.0.0", "2.0.0")
+    backup = folder / ".versions/local.lantern"
+    backup.rename(folder / ".old")
+    backup.symlink_to(root)
+    s.send("tool", do="review", source=revised)
+    s.send("tool", False, do="install", source=revised, replace=True)
+    assert file.read_text() == SOURCE and not (root/"1").exists()
+    backup.unlink()
+    (folder / ".old").rename(backup)
+    lock = os.open(folder, os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        s.send("tool", do="review", source=revised)
+        s.send("tool", False, do="install", source=revised, replace=True)
+        assert file.read_text() == SOURCE
+    finally:
+        os.close(lock)
+    file.write_text(SOURCE.replace("add(t", "shell(t"))
+    broken = s.call("extensions", refresh=True)
+    assert len(broken["issues"]) == 1 and "Unknown statement" in broken["issues"][0]["error"]
+    s.call("extension", False, id="local.lantern")
+    file.write_text(SOURCE)
+    assert not s.call("extensions", refresh=True)["issues"]
+    print("Discovery: symlink, hardlink, FIFO, size, UTF-8, duplicate, reserved, history link, concurrent lock and broken revisions: OK")
 
 
 def main():
@@ -203,6 +343,30 @@ def main():
             factories(s)
             file = workshop(s, root)
             agent(s, file)
+            guards(s)
+            disk_guards(s, root, file)
+            scope(s)
+        finally:
+            s.close()
+        s = Studio(exe, root, catalog)
+        try:
+            assert s.command("extension", id="local.lantern")["source"] == SOURCE
+            previous = s.send("tool", do="review", previous="local.lantern")
+            assert previous["manifest"]["version"] == "1.0.1"
+            print("Restart: installed source and previous version intact")
+            file.unlink()
+            s.command("extensions", refresh=True)
+            s.command("extension", False, id="local.lantern")
+            saved = json.loads((root / "library/projects/Scoped take.cadence").read_text())
+            s.command("open", name="Scoped take")
+            notes = s.command("clip", clip=2)["notes"]
+            assert notes == saved["tracks"][0]["clips"][0]["notes"] and len(notes) == 20
+            answer = notes[1]
+            s.command("edit", edits=[dict(op="note", clip=2, note=answer["id"], pitch=61)])
+            assert s.command("clip", clip=2)["notes"][1]["pitch"] == 61
+            s.command("undo")
+            assert s.command("clip", clip=2)["notes"] == notes
+            print("Native save/reopen and edit/undo after extension removal: OK")
         finally:
             s.close()
 

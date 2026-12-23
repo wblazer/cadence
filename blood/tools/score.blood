@@ -15,6 +15,7 @@ priv struct ToolsLane {
     name: str
     base: f32
     original: Vec<ToolsPoint> = []
+    rows: str = ""
     points: Vec<ToolsPoint> = []
     mixed: bool = false
     mix: f32 = 0.0
@@ -38,6 +39,7 @@ priv struct ToolsScore {
     end: f64
     audio: bool
     selected: u64
+    rows: str = ""
     original: Vec<ToolsNote> = []
     notes: Vec<ToolsNote> = []
     changes: Map<u64,ToolsNote> = Map.new()
@@ -57,9 +59,9 @@ priv fn tools_score(project: str, track: u64, clip: u64, ids: Vec<u64>, target: 
     tools_require(target == "clip" || !s.audio,"Choose a MIDI clip, not audio")?
     let selection: Set<u64> = Set.new()
     for id in ids { tools_require(selection.insert(id),"Duplicate selected note")? }
-    let raw = j_get(c,"notes")
-    if raw != "" {
-        s.original = std.json.decode<Vec<ToolsNote>>(raw) catch {
+    s.rows = j_get(c,"notes")
+    if s.rows != "" {
+        s.original = std.json.decode<Vec<ToolsNote>>(s.rows) catch {
             std.json.Bad { .. } => fail ToolsError { message: "Cannot read the clip's notes" },
         }
     }
@@ -74,12 +76,14 @@ priv fn tools_score(project: str, track: u64, clip: u64, ids: Vec<u64>, target: 
     }
     let patch = j_get(t,"patch")
     let curves = j_items(j_get(t,"automation"))
+    let defaults: [f32; 9] = [0.7,0.0,0.65,0.12,0.3,0.15,0.35,0.1,0.0]
     for key in TOOLS_LANES.split(" ") {
-        let base = if j_get(t,key) != "" { j_f64(t,key) } else { j_f64(patch,key) }
-        let lane = ToolsLane { name: key.clone(), base: base.to_f32() }
+        let field = if " gain pan reverb delay ".contains(" $key ") { j_get(t,key) } else { j_get(patch,key) }
+        let lane = ToolsLane { name: key.clone(), base: std.json.decode<f32>(field) ?? defaults[s.lanes.len()] }
         for curve in curves {
             if j_str(curve,"param") == key {
-                lane.original = std.json.decode<Vec<ToolsPoint>>(j_get(curve,"points")) catch {
+                lane.rows = j_get(curve,"points")
+                lane.original = std.json.decode<Vec<ToolsPoint>>(lane.rows) catch {
                     std.json.Bad { .. } => fail ToolsError { message: "Cannot read $key automation" },
                 }
             }
@@ -159,27 +163,40 @@ priv fn tools_curve(lane: ToolsLane, start: f64, length: f64, end: f64) -> str f
     for i in 1..points.len() {
         if points[i-1].beat == points[i].beat { fail ToolsError { message: "Duplicate ${lane.name} point; use one value per beat" } }
     }
-    std.json.encode(points)
+    let rows = j_items(lane.rows)
+    let out: Vec<str> = []
+    let i: u64 = 0
+    for pt in points {
+        while i < lane.original.len() && lane.original[i].beat < pt.beat { i += 1 }
+        if (pt.beat < start || pt.beat > stop) && i < rows.len() && lane.original[i].beat == pt.beat {
+            out.push(rows[i].clone())
+        } else { out.push(std.json.encode(pt)) }
+    }
+    j_array(out)
 }
 
 priv fn tools_finish(s: ToolsScore, mut summary: ToolsSummary) -> str fails { ToolsError } {
     let edits: Vec<str> = []
     summary.added = s.added.len()
     let replace = s.changes.len() != 0
-    let notes: Vec<ToolsNote> = []
+    let notes: Vec<str> = []
     if replace {
-        for old in s.original {
+        let rows = j_items(s.rows)
+        for i in 0..s.original.len() {
+            let old = s.original[i]
             let n = s.changes.get(old.id) ?? old.clone()
             if n.id == 0 { summary.removed += 1; continue }
-            if n.start != old.start || n.length != old.length || n.pitch != old.pitch || n.velocity != old.velocity { summary.changed += 1 }
-            notes.push(n)
+            if n.start != old.start || n.length != old.length || n.pitch != old.pitch || n.velocity != old.velocity {
+                summary.changed += 1
+                notes.push(std.json.encode(n))
+            } else { notes.push(rows[i].clone()) }
         }
     }
     if summary.changed+summary.added+summary.removed > 0 {
         tools_require(s.original.len()-summary.removed+s.added.len() <= 65536,"Output exceeds 65536 notes")?
         let op = if replace { "replace_notes" } else { "add_notes" }
-        for n in s.added { notes.push(n.clone()) }
-        edits.push("{\"op\":\"$op\",\"clip\":${s.clip},\"notes\":${std.json.encode(notes)}}")
+        for n in s.added { notes.push(std.json.encode(n)) }
+        edits.push("{\"op\":\"$op\",\"clip\":${s.clip},\"notes\":${j_array(notes)}}")
     }
     let mix = "{}"
     let patch = "{}"
