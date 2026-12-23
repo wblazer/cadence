@@ -64,10 +64,6 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if guarded && h.device.phase != "" { return Reply { error: "Finish the audio take first" } }
     if guarded && h.recording && op != "record" { return Reply { error: "Finish recording first" } }
     if op == "edit" { return host_edit(mut h,command,false) }
-    if op == "propose" {
-        let blocked = host_rack_error(j_get(command,"edits"))
-        if blocked != "" { return Reply { error: blocked } }
-    }
     if op == "history" { return Reply { data: host_history(h) } }
     if op == "library" { return host_library(mut h) }
     if op == "undo" || op == "redo" { return host_travel(mut h,op=="undo") }

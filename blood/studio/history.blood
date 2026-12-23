@@ -42,7 +42,7 @@ fn host_entry(before: str, after: str, old: HostIndex, next: HostIndex, label: s
     "{\"label\":${j_quote(label)},\"revision\":${revision},\"author\":\"${author}\",\"tracks\":${std.json.encode(rows)},\"notes_delta\":${nb-na},\"clips_delta\":${cb-ca}}"
 }
 
-fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } {
+fn host_install(mut h: Host, project: str, path: str, comparing: bool) -> Reply needs { HostIO } {
     let checked = model_validate(project)
     if checked.error != "" { return checked }
     let next = std.json.decode<u64>(checked.data) ?? 0u64
@@ -58,6 +58,9 @@ fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } 
         let loaded = if h.cue.active {
             let looped = host_cue_project(project,h.cue)
             host_monitor(mut h,looped)
+        } else if comparing && index.length < h.length {
+            let padded = host_align(project,previous)
+            host_monitor(mut h,padded)
         } else { device_load(mut h) }
         if loaded.error != "" {
             h.project = move previous
@@ -89,7 +92,7 @@ fn host_pending(h: Host) -> str {
 pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply needs { HostIO } {
     let pending = host_pending(h)
     if pending != "" { return Reply { error: pending } }
-    let installed = host_install(mut h,project,path)
+    let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
     h.generation += 1
     h.document = h.generation
@@ -149,7 +152,7 @@ pub fn host_commit(mut h: Host, project: str, label: str) -> Reply needs { HostI
     let step = host_checkpoint(h,label,"")
     let old = h.index.clone()
     let path = h.path.clone()
-    let installed = host_install(mut h,project,path)
+    let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
     step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)
     let answer = "{\"changed\":true,\"undo\":${step.entry}}"
@@ -165,7 +168,7 @@ fn host_travel(mut h: Host, undo: bool) -> Reply needs { HostIO } {
     let step = if undo { h.previous.pop() ?? HostStep {} } else { h.future.pop() ?? HostStep {} }
     let back = host_checkpoint(h,step.label,step.entry)
     let path = h.path.clone()
-    let installed = host_install(mut h,step.project,path)
+    let installed = host_install(mut h,step.project,path,false)
     if installed.error != "" {
         if undo { h.previous.push(move step) } else { h.future.push(move step) }
         return installed
@@ -196,7 +199,7 @@ pub fn host_stage(mut h: Host, project: str, label: str, agent: bool) -> Reply n
     let focus = host_capture_focus(h)
     let original = h.project.clone()
     let path = h.path.clone()
-    let installed = host_install(mut h,project,path)
+    let installed = host_install(mut h,project,path,true)
     if installed.error != "" { return installed }
     h.other = move original
     h.other_focus = move focus
@@ -217,7 +220,7 @@ pub fn host_compare(mut h: Host, side: str) -> Reply needs { HostIO } {
         let original = h.project.clone()
         let next = h.other.clone()
         let path = h.path.clone()
-        let installed = host_install(mut h,next,path)
+        let installed = host_install(mut h,next,path,true)
         if installed.error != "" { return installed }
         h.other = move original
         host_swap_focus(mut h,focus)
@@ -240,7 +243,7 @@ fn host_end_take(mut h: Host) {
 pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
     let heard = host_compare(mut h,"b")
     if heard.error != "" { return heard }
-    let restored = host_leave_cue(mut h,true)
+    let restored = host_end_comparison(mut h)
     if restored.error != "" { return restored }
     let old = std.json.decode<HostIndex>(h.other) ?? HostIndex {}
     let entry = host_entry(h.other,h.project,old,h.index,h.take_label,h.take_agent,h.generation+1)
@@ -254,7 +257,7 @@ pub fn host_keep(mut h: Host) -> Reply needs { HostIO } {
 pub fn host_discard(mut h: Host) -> Reply needs { HostIO } {
     let heard = host_compare(mut h,"a")
     if heard.error != "" { return heard }
-    let restored = host_leave_cue(mut h,true)
+    let restored = host_end_comparison(mut h)
     if restored.error != "" { return restored }
     host_end_take(mut h)
     h.generation += 1

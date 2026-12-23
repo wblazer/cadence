@@ -171,7 +171,10 @@ fn host_select(mut h: Host, command: str, group: bool) -> Reply {
         for id in ids { if !valid.contains(id) { return Reply { error: "Some notes are not in this clip" } } }
         h.notes = move keep
     } else if clip != h.clip { h.notes.clear() }
-    if group || target != 0 || part != 0 || ask.notes is .Some { h.clips = ask.clips.clone() }
+    if group {
+        h.clips = [part]
+        for id in ask.clips { if id != part { h.clips.push(id) } }
+    } else if target != 0 || part != 0 || ask.notes is .Some { h.clips.clear() }
     if clip != h.clip && h.partial { h.refresh = true }
     h.track = track
     h.clip = clip
@@ -200,6 +203,14 @@ fn host_set_view(mut h: Host, command: str) -> Reply {
         next = j_set(next,key,value)
     }
     if j_get(command,"follow") == "" && (j_get(command,"start") != "" || j_get(command,"beats") != "") { next = j_set(next,"follow","false") }
+    if j_bool(next,"follow") {
+        let start = j_f64(next,"start")
+        let beats = j_f64(next,"beats")
+        if h.beat < start || h.beat >= start+beats {
+            let page = (h.beat/beats).floor()*beats
+            next = j_set(next,"start",std.json.encode(page.min((h.length-beats).max(0.0))))
+        }
+    }
     h.viewport = move next
     if h.by_agent { h.directed += 1 }
     Reply { data: host_view(h) }

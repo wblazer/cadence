@@ -77,7 +77,26 @@ class Feed:
 
 def proposal(desk, original):
     a, b = original["tracks"][:2]
+    clips = [t["clips"][0]["id"] for t in (a, b)]
+    group = desk.command("select_clips", clips=clips, anchor=clips[1])
+    assert group["clips"] == clips[::-1]
+    assert not desk.command("view", start=8, beats=8)["follow"]
+    assert desk.command("view", follow=True)["start"] == 0
     desk.send("select", track=a["id"])
+    lift = desk.command("propose", label="Lift", edits=[dict(op="tempo_point", beat=11, bpm=147.5)])
+    assert lift["cue"]["start"] == 7.5 and lift["cue"]["beats"] == 8.5, lift
+    desk.command("cue", enabled=True)
+    assert desk.pulse()["view"]["start"] == 7.5
+    desk.send("discard")
+    assert desk.pulse()["view"]["follow"]
+    late = desk.command("propose", label="Late answer", edits=[dict(op="duplicate_clip", clip=clips[0], start=16)])
+    assert late["cue"]["timeline_beats"] >= 32
+    desk.send("seek", beat=24)
+    assert desk.command("compare", side="a")["beat"] == 24
+    desk.send("seek", beat=23)
+    assert abs(desk.pulse()["beat"] - 23) < 0.01
+    desk.send("discard")
+    assert desk.pulse()["beat"] <= original["length"]
     desk.send("seek", beat=3)
     assert abs(desk.pulse()["beat"] - 3) < 0.01
     for commit in (False, True):
@@ -105,7 +124,7 @@ def proposal(desk, original):
         assert not after["playing"] and abs(after["beat"] - 3) < 0.01
     desk.send("stop")
     desk.send("select", track=a["id"])
-    print("Cue playback, independent A/B selections, Discard, Keep on A, paused playhead restore: OK")
+    print("Anchor and follow, conductor cue, late A/B clock, independent focus, Discard, Keep on A and paused restore: OK")
 
 
 def check(desk, root, original):
