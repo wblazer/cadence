@@ -1,0 +1,17 @@
+namespace notation
+
+pub fn storage_notation(mode: str, text: str, data: str) -> (str, str) {
+    try {
+        if mode == "read" { return (std.json.encode(read(text)?.score), "") }
+        if mode == "sketch" {
+            let ask: Sketch = std.json.decode(data)?
+            return (std.json.encode(sketch(ask)?), "")
+        }
+        if mode == "strays" { return (std.text.join(strays(text,data)?, "\n"), "") }
+        let score: Score = std.json.decode(data)?
+        if text.is_empty() { (publish(score), "") } else { (weave(text,score)?, "") }
+    } catch {
+        Problem { message } => ("", message.clone()),
+        std.json.Bad { .. } => ("", "Cannot translate the song into score notation."),
+    }
+}

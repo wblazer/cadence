@@ -1,0 +1,66 @@
+namespace host
+
+priv fn storage_or(obj: str, key: str, fallback: str) -> str {
+    let value = j_get(obj,key)
+    if value == "" { fallback.clone() } else { value }
+}
+
+priv fn storage_save_patch(h: Host, track: str, path: str, overwrite: bool) -> Reply needs { StorageOS } {
+    let lock = storage_lock(h.storage.root,".save.lock")
+    if lock < 0 { return Reply { error: "Cannot lock the library for saving." } }
+    defer { storage_release(lock) }
+    let existing = storage_current(path)
+    if existing != "" && !overwrite { return Reply { error: "Sound already exists: $path" } }
+    let filename = storage_base(path)
+    let name = filename[0..filename.len() - ".cadence-patch".len()]
+    let patch = j_get(track,"patch")
+    let source = j_u64(track,"sample_source")
+    if source != 0 {
+        let sample = j_get(j_find(j_get(h.project,"media"),source),"sample")
+        if sample == "" { return Reply { error: "Cannot locate this sampler's source." } }
+        patch = j_set(patch,"sample",sample)
+    }
+    let sound = "{\"version\":1,\"name\":${j_quote(name)},\"patch\":$patch,\"inserts\":${storage_or(track,"inserts","[]")},\"reverb\":${storage_or(track,"reverb","0.1")},\"delay\":${storage_or(track,"delay","0")}}"
+    if j_get(track,"plugins") != "" { sound = j_set(sound,"plugins",j_get(track,"plugins")) }
+    if !j_valid(sound) { return Reply { error: "This track has no valid sound." } }
+    let gathered = storage_gather(h,sound,path)
+    if gathered.error != "" { return gathered }
+    let saved = storage_atomic(path,sound,existing)
+    if saved.error != "" { return Reply { error: move saved.error } }
+    Reply { data: "{\"path\":${j_quote(path)},\"saved_revision\":${h.generation},\"media_folder\":${gathered.data}}", message: "Saved sound · $name" }
+}
+
+priv fn storage_patch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
+    let path = storage_named("${h.storage.root}/patches",j_str(command,"name"),".cadence-patch")
+    if path == "" { return Reply { error: "Use a simple sound name, not a path." } }
+    let id = j_u64(command,"track")
+    let tracks = j_items(j_get(h.project,"tracks"))
+    for i in 0..tracks.len() {
+        if j_u64(tracks[i],"id") != id { continue }
+        if j_str(command,"op") == "save_patch" { return storage_save_patch(h,tracks[i],path,j_bool(command,"overwrite")) }
+        let file = storage_read(path,STORAGE_LIMIT)
+        if file.error != "" { return Reply { error: move file.error } }
+        let sound = file.text
+        if !j_valid(sound) || j_get(sound,"version") != "1" || !j_get(sound,"patch").starts_with("{") ||
+            !j_get(sound,"inserts").starts_with("[") || j_str(sound,"name") == "" || j_get(sound,"reverb") == "" || j_get(sound,"delay") == "" {
+            return Reply { error: "Not a valid Cadence sound: $path" }
+        }
+        let plugins = storage_or(sound,"plugins","[]")
+        if agent && plugins != storage_or(tracks[i],"plugins","[]") { return Reply { error: "Review plug-in rack changes in the studio first." } }
+        let track = j_set(tracks[i],"sample_source","")
+        for key in ["patch","inserts","reverb","delay"] { track = j_set(track,key,j_get(sound,key)) }
+        track = j_set(track,"plugins",plugins)
+        tracks[i] = move track
+        let project = j_set(h.project,"tracks",j_array(tracks))
+        let valid = model_validate(project)
+        if valid.error != "" { return valid }
+        let cached = storage_media(sound,"$path.media","${h.storage.root}/media","${h.storage.root}/media")
+        if cached.error != "" { return cached }
+        let label = "Recall ${j_str(sound,"name")}"
+        if j_bool(command,"propose") {
+            return agent_stage(mut h,label,project,"[]","{\"tracks\":[],\"clips\":[],\"notes\":[]}",agent)
+        }
+        return host_commit(mut h,project,label)
+    }
+    Reply { error: "No such track." }
+}
