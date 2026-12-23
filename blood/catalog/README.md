@@ -27,3 +27,18 @@ No generator or reference executable is needed to build or run Cadence.
 All ten files were read back in the offline reference harness. Each document,
 patch and circuit passed its original validator and equaled the corresponding
 typed reference value, including sample frames and list order.
+
+## Grid validation
+
+Stage `graph.blood` in the `host` package with `blood/model/json.blood`.
+`catalog_graph_check(graph: str, fx: bool) -> str` takes a raw v1 graph,
+not a patch. Pass `false` for `graph`, `true` for `fx_graph`. It returns
+`""` on success and a human-readable reason otherwise. The function performs
+no I/O, mutates no project state and does not consult the factory files.
+It checks the wire format and parameter domains, then resolves all cables
+(including parked nodes) in dependency order and checks both FX outputs
+for an audio path. The audio renderer compiles the circuit separately.
+
+For focused tests add `graph_tests.blood` to the same staging directory
+and run `blood test <staged-path>/graph_tests.blood --release --engine native`
+from the Blood SDK workspace. Omit the test file from the studio build.

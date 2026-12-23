@@ -1,0 +1,88 @@
+namespace host
+
+priv fn catalog_test_node(id: u64, unit: str) -> str {
+    "{\"id\":$id,\"unit\":{$unit}}"
+}
+
+priv fn catalog_test_graph(nodes: str, left: u64) -> str {
+    "{\"nodes\":[$nodes],\"left\":$left}"
+}
+
+test "Grid IDs are local, sparse, unique and checked even on parked branches" {
+    let tone = catalog_test_node(65535,"\"kind\":\"osc\",\"pitch\":null")
+    let out = catalog_test_node(1,"\"kind\":\"scale\",\"input\":65535")
+    let graph = catalog_test_graph("$out,$tone",1)
+    assert catalog_graph_check(graph,false) == ""
+    assert catalog_graph_check(j_set(graph,"right","null"),false) == ""
+    assert catalog_graph_check(j_set(graph,"left","0"),false) != ""
+    assert catalog_graph_check(j_set(graph,"right","7"),false).contains("right")
+    assert catalog_graph_check(catalog_test_graph(out,1),false).contains("65535")
+    assert catalog_graph_check(catalog_test_graph("$tone,$tone",65535),false).contains("duplicate")
+    let gate = catalog_test_node(4,"\"kind\":\"envelope\",\"gate\":12")
+    let clock = catalog_test_node(12,"\"kind\":\"hold\",\"clock\":4,\"input\":1")
+    assert catalog_graph_check(catalog_test_graph("$out,$tone,$gate,$clock",1),false).contains("cycle")
+    assert catalog_graph_check(catalog_test_graph("$out,$tone,$clock",1),false).contains("clock")
+}
+
+test "Grid limits every node and rejects ambiguous, malformed or mistyped input" {
+    let nodes: Vec<str> = []
+    for i in 1..33 { nodes.push(catalog_test_node(i,"\"kind\":\"noise\"")) }
+    let graph = catalog_test_graph(std.text.join(nodes,","),1)
+    assert catalog_graph_check(graph,false) == ""
+    nodes.push(catalog_test_node(33,"\"kind\":\"noise\""))
+    assert catalog_graph_check(catalog_test_graph(std.text.join(nodes,","),1),false) != ""
+    for name in ["","　","\n","\u{7f}","12345678901234567890123456789012345678901234567890123456789012345"] {
+        assert catalog_graph_check(j_set(graph,"name",j_quote(name)),false) != ""
+    }
+    assert catalog_graph_check(j_set(graph,"name",j_quote("音色 · 1")),false) == ""
+    assert catalog_graph_check(j_set(graph,"extra","true"),false) != ""
+    assert catalog_graph_check(j_set(graph,"left","1.0"),false) != ""
+    for raw in ["", "[]", "null", "{\"left\":1}", "$graph$graph"] {
+        assert catalog_graph_check(raw,false) != ""
+    }
+    for unit in ["\"kind\":\"osc\",\"wave\":\"noise\"", "\"kind\":\"osc\",\"pitch\":0",
+                 "\"kind\":\"osc\",\"ratio\":\"1\"", "\"kind\":\"osc\",\"width\":1",
+                 "\"kind\":\"shape\",\"input\":1,\"drive\":null", "\"kind\":\"hold\",\"input\":1",
+                 "\"kind\":\"osc\",\"kind\":\"osc\"", "\"kind\":\"osc\",\"typo\":1",
+                 "\"kind\":\"constant\"", "\"kind\":\"constant\",\"value\":1e999"] {
+        let pair = "${nodes[0]},${catalog_test_node(2,unit)}"
+        assert catalog_graph_check(catalog_test_graph(pair,1),false) != ""
+    }
+}
+
+test "Grid validates rhythm lengths, values, ports and FX exclusions" {
+    let phase = catalog_test_node(1,"\"kind\":\"phase\",\"cycles\":32,\"sync\":\"bar\"")
+    let lane = catalog_test_node(2,"\"kind\":\"lane\",\"phase\":1,\"values\":[48,-48,1,2,0,0,3,4]")
+    let pulse = catalog_test_node(3,"\"kind\":\"pulse\",\"phase\":1,\"fill\":2,\"steps\":4,\"hits\":4,\"rotate\":3")
+    assert catalog_graph_check(catalog_test_graph("$pulse,$lane,$phase",3),false) == ""
+    for fields in ["\"steps\":0","\"steps\":4,\"hits\":5","\"rotate\":8","\"fill\":4","\"width\":0.02"] {
+        let bad = catalog_test_node(3,"\"kind\":\"pulse\",\"phase\":1,$fields")
+        assert catalog_graph_check(catalog_test_graph("$phase,$lane,$bad",1),false) != ""
+    }
+    for values in ["[]","[0,0,0,0,0,0,0,49]","[0,0,0,0,0,0,0,null]"] {
+        let bad = catalog_test_node(3,"\"kind\":\"lane\",\"phase\":1,\"values\":$values")
+        assert catalog_graph_check(catalog_test_graph("$phase,$bad",1),false).contains("values")
+    }
+    let input = catalog_test_node(5,"\"kind\":\"input\",\"channel\":\"right\"")
+    assert catalog_graph_check(catalog_test_graph("$input,$phase",5),true) != ""
+    assert catalog_graph_check(catalog_test_graph(input,5),false) != ""
+    let control = catalog_test_node(6,"\"kind\":\"control\",\"source\":\"wheel\"")
+    assert catalog_graph_check(catalog_test_graph(control,6),false) == ""
+    assert catalog_graph_check(catalog_test_graph("$control,$input",5),true) != ""
+}
+
+test "Grid requires track audio through each FX output, not just a side input" {
+    let input = catalog_test_node(1,"\"kind\":\"input\",\"channel\":\"left\"")
+    let beat = catalog_test_node(2,"\"kind\":\"beat\"")
+    let ring = catalog_test_node(3,"\"kind\":\"multiply\",\"a\":2,\"b\":1")
+    let mix = catalog_test_node(4,"\"kind\":\"mix\",\"a\":1,\"b\":3,\"modulation\":2")
+    let graph = catalog_test_graph("$mix,$ring,$beat,$input",4)
+    assert catalog_graph_check(graph,true) == ""
+    assert catalog_graph_check(j_set(graph,"right","2"),true).contains("right")
+    for unit in ["\"kind\":\"add\",\"a\":1,\"b\":2", "\"kind\":\"mix\",\"a\":1,\"b\":2",
+                 "\"kind\":\"filter\",\"input\":2,\"cutoff\":1", "\"kind\":\"follower\",\"input\":1",
+                 "\"kind\":\"scale\",\"input\":1,\"bias\":0.01"] {
+        let branch = catalog_test_node(3,unit)
+        assert catalog_graph_check(catalog_test_graph("$input,$beat,$branch",3),true).contains("left")
+    }
+}
