@@ -50,7 +50,7 @@ priv fn ideas_resample(data: [f32], position: f64, kernel: [f32], radius: u64, g
     [output[0].max(-2.0).min(2.0)*gain,output[1].max(-2.0).min(2.0)*gain]
 }
 
-priv fn ideas_signal(h: Host, sample: str, a: ViewAudio, seconds: f64) -> IdeasStereo needs { HostIO } fails { IdeasError } {
+priv fn ideas_signal(media: str, cache: str, sample: str, a: ViewAudio, seconds: f64) -> IdeasStereo needs { StorageOS, ImportsIO } fails { IdeasError } {
     let rate = j_u64(sample,"sample_rate").to_f64()
     let first = (a.offset*rate).round().to_u64()
     let last = ((a.offset+seconds*a.speed)*rate).round().to_u64()
@@ -59,7 +59,7 @@ priv fn ideas_signal(h: Host, sample: str, a: ViewAudio, seconds: f64) -> IdeasS
     ideas_require(stride >= 0.16 && stride <= 64.0,"Unsupported audio playback rate")?
     let source = ImportInput { first, last }
     if j_u64(j_get(sample,"disk"),"frames") > 0 {
-        ideas_require(imports_disk_input(mut source,h.storage.media,sample) || imports_disk_input(mut source,"${h.storage.root}/media",sample),"Missing or changed recording")?
+        ideas_require(imports_disk_input(mut source,media,sample) || imports_disk_input(mut source,cache,sample),"Missing or changed recording")?
     } else {
         source.bytes = std.enc.base64_decode_vec(j_str(sample,"pcm_f32le"),.Standard) ?? []
         ideas_require(source.bytes.len() >= last*8,"Incomplete embedded recording")?

@@ -1,0 +1,112 @@
+namespace host
+
+@derive(Copy)
+pub struct IdeasJob {
+    worker: u64 = 0
+    id: u64 = 0
+    fd: i32 = -1
+    agent: bool = false
+    revision: u64 = 0
+    next_id: u64 = 0
+    selection: u64 = 0
+}
+
+@derive(std.Json)
+priv struct IdeasInput {
+    request: IdeasMelody
+    @std.Json(raw: true) sample: str
+}
+
+@derive(std.Json)
+priv struct IdeasResult {
+    plan: IdeasPlan = IdeasPlan {}
+    error: str = ""
+}
+
+priv fn ideas_spawn(h: Host, request: IdeasMelody) -> u64 needs { AgentIO } fails { std.json.Bad, IdeasError } {
+    let source = j_u64(request.clip.audio,"source")
+    let media = std.json.Cursor.new(h.project).field("media")?
+    while media.next_elem()? is .Some(item) {
+        if item.u64_or("id",0)? != source { continue }
+        let raw = item.field("sample")?.raw()?
+        if h.storage.offline.len() > 0 {
+            let sample = std.text.from_utf8_slice(raw) ?? ""
+            ideas_require(!storage_offline(h,sample),"Relink this recording first")?
+        }
+        let head = "{\"request\":${std.json.encode(request)},\"sample\":"
+        let payload = std.bytes.Bytes.with_capacity(head.len()+raw.len+1)
+        payload.push_str(head)
+        payload.push_bytes(raw)
+        payload.push_byte(125)
+        let worker = AgentIO.spawn(0,payload.view_of(),1048576)
+        ideas_require(worker != 0,"Could not start Melody")?
+        return worker
+    }
+    fail IdeasError { reason: "Relink this recording first" }
+}
+
+priv fn ideas_begin(mut h: Host, p: IdeasSong, command: str, id: u64, agent: bool) -> Reply needs { AgentIO } fails { IdeasError } {
+    ideas_require(h.melody.worker == 0,"Melody is already running")?
+    let request = ideas_prepare(h,p,command,id)?
+    let raw = j_get(command,"clip")
+    let selection = if raw == "" || raw == "null" { id } else { 0u64 }
+    let worker = ideas_spawn(h,request) catch {
+        std.json.Bad { .. } => { fail IdeasError { reason: "Cannot read this recording" } }
+        IdeasError { reason } => { fail IdeasError { reason: move reason } }
+    }
+    h.melody = IdeasJob { worker, agent, revision: h.generation, next_id: h.next_id, selection }
+    Reply { deferred: true }
+}
+
+pub fn ideas_measure(src: [u8], mut dst: [u8]) -> i32 needs { StorageOS, ImportsIO } {
+    let input = std.json.decode_bytes<IdeasInput>(src) catch {
+        std.json.Bad { .. } => { return -1 }
+    }
+    let result = try {
+        IdeasResult { plan: ideas_melody(input.request,input.sample)? }
+    } catch {
+        IdeasError { reason } => IdeasResult { error: move reason }
+    }
+    let wire = std.json.encode(result)
+    if wire.len() > dst.len { return -1 }
+    std.slice.copy_bytes(mut dst,wire).to_i32()
+}
+
+priv fn ideas_finish(mut h: Host, job: IdeasJob, result: IdeasResult) -> Reply needs { HostIO } {
+    if job.agent && (job.fd < 0 || AgentIO.connected(job.fd) != 1) { return Reply { error: "Client disconnected" } }
+    if job.revision != h.generation || job.next_id != h.next_id { return Reply { error: "Song changed during Melody" } }
+    if job.selection != 0 && job.selection != h.clip { return Reply { error: "Selected clip changed" } }
+    if h.recording || h.device.phase != "" || takes_busy(h) || h.now < h.hand_until || h.previewing || (job.agent && midi_busy(h)) {
+        return Reply { error: "Finish the current take or edit first" }
+    }
+    if result.error != "" { return Reply { error: result.error.clone() } }
+    ideas_apply(mut h,result.plan,job.agent)
+}
+
+pub fn ideas_tick(mut h: Host) needs { HostIO } {
+    let job = h.melody
+    if job.worker == 0 { return }
+    let ready = AgentIO.ready(job.worker)
+    if ready == 0 { return }
+    let size = if ready < 0 { 1u64 } else { ready.to_u64() }
+    let data = std.buf.filled<u8>(size,0u8)
+    let dst = std.buf.slice_u8_mut(mut data,0,size)
+    AgentIO.join(job.worker,mut dst)
+    h.melody = IdeasJob {}
+    let result = std.json.decode_bytes<IdeasResult>(dst) ?? IdeasResult { error: "Melody analysis failed" }
+    let reply = ideas_finish(mut h,job,result)
+    h.pulse_due = 0
+    if job.agent {
+        agent_melody_reply(mut h,job.fd,reply)
+        if reply.error == "" { host_report(mut h,reply) }
+    } else {
+        host_result(mut h,job.id,reply)
+    }
+}
+
+pub fn ideas_stop(mut h: Host) needs { AgentIO } {
+    if h.melody.worker == 0 { return }
+    let skip: [u8;1] = [0;1]
+    AgentIO.join(h.melody.worker,mut skip)
+    h.melody = IdeasJob {}
+}

@@ -168,7 +168,7 @@ priv fn ideas_form(h: Host, p: IdeasSong, command: str) -> IdeasPlan fails { Ide
     if (length-model_bar_start(clock,bars)).abs() < 1e-8 { units = if bars == 1 { "1 bar" } else { "$bars bars" } }
     let start = (changed-4.0).max(0.0)
     if !j_items(j_get(j_get(clock,"conductor"),"meters")).is_empty() {
-        let bar = ideas_measure(clock,changed)
+        let bar = ideas_bar_index(clock,changed)
         start = if bar == 0 { 0.0f64 } else { model_bar_start(clock,bar-1) }
     }
     let plural = if order.len() == 1 { "" } else { "s" }
@@ -179,7 +179,7 @@ priv fn ideas_form(h: Host, p: IdeasSong, command: str) -> IdeasPlan fails { Ide
 
 priv fn ideas_focus_form(mut h: Host, at: f64, preferred: u64) {
     let p = std.json.decode<IdeasSong>(h.project) catch { std.json.Bad { .. } => return }
-    let i = ideas_measure(h.clock,at)
+    let i = ideas_bar_index(h.clock,at)
     let start = model_bar_start(h.clock,i)
     let bar = IdeasBlock { start, beats: model_bar_start(h.clock,i+1)-start }
     let section = ideas_section(p,ideas_audible(p),bar,preferred,at)
