@@ -1,0 +1,333 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct GridProgram {
+    ops: [Op; 32] = [Op { kind: 0 }; 32]
+    salts: [u32; 32] = [0; 32]
+    count: u64 = 0
+    left: u64 = 0
+    right: u64 = 0
+    meter: u8 = 0
+    gestures: u8 = 0
+    fx: u8 = 0
+    sr: f32 = 0.0
+    dc: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct GridState {
+    cells: [Cell; 32] = [Cell {}; 32]
+    gates: [Gate; 32] = [Gate {}; 32]
+    bus: [f32; 33] = [0.0; 33]
+    dc: [f32; 2] = [0.0; 2]
+    step: f32 = 0.0
+    key: f32 = 0.0
+    velocity: f32 = 0.0
+    random: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct Module {
+    id: u64 = 0
+    ports: [u64; 3] = [0; 3]
+    op: Op = Op { kind: 0 }
+    slot: u8 = 0
+    live: u8 = 0
+}
+
+priv fn grid_source(name: str) -> u8 {
+    match name {
+        "velocity" => 0, "gate" => 1, "key" => 2, "random" => 3, "morph" => 4,
+        "motion" => 5, "tone" => 6, "resonance" => 7, "width" => 8, "wheel" => 9,
+        "pressure" => 10, "brightness" => 11, "expression" => 12, "bend" => 13, _ => 255,
+    }
+}
+
+priv fn grid_in(v: f32, low: f32, high: f32) -> bool { v >= low && v <= high }
+
+priv fn grid_decode(mut node: Module, u: std.json.DocNode, sr: f32, fx: bool) -> bool needs { Math, Dsp } {
+    let op = Op { kind: 0 }
+    let wire = unsigned(u, "input", 0)
+    let mode = word(u, "mode", "")
+    let waveform = wave_id(word(u, "wave", "sine")).to_u8()
+    let offset = real(u, "offset", 0.0)
+    let ratio = real(u, "ratio", 1.0)
+    let width = real(u, "width", 0.5)
+    let attack = real(u, "attack", 0.003)
+    let release = real(u, "release", 0.25)
+    let kind = word(u, "kind", "")
+    match kind {
+        "input" => {
+            if !fx { return false }
+            op.kind = INPUT
+            op.mode = match word(u, "channel", "") { "left" => 0, "right" => 1, _ => 255 }
+        },
+        "beat" => {
+            let beats = real(u, "beats", 1.0)
+            if !fx || !grid_in(beats, 0.0625, 64.0) || !grid_in(offset, 0.0, 1.0) { return false }
+            op.kind = BEAT
+            op.mode = waveform
+            op.rate = 1.0 / beats.to_f64()
+            op.p[0] = offset
+        },
+        "follower" => {
+            if !grid_in(attack, 0.0001, 2.0) || !grid_in(release, 0.0001, 5.0) { return false }
+            op.kind = FOLLOWER
+            op.p[0] = coeff(attack, sr)
+            op.p[1] = coeff(release, sr)
+        },
+        "osc" => {
+            let detune = real(u, "detune", 0.0)
+            let index = real(u, "index", 0.25)
+            if !grid_in(ratio, 0.0625, 32.0) || !grid_in(detune, -100.0, 100.0) || !grid_in(index, -4.0, 4.0) || !grid_in(width, 0.05, 0.95) { return false }
+            op.kind = OSC
+            op.mode = waveform
+            op.p[0] = ratio * Math.exp2(detune / 1200.0)
+            op.p[1] = index
+            op.p[2] = width
+            node.ports[0] = unsigned(u, "pitch", 0)
+            node.ports[1] = unsigned(u, "phase", 0)
+        },
+        "noise" => {
+            op.kind = NOISE
+            op.mode = match word(u, "color", "white") { "white" => 0, "pink" => 1, "brown" => 2, _ => 255 }
+        },
+        "lfo" => {
+            let hz = real(u, "hz", 1.0)
+            if !grid_in(hz, 0.01, 200.0) || !grid_in(offset, 0.0, 1.0) { return false }
+            op.kind = LFO
+            op.mode = waveform
+            op.rate = hz.to_f64() / sr.to_f64()
+            op.p[0] = offset
+        },
+        "control" => {
+            op.kind = CONTROL
+            op.mode = grid_source(word(u, "source", ""))
+            if fx && (op.mode < 4 || op.mode > 8) { return false }
+        },
+        "envelope" => {
+            let decay = real(u, "decay", 0.25)
+            let sustain = real(u, "sustain", 0.0)
+            if !grid_in(attack, 0.0, 20.0) || !grid_in(decay, 0.0, 20.0) || !grid_in(sustain, 0.0, 1.0) || !grid_in(release, 0.0, 20.0) { return false }
+            op.kind = ENVELOPE
+            op.p[0] = 1.0 / (attack * sr).max(1.0)
+            op.p[1] = Dsp.exponential(-5.0 / (decay * sr).max(1.0))
+            op.p[2] = sustain
+            op.p[3] = Dsp.exponential(-5.0 / (release * sr).max(1.0))
+            node.ports[0] = unsigned(u, "gate", 0)
+        },
+        "phase" => {
+            let cycles = unsigned(u, "cycles", 1)
+            let span = unsigned(u, "span", 1)
+            if fx || cycles < 1 || cycles > 32 || span < 1 || span > 32 || !grid_in(offset, 0.0, 1.0) { return false }
+            op.kind = PHASE
+            op.mode = match word(u, "sync", "song") { "song" => 0, "note" => 1, "bar" => 2, _ => 255 }
+            op.rate = cycles.to_f64() / span.to_f64()
+            op.p[0] = offset
+        },
+        "lane" | "steps" => {
+            let Option.Some(values) = u.get("values") else { return false }
+            if values.len() != 8 { return false }
+            for i in 0..8 {
+                let Option.Some(v) = values.at(i) else { return false }
+                op.p[i] = (v.as_f64() ?? 49.0).to_f32()
+                if !grid_in(op.p[i], -48.0, 48.0) { return false }
+            }
+            if kind == "lane" {
+                let length = unsigned(u, "length", 8)
+                if fx || length < 1 || length > 8 { return false }
+                op.kind = LANE
+                op.length = length.to_u8()
+                op.mode = match mode { "" | "hold" => 0, "slide" => 1, _ => 255 }
+                node.ports[0] = unsigned(u, "phase", 0)
+                node.ports[1] = unsigned(u, "shift", 0)
+                if node.ports[0] == 0 { return false }
+            } else {
+                let hz = real(u, "hz", 0.0)
+                if !grid_in(hz, 0.01, 200.0) { return false }
+                op.kind = STEPS
+                op.rate = hz.to_f64() / sr.to_f64()
+            }
+        },
+        "pulse" => {
+            let steps = unsigned(u, "steps", 8)
+            let hits = unsigned(u, "hits", 1)
+            let rotate = unsigned(u, "rotate", 0)
+            if fx || steps < 1 || steps > 32 || hits > steps || rotate >= steps || !grid_in(width, 0.05, 0.95) { return false }
+            op.kind = PULSE
+            op.length = steps.to_u8()
+            op.hits = hits.to_u8()
+            op.rotate = rotate.to_u8()
+            op.p[0] = width
+            node.ports[0] = unsigned(u, "phase", 0)
+            node.ports[1] = unsigned(u, "fill", 0)
+            if node.ports[0] == 0 { return false }
+        },
+        "constant" => {
+            op.kind = CONSTANT
+            op.p[0] = real(u, "value", 65.0)
+            if !grid_in(op.p[0], -64.0, 64.0) { return false }
+        },
+        "scale" => {
+            op.kind = SCALE
+            op.p[0] = real(u, "gain", 1.0)
+            op.p[1] = real(u, "bias", 0.0)
+            if !grid_in(op.p[0], -64.0, 64.0) || !grid_in(op.p[1], -64.0, 64.0) { return false }
+        },
+        "add" | "multiply" | "mix" => {
+            node.ports[0] = unsigned(u, "a", 0)
+            node.ports[1] = unsigned(u, "b", 0)
+            if node.ports[0] == 0 || node.ports[1] == 0 { return false }
+            op.kind = if kind == "add" { ADD } else { MULTIPLY }
+            if kind == "mix" {
+                op.kind = MIX
+                op.p[0] = real(u, "balance", 0.5)
+                op.p[1] = real(u, "depth", 1.0)
+                if !grid_in(op.p[0], 0.0, 1.0) || !grid_in(op.p[1], -2.0, 2.0) { return false }
+                node.ports[2] = unsigned(u, "modulation", 0)
+            }
+        },
+        "filter" => {
+            op.kind = FILTER
+            op.mode = match mode { "" | "lowpass" => 0, "highpass" => 1, "bandpass" => 2, "notch" => 3, _ => 255 }
+            node.ports[1] = unsigned(u, "cutoff", 0)
+            let hz = real(u, "hz", 1600.0)
+            let resonance = real(u, "resonance", 0.25)
+            let octaves = real(u, "octaves", 2.0)
+            if !grid_in(hz, 10.0, 24000.0) || !grid_in(resonance, 0.0, 1.0) || !grid_in(octaves, -10.0, 10.0) { return false }
+            op.p[0] = hz / sr
+            op.p[1] = 1.6 - 1.48 * resonance
+            op.p[2] = octaves
+            let x = std.f32.PI * clamp(op.p[0], 0.000025, 0.455)
+            let z = x * x
+            let g = x * (945.0 + z * (z - 105.0)) / (945.0 + z * (15.0 * z - 420.0))
+            op.p[3] = 1.0 / (1.0 + g * (g + op.p[1]))
+            op.p[4] = op.p[3] * g
+            op.p[5] = op.p[4] * g
+        },
+        "shape" => {
+            op.kind = SHAPE
+            op.mode = match mode { "" | "soft" => 0, "fold" => 1, "clip" => 2, "crush" => 3, _ => 255 }
+            let drive = real(u, "drive", 2.0)
+            if !grid_in(drive, 0.1, 16.0) { return false }
+            op.p[0] = if op.mode == 3 { Math.exp2(10.0 - drive * 0.5625) } else { drive }
+        },
+        "resonate" => {
+            op.kind = RESONATE
+            let decay = real(u, "decay", 0.5)
+            if !grid_in(decay, 0.005, 12.0) || !grid_in(ratio, 0.0625, 32.0) { return false }
+            let radius = Dsp.exponential(-6.9077554 / (decay * sr))
+            op.p[0] = ratio
+            op.p[1] = radius
+            op.p[2] = Dsp.sqrt(1.0 - radius * radius)
+        },
+        "hold" => {
+            op.kind = HOLD
+            node.ports[1] = unsigned(u, "clock", 0)
+            if node.ports[1] == 0 { return false }
+        },
+        "slew" => {
+            op.kind = SLEW
+            let seconds = real(u, "seconds", 0.0)
+            if !grid_in(seconds, 0.00001, 10.0) { return false }
+            op.p[0] = coeff(seconds, sr)
+        },
+        _ => { return false },
+    }
+    if op.kind == FOLLOWER || op.kind == SCALE || op.kind >= FILTER {
+        if wire == 0 { return false }
+        node.ports[0] = wire
+    }
+    node.op = op
+    valid(op, 0)
+}
+
+priv fn grid_slot(nodes: [Module], id: u64) -> u8 {
+    if id == 0 { return 0 }
+    for i in 0..nodes.len() {
+        if nodes[i].id == id && nodes[i].slot != 0 { return nodes[i].slot }
+    }
+    255
+}
+
+priv fn grid_audio(op: Op, reached: [u8]) -> u8 {
+    let a = reached[op.a.to_u64()]
+    let b = reached[op.b.to_u64()]
+    match op.kind {
+        INPUT => 1,
+        FILTER | SHAPE | RESONATE | SLEW => a,
+        SCALE => if op.p[1] == 0.0 { a } else { 0 },
+        MULTIPLY => a | b,
+        MIX | ADD => a & b,
+        _ => 0,
+    }
+}
+
+@overflow(wrap)
+priv fn grid_compile(mut program: GridProgram, node: std.json.DocNode, sr: f32, fx: bool) -> bool needs { Math, Dsp } {
+    let Option.Some(list) = node.get("nodes") else { return false }
+    let n = list.len()
+    if n == 0 || n > 32 { return false }
+    let left = unsigned(node, "left", 0)
+    let right = unsigned(node, "right", left)
+    if left == 0 || right == 0 { return false }
+    let nodes: [Module; 32] = [Module {}; 32]
+    for i in 0..n {
+        let Option.Some(item) = list.at(i) else { return false }
+        let Option.Some(u) = item.get("unit") else { return false }
+        let id = unsigned(item, "id", 0)
+        if id == 0 || id > 65535 { return false }
+        for j in 0..i { if nodes[j].id == id { return false } }
+        nodes[i].id = id
+        nodes[i].live = flag(id == left || id == right)
+        if !grid_decode(mut nodes[i], u, sr, fx) { return false }
+    }
+    for pass in 0..n {
+        let changed = false
+        for i in 0..n {
+            if nodes[i].live == 0 { continue }
+            let ports = nodes[i].ports
+            for j in 0..n {
+                let id = nodes[j].id
+                if nodes[j].live == 0 && (id == ports[0] || id == ports[1] || id == ports[2]) {
+                    nodes[j].live = 1
+                    changed = true
+                }
+            }
+        }
+        if !changed { break }
+    }
+    program = GridProgram { sr: sr, fx: flag(fx), dc: 1.0 - Dsp.exponential(-std.f32.TAU * 9.0 / sr) }
+    let audio: [u8; 33] = [0; 33]
+    let count = 0u64
+    for phase in 0..2 {
+        for pass in 0..n {
+            let before = count
+            for i in 0..n {
+                if nodes[i].slot != 0 || (phase == 0 && nodes[i].live == 0) { continue }
+                let op = nodes[i].op
+                op.a = grid_slot(nodes, nodes[i].ports[0])
+                op.b = grid_slot(nodes, nodes[i].ports[1])
+                op.c = grid_slot(nodes, nodes[i].ports[2])
+                if !valid(op, count) { continue }
+                if phase == 0 {
+                    program.ops[count] = op
+                    program.salts[count] = nodes[i].id.to_u32() * 0x9e3779b9u32
+                    if op.kind == PHASE && op.mode == 2 { program.meter = 1 }
+                    if op.kind == CONTROL && op.mode >= 9 { program.gestures = 1 }
+                    audio[count + 1] = grid_audio(op, audio)
+                    program.count += 1
+                }
+                count += 1
+                nodes[i].slot = count.to_u8()
+            }
+            if count == before { break }
+        }
+    }
+    program.left = grid_slot(nodes, left).to_u64()
+    program.right = grid_slot(nodes, right).to_u64()
+    if count != n || program.left > program.count || program.right > program.count { return false }
+    !fx || (audio[program.left] != 0 && audio[program.right] != 0)
+}

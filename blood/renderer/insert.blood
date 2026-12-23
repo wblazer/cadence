@@ -3,9 +3,65 @@ namespace cadence_sound
 @repr(C)
 @derive(Copy)
 pub struct GridInsert {
+    program: GridProgram = GridProgram {}
+    state: GridState = GridState {}
+    frame: Frame = Frame {}
     wet: f32 = 0.0
+    target: f32 = 0.0
 }
 
-fn grid_insert(mut fx: GridInsert, input: [f32; 2], beat: f64, smooth: f32) -> [f32; 2] {
-    input
+@overflow(wrap)
+priv fn grid_start(mut state: GridState, program: GridProgram, key: f32, velocity: f32, seed: u32) needs { Math } {
+    let rng = std.num.max(seed + 0xa511e9b3u32, 1)
+    state = GridState {
+        key: (key - 60.0) / 12.0, velocity: velocity,
+        step: 440.0 * Math.exp2((key - 69.0) / 12.0) / program.sr,
+    }
+    for i in 0..program.count {
+        if program.ops[i].kind == NOISE { state.cells[i].rng = std.num.max(rng ^ program.salts[i], 1) }
+    }
+    state.random = random_sample(mut rng)
+}
+
+priv fn grid_play(mut state: GridState, program: GridProgram, frame: Frame) -> [f32; 2] needs { Math } {
+    let f = frame
+    f.step = state.step * bounded(frame.step, 0.0, 64.0)
+    f.key = state.key
+    f.velocity = state.velocity
+    f.random = state.random
+    for i in 0..program.count {
+        let v = tick(program.ops[i], mut state.cells[i], mut state.gates[i], f, state.bus)
+        state.bus[i + 1] = bounded(v, -128.0, 128.0)
+    }
+    let out = [state.bus[program.left], state.bus[program.right]]
+    if program.fx != 0 { return [clamp(out[0], -4.0, 4.0), clamp(out[1], -4.0, 4.0)] }
+    for i in 0..2 {
+        let x = out[i] - state.dc[i]
+        state.dc[i] = clean(state.dc[i] + program.dc * x)
+        let over = (x.abs() - 0.85).max(0.0)
+        let magnitude = x.abs().min(0.85) + 0.15 * over / (0.15 + over)
+        out[i] = if x < 0.0 { -magnitude } else { magnitude }
+    }
+    out
+}
+
+priv fn grid_reset(mut fx: GridInsert) needs { Math } {
+    if fx.program.count > 0 { grid_start(mut fx.state, fx.program, 60.0, 1.0, 0) }
+    fx.wet = fx.target
+}
+
+fn grid_insert(mut fx: GridInsert, input: [f32; 2], beat: f64, smooth: f32) -> [f32; 2] needs { Math } {
+    if fx.wet == 0.0 && fx.target == 0.0 { return input }
+    fx.wet = if (fx.wet - fx.target).abs() < 0.00001 { fx.target } else { lerp(fx.wet, fx.target, smooth) }
+    if fx.wet == 0.0 {
+        grid_reset(mut fx)
+        return input
+    }
+    let f = fx.frame
+    f.song = beat
+    f.input = input
+    f.step = 1.0
+    f.gate = 1
+    let out = grid_play(mut fx.state, fx.program, f)
+    if fx.wet == 1.0 { out } else { [lerp(input[0], out[0], fx.wet), lerp(input[1], out[1], fx.wet)] }
 }

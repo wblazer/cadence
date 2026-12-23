@@ -93,7 +93,7 @@ CadenceRenderer *cadence_renderer_new_with_cache(const uint8_t *json, size_t len
     reason = "Could not prepare project, mixer or instruments";
     uint32_t result = cadence_audio_prepare(json, len, sr, offline != 0, STORAGE(r));
     if (result == 1) return r;
-    if (result == 2) reason = "This renderer does not yet support Grid programs";
+    if (result == 2) reason = "Invalid Grid patch, cable or effect path";
     if (result == 3) reason = "Source audio unavailable";
     if (result == 4) reason = "Live plug-in processing is unavailable";
 failed:

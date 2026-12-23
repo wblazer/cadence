@@ -39,8 +39,19 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
         if !parse_track(mut tracks[index], r, muting, mut points, mut pi) { return 0 }
         tracks[index].active = strips[index].local
         if r.get("patch") is .Some(patch) {
-            if patch.get("graph") is .Some(g) { if !g.is_null() { return 2 } }
-            if patch.get("fx_graph") is .Some(g) { if !g.is_null() { return 2 } }
+            if patch.get("graph") is .Some(g) {
+                if !g.is_null() {
+                    if !grid_compile(mut tracks[index].program, g, rate, false) { return 2 }
+                    tracks[index].instrument = 8
+                }
+            }
+            if patch.get("fx_graph") is .Some(g) {
+                if !g.is_null() {
+                    if !grid_compile(mut grid[index].program, g, rate, true) { return 2 }
+                    grid[index].target = real(patch, "fx_wet", 1.0)
+                    grid_reset(mut grid[index])
+                }
+            }
         }
         if tracks[index].instrument == 10 || tracks[index].layer == 10 { return 3 }
         if tracks[index].active != 0 {
@@ -158,13 +169,27 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
         let control = wrap_now || (s.tick & 31) == 0 || s.snap != 0
         for i in 0..tracks.len() {
             lanes[i].input = [0.0; 2]
-            if control { controls(tracks[i], mut lanes[i], points, s.beat) }
+            if control {
+                controls(tracks[i], mut lanes[i], points, s.beat)
+                if grid[i].program.count != 0 {
+                    grid[i].frame = Frame {
+                        tone: lanes[i].tone, morph: lanes[i].morph, motion: lanes[i].motion,
+                        width: lanes[i].width, resonance: lanes[i].resonance,
+                    }
+                }
+            }
         }
         let retained = 0u64
         let now = s.beat + s.step * 0.5
+        let song = s.fx_beat + s.step * 0.5
+        let bar = -1.0f64
         for i in 0..s.active {
             let idx = voices[i].hit.track
-            if play_voice(mut voices[i], tracks[idx], mut lanes[idx], s.sr, gestures, s.beat, now) {
+            if tracks[idx].program.meter != 0 && bar < 0.0 {
+                let m = measure(meters, song)
+                bar = m.index + (song - m.beat) / m.width
+            }
+            if play_voice(mut voices[i], tracks[idx], mut lanes[idx], s.sr, gestures, s.beat, now, song, bar) {
                 if i != retained { voices[retained] = voices[i] }
                 retained += 1
             }
@@ -190,6 +215,7 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
     } else {
         if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length) {
             mix_reset(mut mix[0], mut strips, mut effects)
+            for i in 0..grid.len() { grid_reset(mut grid[i]) }
         }
         transport(mut session[0], tracks, mut lanes, notes, tempi, meters, points, mut voices, cmd, id, key, value)
     }
