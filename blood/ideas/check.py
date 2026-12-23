@@ -1,6 +1,7 @@
 """Exercise Ideas through the live studio window protocol in a temporary profile."""
 
 import array
+import json
 import math
 import os
 from pathlib import Path
@@ -20,21 +21,17 @@ def reject(desk, op, **args):
     assert revision == desk.generation, msg
 
 
-def compare(desk, original, receipt):
-    assert receipt["side"] == "b" and receipt["summary"] and receipt["beats"] > 0
-    assert receipt["cue"]["beats"] > 0 and receipt["review"]["changed"]
-    alternative = desk.command("project")
-    assert alternative != original
-    reject(desk, "chords", degrees=[1])
-    desk.command("compare", side="a")
-    assert desk.command("project") == original
-    desk.command("compare", side="b")
-    assert desk.command("project") == alternative
-    desk.command("keep")
-    assert desk.command("project") == alternative
+def history(desk, original, receipt):
+    assert receipt["summary"] and receipt["beats"] > 0
+    changed = desk.command("project")
+    assert changed != original
     desk.command("undo")
     assert desk.command("project") == original
-    return alternative
+    desk.command("redo")
+    assert desk.command("project") == changed
+    desk.command("undo")
+    assert desk.command("project") == original
+    return changed
 
 
 def chords(desk, original):
@@ -51,12 +48,12 @@ def chords(desk, original):
     for feel, expected in [("hold", 12), ("pulse", 36), ("ripple", 32)]:
         take = desk.command("chords", clip=2, key="F#m", degrees=[1, 6, 3, 7], feel=feel)
         assert len(take["created"]["notes"]) == expected
-        song = compare(desk, original, take)
+        song = history(desk, original, take)
         assert song["tracks"][:-1] == original["tracks"]
         clip = song["tracks"][-1]["clips"][0]
         assert clip["length"] == 16 and clip["name"] == "F#m D A E"
         assert all(48 <= n["pitch"] <= 70 for n in clip["notes"])
-        print(take["summary"], "A/B, Keep and Undo OK")
+        print(take["summary"], "Undo and Redo OK")
 
 
 def form(desk, original):
@@ -74,14 +71,14 @@ def form(desk, original):
         reject(desk, "form", order=order)
     assert desk.generation == before
     take = desk.command("form", order=auto["suggested"])
-    assert take["length"] == take["cue"]["timeline_beats"] == 62
-    assert not desk.command("listen", side="b", start=46, beats=2)["analysis"]["silent"]
-    song = compare(desk, original, take)
+    assert take["length"] == 62
+    assert not desk.command("listen", start=46, beats=2)["analysis"]["silent"]
+    song = history(desk, original, take)
     assert [t["id"] for t in song["tracks"] if t["clips"] and t["clips"][0]["muted"]] == auto["suggested"][0]["mute"]
     assert song["conductor"] != original["conductor"]
     assert song["loop_end"] == 62 and not song["looping"]
     assert song["tracks"][0]["clips"][0]["performance"]
-    print(take["summary"], "mixed meters, B-only late Listen, expression, mutes and Undo OK")
+    print(take["summary"], "mixed meters, late Listen, expression, mutes and Undo OK")
 
 
 def ideas(desk, original):
@@ -96,30 +93,30 @@ def ideas(desk, original):
         assert len(take["created"]["tracks"]) == 1
         answer = desk.command("project")["tracks"][-1]
         assert answer["clips"][0]["name"] == "Reply"
-        desk.command("discard")
+        desk.command("undo")
         assert desk.command("project") == original
         repeat = desk.command("idea", clip=2, **args)
-        heard = desk.command("listen", side="b", start=0, beats=4)
+        heard = desk.command("listen", start=0, beats=4)
         assert not heard["analysis"]["silent"]
-        song = compare(desk, original, repeat)
+        song = history(desk, original, repeat)
         assert song["tracks"][:-1] == original["tracks"]
         notes = lambda t: [(n["pitch"], n["start"], n["length"], n["velocity"]) for n in t["clips"][0]["notes"]]
         assert notes(answer) == notes(song["tracks"][-1])
         take = desk.command("idea", kind="next", clip=2, style=style, seed=2**64-1)
         assert take["start"] == 16 and take["beats"] == 16
         assert not take["created"]["tracks"]
-        song = compare(desk, original, take)
+        song = history(desk, original, take)
         for old, new in zip(original["tracks"], song["tracks"], strict=True):
             assert old["clips"] == new["clips"][:len(old["clips"])]
         print(repeat["summary"], "and", take["summary"], "OK")
     desk.send("new")
     blank = desk.command("project")
     for style, bpm in [("pocket", 98), ("drive", 126), ("drift", 84)]:
+        assert desk.command("listen", beats=4)["analysis"]["silent"]
         take = desk.command("idea", kind="start", style=style, seed=33)
         assert len(take["created"]["tracks"]) == 3 and len(take["created"]["clips"]) == 3
-        assert not desk.command("listen", side="b", beats=4)["analysis"]["silent"]
-        assert desk.command("listen", side="a", beats=4)["analysis"]["silent"]
-        song = compare(desk, blank, take)
+        assert not desk.command("listen", beats=4)["analysis"]["silent"]
+        song = history(desk, blank, take)
         assert song["bpm"] == bpm and song["length"] == 16
         assert len(song["tracks"]) == 4
         print(take["summary"], "only on empty project, exact Undo OK")
@@ -144,37 +141,60 @@ def melody(desk, root):
     guide(root / "Quiet.wav", [0])
     desk.send("import", path=str(root / "Quiet.wav"))
     reject(desk, "melody")
-    assert desk.command("variation") is None
     pitches = [57, 60, 64, 67, 65, 62]
     guide(root / "Guide.wav", pitches)
     desk.send("import", path=str(root / "Guide.wav"), beat=4.125)
     clip = desk.pulse()["clip"]
     desk.command("edit", edits=[dict(op="duplicate_clip", clip=clip, start=12.125)])
     original = desk.command("project")
+    before = desk.generation
     take = desk.command("melody", clip=clip)
+    assert desk.generation == before + 1
     analysis = take["analysis"]
     assert analysis["source_clip"] == clip and analysis["pitches"] == pitches
     assert analysis["preset"] == "Sugar Reed" and not analysis["snap"]
     assert analysis["before_track_fx"] and analysis["confidence"] > 0.5
     assert 1 < analysis["voiced_seconds"] <= analysis["seconds"]
-    assert desk.command("variation")["analysis"] == analysis
     song = desk.command("project")
     assert song["tracks"][-2]["clips"][0]["muted"]
     assert song["tracks"][-2]["clips"][1] == original["tracks"][-1]["clips"][1]
     notes = song["tracks"][-1]["clips"][0]["notes"]
     assert [n["id"] for n in notes] == take["created"]["notes"]
-    levels = [desk.command("listen", side=s, start=take["start"], beats=take["beats"])["analysis"] for s in ("a", "b")]
-    assert all(not a["silent"] for a in levels) and levels[0]["rms_dbfs"] != levels[1]["rms_dbfs"]
-    desk.command("discard")
+    span = dict(start=take["start"], beats=take["beats"])
+    heard = desk.command("listen", **span)["analysis"]
+    desk.command("undo")
     assert desk.command("project") == original
+    levels = [desk.command("listen", **span)["analysis"], heard]
+    assert all(not a["silent"] for a in levels) and levels[0]["rms_dbfs"] != levels[1]["rms_dbfs"]
     desk.command("select", clip=clip)
     light = desk.command("melody", snap=True)
     assert light["analysis"]["snap"] and light["analysis"]["pitches"] == pitches
-    snapped = compare(desk, original, light)["tracks"][-1]["clips"][0]["notes"]
+    snapped = history(desk, original, light)["tracks"][-1]["clips"][0]["notes"]
     deltas = [abs(a["start"] - b["start"]) * 60 / original["bpm"] for a, b in zip(notes, snapped, strict=True)]
     assert 0 < max(deltas) <= 0.025001
     print("Melody:", pitches, "confidence", analysis["confidence"], "max snap seconds", max(deltas),
-          "A/B RMS dBFS", [a["rms_dbfs"] for a in levels], "scoped mute, Discard, Keep and Undo OK")
+          "before/after RMS dBFS", [a["rms_dbfs"] for a in levels], "scoped mute, Undo and Redo OK")
+    for action in [dict(action="select", clip=original["tracks"][-1]["clips"][1]["id"]),
+                   dict(action="command", command=dict(op="edit", edits=[dict(op="tempo", bpm=113)]))]:
+        desk.command("select", clip=clip)
+        revision = desk.generation
+        desk.id += 4
+        packets = [dict(action="command", command=dict(op="melody")),
+                   dict(action="pause"), dict(action="command", command=dict(op="melody")), action]
+        ids = range(desk.id-3, desk.id+1)
+        desk.channel.sendall("".join(json.dumps(dict(pkt, generation=revision, id=i)) + "\n"
+                                     for i, pkt in zip(ids, packets, strict=True)).encode())
+        replies = [desk.wait(lambda m: m.get("id") in ids) for _ in ids]
+        assert [m["id"] for m in replies] == [ids[1], ids[2], ids[3], ids[0]], replies
+        assert [m["ok"] for m in replies] == [True, False, True, False], replies
+        assert "already running" in replies[1]["text"] and "changed" in replies[-1]["text"]
+        if action["action"] == "command":
+            assert desk.generation == revision+1
+            desk.command("undo")
+        else:
+            assert desk.generation == revision
+        assert desk.command("project") == original
+    print("Melody: Pause before result, single job, changed selection and stale revision rejected OK")
 
 
 def main(exe, sessions):

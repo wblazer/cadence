@@ -17,14 +17,14 @@ priv fn ideas_fixed(value: f64) -> str {
     "${x/100}.${x/10%10}${x%10}"
 }
 
-priv fn ideas_measure(clock: str, beat: f64) -> u64 {
+priv fn ideas_bar_index(clock: str, beat: f64) -> u64 {
     let n = model_bars_until(clock,beat)
     if n > 0 && model_bar_start(clock,n) > beat { n-1 } else { n }
 }
 
 priv fn ideas_span_name(clock: str, span: IdeasSpan) -> str {
-    let i = ideas_measure(clock,span.start)
-    let j = ideas_measure(clock,span.end)
+    let i = ideas_bar_index(clock,span.start)
+    let j = ideas_bar_index(clock,span.end)
     if model_bar_start(clock,i) == span.start && model_bar_start(clock,j) == span.end {
         if i+1 == j { return "Bar $j" }
         return "Bars ${i+1}–$j"
@@ -91,7 +91,7 @@ priv fn ideas_source(p: IdeasSong, clock: str, audible: Vec<bool>, clip: u64, an
     }
     ideas_require(last > first,"No audible notes here. Try another phrase.")?
     let end = model_bar_start(clock,model_bars_until(clock,last)).min(span.end)
-    let start = model_bar_start(clock,ideas_measure(clock,first)).max(span.start).min(end-0.25)
+    let start = model_bar_start(clock,ideas_bar_index(clock,first)).max(span.start).min(end-0.25)
     if answer { IdeasSpan { start, end: end.min(start+32.0) } } else { IdeasSpan { start: start.max(end-32.0), end } }
 }
 

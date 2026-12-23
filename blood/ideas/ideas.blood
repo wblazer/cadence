@@ -68,6 +68,7 @@ priv struct IdeasSong {
     @std.Json(raw: true) conductor: str = "{}"
 }
 
+@derive(std.Json)
 priv struct IdeasPlan {
     label: str = ""
     summary: str = ""
@@ -178,10 +179,9 @@ priv fn ideas_clip(track: u64, start: f64, beats: f64, name: str, notes: Vec<Ide
     "{\"op\":\"add_clip\",\"track\":$track,\"start\":${std.json.encode(start)},\"length\":${std.json.encode(beats)},\"name\":${j_quote(name)},\"notes\":${std.json.encode(notes)}}"
 }
 
-priv fn ideas_stage(mut h: Host, plan: IdeasPlan, agent: bool) -> Reply needs { HostIO } {
+priv fn ideas_apply(mut h: Host, plan: IdeasPlan, agent: bool) -> Reply needs { HostIO } {
     let reply = agent_propose(mut h,plan.label,j_array(plan.edits),agent)
     if !reply.error.is_empty() { return reply }
-    host_cue_range(mut h,plan.start,(plan.start+plan.beats).min(h.cue.length))
     let visible = j_f64(h.viewport,"beats").max(plan.beats).min(h.length)
     h.viewport = j_set(j_set(h.viewport,"beats",std.json.encode(visible)),"start",std.json.encode(plan.start.min((h.length-visible).max(0.0))))
     h.directed += 1
@@ -190,23 +190,18 @@ priv fn ideas_stage(mut h: Host, plan: IdeasPlan, agent: bool) -> Reply needs { 
         h.beat = plan.start.min(h.length)
         device_seek(h.beat)
     }
-    reply.message = plan.summary.clone()
+    reply.message = plan.label.clone()
     reply.data = j_set(reply.data,"summary",j_quote(plan.summary))
     reply.data = j_set(reply.data,"start",std.json.encode(plan.start))
     reply.data = j_set(reply.data,"beats",std.json.encode(plan.beats))
-    reply.data = j_set(reply.data,"cue",host_cue_status(h))
     if plan.analysis != "" {
         reply.data = j_set(reply.data,"analysis",plan.analysis)
-        h.agent.analysis = plan.analysis.clone()
     }
     reply
 }
 
 priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } fails { IdeasError } {
     let op = j_str(command,"op")
-    if op != "chord_palette" && op != "form_chart" {
-        ideas_require(h.side == "","Keep or discard the current take first")?
-    }
     let p = std.json.decode<IdeasSong>(h.project) catch {
         std.json.Bad { .. } => { fail IdeasError { reason: "Cannot read the song for Ideas" } }
     }
@@ -214,7 +209,7 @@ priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostI
     if op == "form" {
         let preferred = h.track
         let plan = ideas_form(h,p,command)?
-        let reply = ideas_stage(mut h,plan,agent)
+        let reply = ideas_apply(mut h,plan,agent)
         if reply.error == "" {
             ideas_focus_form(mut h,plan.start,preferred)
             reply.data = j_set(reply.data,"length",std.json.encode(h.length))
@@ -231,16 +226,15 @@ priv fn ideas_run(mut h: Host, command: str, agent: bool) -> Reply needs { HostI
         let palette = ideas_palette(p,id,command)?
         if op == "chord_palette" { return Reply { data: std.json.encode(palette) } }
         let plan = ideas_chords(p,h.next_id,palette,command)?
-        return ideas_stage(mut h,plan,agent)
+        return ideas_apply(mut h,plan,agent)
     }
     if op == "idea" {
         if j_str(command,"kind") == "next" && (raw == "" || raw == "null") { id = 0 }
         let plan = ideas_develop(h,p,command,id)?
-        return ideas_stage(mut h,plan,agent)
+        return ideas_apply(mut h,plan,agent)
     }
     if op == "melody" {
-        let plan = ideas_melody(h,p,command,id)?
-        return ideas_stage(mut h,plan,agent)
+        return ideas_begin(mut h,p,command,id,agent)?
     }
     fail IdeasError { reason: "Unknown Ideas command" }
 }

@@ -188,11 +188,11 @@ priv fn ideas_chart(p: IdeasSong, clock: str, command: str) -> str fails { Ideas
     while start < p.length {
         let end = first
         if start >= first {
-            let index = ideas_measure(clock,start)
+            let index = ideas_bar_index(clock,start)
             let at = model_bar_start(clock,index+bars)
             end = at+(start-model_bar_start(clock,index)).min(model_bar_start(clock,index+bars+1)-at)
         }
-        if end-start < 0.0625 { end = model_bar_start(clock,ideas_measure(clock,start+0.0625)+1) }
+        if end-start < 0.0625 { end = model_bar_start(clock,ideas_bar_index(clock,start+0.0625)+1) }
         if automatic && short && last >= 0.25 && start < last && end > last-0.25 { end = last }
         if p.length-end < 0.0625 || blocks.len() == 63 { end = p.length }
         let b = IdeasBlock { start, beats: end-start }
