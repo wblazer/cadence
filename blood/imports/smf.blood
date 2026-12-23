@@ -1,0 +1,289 @@
+namespace host
+
+@derive(Copy)
+priv struct SmfNote {
+    tick: u64
+    pitch: u64
+    velocity: u64
+    last: u64 = 0
+    next: u64 = 0
+}
+
+@derive(std.Json, Copy)
+priv struct SmfExpression {
+    bend: i32 = 0
+    modulation: u64 = 0
+    expression: u64 = 127
+    brightness: u64 = 64
+    pressure: u64 = 0
+}
+
+@derive(std.Json, Copy)
+priv struct SmfPoint { beat: f64, state: SmfExpression }
+
+priv struct SmfPart {
+    program: u64 = 0
+    notes: Vec<SmfNote> = []
+    pedal: bool = false
+    sustained: Vec<u64> = []
+    state: SmfExpression = SmfExpression {}
+    points: Vec<SmfPoint> = []
+    first: [u64;128] = [0u64;128]
+    tail: [u64;128] = [0u64;128]
+}
+
+priv struct SmfLane { title: str, channel: u64, part: SmfPart }
+
+priv struct SmfSong {
+    tpq: f64
+    beat: f64
+    left: u64
+    count: u64 = 0
+    lanes: Vec<SmfLane> = []
+    tempos: Map<u64,u64> = Map.new()
+    meters: Map<u64,u64> = Map.new()
+    changes: Vec<u64> = []
+    signatures: Vec<u64> = []
+    native: str = ""
+}
+
+priv fn smf_vlq(data: [u8], mut pos: u64) -> u64 fails { ImportProblem } {
+    let value = 0u64
+    for _ in 0..4 {
+        imports_require(pos < data.len,"Incomplete MIDI event")?
+        let b = data[pos].to_u64()
+        pos += 1
+        value = value*128+(b & 127)
+        if b < 128 { return value }
+    }
+    fail ImportProblem { message: "Invalid MIDI variable-length value" }
+}
+
+priv fn smf_release(mut p: SmfPart, key: u64, tick: u64) {
+    let index = p.first[key]
+    if index == 0 { return }
+    let i = index-1
+    p.first[key] = p.notes[i].next
+    p.notes[i].last = if tick > p.notes[i].tick { tick } else { p.notes[i].tick+1 }
+    if p.pedal { p.sustained.push(i) }
+}
+
+priv fn smf_lift(mut p: SmfPart, tick: u64, all: bool) {
+    p.pedal = false
+    for i in p.sustained { if p.notes[i].last < tick { p.notes[i].last = tick } }
+    p.sustained.clear()
+    if all {
+        for i in 0u64..128 { while p.first[i] != 0 { smf_release(mut p,i,tick) } }
+    }
+}
+
+priv fn smf_event(mut p: SmfPart, kind: u64, a: u64, b: u64, tick: u64, tpq: f64) {
+    if kind == 9 && b > 0 {
+        let id = p.notes.len()+1
+        if p.first[a] == 0 { p.first[a] = id } else { p.notes[p.tail[a]-1].next = id }
+        p.tail[a] = id
+        p.notes.push(SmfNote { tick, pitch: a, velocity: b })
+        return
+    }
+    if kind == 8 || kind == 9 { smf_release(mut p,a,tick); return }
+    if kind == 12 { p.program = a; return }
+    let s = p.state
+    if kind == 14 { s.bend = (a+b*128).to_i32()-8192 }
+    else if kind == 13 { s.pressure = a }
+    else if kind == 11 {
+        if a == 64 && b >= 64 { p.pedal = true; return }
+        if a == 64 || a == 121 { smf_lift(mut p,tick,false) }
+        if a == 120 || a >= 123 { smf_lift(mut p,tick,true); return }
+        if a == 1 { s.modulation = b }
+        else if a == 11 { s.expression = b }
+        else if a == 74 { s.brightness = b }
+        else if a == 121 { s = SmfExpression {} }
+        else { return }
+    } else { return }
+    if s.bend == p.state.bend && s.pressure == p.state.pressure && s.modulation == p.state.modulation &&
+        s.expression == p.state.expression && s.brightness == p.state.brightness { return }
+    p.state = s
+    let point = SmfPoint { beat: tick.to_f64()/tpq, state: s }
+    let n = p.points.len()
+    if n > 0 && p.points[n-1].beat == point.beat { p.points[n-1] = point }
+    else { p.points.push(point) }
+}
+
+priv fn smf_events(mut song: SmfSong, data: [u8]) fails { ImportProblem } {
+    let parts: Vec<SmfPart> = []
+    for _ in 0..16 { parts.push(SmfPart {}) }
+    let title = ""
+    let status = 0u64
+    let tick = 0u64
+    let pos = 0u64
+    let ended = false
+    while pos < data.len {
+        song.count += 1
+        imports_require(song.count <= 1000000,"Too many MIDI events")?
+        tick += smf_vlq(data,mut pos)?
+        imports_require(tick.to_f64()/song.tpq+song.beat <= 16384.01,"MIDI file exceeds the song limit")?
+        imports_require(pos < data.len,"Missing MIDI status")?
+        let byte = data[pos].to_u64()
+        if byte >= 128 { status = byte; pos += 1 }
+        imports_require(status >= 128,"Missing MIDI running status")?
+        if status < 240 {
+            let kind = status/16
+            let single = kind == 12 || kind == 13
+            imports_require(pos < data.len && (single || pos+1 < data.len),"Truncated MIDI message")?
+            let a = data[pos].to_u64()
+            pos += 1
+            let b = 0u64
+            if !single { b = data[pos].to_u64(); pos += 1 }
+            imports_require(a < 128 && b < 128,"Invalid MIDI data byte")?
+            if kind == 9 && b > 0 {
+                imports_require(song.left > 0,"Too many notes in MIDI import")?
+                song.left -= 1
+            }
+            smf_event(mut parts[status%16],kind,a,b,tick,song.tpq)
+            continue
+        }
+        imports_require(status == 255 || status == 240 || status == 247,"Unsupported MIDI event")?
+        let meta = 256u64
+        if status == 255 {
+            imports_require(pos < data.len,"Missing MIDI metadata")?
+            meta = data[pos].to_u64()
+            pos += 1
+        }
+        status = 0
+        let size = smf_vlq(data,mut pos)?
+        imports_require(size <= data.len-pos,"Truncated MIDI metadata")?
+        let value = data[pos..pos+size]
+        pos += size
+        if meta == 47 {
+            imports_require(size == 0 && pos == data.len,"Invalid end-of-track message")?
+            ended = true
+            break
+        }
+        if meta == 3 { title = imports_title(std.text.from_utf8_lossy(value),"") }
+        if meta == 81 {
+            imports_require(size == 3,"Invalid MIDI tempo")?
+            if !song.tempos.contains(tick) { song.changes.push(tick) }
+            song.tempos.insert(tick,value[0].to_u64()*65536+value[1].to_u64()*256+value[2].to_u64())
+        }
+        if meta == 88 {
+            imports_require(size == 4,"Invalid MIDI meter")?
+            if !song.meters.contains(tick) { song.signatures.push(tick) }
+            song.meters.insert(tick,value[0].to_u64()*256+value[1].to_u64())
+        }
+        if meta == 127 && size >= 15 {
+            let tag = std.text.from_utf8_slice(value[0..15]) ?? ""
+            if tag == "}CadenceTime:1:" { song.native = std.text.from_utf8_slice(value[15..size]) ?? "" }
+        }
+    }
+    imports_require(ended,"Missing MIDI end-of-track message")?
+    while !parts.is_empty() {
+        let p = parts.remove(0) ?? SmfPart {}
+        if p.notes.is_empty() { continue }
+        smf_lift(mut p,tick,true)
+        imports_require(song.lanes.len() < 4096,"Too many MIDI parts")?
+        song.lanes.push(SmfLane { title: title.clone(), channel: 15-parts.len(), part: move p })
+    }
+}
+
+priv fn smf_conductor(mut song: SmfSong, mut batch: ImportBatch) fails { ImportProblem } {
+    let old = j_get(batch.clock,"conductor")
+    if !batch.fresh || song.beat != 0.0 || !j_items(j_get(old,"tempos")).is_empty() || !j_items(j_get(old,"meters")).is_empty() { return }
+    if song.changes.is_empty() && song.signatures.is_empty() { return }
+    song.changes.sort_by { a,b => a.cmp(b) }
+    song.signatures.sort_by { a,b => a.cmp(b) }
+    let bpm = 120.0
+    let tempos: Vec<str> = []
+    let meters: Vec<str> = []
+    for tick in song.changes {
+        let us = song.tempos.lookup(tick) ?? 0u64
+        imports_require(us >= 200000 && us <= 2000000,"MIDI tempo is outside 30–300 BPM")?
+        let point = 60000000.0/us.to_f64()
+        let beat = tick.to_f64()/song.tpq
+        if tick == 0 { bpm = point }
+        else { tempos.push("{\"beat\":${imports_num(beat)},\"bpm\":${imports_num(point)},\"ramp\":false}") }
+        batch.end = batch.end.max(beat)
+    }
+    for tick in song.signatures {
+        let pair = song.meters.lookup(tick) ?? 0u64
+        let num = pair/256
+        let power = pair%256
+        imports_require(num > 0 && power <= 7,"Invalid MIDI time signature")?
+        if tick == 0 && num == 4 && power == 2 { continue }
+        let den = 1u64
+        for _ in 0u64..power { den *= 2 }
+        let beat = tick.to_f64()/song.tpq
+        meters.push("{\"beat\":${imports_num(beat)},\"numerator\":$num,\"denominator\":$den}")
+        batch.end = batch.end.max(beat)
+    }
+    batch.clock = "{\"bpm\":${imports_num(bpm)},\"conductor\":{\"tempos\":${j_array(tempos)},\"meters\":${j_array(meters)}}}"
+}
+
+priv fn smf_sound(program: u64, channel: u64) -> str {
+    if channel == 9 { return "kit" }
+    if program >= 8 && program <= 15 { return "bell" }
+    if program >= 24 && program <= 31 || program >= 104 && program <= 111 { return "pluck" }
+    if program >= 32 && program <= 37 { return "bass" }
+    if program == 38 || program == 39 { return "sub" }
+    if program >= 40 && program <= 55 || program >= 88 && program <= 103 { return "pad" }
+    if program >= 56 && program <= 80 { return "lead" }
+    if program >= 81 && program <= 87 { return "synth" }
+    "keys"
+}
+
+priv fn smf_add(mut batch: ImportBatch, mut lane: SmfLane, beat: f64, tpq: f64) {
+    let instrument = smf_sound(lane.part.program,lane.channel)
+    let name = if lane.title == "" { "${std.text.upper(instrument[0..1])}${instrument[1..instrument.len()]} MIDI" } else { lane.title.clone() }
+    let id = batch.next
+    batch.next += 2
+    lane.part.notes.sort_by { a,b => if a.tick == b.tick { a.pitch.cmp(b.pitch) } else { a.tick.cmp(b.tick) } }
+    let notes: Vec<str> = []
+    let end: f64 = 0.0
+    for n in lane.part.notes {
+        let start = n.tick.to_f64()/tpq
+        let length = ((n.last-n.tick).to_f64()/tpq).max(1.0/3840.0)
+        let velocity = std.json.encode<f32>(n.velocity.to_f32()/127.0)
+        notes.push("{\"id\":${batch.next},\"pitch\":${n.pitch},\"velocity\":$velocity,\"start\":${imports_num(start)},\"length\":${imports_num(length)}}")
+        batch.next += 1
+        end = end.max(start+length)
+    }
+    let span = model_bar_start(batch.clock,model_bars_until(batch.clock,beat+end)).min(16384.0)-beat
+    let performance: Vec<SmfPoint> = []
+    for p in lane.part.points { if p.beat < span { performance.push(p) } }
+    let clip = "{\"id\":${id+1},\"name\":${j_quote(name)},\"start\":${imports_num(beat)},\"length\":${imports_num(span)},\"muted\":false,\"notes\":${j_array(notes)}}"
+    if !performance.is_empty() { clip = j_set(clip,"performance",std.json.encode(performance)) }
+    let track = imports_track(id,name,batch.tracks.len(),instrument,clip,"")
+    batch.tracks.push(move track)
+    batch.created.push(id)
+    batch.parts.push(id+1)
+    batch.end = batch.end.max(beat+span)
+}
+
+fn imports_smf(mut batch: ImportBatch, data: [u8], beat: f64) fails { ImportProblem } {
+    imports_require(data.len >= 14 && std.bytes.load_u32_be(data,0) == 0x4d546864,"Invalid MIDI header")?
+    let size = std.bytes.load_u32_be(data,4).to_u64()
+    let kind = std.bytes.load_u16_be(data,8)
+    let count = std.bytes.load_u16_be(data,10).to_u64()
+    let tpq = std.bytes.load_u16_be(data,12).to_u64()
+    imports_require(size >= 6 && size+8 <= data.len && count > 0 && (kind == 1 || kind == 0 && count == 1),"Use a MIDI type 0 or 1 file")?
+    imports_require(tpq > 0 && tpq < 32768,"Use metrical MIDI timing, not SMPTE")?
+    let song = SmfSong { tpq: tpq.to_f64(), beat, left: 65536-batch.notes }
+    let pos = size+8
+    let tracks = 0u64
+    while pos < data.len {
+        imports_require(pos+8 <= data.len,"Truncated MIDI chunk")?
+        let tag = std.bytes.load_u32_be(data,pos)
+        let len = std.bytes.load_u32_be(data,pos+4).to_u64()
+        pos += 8
+        imports_require(len <= data.len-pos,"Incomplete MIDI track")?
+        if tag == 0x4d54726b {
+            tracks += 1
+            imports_require(tracks <= count,"Unexpected MIDI track")?
+            smf_events(mut song,data[pos..pos+len])?
+        }
+        pos += len
+    }
+    imports_require(tracks == count && batch.clips+song.lanes.len() <= 4096,"Missing tracks or too many MIDI parts")?
+    smf_conductor(mut song,mut batch)?
+    imports_require(!song.lanes.is_empty() || batch.fresh && beat == 0.0 && (!song.changes.is_empty() || !song.signatures.is_empty()),"MIDI file has no playable notes")?
+    for i in 0u64..song.lanes.len() { smf_add(mut batch,mut song.lanes[i],beat,song.tpq) }
+}

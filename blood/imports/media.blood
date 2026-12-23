@@ -1,0 +1,180 @@
+namespace host
+
+pub extern service ImportsIO {
+    fn decoder(fd: i32, mut info: [i64]) -> u64 = "cadence_imports_decoder"
+    fn decode(handle: u64, mut data: [u8], frames: u64) -> i64 = "cadence_imports_decode"
+    fn close(handle: u64) = "cadence_imports_close"
+    fn pread(fd: i32, at: u64, mut data: [u8]) -> i64 = "cadence_imports_pread"
+}
+
+struct ImportProblem { message: str }
+
+fn imports_require(ok: bool, message: str) fails { ImportProblem } {
+    if !ok { fail ImportProblem { message: message.clone() } }
+}
+
+fn imports_min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+fn imports_stamp(fd: i32) -> str needs { StorageOS } {
+    let buf: [u8;192] = [0u8;192]
+    let count = StorageOS.stat(fd,1,mut buf)
+    if count <= 0 || count >= 192 { return "" }
+    std.text.from_utf8_slice(buf[0..count.to_u64()]) ?? ""
+}
+
+fn imports_pread(fd: i32, at: u64, mut buf: [u8]) needs { ImportsIO } fails { ImportProblem } {
+    let size = buf.len.to_i64()
+    imports_require(ImportsIO.pread(fd,at,mut buf) == size,"Incomplete source file")?
+}
+
+priv fn imports_write(fd: i32, data: [u8]) needs { StorageOS } fails { ImportProblem } {
+    let pos = 0u64
+    while pos < data.len {
+        let n = StorageOS.write(fd,data[pos..data.len])
+        imports_require(n > 0,"Cannot write imported audio. Check disk space.")?
+        pos += n.to_u64()
+    }
+}
+
+priv fn imports_header(rate: u64, frames: u64) -> std.bytes.Bytes {
+    let header = std.bytes.Bytes.new()
+    let size = (frames*8).to_u32()
+    header.push_str("RIFF")
+    header.push_u32_le(size+36)
+    header.push_str("WAVEfmt ")
+    header.push_u32_le(16)
+    header.push_u16_le(3)
+    header.push_u16_le(2)
+    header.push_u32_le(rate.to_u32())
+    header.push_u32_le((rate*8).to_u32())
+    header.push_u16_le(8)
+    header.push_u16_le(32)
+    header.push_str("data")
+    header.push_u32_le(size)
+    header
+}
+
+struct ImportSink {
+    dir: i32 = -1
+    fd: i32 = -1
+    file: str = ""
+    id: str = ""
+    rate: u64 = 0
+    frames: u64 = 0
+    count: u64 = 0
+    crc: u32 = 0
+    width: u64 = 256
+    pcm: Vec<u8> = []
+    peaks: Vec<ViewPeak> = []
+}
+
+fn imports_clean(mut sink: ImportSink) needs { StorageOS } {
+    if sink.fd >= 0 { StorageOS.close(sink.fd); sink.fd = -1 }
+    if sink.dir >= 0 {
+        if sink.file != "" { let _ = StorageOS.unlink(sink.dir,sink.file) }
+        StorageOS.close(sink.dir)
+        sink.dir = -1
+    }
+}
+
+fn imports_begin(mut sink: ImportSink, cache: str, rate: u64, frames: u64, budget: u64) needs { StorageOS } fails { ImportProblem } {
+    imports_require(frames > 0 && frames <= 536870906,"Use a recording that fits in a 4 GiB stereo WAV")?
+    imports_require(rate >= 8000 && rate <= 192000,"Use an 8–192 kHz source")?
+    sink.rate = rate
+    sink.frames = frames
+    if frames <= budget && frames <= rate*30 { return }
+    let a = StorageOS.random()
+    let b = StorageOS.random()
+    imports_require(a != 0 && b != 0,"Cannot assign media ID")?
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u64_le(a)
+    bytes.push_u64_le(b)
+    sink.id = std.enc.hex_str(bytes.view_of())
+    sink.dir = StorageOS.dir(cache,1)
+    imports_require(sink.dir >= 0,"Cannot open the media cache")?
+    let temp = ".${sink.id}.tmp"
+    sink.fd = StorageOS.open(sink.dir,temp,1)
+    imports_require(sink.fd >= 0,"Cannot create media workspace")?
+    sink.file = move temp
+    while frames > sink.width*32768 { sink.width *= 2 }
+    let header = imports_header(rate,frames)
+    imports_write(sink.fd,header.view_of())?
+}
+
+fn imports_append(mut sink: ImportSink, data: [u8]) needs { StorageOS } fails { ImportProblem } {
+    let frames = data.len/8
+    imports_require(data.len%8 == 0 && frames+sink.count <= sink.frames,"Invalid stereo frame count")?
+    let at = 0u64
+    while at < data.len {
+        if (std.bytes.load_u32_le(data,at) & 0x7fffffffu32) > 0x40800000u32 {
+            fail ImportProblem { message: "Invalid samples or audio exceeds headroom" }
+        }
+        at += 4
+    }
+    if sink.fd < 0 {
+        sink.pcm.push_bytes(data)
+    } else {
+        imports_write(sink.fd,data)?
+        sink.crc = std.hash.crc32_from(sink.crc,data)
+        let i = 0u64
+        while i < frames {
+            let skipped = (sink.count+i)%sink.width
+            let end = imports_min(i+sink.width-skipped,frames)
+            let p = view_frames(data,i,end)
+            if skipped == 0 { sink.peaks.push(p) }
+            else {
+                let k = sink.peaks.len()-1
+                let old = sink.peaks[k]
+                sink.peaks[k] = ViewPeak { left: old.left.max(p.left), right: old.right.max(p.right), low_left: old.low_left.min(p.low_left), low_right: old.low_right.min(p.low_right) }
+            }
+            i = end
+        }
+    }
+    sink.count += frames
+}
+
+fn imports_finish(mut sink: ImportSink, cache: str, title: str, mut peaks: Vec<ViewDiskPeaks>) -> str needs { StorageOS } fails { ImportProblem } {
+    imports_require(sink.count == sink.frames,"Incomplete recording")?
+    let head = "{\"name\":${j_quote(title)},\"sample_rate\":${sink.rate}"
+    if sink.fd < 0 { return "$head,\"pcm_f32le\":\"${std.enc.base64_str(sink.pcm.view_of(),.Standard)}\"}" }
+    let sample = "$head,\"disk\":{\"id\":\"${sink.id}\",\"frames\":${sink.frames},\"crc32\":${sink.crc}}}"
+    let file = "${sink.id}.wav"
+    imports_require(StorageOS.sync(sink.fd) == 0 && StorageOS.rename(sink.dir,sink.file,file,0) == 0,"Cannot publish imported audio")?
+    sink.file = file.clone()
+    imports_require(StorageOS.sync(sink.dir) == 0,"Cannot flush media cache")?
+    let verified = storage_check_audio("$cache/$file",sample)
+    imports_require(verified.error == "",verified.error)?
+    peaks.push(ViewDiskPeaks { id: sink.id.clone(), rate: sink.rate, frames: sink.frames, crc32: sink.crc.to_u64(), width: sink.width, blocks: move sink.peaks })
+    sink.peaks = []
+    sink.file = ""
+    sample
+}
+
+fn imports_remove(cache: str, peaks: Vec<ViewDiskPeaks>) needs { StorageOS } {
+    if peaks.is_empty() { return }
+    let dir = StorageOS.dir(cache,0)
+    if dir < 0 { return }
+    defer { StorageOS.close(dir) }
+    for p in peaks { let _ = StorageOS.unlink(dir,"${p.id}.wav") }
+}
+
+fn imports_publish(mut h: Host, mut peaks: Vec<ViewDiskPeaks>) {
+    while !peaks.is_empty() {
+        let p = peaks.pop() catch { std.NotFound { .. } => return }
+        h.wave_media.push(move p)
+    }
+}
+
+fn imports_embedded(sample: str) -> u64 {
+    let text = j_str(sample,"pcm_f32le")
+    if text.is_empty() { return 0 }
+    let pad = if text.ends_with("==") { 2u64 } else if text.ends_with("=") { 1u64 } else { 0u64 }
+    (text.len()/4*3-pad)/8
+}
+
+fn imports_budget(project: str) -> u64 {
+    let frames = 0u64
+    for source in j_items(j_get(project,"media")) { frames += imports_embedded(j_get(source,"sample")) }
+    for t in j_items(j_get(project,"tracks")) { frames += imports_embedded(j_get(j_get(t,"patch"),"sample")) }
+    9600000u64-imports_min(frames,9600000)
+}
