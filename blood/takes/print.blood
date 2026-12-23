@@ -2,6 +2,9 @@ namespace host
 
 pub extern service TakesIO {
     fn comp(handle: u64, clip: u64, offset: u64, mut data: [u8]) -> i32 = "cadence_takes_comp"
+    fn capture() -> i32 = "cadence_device_capture_fd"
+    fn mode(fd: i32) -> i32 = "cadence_takes_mode"
+    fn write_at(fd: i32, offset: u64, data: [u8]) -> i64 = "cadence_takes_write_at"
 }
 
 fn takes_media(project: str, id: u64, sample: str) -> str {

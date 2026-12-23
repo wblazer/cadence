@@ -27,6 +27,7 @@ priv fn takes_runs(j: TakesJam, end: f64) -> str {
 }
 
 priv fn takes_plan(mut h: Host, mut j: TakesJam, horizon: f64, minimum: f64) -> Reply needs { HostIO } {
+    let started = std.sys.Clock.now()
     let end = horizon.min(16384.0)
     let rendered = takes_edit(h.project,h.next_id,takes_runs(j,end))
     while rendered.error.contains("Take too long") && end-minimum > 0.5 {
@@ -39,6 +40,7 @@ priv fn takes_plan(mut h: Host, mut j: TakesJam, horizon: f64, minimum: f64) -> 
         if loaded.error != "" { return loaded }
     }
     j.horizon = end
+    j.preparation = (std.sys.Clock.now()-started).to_f64()/1000000000.0
     j.limited = false
     Reply {}
 }
@@ -212,7 +214,12 @@ priv fn takes_perform(mut h: Host, action: str, kind: str, agent: bool) -> Reply
     let beat = if phase == "ready" { 0.0 } else { h.beat }
     if kind == "snapshot" { return takes_pin(mut h.takes.jam,beat) }
     let grid = if j_str(action,"grid") == "" { h.takes.jam.grid.clone() } else { j_str(action,"grid") }
-    let at = takes_boundary(h.clock,grid,beat).min(16384.0)
+    let boundary = beat
+    if phase == "performing" && (kind == "fire" || kind == "scene") {
+        let lead = (h.takes.jam.preparation*1.5+0.012).min(0.5)
+        boundary = model_beat_at(h.clock,model_seconds_at(h.clock,beat)+lead)
+    }
+    let at = takes_boundary(h.clock,grid,boundary).min(16384.0)
     if kind == "finish" {
         if phase == "ready" { return Reply { error: "Launch a clip or scene first" } }
         if phase == "review" || (phase == "finishing" && j_str(action,"grid") != "now") { return Reply { error: "Already finishing the jam" } }
