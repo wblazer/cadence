@@ -1,0 +1,125 @@
+namespace host
+
+pub extern service PluginsImage {
+    fn open(path: [u8]) -> i32 = "cadence_plugins_open"
+    fn read(fd: i32, mut dst: [u8]) -> i64 = "cadence_plugins_read"
+    fn write(fd: i32, data: [u8]) -> i64 = "cadence_plugins_write"
+    fn close(fd: i32) = "cadence_plugins_close"
+    fn image() -> i32 = "cadence_plugins_memfd"
+    fn seal(fd: i32) -> i32 = "cadence_plugins_seal"
+    fn sha() -> u64 = "cadence_plugins_sha"
+    fn update(h: u64, data: [u8]) -> i32 = "cadence_plugins_update"
+    fn finish(h: u64, mut dst: [u8]) -> i32 = "cadence_plugins_finish"
+    fn drop_hash(h: u64) = "cadence_plugins_drop"
+}
+
+pub fn plugins_digest(path: str, out: i32, mut total: u64) -> str needs { PluginsImage } {
+    let fd = PluginsImage.open(path)
+    if fd < 0 { return "" }
+    defer { PluginsImage.close(fd) }
+    let hash = PluginsImage.sha()
+    if hash == 0 { return "" }
+    defer { PluginsImage.drop_hash(hash) }
+    let buf: [u8; 65536] = [0;65536]
+    loop {
+        let n = PluginsImage.read(fd,mut buf)
+        if n < 0 { return "" }
+        if n == 0 { break }
+        total += n.to_u64()
+        if total > 268435456 { return "" }
+        if PluginsImage.update(hash,buf[0..n.to_u64()]) != 1 { return "" }
+        if out >= 0 && PluginsImage.write(out,buf[0..n.to_u64()]) != n { return "" }
+    }
+    let bytes: [u8;32] = [0;32]
+    if PluginsImage.finish(hash,mut bytes) == 1 { std.enc.hex_32(bytes) } else { "" }
+}
+
+pub fn plugins_text(text: str, limit: u64) -> bool {
+    if text.len() > 512 { return false }
+    let pos = 0u64
+    let count = 0u64
+    while pos < text.len() {
+        let ch = std.text.scalar_at(text,pos)
+        if ch < 32 || (ch >= 127 && ch <= 159) { return false }
+        pos += std.text.scalar_len(text.byte(pos))
+        count += 1
+    }
+    count <= limit
+}
+
+pub fn plugins_latency(desc: str, rate: u32) -> u64 {
+    let a = j_u64(desc,"latency_48k")
+    let b = j_u64(desc,"latency_44100")
+    if rate == 44100 { return b }
+    if a == b { return a }
+    (a.to_f64() * rate.to_f64()/48000.0).round().to_u64()
+}
+
+pub fn plugins_keys(obj: str, allowed: str) -> bool {
+    if !obj.starts_with("{") { return false }
+    for key in j_keys(obj) {
+        if key.is_empty() || key.contains(" ") || !allowed.contains(" $key ") { return false }
+    }
+    true
+}
+
+pub fn plugins_accepts(param: str, x: f64) -> bool {
+    x.is_finite() && x >= j_f64(param,"min") && x <= j_f64(param,"max") &&
+        (!j_bool(param,"stepped") || x == x.round())
+}
+
+pub fn plugins_descriptor(d: str) -> bool {
+    if !plugins_keys(d," clap_id kind name vendor version latency_48k latency_44100 params ") { return false }
+    let name = j_str(d,"name")
+    let id = j_str(d,"clap_id")
+    let kind = j_str(d,"kind")
+    if name.trim().is_empty() || !plugins_text(name,64) || id.is_empty() || !plugins_text(id,512) ||
+        (kind != "instrument" && kind != "effect") || !j_get(d,"params").starts_with("[") { return false }
+    for key in ["vendor","version"] {
+        if !j_get(d,key).starts_with("\"") || !plugins_text(j_str(d,key),512) { return false }
+    }
+    for key in ["latency_48k","latency_44100"] {
+        let raw = j_get(d,key)
+        if raw != "" && (std.json.decode<u64>(raw) ?? 192001) > 192000 { return false }
+    }
+    let list = j_items(j_get(d,"params"))
+    if list.len() > 16384 { return false }
+    let seen: Set<u64> = Set.new()
+    for p in list {
+        if !plugins_keys(p," id name module min max default stepped automatable ") { return false }
+        let key = std.json.decode<u64>(j_get(p,"id")) ?? 4294967295
+        if key >= 4294967295 || !seen.insert(key) { return false }
+        for field in ["name","module"] {
+            if !j_get(p,field).starts_with("\"") || !plugins_text(j_str(p,field),512) { return false }
+        }
+        for field in ["stepped","automatable"] {
+            if j_get(p,field) != "true" && j_get(p,field) != "false" { return false }
+        }
+        if j_f64(p,"min") >= j_f64(p,"max") || !(j_f64(p,"max") - j_f64(p,"min")).is_finite() { return false }
+        for field in ["min","max","default"] {
+            let value = std.json.decode<f64>(j_get(p,field)) catch { std.json.Bad { .. } => return false }
+            if !plugins_accepts(p,value) { return false }
+        }
+    }
+    true
+}
+
+pub fn plugins_slot_error(desc: str, slot: str) -> str {
+    if j_str(desc,"name") != j_str(slot,"name") || j_str(desc,"kind") != j_str(slot,"kind") {
+        return "Use the exact approved name and type"
+    }
+    let values = j_items(j_get(slot,"params"))
+    if values.is_empty() { return "" }
+    let lookup: Map<u64,str> = Map.new()
+    for p in j_items(j_get(desc,"params")) { lookup.insert(j_u64(p,"id"),p.clone()) }
+    for v in values {
+        let id = j_u64(v,"id")
+        let Option.Some(p) = lookup.lookup(id) else { return "Unknown plug-in parameter $id" }
+        let motion = j_get(v,"motion")
+        if !plugins_accepts(p,j_f64(v,"value")) ||
+            (motion != "" && motion != "null" && (!j_bool(p,"automatable") || !plugins_accepts(p,j_f64(v,"motion")))) {
+            return "Check parameter $id range, step or Motion assignment"
+        }
+    }
+    ""
+}

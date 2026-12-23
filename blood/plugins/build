@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+umask 077
+[ "$#" = 1 ] || { echo "Usage: blood/plugins/build OUTPUT_DIR" >&2; exit 2; }
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+dev="$root/blood/platform/dev"
+src="$root/blood/plugins"
+mkdir -p "$1"
+out=$(CDPATH= cd -- "$1" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sdk=$("$dev" path)
+mkdir -p "$tmp/worker"
+cp -R "$sdk/std" "$tmp/"
+cp -R "$src/worker/." "$tmp/worker/"
+cp "$src"/shared.blood "$src"/image.c "$src"/packet.h "$root/blood/model/json.blood" "$tmp/worker/"
+printf '%s\n' 'Workspace { members: ["std","worker"] }' > "$tmp/workspace.blood"
+cd "$tmp"
+${CXX:-c++} -std=c++17 -O2 -fPIC -fvisibility=hidden -I"$root/crates/clap/vst3" -c "$root/crates/clap/vst3/bridge.cpp" -o vst3.o
+ar rcs worker/libcadence_vst3.a vst3.o
+"$dev" exec blood build --release host.main -o "$out/cadence-plugin-worker"

@@ -1,0 +1,127 @@
+namespace host
+
+priv struct Mapping {
+    id: u64
+    start: f64
+    end: f64
+    stepped: bool
+    scale: f64
+    sent: f64 = 0.0
+    fresh: bool = true
+}
+
+priv struct Processor {
+    device: u64 = 0
+    desc: str = ""
+    wet: f32 = 1.0
+    inputs: i32 = 0
+    outputs: i32 = 0
+    vst: bool = false
+    params: Vec<Mapping> = []
+    changes: Vec<f64> = []
+    delay: Vec<f32> = []
+    cursor: u64 = 0
+}
+
+priv fn processor(module: Module, index: i32, rate: u32) -> Processor needs { Native } {
+    let layout: [i32;5] = [0;5]
+    let device = Native.create(module.handle,index,rate,mut layout)
+    if device == 0 || layout[0] < 0 || layout[0] > 2 || layout[1] < 1 || layout[1] > 2 ||
+        (layout[0] == 0 && layout[4] == 0) || layout[2] < 0 || layout[2] > 192000 ||
+        layout[3] < 0 || layout[3] > 16384 { return Processor {} }
+    let params: Vec<str> = []
+    let vst = module.vst != 0
+    for k in 0..layout[3] {
+        let data: [f64;7] = [0.0;7]
+        let buf: [u8;512] = [0;512]
+        let group: [u8;512] = [0;512]
+        let n = Native.control(device,k,mut data,mut buf,mut group)
+        if n == -2 || (!vst && data[1] == data[2] && n >= 0) { continue }
+        if n < 0 || n > 512 || data[6] < 0.0 || data[6] > 512.0 { return Processor {} }
+        for x in data { if !x.is_finite() { return Processor {} } }
+        let name = ""
+        if vst {
+            let wide: Vec<u16> = []
+            for i in 0..n.to_u64()/2 { wide.push(buf[2*i].to_u16() + (buf[2*i+1].to_u16() << 8)) }
+            name = std.utf16.utf16_to_utf8_lossy(wide.view_of())
+            if data[3] < 0.0 || data[3] > 1.0 { return Processor {} }
+            data[2] = data[2].max(1.0)
+            if data[4] != 0.0 { data[3] = (data[3]*data[2]).round() }
+        } else { name = std.text.from_utf8_slice(buf[0..n.to_u64()]) ?? "" }
+        let section = std.text.from_utf8_slice(group[0..data[6].to_u64()]) ?? ""
+        let meta = "{\"id\":${data[0].to_u64()},\"name\":${j_quote(name.trim())},\"module\":${j_quote(section.trim())}"
+        let values = "\"min\":${std.json.encode<f64>(data[1])},\"max\":${std.json.encode<f64>(data[2])},\"default\":${std.json.encode<f64>(data[3])}"
+        params.push("$meta,$values,\"stepped\":${data[4]!=0.0},\"automatable\":${data[5]!=0.0}}")
+    }
+    let id = j_quote(info(module,index,device,0))
+    let name = j_quote(info(module,index,device,1))
+    let vendor = j_quote(info(module,index,device,2))
+    let version = j_quote(info(module,index,device,3))
+    let kind = if layout[0] == 0 { "instrument" } else { "effect" }
+    let latency = layout[2].to_u64()
+    let meta = "{\"clap_id\":$id,\"name\":$name,\"vendor\":$vendor,\"version\":$version,\"kind\":\"$kind\""
+    let desc = "$meta,\"latency_48k\":$latency,\"latency_44100\":$latency,\"params\":${j_array(params)}}"
+    if !plugins_descriptor(desc) { return Processor {} }
+    let p = Processor { device,desc,inputs: layout[0],outputs: layout[1],vst }
+    for i in 0..2*latency { p.delay.push(0.0) }
+    p
+}
+
+priv fn configure(mut p: Processor, slot: str) -> bool {
+    if plugins_slot_error(p.desc,slot) != "" { return false }
+    if j_get(slot,"wet") != "" { p.wet = j_f64(slot,"wet").to_f32() }
+    if !p.wet.is_finite() || p.wet < 0.0 || p.wet > 1.0 { return false }
+    let values: Map<u64,str> = Map.new()
+    for value in j_items(j_get(slot,"params")) { values.insert(j_u64(value,"id"),value.clone()) }
+    for param in j_items(j_get(p.desc,"params")) {
+        let id = j_u64(param,"id")
+        if values.lookup(id) is .Some(v) {
+            let start = j_f64(v,"value")
+            let end = if j_get(v,"motion") == "" || j_get(v,"motion") == "null" { start } else { j_f64(v,"motion") }
+            let scale = if p.vst { j_f64(param,"max") } else { 1.0 }
+            p.params.push(Mapping { id,start,end,scale,stepped: j_bool(param,"stepped") })
+        }
+    }
+    true
+}
+
+priv fn process(mut p: Processor, time: [f64], events: [i32], mut audio: [f32]) -> bool needs { Native } {
+    let reset = time[4] != 0.0
+    if reset {
+        for i in 0..p.delay.len() { p.delay[i] = 0.0 }
+        p.cursor = 0
+    }
+    p.changes.clear()
+    for i in 0..p.params.len() {
+        let q = p.params[i]
+        let v = q.start + (q.end-q.start)*time[5].min(1.0).max(0.0)
+        if q.stepped { v = v.round() }
+        if reset || q.fresh || q.sent != v {
+            p.changes.push(q.id.to_f64())
+            p.changes.push(v/q.scale)
+            p.params[i].sent = v
+            p.params[i].fresh = false
+        }
+    }
+    let input: [f32;512] = [0.0;512]
+    let output: [f32;512] = [0.0;512]
+    for i in 0..256 {
+        let l = audio[2*i]
+        let r = audio[2*i+1]
+        input[i] = if p.inputs == 1 { (l+r)*0.5 } else { l }
+        input[i+256] = r
+    }
+    if Native.process(p.device,time,events,p.changes.view_of(),input,mut output) != 0 { return false }
+    for i in 0..512 {
+        let wet = output[i/2 + (if p.outputs == 2 { i%2*256 } else { 0 })]
+        if !wet.is_finite() || wet.abs() > 64.0 { return false }
+        let dry = audio[i]
+        if !p.delay.is_empty() {
+            dry = p.delay[p.cursor]
+            p.delay[p.cursor] = audio[i]
+            p.cursor = (p.cursor+1)%p.delay.len()
+        }
+        audio[i] = dry*(if p.inputs == 0 { 1.0 } else { 1.0-p.wet }) + wet*p.wet
+    }
+    true
+}
