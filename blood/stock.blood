@@ -39,6 +39,11 @@ fn stock_find(s: Studio, kind: str) -> u64 {
     s.mix.devices.len()
 }
 
+fn stock_index(d: StockDevice, key: str) -> u64 {
+    for i in 0u64..d.params.len() { if d.params[i].key == key { return i } }
+    d.params.len()
+}
+
 fn stock_name(s: Studio, kind: str) -> str {
     let i = stock_find(s,kind)
     if i < s.mix.devices.len() { s.mix.devices[i].name.clone() } else { mix_fx_title(mix_title(kind)) }
@@ -87,6 +92,8 @@ fn stock_nudge(k: StockParam, at: f32, steps: f32) -> f32 {
 fn stock_toggle(k: StockParam) -> bool { k.low == 0.0 && k.high == 1.0 && k.step == 1.0 }
 
 fn stock_format(k: StockParam, v: f32) -> str {
+    if k.key == "root" { return "${roll_name(v.to_u64())} · ${v.to_u64()}" }
+    if k.key.starts_with("cut_") && (v <= 0.0 || v >= 100.0) { return "Off" }
     if v >= 0.0 && v.to_u64() < k.choices.len() { return k.choices[v.to_u64()].clone() }
     if stock_toggle(k) { return if v >= 0.5 { "On" } else { "Off" } }
     if k.unit == "Hz" {

@@ -16,6 +16,7 @@ pub struct Paint {
     fb: ui.engine.FrameBuffers
     clip: ui.Rect
     overlay: bool = false
+    picking: bool = false
     mx: f32 = 0.0
     my: f32 = 0.0
     hits: Vec<Hit> = []
