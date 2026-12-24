@@ -58,6 +58,7 @@ pub struct Track {
     mods: [ModRoute; 8] = [ModRoute {}; 8]
     route_count: u64 = 0
     curves: [Curve; 9] = [Curve {}; 9]
+    trim: f32 = 1.0
     active: u8 = 1
     external: u8 = 0
 }
@@ -159,6 +160,11 @@ priv fn parse_patch(mut t: Track, node: std.json.DocNode) -> bool needs { Math }
 
 priv fn parse_track(mut t: Track, n: std.json.DocNode, solo: bool, mut points: [Point], mut index: u64) -> bool needs { Math } {
     t = Track { id: unsigned(n, "id", 0), active: flag(!truth(n, "muted") && (!solo || truth(n, "solo"))) }
+    if n.get("trim_db") is .Some(field) {
+        let Option.Some(db) = field.as_f64() else { return false }
+        if !(db >= -90.0 && db <= 12.0) { return false }
+        if db != 0.0 { t.trim = if db == -90.0 { 0.0 } else { mix_db(db.to_f32()) } }
+    }
     t.curves[0].base = real(n, "gain", 0.7)
     t.curves[1].base = real(n, "pan", 0.0)
     t.curves[7].base = real(n, "reverb", 0.1)
@@ -262,7 +268,7 @@ priv fn value_at(curve: Curve, points: [Point], beat: f64) -> f32 {
 }
 
 priv fn controls(t: Track, mut lane: MixLane, points: [Point], beat: f64, delayed: f64) needs { Dsp } {
-    let gain = value_at(t.curves[0], points, delayed)
+    let gain = value_at(t.curves[0], points, delayed) * t.trim
     let pan = clamp(value_at(t.curves[1], points, delayed), -1.0, 1.0)
     lane.level = [gain * Dsp.sqrt(1.0 - pan), gain * Dsp.sqrt(1.0 + pan)]
     lane.tone = value_at(t.curves[2], points, beat)
