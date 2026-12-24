@@ -102,6 +102,15 @@ priv fn imports_start(mut h: Host, command: str, agent: bool) -> Reply needs { H
     let ask = std.json.decode<ImportStretch>(command) catch {
         std.json.Bad { .. } => { fail ImportProblem { message: "Invalid stretch request" } },
     }
+    if ask.mode == "tune" {
+        for key in ["bars","beats","seconds","semitones","anchors","restore"] {
+            imports_require(j_get(command,key) == "","Use Tune alone, without stretching, transposing or restoring")?
+        }
+    } else {
+        for key in ["amount","retune_ms","vibrato","root","scale","voice_range"] {
+            imports_require(j_get(command,key) == "","Choose Tune to use pitch correction settings")?
+        }
+    }
     let plan = imports_plan(h,ask)?
     let job = if h.imports.job > h.generation { h.imports.job+1 } else { h.generation+1 }
     let author = if agent { "agent" } else { "you" }
@@ -118,6 +127,9 @@ priv fn imports_start(mut h: Host, command: str, agent: bool) -> Reply needs { H
     let state = if plan.restore { "ready" } else { "rendering" }
     let percent = if plan.restore { 100u64 } else { 0u64 }
     let status = "{\"job\":$job,\"clip\":${plan.clip},\"author\":\"$author\",\"revision\":${h.generation},\"state\":\"$state\",\"percent\":$percent,\"beats\":${imports_num(plan.beats)},\"seconds\":${imports_num(plan.seconds)},\"semitones\":${imports_num(ask.semitones)},\"mode\":${j_quote(ask.mode)},\"anchors\":${ask.anchors.len()},\"restore\":${plan.restore},\"input_source\":${j_u64(plan.input,"source")}}"
+    if plan.tune {
+        status = imports_receipt(status,"{\"amount\":${imports_num(ask.amount)},\"retune_ms\":${imports_num(ask.retune_ms)},\"vibrato\":${imports_num(ask.vibrato)},\"root\":${ask.root},\"scale\":${j_quote(ask.scale)},\"voice_range\":${j_quote(ask.voice_range)}}")
+    }
     h.imports.job = job
     h.imports.revision = h.generation
     h.imports.track = h.track
@@ -165,11 +177,16 @@ priv fn imports_complete(mut h: Host) needs { HostIO } fails { ImportProblem } {
     let pitch = j_f64(h.imports.status,"semitones")
     let seconds = imports_num((plan.seconds*1000.0).round()/1000.0)
     let label = if pitch == 0.0 { "Stretch · $seconds s" } else { "Pitch ${imports_num(pitch)} st · $seconds s" }
+    if plan.tune { label = "Tune · ${(plan.tuning.amount*100.0).round().to_u64()}%" }
     let result = imports_commit(mut h,plan,sample,agent,label)
     imports_require(result.error == "",result.error)?
     h.imports.status = imports_receipt(h.imports.status,result.data)
     imports_publish(mut h,mut peaks)
     h.imports.status = j_set(h.imports.status,"attacks","${h.imports.render.drums.count}")
+    if plan.tune {
+        let t = tune_voiced(h.imports.render)
+        h.imports.status = j_set(h.imports.status,"voiced_seconds",imports_num(t))
+    }
     h.imports.status = j_set(h.imports.status,"percent","100")
 }
 
@@ -179,6 +196,7 @@ priv fn imports_pump(mut h: Host) -> bool needs { HostIO } fails { ImportProblem
         return true
     }
     let percent = h.imports.render.target.count*100/h.imports.render.target.frames
+    if h.imports.plan.tune { percent = tune_percent(h.imports.render,percent) }
     if j_u64(h.imports.status,"percent") != percent { h.imports.status = j_set(h.imports.status,"percent","$percent") }
     false
 }

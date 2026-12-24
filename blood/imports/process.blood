@@ -22,6 +22,7 @@ struct ImportRender {
     relation: i32 = -1
     ratio: f32 = 0.0
     drums: ImportDrums = ImportDrums {}
+    tuning: TuneState = TuneState {}
 }
 
 fn imports_free(mut r: ImportRender) needs { HostIO } {
@@ -81,14 +82,22 @@ fn imports_prepare(mut r: ImportRender, plan: ImportPlan, project: str, media: s
         imports_require(r.source.bytes.len() >= last*8,"Incomplete embedded recording")?
     }
     let frames = (plan.seconds*speed*rate.to_f64()-1e-8).ceil().to_u64()
+    if plan.tune && (plan.seconds*rate.to_f64()-r.length.to_f64()).abs() <= 1e-8*rate.to_f64() { frames = r.length }
     imports_begin(mut r.target,cache,rate,frames,imports_budget(project))?
     let window = rate*(if plan.drums { 36u64 } else { 120u64 })/1000
     let hop = rate*(if plan.drums { 5u64 } else { 14u64 })/1000
+    if plan.tune {
+        r.name = "${imports_title(j_str(sample,"name"),"Audio")} · Tune"
+        hop = rate/200
+        window = hop*(if plan.tuning.low < 100.0 { 22u64 } else { 16u64 })
+        r.tuning.hop = hop
+    }
     let latency: [i32;2] = [0i32;2]
     r.processor = ImportsIO.processor(0x434144,window.to_i32(),hop.to_i32(),plan.pitch.to_f32(),mut latency)
     imports_require(r.processor != 0 && latency[0] > 0 && latency[1] >= 0,"Cannot start the stretch processor")?
     r.ahead = latency[0].to_u64()
     r.delay = latency[1].to_u64()
+    if plan.tune { r.delay += r.ahead }
     if plan.drums { r.drums = imports_drums(rate,plan.pitch) }
 }
 
@@ -140,10 +149,12 @@ priv fn imports_step(mut r: ImportRender, plan: ImportPlan) needs { HostIO } fai
     let frames = r.target.frames
     let rate = r.target.rate
     let count = if r.head == 0 { 0u64 } else { imports_min(rate/125,frames+r.delay-r.cursor) }
+    if plan.tune { count = imports_min(r.tuning.hop,frames+r.delay-r.cursor) }
     let end = r.cursor+count
     let fraction = imports_min(end,frames).to_f64()/frames.to_f64()
     let position = imports_position(plan,fraction)
     let head = (position*r.length.to_f64()).round().to_u64()+r.ahead+end-imports_min(end,frames)
+    if plan.tune { head = end }
     imports_require(head >= r.head && head-r.head <= 65536,"Stretch map moves too far or backwards")?
     let valid = imports_min(head,r.length)-imports_min(r.head,r.length)
     let input: Vec<f32> = []
@@ -155,6 +166,7 @@ priv fn imports_step(mut r: ImportRender, plan: ImportPlan) needs { HostIO } fai
     while input.len() < (head-r.head)*2 { input.push(0.0) }
     let output = Vec.filled<f32>(count*2+2,0.0)
     let dst = output.slice_mut(0,count*2)
+    if plan.tune && count > 0 { tune_pitch(r)? }
     imports_require(ImportsIO.process(r.processor,input.view_of(),mut dst) == 1,"Stretch processing failed")?
     let skip = if r.cursor < r.delay { imports_min(r.delay-r.cursor,count) } else { 0u64 }
     if count > skip {
@@ -162,12 +174,18 @@ priv fn imports_step(mut r: ImportRender, plan: ImportPlan) needs { HostIO } fai
             let audible = output.slice_mut(2*skip,2*count)
             imports_blend(mut r.drums,r.source,rate,r.target.count,mut audible)?
         }
+        if plan.tune {
+            let audible = output.slice_mut(2*skip,2*count)
+            tune_blend(r,mut audible)?
+        }
         let block = std.bytes.Bytes.new()
         for i in skip..count {
             let l = output[i*2]
             let right = output[i*2+1]
-            if r.relation == 0 { right = l*r.ratio }
-            else if r.relation == 1 { l = right*r.ratio }
+            if !plan.tune {
+                if r.relation == 0 { right = l*r.ratio }
+                else if r.relation == 1 { l = right*r.ratio }
+            }
             block.push_u32_le(l.to_bits())
             block.push_u32_le(right.to_bits())
         }
@@ -180,7 +198,8 @@ priv fn imports_step(mut r: ImportRender, plan: ImportPlan) needs { HostIO } fai
 fn imports_progress(mut r: ImportRender, plan: ImportPlan) -> bool needs { HostIO } fails { ImportProblem } {
     let until = std.sys.Clock.now()+4000000
     for _ in 0..64 {
-        imports_step(mut r,plan)?
+        if plan.tune && !r.tuning.ready { tune_scan(mut r,plan.tuning)? }
+        else { imports_step(mut r,plan)? }
         if r.target.count == r.target.frames {
             if r.source.fd >= 0 { imports_require(imports_stamp(r.source.fd) == r.source.stamp,"Source changed while stretching")? }
             return true

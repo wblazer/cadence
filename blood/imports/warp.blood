@@ -13,6 +13,12 @@ struct ImportStretch {
     mode: str = "music"
     anchors: Vec<ImportPin> = []
     restore: bool = false
+    amount: f64 = 0.75
+    retune_ms: f64 = 55.0
+    vibrato: f64 = 0.8
+    root: u64 = 0
+    scale: str = "chromatic"
+    voice_range: str = "wide"
 }
 
 @derive(std.Json, Copy)
@@ -38,6 +44,8 @@ struct ImportPlan {
     pitch: f64 = 0.0
     drums: bool = false
     restore: bool = false
+    tune: bool = false
+    tuning: TuneSettings = TuneSettings {}
     map: Vec<ImportSegment> = []
 }
 
@@ -122,11 +130,12 @@ fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem
     imports_require(id != 0 && row < h.index.tracks.len(),"Select an audio clip first")?
     let track = j_find(j_get(h.project,"tracks"),h.index.tracks[row].id)
     let c = j_find(j_get(track,"clips"),id)
-    imports_require(j_get(c,"takes") == "" || j_get(c,"takes") == "null","Print the comp before stretching or restoring it")?
+    let tuning = ask.mode == "tune"
+    imports_require(j_get(c,"takes") == "" || j_get(c,"takes") == "null",if tuning { "Print the comp before tuning it" } else { "Print the comp before stretching or restoring it" })?
     let audio = j_get(c,"audio")
-    imports_require(j_u64(audio,"source") != 0,"Stretch needs an audio clip")?
-    imports_require(!storage_offline(h,imports_sample(h.project,audio)),"Relink this recording before stretching or restoring")?
-    imports_require(ask.mode == "music" || ask.mode == "drums","Choose music or drums mode")?
+    imports_require(j_u64(audio,"source") != 0,if tuning { "Tune needs an isolated audio clip" } else { "Stretch needs an audio clip" })?
+    imports_require(!storage_offline(h,imports_sample(h.project,audio)),if tuning { "Relink this recording before tuning" } else { "Relink this recording before stretching or restoring" })?
+    imports_require(ask.mode == "music" || ask.mode == "drums" || ask.mode == "tune","Choose music, drums or tune mode")?
     imports_require(ask.semitones.abs() <= 24.0,"Pitch must be within ±24 semitones")?
     let start = j_f64(c,"start")
     let offset = model_seconds_at(h.clock,start)
@@ -144,6 +153,15 @@ fn imports_plan(h: Host, ask: ImportStretch) -> ImportPlan fails { ImportProblem
     }
     let p = ImportPlan { clip: id, start, before, beats: j_f64(c,"length"), seconds: before, input: audio.clone(), duration: before,
         pitch: ask.semitones, drums: ask.mode == "drums", restore: ask.restore }
+    if tuning {
+        imports_require(!prior,"Undo or restore the original before tuning again")?
+        imports_require(j_f64(audio,"speed") == 1.0,"Set the clip speed to 1× before tuning")?
+        imports_require(j_u64(audio,"print_end") == 0,"Tune an isolated take, not a track print with a release")?
+        p.tune = true
+        p.tuning = tune_settings(ask)?
+        p.original = j_set(original,"linear_pitch","null")
+        return p
+    }
     let musical = ask.beats is .Some || ask.bars is .Some
     imports_require(ask.anchors.len() <= 4096 && (musical || ask.anchors.is_empty()),"Use beats or bars with up to 4096 timing pins")?
     if ask.restore {
