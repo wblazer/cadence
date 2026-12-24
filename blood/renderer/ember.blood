@@ -1,0 +1,29 @@
+namespace cadence_sound
+
+priv fn ember_play(mut v: InstrumentVoice, a: Instrument, m: Target, mut voice: Voice, step: f32) -> [f32; 2] needs { Math } {
+    let drop = if v.fall > 0.000001 { Math.exp2(v.fall * a.contour / 12.0) } else { 1.0f32 }
+    let dt = step * drop
+    v.bass = (v.bass + dt.to_f64()).fract()
+    let t = v.bass.to_f32()
+    let bite = voice.fall[2] * a.punch
+    let color = v.tone * (0.6 + 0.4 * m.velocity) + bite * 0.5
+    let x = sine(t) * band_limit(dt)
+    let h2 = sine(t * 2.0) * band_limit(dt * 2.0)
+    let h3 = sine(t * 3.0) * band_limit(dt * 3.0)
+    let h5 = sine(t * 5.0) * band_limit(dt * 5.0)
+    let h7 = sine(t * 7.0) * band_limit(dt * 7.0)
+    let edge = (0.1 + 0.32 * v.peak) * h3 + color * (0.19 * h5 + 0.13 * h7)
+    let top = color * (0.51 * h2 + edge)
+    let input = x + v.morph * top
+    let grit = a.grit * (0.7 + 0.3 * v.lfo * v.motion)
+    let saturation = a.drive
+    let drive = (1.0 - 1.0 / saturation) * band_limit(dt * (4.0 + 1.8 * saturation))
+    let driven = sat(input * saturation) / sat(saturation)
+    let impact = bite * (0.37 * h5 + 0.26 * random_sample(mut voice.rng))
+    let crunch = color * grit * grit * band_limit(dt * 4.0)
+    let buzz = lerp(-saw(t, dt), square(t, dt, 0.5), v.peak)
+    let core = lerp(input, driven, drive) + grit * color * (edge + 0.17 * h2)
+    let signal = 0.35 * (lerp(core, buzz, 0.42 * crunch) + impact)
+    let side = 0.084 * (v.morph + grit) * color * (1.0 + v.motion * v.lfo) * (0.42 * h5 - 0.32 * h7)
+    [signal - side, signal + side]
+}

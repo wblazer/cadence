@@ -41,6 +41,7 @@ pub struct Track {
     program: GridProgram = GridProgram {}
     sample: MediaSource = MediaSource {}
     beats: BeatPatch = BeatPatch {}
+    sound: Instrument = Instrument {}
     instrument: u32 = 1
     layer: u32 = 0
     layer_mix: f32 = 0.35
@@ -98,7 +99,8 @@ priv fn instrument(name: str) -> u32 {
     match name {
         "keys" => 1, "sub" => 2, "bass" => 3, "pluck" => 4,
         "pad" => 5, "lead" => 6, "bell" => 7, "synth" => 8,
-        "kit" => 9, "sampler" => 10, "alloy" => 11, "chop" => 12, _ => 0,
+        "kit" => 9, "sampler" => 10, "alloy" => 11, "chop" => 12,
+        "arc" => ARC, "ember" => EMBER, "felt" => FELT, _ => 0,
     }
 }
 
@@ -151,6 +153,7 @@ priv fn parse_patch(mut t: Track, node: std.json.DocNode) -> bool needs { Math }
     if t.instrument == 11 || t.instrument == 12 {
         if !beat_patch(mut t, node) { return false }
     }
+    if t.instrument >= ARC { instrument_patch(mut t, node) }
     t.instrument != 0 && t.semitones >= -127 && t.semitones <= 127 && t.release >= 0.0 && t.release < 100.0
 }
 

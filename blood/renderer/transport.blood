@@ -11,6 +11,8 @@ pub struct Session {
     after_loop: u8 = 0
     playing: u8 = 0
     draining: u64 = 0
+    mono: u8 = 0
+    serial: u64 = 0
     metronome: u8 = 0
     snap: u8 = 1
     master: f32 = 0.85
@@ -120,6 +122,7 @@ priv fn hat(key: i32) -> bool { key == 42 || key == 44 || key == 46 }
 
 priv fn priority(v: Player, tracks: [Track]) -> f32 {
     if tracks[v.hit.track].active == 0 { return -1.0 }
+    if v.sound.focus == PARKED { return -0.5 }
     v.voice.level + (if v.voice.released != 0 || v.a.kind == 9 { 0.0 } else { 0.5 })
 }
 
@@ -155,6 +158,9 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
     }
     if t.external != 0 {
         voices[slot] = Player { hit: hit, live: flag(live) }
+    } else if t.instrument >= ARC && t.sound.mode != 0 {
+        s.serial += 1
+        mono_start(s, mut voices, slot, hit, t, lanes[hit.track], elapsed, live)
     } else {
         start_voice(mut voices[slot], hit, t, lanes[hit.track], s.sr, elapsed, live)
     }

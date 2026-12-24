@@ -1,0 +1,101 @@
+namespace cadence_sound
+
+priv fn felt_start(mut v: InstrumentVoice, a: Instrument, hit: Note, step: f32, sr: f32, elapsed: f64) needs { Math, Dsp } {
+    let tine: [f32; 12] = [1.0, 2.0, 3.0, 4.04, 5.0, 6.87, 7.02, 8.12, 10.09, 11.67, 13.5, 19.26]
+    let bar: [f32; 12] = [1.0, 3.998, 9.61, 14.3, 19.7, 26.1, 31.9, 38.3, 45.4, 53.2, 59.8, 67.4]
+    let tine_gain: [f32; 12] = [1.0, 0.36, 0.12, 0.08, 0.055, 0.31, 0.08, 0.032, 0.043, 0.072, 0.025, 0.036]
+    let key = (hit.key.to_f32() - 60.0) / 12.0
+    let damping = Math.exp2(0.35 * key)
+    let time = elapsed * sr.to_f64() * step.to_f64()
+    let point = 0.5 * a.position
+    for i in 0..12 {
+        let k = (i + 1).to_f32()
+        let ratio = match a.material { 2 => tine[i], 3 => bar[i], _ => k }
+        let partial = ratio * Math.exp2(a.stiffness * (k*k - 1.0) / 75600.0)
+        v.ratio[i] = partial
+        let contact = sine(point * k) / sine(point)
+        let amplitude = match a.material {
+            0 => contact / (k * Dsp.sqrt(0.7 + 0.3*k)),
+            1 => contact / k,
+            2 => tine_gain[i] * (0.72 + 0.28 * contact) * (if i == 5 || i == 9 { 3.1 } else { 1.0 }),
+            3 => contact / (k * 1.2 - 0.2),
+            _ => (0.64 + 0.36 * contact) / k,
+        }
+        let loss = match a.material {
+            0 => damping * (1.0 + 0.065 * (k*k - 1.0)),
+            1 => damping * (1.0 + 0.18 * (k - 1.0)),
+            2 => 1.0 + 0.15 * (k*k - 1.0),
+            3 => 1.0 + 0.63 * (k - 1.0),
+            _ => 0.013 + 0.006 * (k - 1.0),
+        }
+        let speed = -6.9078 * loss / a.ring
+        v.gain[i] = amplitude * Dsp.exponential(speed * elapsed.to_f32())
+        v.loss[i] = Dsp.exponential(speed / sr)
+        v.phase[i] = (time * partial.to_f64()).fract().to_f32()
+        if i < 4 {
+            v.phase[i+12] = (time * partial.to_f64() * a.chorus.to_f64()).fract().to_f32()
+        }
+    }
+    let low: f32 = match a.material { 1 => 113.0, 2 => 320.0, 3 => 235.0, 4 => 278.0, _ => 178.0 }
+    let high: f32 = match a.material { 1 => 342.0, 2 => 1260.0, 3 => 2130.0, 4 => 540.0, _ => 735.0 }
+    v.bridge[0].coeffs = coefficients(low, 0.45, sr)
+    v.bridge[1].coeffs = coefficients(high, 0.29, sr)
+    v.rate = Dsp.exponential(-1.0 / (0.038 * sr))
+    v.fall = Dsp.exponential(-elapsed.to_f32() / 0.038)
+}
+
+@inline
+priv fn felt_box(mut f: DrumFilter, x: f32) -> f32 {
+    let band = f.coeffs[0] * f.ic1 + f.coeffs[1] * (x - f.ic2)
+    let low = f.ic2 + f.coeffs[1] * f.ic1 + f.coeffs[2] * (x - f.ic2)
+    f.ic1 = flush(2.0 * band - f.ic1)
+    f.ic2 = flush(2.0 * low - f.ic2)
+    band
+}
+
+priv fn felt_play(mut v: InstrumentVoice, a: Instrument, m: Target, mut voice: Voice, step: f32) -> [f32; 2] {
+    let vibrato = v.motion * v.lfo
+    let bow = a.material == 4
+    let dt = step * (1.0 + vibrato * (if bow { 0.018 } else { 0.0016 }) * (1.0 - v.fall))
+    let touch = 1.0 + (m.velocity - 0.78) * a.touch
+    let brightness = (v.tone * touch + 0.24 * v.fall * touch).min(1.2)
+    let slope = 0.023 + 1.05 * (1.09 - brightness) * (1.09 - brightness)
+    let balance = v.morph * 2.0 - 1.0
+    let mid = 0.0f32
+    let side = 0.0f32
+    for i in 0..12 {
+        let speed = dt * v.ratio[i]
+        let f = i.to_f32()
+        let weight = if i == 0 { 1.0f32 } else if i & 1 == 0 { 1.0 - 0.64 * balance } else { 1.0 + 0.66 * balance }
+        let gain = v.gain[i] * band_limit(speed) * weight / (1.0 + slope * f)
+        v.gain[i] = flush(v.gain[i] * v.loss[i])
+        v.phase[i] = wrap(v.phase[i] + speed)
+        let single = sine(v.phase[i])
+        if i < 4 {
+            v.phase[i+12] = wrap(v.phase[i+12] + speed * a.chorus)
+            let pair = sine(v.phase[i+12])
+            let scatter = gain * (pair - single)
+            mid += gain * single + 0.25 * scatter
+            side += 0.25 * scatter
+        } else {
+            mid += single * gain
+            side += single * gain * (if i & 1 == 0 { -0.24 } else { 0.24 })
+        }
+    }
+    let n = random_sample(mut voice.rng)
+    let loud = touch * touch
+    let key_noise = a.punch * loud * (if bow { 0.068 + 0.12 * v.fall } else { 0.44 * voice.fall[2] + 0.037 * v.fall })
+    let release = if voice.released != 0 { 1.0f32 } else { 0.0f32 }
+    let lift = 0.10 * a.punch * (release - v.damper)
+    v.damper = lerp(v.damper, release, 0.35 * m.smooth)
+    v.knock = flush(lerp(v.knock, n * (key_noise + lift), 0.12 + 0.58 * v.tone))
+    let input = mid + v.knock
+    let body = felt_box(mut v.bridge[0], input) * 0.35 + felt_box(mut v.bridge[1], input) * 0.18
+    let resonance = a.body * (0.32 + 1.1 * v.peak)
+    let x = lerp(input, body, resonance * 0.55)
+    let tremolo = if a.material == 2 { 0.31 * vibrato } else { 0.08 * vibrato }
+    let gain = (0.31 + 0.08 / a.drive) * (1.0 + tremolo)
+    let drive = lerp(1.0, a.drive, band_limit(dt * (3.0 + 1.2 * a.drive)))
+    let pan = if a.material == 2 { 0.47 * vibrato } else { 0.0f32 }
+    [sat((x - side) * drive) * gain * (1.0 - pan), sat((x + side) * drive) * gain * (1.0 + pan)]
+}
