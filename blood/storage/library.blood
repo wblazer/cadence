@@ -47,7 +47,7 @@ pub fn storage_start(mut h: Host) -> Reply needs { StorageOS, std.sys.Env } {
         part.push("/$name")
         if !storage_directory(part) { return Reply { error: "Cannot open $part. Choose a writable folder without links." } }
     }
-    for name in ["projects","imports","exports","patches","media"] {
+    for name in ["projects","imports","exports","patches","chains","media"] {
         if !storage_directory("$root/$name") { return Reply { error: "Cannot open $root/$name" } }
     }
     h.storage.root = root.clone()
@@ -140,8 +140,9 @@ priv fn storage_files(h: Host) -> Reply needs { StorageOS, std.sys.Fs } {
     let imports = storage_list("$root/imports",["wav","wave","flac","mp3","aif","aiff","aifc","ogg","oga","mp4","mov","m4a","mid","midi"])
     let exports = storage_list("$root/exports",["wav","flac","mid","zip"])
     let patches = storage_list("$root/patches",["cadence-patch"])
+    let chains = storage_list("$root/chains",["cadence-chain"])
     let slots = storage_slots(root)
-    Reply { data: "{\"root\":${j_quote(root)},\"projects\":$projects,\"patches\":$patches,\"imports\":$imports,\"exports\":$exports,\"recovery\":${slots != "[]"},\"recovery_slots\":$slots}" }
+    Reply { data: "{\"root\":${j_quote(root)},\"projects\":$projects,\"patches\":$patches,\"chains\":$chains,\"imports\":$imports,\"exports\":$exports,\"recovery\":${slots != "[]"},\"recovery_slots\":$slots}" }
 }
 
 priv fn storage_lock(root: str, file: str) -> i32 needs { StorageOS } {

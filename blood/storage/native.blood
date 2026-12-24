@@ -105,6 +105,7 @@ priv fn storage_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs 
     if op == "new" { return storage_new(mut h,command) }
     if op == "song" { return storage_factory(mut h,name) }
     if op == "save_patch" || op == "recall_patch" { return storage_patch(mut h,command,agent) }
+    if op == "save_chain" || op == "recall_chain" { return storage_chain(mut h,command) }
     if op == "recover" {
         let slot = if j_get(command,"slot") == "" { 1u64 } else { j_u64(command,"slot") }
         if slot < 1 || slot > 16 { return Reply { error: "Unknown recovery slot." } }

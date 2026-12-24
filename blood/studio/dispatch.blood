@@ -7,8 +7,8 @@ fn host_one_of(value: str, options: Vec<str>) -> bool {
 
 pub fn host_requires_revision(command: str) -> bool {
     let op = j_str(command,"op")
-    if op == "save" || op == "save_patch" || op == "export" { return j_bool(command,"overwrite") }
-    host_one_of(op,["new","phrase","sketch","song","open","recover","import","print_plugins","print_track","cancel_print","return_to_source","recall_patch","edit","install_extension","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","checkpoint","restore","undo","redo","record"])
+    if op == "save" || op == "save_patch" || op == "save_chain" || op == "export" { return j_bool(command,"overwrite") }
+    host_one_of(op,["new","phrase","sketch","song","open","recover","import","print_plugins","print_track","cancel_print","return_to_source","recall_patch","recall_chain","edit","install_extension","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","checkpoint","restore","undo","redo","record"])
 }
 
 fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
@@ -53,7 +53,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
             return Reply { error: "Finish editing takes first" }
         }
     }
-    let guarded = host_requires_revision(command) || host_one_of(op,["save","save_patch","export"])
+    let guarded = host_requires_revision(command) || host_one_of(op,["save","save_patch","save_chain","export"])
     if agent && midi_busy(h) && !agent_lookup(op).read && op != "panic" && op != "note_off" {
         return Reply { error: "A MIDI edit is in progress. Wait for the musician to finish." }
     }
@@ -91,7 +91,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
         return host_control(mut h,op,command)
     }
     if host_one_of(op,["new","open","song","recover"]) { return host_switch(mut h,op,command,false,agent) }
-    if host_one_of(op,["files","save","save_patch","recall_patch"]) {
+    if host_one_of(op,["files","save","save_patch","recall_patch","save_chain","recall_chain"]) {
         return storage_command(mut h,command,agent)
     }
     agent_command(mut h,command,agent)
@@ -140,7 +140,7 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
         return Reply { error: "The song changed before that arrived · Nothing was overwritten, try it again" }
     }
     if guarded && h.device.phase != "" && action != "take" && action != "comp" { return Reply { error: "Finish the audio take first" } }
-    if guarded || action == "record" || (action == "command" && host_one_of(op,["save","save_patch","record"])) {
+    if guarded || action == "record" || (action == "command" && host_one_of(op,["save","save_patch","save_chain","record"])) {
         let flushed = midi_flush(mut h)
         if flushed.error != "" { return flushed }
     }

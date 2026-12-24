@@ -1,0 +1,52 @@
+namespace host
+
+priv fn storage_static_rack(rack: str, saving: bool) -> str fails { ModelError } {
+    model_assert(rack.starts_with("["),"Choose a chain of 1–6 inserts")?
+    let slots = model_items(rack,6)?
+    model_assert(!slots.is_empty(),"Choose a chain of 1–6 inserts")?
+    let effects: Vec<str> = []
+    for slot in slots {
+        if !saving {
+            model_assert(j_get(slot,"mix_curve") == "" && j_get(slot,"param_curve") == "","A saved chain cannot contain automation")?
+        }
+        let effect = if saving { j_set(j_set(slot,"mix_curve",""),"param_curve","") } else { slot.clone() }
+        effects.push(model_effect(effect,true)?)
+    }
+    j_array(effects)
+}
+
+priv fn storage_chain(mut h: Host, command: str) -> Reply needs { HostIO } {
+    let path = storage_named("${h.storage.root}/chains",j_str(command,"name"),".cadence-chain")
+    if path == "" { return Reply { error: "Use a simple chain name, not a path." } }
+    let filename = storage_base(path)
+    let name = filename[0..filename.len() - ".cadence-chain".len()]
+    let track = j_get(command,"track")
+    let master = track == "" || track == "null"
+    let row = if master { "" } else { j_find(j_get(h.project,"tracks"),j_u64(command,"track")) }
+    if !master && row == "" { return Reply { error: "Choose a track or the master" } }
+    if j_str(command,"op") == "save_chain" {
+        let rack = if master { j_get(h.project,"inserts") } else { j_get(row,"inserts") }
+        let effects = storage_static_rack(rack,true) catch {
+            ModelError { reason } => { return Reply { error: reason } }
+        }
+        let lock = storage_lock(h.storage.root,".save.lock")
+        if lock < 0 { return Reply { error: "Cannot lock the library for saving." } }
+        defer { storage_release(lock) }
+        let existing = storage_current(path)
+        if existing != "" && !j_bool(command,"overwrite") { return Reply { error: "Chain already exists: $name" } }
+        let saved = storage_atomic(path,"{\"version\":1,\"name\":${j_quote(name)},\"effects\":$effects}",existing)
+        if saved.error != "" { return Reply { error: move saved.error } }
+        return Reply { data: "{\"path\":${j_quote(path)},\"saved_revision\":${h.generation}}", message: "Saved chain · $name" }
+    }
+    let file = storage_read(path,524288)
+    if file.error != "" { return Reply { error: move file.error } }
+    if !j_valid(file.text) || j_get(file.text,"version") != "1" || j_str(file.text,"name") == "" || j_keys(file.text).len() != 3 {
+        return Reply { error: "Not a valid Cadence chain: $name" }
+    }
+    let effects = storage_static_rack(j_get(file.text,"effects"),false) catch {
+        ModelError { reason } => { return Reply { error: reason } }
+    }
+    let target = if master { "null" } else { track.clone() }
+    let label = j_quote("Recall chain · $name")
+    host_edit(mut h,"{\"label\":$label,\"edits\":[{\"op\":\"inserts\",\"track\":$target,\"effects\":$effects}]}",false)
+}

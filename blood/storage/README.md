@@ -16,6 +16,8 @@ Live links keep their last parsed text, musical baseline and mapping of note IDs
 
 Native exports use a marked companion to preserve IDs, exact timings, audio, effects and other data outside the notation. A bare score can stay text-only until it needs a companion. Keep each `.score`, `.score.cadence` and `.score.cadence.media` together. A changed, missing or mismatched companion stops automatic writes. The pair cannot be replaced in one filesystem operation; writes check both stamps and attempt rollback if the second write fails. If a failure leaves an extra studio copy, the diagnostic names it.
 
+`save_chain` stores one static insert rack under `chains/<name>.cadence-chain`; list it with `files.chains`. Use `track` for a strip or bus, or omit it for Master. Give `overwrite:true` and the current revision to replace a saved chain. `recall_chain` replaces every destination insert, including any wet or parameter automation, as one undoable edit. The saved file contains the base settings, bypass and mix, not the original automation or sidechain routing. Set up a detector source before recalling an externally keyed rack. Use `save_patch` instead to include the instrument.
+
 ## Verification
 
 From an integrated checkout run `python3 blood/storage/check/linked.py /absolute/path/to/cadence-studio [session.cadence ...]`. It uses the studio's test feed, a private temporary profile, virtual ALSA, the packaged catalog and a copy of Example.score. It checks real playback, both edit directions, Undo, competing saves, Sketch, factory files and native/score round trips of each argument. Use unmodified session copies, not personal projects.
