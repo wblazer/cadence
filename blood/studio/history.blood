@@ -47,7 +47,7 @@ fn host_entry(before: str, after: str, old: HostIndex, next: HostIndex, label: s
     "{\"label\":${j_quote(label)},\"revision\":${revision},\"author\":\"${author}\",\"tracks\":${std.json.encode(rows)},\"notes_delta\":${nb-na},\"clips_delta\":${cb-ca}}"
 }
 
-fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } {
+fn host_install(mut h: Host, project: str, path: str, replace_song: bool) -> Reply needs { HostIO } {
     let checked = model_validate(project)
     if checked.error != "" { return checked }
     let next = std.json.decode<u64>(checked.data) ?? 0u64
@@ -60,7 +60,7 @@ fn host_install(mut h: Host, project: str, path: str) -> Reply needs { HostIO } 
     h.project = project.clone()
     h.path = path.clone()
     if h.online {
-        let loaded = device_load(mut h)
+        let loaded = if replace_song { device_replace(mut h) } else { device_load(mut h) }
         if loaded.error != "" {
             h.project = move previous
             h.path = move old_path
@@ -95,7 +95,7 @@ fn host_pending(h: Host) -> str {
 pub fn host_replace(mut h: Host, project: str, path: str, dirty: bool) -> Reply needs { HostIO } {
     let pending = host_pending(h)
     if pending != "" { return Reply { error: pending } }
-    let installed = host_install(mut h,project,path)
+    let installed = host_install(mut h,project,path,true)
     if installed.error != "" { return installed }
     h.generation += 1
     h.document = h.generation
@@ -208,7 +208,7 @@ fn host_change(mut h: Host, project: str, label: str, controller: bool, previous
     step.controller = controller
     let old = if join { std.json.decode<HostIndex>(step.project) ?? HostIndex {} } else { h.index.clone() }
     let path = h.path.clone()
-    let installed = host_install(mut h,project,path)
+    let installed = host_install(mut h,project,path,false)
     if installed.error != "" { return installed }
     phrase_detach(mut h,old)
     step.entry = host_entry(step.project,project,old,h.index,label,h.by_agent,h.generation+1)

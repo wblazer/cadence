@@ -174,7 +174,7 @@ fn host_checkout(mut h: Host, id: u64, op: str) -> Reply needs { HostIO } {
     let path = if cross { "" } else { h.path.clone() }
     h.storage.media = step.media.clone()
     h.storage.offline = step.offline.clone()
-    let installed = host_install(mut h,step.project,path)
+    let installed = host_install(mut h,step.project,path,cross)
     if installed.error != "" {
         h.storage.media = move back.media
         h.storage.offline = move back.offline
