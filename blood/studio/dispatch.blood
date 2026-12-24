@@ -8,7 +8,7 @@ fn host_one_of(value: str, options: Vec<str>) -> bool {
 pub fn host_requires_revision(command: str) -> bool {
     let op = j_str(command,"op")
     if op == "save" || op == "save_patch" || op == "save_chain" || op == "export" { return j_bool(command,"overwrite") }
-    host_one_of(op,["new","phrase","sketch","song","open","recover","import","print_plugins","print_track","cancel_print","return_to_source","recall_patch","recall_chain","edit","install_extension","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","checkpoint","restore","undo","redo","record"])
+    host_one_of(op,["new","phrase","sketch","song","open","recover","import","slice","print_plugins","print_track","cancel_print","return_to_source","recall_patch","recall_chain","edit","install_extension","run_extension","launch","idea","chords","form","melody","stretch","cancel_stretch","checkpoint","restore","undo","redo","record"])
 }
 
 fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
@@ -86,6 +86,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if op == "view" { return host_set_view(mut h,command) }
     if op == "export" { return host_export(h,command,false) }
     if op == "import" { return imports_run(mut h,command,false,agent) }
+    if op == "slice" { return host_slice(mut h,command) }
     if op == "stretch" || op == "cancel_stretch" { return imports_command(mut h,command,agent) }
     if host_one_of(op,["play","pause","stop","seek","note_on","note_off","preview","panic","record"]) {
         return host_control(mut h,op,command)

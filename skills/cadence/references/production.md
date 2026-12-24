@@ -148,6 +148,18 @@ Use only a source you’re allowed to use. `files` lists managed imports. `impor
 
 For a phone clip, use the same import with an MP4, M4A or MOV name. Cadence reads the first mono/stereo AAC, ALAC or PCM audio stream, not the video. The Nix build supplies the decoders. The standalone Linux kit needs FFmpeg 6+ and ffprobe under `/usr/bin` for these formats. Keep the `.media` folder with the saved project.
 
+**Find the hits.** Import as ordinary timeline audio (omit `sampler`), or choose an existing dry audio clip. Inspect the clip ID, source and trim. Use a short, original, forward 1× passage, not a comp, reversed clip, stretched take or processed print. Substitute the actual clip ID and current revision:
+
+```json
+{"name":"cadence_slice","arguments":{"clip":42,"pads":8,"if_revision":123}}
+```
+
+This direct command makes a new selected Chop strip and an empty clip at the same start. It leaves the original playing and adds no notes. It reads the underlying trimmed source, not the clip fades, gain or track effects. Undo once to remove the strip. If there’s no usable interior cut, it fails without substituting equal slices.
+
+`pads` is a maximum (2–8, default 8). Read `data.pads` for the actual count, starting at `data.root` 60 (C4), and `data.cuts` for the boundaries in percent **inside the trim**. `data.source_clip` is the original; `data.track` and `data.clip` are new. Read `mix {track:ID}` on that new strip before refining marks. Reinspect the revision after writes.
+
+**Manual mapping.** The following example uses a different, explicit root.
+
 Read `mix {track:ID}` for sample name, rate, frame count, trim and active controls. Inspect the audio `clip` for `audio.source`, offset in seconds and speed. For an embedded sample keep its existing source. For a track with several audio clips use `patch.sample_source` with that track’s **source ID**, not a clip or track ID. `sample_start` and `sample_end` are fractions of the whole sample: `0 ≤ start < end ≤ 1`. Use `production {kind:"chop"}` for mapping and fades.
 
 ```json

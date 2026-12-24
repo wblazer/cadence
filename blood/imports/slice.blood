@@ -1,0 +1,201 @@
+namespace host
+
+struct ImportSlice {
+    start: f64
+    end: f64
+    cuts: Vec<f64>
+}
+
+@derive(Copy)
+priv struct SlicePower {
+    body: f32 = 0.0
+    edge: f32 = 0.0
+}
+
+priv fn slice_trim(frame: u64, frames: u64, upper: bool) -> f64 fails { ImportProblem } {
+    let n = frames.to_f64()
+    let x = frame.to_f64()
+    let q = (x/n).to_f32()
+    if upper && q.to_f64()*n > x { q = std.f32.from_bits(q.to_bits()-1) }
+    if !upper && q.to_f64()*n < x { q = std.f32.from_bits(q.to_bits()+1) }
+    let at = q.to_f64()*n
+    imports_require((if upper { at.ceil() } else { at.floor() }) == x,"Chop cannot match this trim exactly. Try a different edge.")?
+    q.to_f64()
+}
+
+priv fn slice_media(dir: str, file: str) -> bool needs { StorageOS } {
+    let parent = StorageOS.dir(dir,0)
+    if parent < 0 { return false }
+    defer { StorageOS.close(parent) }
+    StorageOS.exists(parent,file) != 0
+}
+
+priv fn slice_current(dir: str, file: str, source: ImportInput) -> bool needs { StorageOS } {
+    let parent = StorageOS.dir(dir,0)
+    if parent < 0 { return false }
+    defer { StorageOS.close(parent) }
+    let check = StorageOS.open(parent,file,0)
+    if check < 0 { return false }
+    defer { StorageOS.close(check) }
+    imports_stamp(source.fd) == source.stamp && imports_stamp(check) == source.stamp
+}
+
+priv fn slice_scan(source: ImportInput, hop: u64) -> Vec<SlicePower> needs { ImportsIO } fails { ImportProblem } {
+    let count = (source.last-source.first)/hop
+    let bins = Vec.filled<SlicePower>(count,SlicePower {})
+    let left = 0.0f32
+    let right = 0.0f32
+    let at = 0u64
+    while at < count {
+        let n = imports_min(count-at,16384/hop)
+        let data = imports_read(source,at*hop,n*hop)?
+        if at == 0 { left = data[0]; right = data[1] }
+        for i in 0u64..n {
+            let p = SlicePower {}
+            for j in i*hop..(i+1)*hop {
+                let l = data[2*j]
+                let r = data[2*j+1]
+                p.body += l*l+r*r
+                p.edge += (l-left)*(l-left)+(r-right)*(r-right)
+                left = l
+                right = r
+            }
+            bins[at+i] = p
+        }
+        at += n
+    }
+    bins
+}
+
+priv fn slice_window(bins: [SlicePower], i: u64) -> SlicePower {
+    SlicePower {
+        body: (bins[i].body+bins[i+1].body+bins[i+2].body).sqrt(),
+        edge: (bins[i].edge+bins[i+1].edge+bins[i+2].edge).sqrt(),
+    }
+}
+
+priv fn slice_rise(x: f32, prior: f32, floor: f32) -> f32 {
+    if x <= floor || x < prior*1.75 { return 0.0 }
+    (x-prior)*(1.0-prior/x)
+}
+
+priv fn slice_attacks(bins: [SlicePower], rate: u64, hop: u64) -> Vec<f32> {
+    let scores = Vec.filled<f32>(bins.len,0.0)
+    let peak = 0.0f32
+    for i in 0u64..bins.len-2 { peak = peak.max(slice_window(bins,i).body) }
+    let floor = (0.035*peak).max(0.0008*(6*hop).to_f32().sqrt())
+    let bright = rate.to_f32()/24000.0
+    let heard = 0.0f32
+    for i in 12u64..bins.len-2 {
+        heard = heard.max(slice_window(bins,i-12).body)
+        let now = slice_window(bins,i)
+        if now.body < floor || heard < floor.max(0.1*now.body) { continue }
+        let prior = SlicePower {}
+        for k in 1u64..5 {
+            let p = slice_window(bins,i-3*k)
+            prior.body = prior.body.max(p.body)
+            prior.edge = prior.edge.max(p.edge)
+        }
+        let body = slice_rise(now.body,prior.body,floor)
+        let edge = slice_rise(now.edge,prior.edge,floor/bright)*bright
+        scores[i] = body+edge.min(now.body)
+    }
+    scores
+}
+
+priv fn slice_onset(bins: [SlicePower], at: u64) -> u64 {
+    let peak = slice_window(bins,at)
+    let prior = slice_window(bins,at-3)
+    let edge = peak.edge*prior.body > peak.body*prior.edge
+    let high = if edge { peak.edge } else { peak.body }
+    let low = if edge { prior.edge } else { prior.body }
+    let threshold = (low+0.19*(high-low)).max(0.0)
+    for i in at-3..at+3 {
+        let power = if edge { bins[i].edge } else { bins[i].body }
+        if power*3.0 > threshold*threshold { return i }
+    }
+    at
+}
+
+priv fn slice_power(data: [f32], i: u64) -> f64 {
+    let l = data[i*2].to_f64()
+    let r = data[i*2+1].to_f64()
+    l*l+r*r
+}
+
+priv fn slice_snap(source: ImportInput, onset: u64, hop: u64) -> u64 needs { ImportsIO } fails { ImportProblem } {
+    let radius = hop/8
+    let start = onset-3*hop
+    let data = imports_read(source,start,3*hop)?
+    let pcm = data.view_of()
+    let sum = 0.0f64
+    for i in 0u64..2*radius { sum += slice_power(pcm,i) }
+    let best = 1e12f64
+    let frame = 0u64
+    for i in radius..3*hop-hop/4+1 {
+        let ends = slice_power(pcm,i-1)+slice_power(pcm,i)
+        let age = (3*hop-i).to_f64()/hop.to_f64()
+        let cost = (sum/radius.to_f64()+ends+1e-12)*(1.0+age*age*0.13)
+        if cost <= best { best = cost; frame = start+i }
+        sum += slice_power(pcm,i+radius)-slice_power(pcm,i-radius)
+    }
+    frame
+}
+
+priv fn slice_marks(source: ImportInput, rate: u64, pads: u64) -> Vec<f64> needs { ImportsIO } fails { ImportProblem } {
+    let length = source.last-source.first
+    let hop = (rate+250)/500
+    let bins = slice_scan(source,hop)?
+    let scores = slice_attacks(bins.view_of(),rate,hop)
+    let cuts: Vec<f64> = []
+    let gap = rate*70/1000
+    let margin = rate/20
+    let strongest = 0.0f32
+    while cuts.len()+1 < pads {
+        let best = 0u64
+        for i in 0u64..scores.len() {
+            if scores[i] > scores[best] && i*hop >= margin+6*hop && i*hop+margin+2*hop <= length { best = i }
+        }
+        strongest = strongest.max(scores[best])
+        if scores[best] <= 0.08*strongest { break }
+        let onset = slice_onset(bins.view_of(),best)*hop
+        let frame = slice_snap(source,onset,hop)?
+        let mark = (100.0*frame.to_f64()/length.to_f64()).to_f32().to_f64()
+        imports_require((mark*length.to_f64()/100.0).round().to_u64() == frame,"Chop cannot represent this cut exactly")?
+        cuts.push(mark)
+        for i in 0u64..scores.len() {
+            if i*hop+gap+2*hop > frame && i*hop < frame+gap+6*hop { scores[i] = 0.0 }
+        }
+    }
+    cuts.sort_by(|a: f64,b: f64| -> std.Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    cuts
+}
+
+fn imports_slice(sample: str, media: str, cache: str, first: u64, last: u64, pads: u64) -> ImportSlice needs { StorageOS, ImportsIO } fails { ImportProblem } {
+    let rate = j_u64(sample,"sample_rate")
+    let frames = imports_frames(sample)
+    imports_require(pads >= 2 && pads <= 8,"Choose 2–8 pads")?
+    imports_require(rate >= 8000 && rate <= 192000 && first < last && last <= frames,"Trim inside the recording")?
+    imports_require(frames <= 24000000,"Import a shorter source for Chop (24 million frames max)")?
+    imports_require(last-first <= rate*120 && last-first <= 12000000,"Trim to 120 seconds or less (12 million frames max)")?
+    imports_require((last-first)*1000 >= 120*rate,"Use at least 120 ms for Chop")?
+    let start = slice_trim(first,frames,false)?
+    let end = slice_trim(last,frames,true)?
+    let source = ImportInput { first, last }
+    let dir = media.clone()
+    let file = "${j_str(j_get(sample,"disk"),"id")}.wav"
+    if j_u64(j_get(sample,"disk"),"frames") > 0 {
+        if !slice_media(media,file) { dir = cache.clone() }
+        imports_require(imports_disk_input(mut source,dir,sample),"Missing or changed recording")?
+    } else {
+        source.bytes = std.enc.base64_decode_vec(j_str(sample,"pcm_f32le"),.Standard) ?? []
+        imports_require(source.bytes.len() == frames*8,"Incomplete embedded recording")?
+    }
+    defer { if source.fd >= 0 { StorageOS.close(source.fd) } }
+    let cuts = slice_marks(source,rate,pads)?
+    if source.fd >= 0 {
+        imports_require(slice_current(dir,file,source) && (dir == media || !slice_media(media,file)),"Recording changed while slicing")?
+    }
+    imports_require(!cuts.is_empty(),"No clear cuts. Try a clip with distinct attacks.")?
+    ImportSlice { start, end, cuts: move cuts }
+}

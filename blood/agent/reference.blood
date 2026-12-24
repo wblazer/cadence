@@ -43,6 +43,7 @@ fn agent_cadenza() -> Reply {
 }
 
 fn agent_command_examples(op: str) -> str {
+    if op == "slice" { return "[{\"op\":\"slice\",\"clip\":42},{\"op\":\"slice\",\"clip\":42,\"pads\":4}]" }
     if op == "export" {
         return j_array([
             "{\"op\":\"export\",\"format\":\"mp3\",\"sample_rate\":48000,\"range\":\"song\",\"tail\":\"release\",\"preview\":true}",

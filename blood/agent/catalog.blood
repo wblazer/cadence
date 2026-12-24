@@ -53,7 +53,8 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("save_chain", "!name:s track:positive_id overwrite:b", "Save only static stock inserts, wet settings and bypass as a managed .cadence-chain. No curves, routing, voice, sends or plug-ins. Omit track or use null for Master. Existing names require explicit overwrite:true.", false),
         agent_spec("recall_chain", "!name:s track:positive_id", "Replace the entire stock rack, including removing wet and parameter automation, in one Undo. Use a name from files.chains. Active external detectors need an existing key. Omit track or use null for Master. Does not change voice, trim, sends or routing.", false),
         agent_spec("recover", "!slot:u", "Open a recovery slot.", false),
-        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Import by cadence_files.imports name, not path. Audio, MIDI or MP4/MOV/M4A first mono/stereo AAC, ALAC or PCM stream. sampler:true makes a playable source; read mix track=ID then patch instrument:chop for slicing. alongside:[names] aligns stems. With missing_media relink matching originals only.", false),
+        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Import by cadence_files.imports name, not path. Audio, MIDI or MP4/MOV/M4A first mono/stereo AAC, ALAC or PCM stream. For transient pads import ordinary audio, then cadence_slice by clip ID. sampler:true instead makes a playable source. alongside:[names] aligns stems. With missing_media relink matching originals only.", false),
+        agent_spec("slice", "!clip:positive_id pads:slice_pads", "Map transients in one original 1× audio clip to a new selected Chop strip from C4, with an empty clip. Use the clip ID, not a track or media ID. No notes, source edits or effects baked in. One Undo. Read data.pads for actual count, data.cuts for trim-relative percentages and data.track for mix. Fails without a usable cut.", false),
         agent_spec("stretch", "clip:positive_id bars:positive_id beats:duration seconds:duration semitones:shift mode:stretch_mode anchors:pins restore:b amount:tune_amount retune_ms:tune_time vibrato:tune_vibrato root:tune_root scale:tune_scale voice_range:tune_range", "Process an audio clip offline. Set mode:tune for same-duration pitch correction of one isolated original line at 1×. Omit timing, semitones and restore for Tune. Otherwise choose bars/beats to follow tempo, seconds for fixed time, or semitones alone. Use restore:true alone to recover the original. Track inspect.stretch by job ID. Ready is already applied as one Undo. Describe tune for details.", false),
         agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running Tune or Stretch by job ID from inspect.stretch. Does not undo a completed edit.", false),
         agent_spec("export", "name:s format:export_format sample_rate:u range:range start:n end:n tail:tail preview:b overwrite:b max_zip_bytes:u", "Export WAV, FLAC, MP3, stems ZIP or MIDI to managed Exports. MP3 is stereo 320 kb/s CBR at 44100 or 48000 Hz only. Selection means clip bounds, not solo. MIDI carries notes, performance and conductor, not sounds or tails. For stems use preview:true, check bounce.fits_zip and set max_zip_bytes from zip_upper_bytes within your available space.", false),
@@ -92,12 +93,13 @@ fn agent_lookup(name: str) -> AgentSpec {
 }
 
 fn agent_needs_guard(name: str) -> bool {
-    " edit checkpoint restore undo redo record save save_patch save_chain export install_extension phrase sketch launch new song open recover import recall_patch recall_chain print_track print_plugins cancel_print return_to_source run_extension idea chords form melody stretch cancel_stretch ".contains(" $name ")
+    " edit checkpoint restore undo redo record save save_patch save_chain export install_extension phrase sketch launch new song open recover import slice recall_patch recall_chain print_track print_plugins cancel_print return_to_source run_extension idea chords form melody stretch cancel_stretch ".contains(" $name ")
 }
 
 priv fn agent_schema_field(kind: str) -> str {
     if kind == "limit" { return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":256}" }
     if kind == "repeats" { return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":8,\"default\":1}" }
+    if kind == "slice_pads" { return "{\"type\":\"integer\",\"minimum\":2,\"maximum\":8,\"default\":8,\"description\":\"Maximum pads, not equal divisions. Fewer if there are fewer separated hits.\"}" }
     if kind == "panel" { return "{\"type\":\"string\",\"enum\":[\"notes\",\"sound\",\"mix\",\"automation\",\"history\",\"grid\"]}" }
     if kind == "export_format" { return "{\"type\":\"string\",\"enum\":[\"wav\",\"flac\",\"mp3\",\"midi\",\"stems\"],\"default\":\"wav\"}" }
     if kind == "feel" { return "{\"type\":\"string\",\"enum\":[\"hold\",\"pulse\",\"ripple\"],\"default\":\"hold\"}" }
@@ -218,9 +220,9 @@ fn agent_describe(operation: str, schema: bool) -> Reply {
 }
 
 fn agent_type_ok(raw: str, kind: str) -> bool {
-    if kind == "repeats" {
+    if kind == "repeats" || kind == "slice_pads" {
         let n = std.num.parse_u64(raw) ?? 0u64
-        return n >= 1 && n <= 8
+        return n >= (if kind == "slice_pads" { 2u64 } else { 1u64 }) && n <= 8
     }
     if kind == "u" || kind == "limit" { return (std.num.parse_u64(raw) ?? 0u64) > 0 || raw == "0" }
     if kind == "i" { return (std.num.parse_i64(raw) ?? 0i64) != 0 || raw == "0" || raw == "-0" }
