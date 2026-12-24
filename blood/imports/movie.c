@@ -9,6 +9,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MEDIA_BIN "/usr/bin"
@@ -19,14 +20,32 @@
 struct movie {
     pid_t pid;
     int output;
+    int64_t deadline;
 };
+
+static int64_t movie_time(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
 
 static int reap(struct movie *m, int stop) {
     if (m->pid <= 0) return -1;
-    if (stop) kill(m->pid, SIGKILL);
     int status;
     pid_t done;
-    do { done = waitpid(m->pid, &status, 0); } while (done < 0 && errno == EINTR);
+    int64_t end = movie_time() + 6000;
+    for (;;) {
+        done = waitpid(m->pid, &status, WNOHANG);
+        if (done < 0 && errno == EINTR) continue;
+        if (done != 0) break;
+        if (stop || movie_time() >= m->deadline || movie_time() >= end) {
+            kill(m->pid, SIGKILL);
+            do { done = waitpid(m->pid, &status, 0); } while (done < 0 && errno == EINTR);
+            m->pid = 0;
+            return -1;
+        }
+        poll(NULL, 0, 1);
+    }
     m->pid = 0;
     return done > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
@@ -55,6 +74,7 @@ uint64_t cadence_imports_movie(int fd, uint64_t frames, uint64_t skip) {
     int pipefd[2];
     if (pipe2(pipefd, O_CLOEXEC)) { free(m); return 0; }
     pid_t parent = getpid();
+    m->deadline = movie_time() + (frames ? 60000 : 6000);
     m->pid = fork();
     if (m->pid == 0) {
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent ||
@@ -64,6 +84,11 @@ uint64_t cadence_imports_movie(int fd, uint64_t frames, uint64_t skip) {
             dup2(silent, 2) < 0 || close_range(3, ~0u, 0)) _exit(126);
         if (limit(RLIMIT_CORE, 0) || limit(RLIMIT_FSIZE, 0) ||
             limit(RLIMIT_AS, 1536ull << 20) || limit(RLIMIT_CPU, frames ? 40 : 4)) _exit(126);
+        sigset_t signals;
+        sigemptyset(&signals);
+        sigaddset(&signals, SIGALRM);
+        struct sigaction action = { .sa_handler = SIG_DFL };
+        if (sigaction(SIGALRM, &action, NULL) || sigprocmask(SIG_UNBLOCK, &signals, NULL)) _exit(126);
         alarm(frames ? 60 : 6);
         execve(args[0], args, environment);
         _exit(127);
@@ -80,7 +105,9 @@ int64_t cadence_imports_movie_read(uint64_t handle, uint8_t *data, size_t bytes)
     struct pollfd p = { .fd = m->output, .events = POLLIN };
     size_t used = 0;
     while (used < bytes) {
-        int ready = poll(&p, 1, 6000);
+        int64_t left = m->deadline - movie_time();
+        if (left <= 0) return -1;
+        int ready = poll(&p, 1, left < 6000 ? (int)left : 6000);
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 1) return -1;
         ssize_t n = read(m->output, data + used, bytes - used);
