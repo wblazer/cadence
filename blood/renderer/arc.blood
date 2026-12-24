@@ -91,7 +91,7 @@ priv fn arc_play(mut v: InstrumentVoice, a: Instrument, p: Part, m: Target, mut 
             let tone = arc_shape(m.wave_a, x, rate, n, duty)
             let color = arc_shape(m.wave_b, y, rate_b, n, duty)
             let value = lerp(tone, color, v.morph)
-            if fm > 0.0 {
+            if fm > 0.0 && i < 3 {
                 let index = fm * (0.18 + 0.38 * v.fall) * band_limit(2.0 * (rate + rate_b * (1.0 + 4.0 * fm)))
                 value = lerp(value, sine(x + index * sine(y)) * band_limit(2.0 * rate), fm)
             }

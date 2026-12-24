@@ -202,7 +202,7 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
     }
     attack_decay(mut p.voice, p.target, p.tick == 0)
     let frame = if p.a.kind >= ARC {
-        instrument_play(mut p, t.sound)
+        instrument_play(mut p, t.sound, sr)
     } else if p.a.kind == 11 || p.a.kind == 12 {
         beat_play(mut p, t, sr, pcm, pages)
     } else if t.program.count == 0 {

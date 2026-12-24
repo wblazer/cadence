@@ -159,6 +159,9 @@ priv fn instrument_control(mut p: Player, a: Instrument, sr: f32) needs { Math, 
     }
     if p.a.kind == ARC {
         let tracking = a.follow * ((p.hit.key.to_f32() - 60.0) / 12.0)
+        if p.sound.travel != 0 {
+            tracking += a.follow * Dsp.log1p(p.sound.step / p.a.step.to_f64() - 1.0).to_f32() * 1.442695
+        }
         let velocity = a.touch * (m.velocity - 0.75)
         let oct = 8.65 * m.tone + tracking + 1.9 * velocity + p.sound.fall * a.contour * (1.0 + velocity)
         let corner = 45.0 * Math.exp2(oct)
@@ -169,11 +172,10 @@ priv fn instrument_control(mut p: Player, a: Instrument, sr: f32) needs { Math, 
         p.a.a2 = c[1]
         p.a.a3 = c[2]
         if p.tick == 0 { p.sound.poles = c }
-        p.sound.depth = a.sub * clamp((p.sound.step.to_f32()*sr - 32.0) / 38.0, 0.0, 1.0)
     }
 }
 
-priv fn instrument_play(mut p: Player, a: Instrument) -> [f32; 2] needs { Math, Dsp } {
+priv fn instrument_play(mut p: Player, a: Instrument, sr: f32) -> [f32; 2] needs { Math, Dsp } {
     if p.sound.travel != 0 {
         p.sound.travel -= 1
         p.sound.step = if p.sound.travel == 0 { p.a.step.to_f64() } else { p.sound.step * p.sound.multiplier }
@@ -187,7 +189,11 @@ priv fn instrument_play(mut p: Player, a: Instrument) -> [f32; 2] needs { Math, 
     p.sound.width = lerp(p.sound.width, p.target.width, k)
     let dt = p.sound.step.to_f32() * p.voice.pitch
     let signal = match p.a.kind {
-        ARC => arc_play(mut p.sound, a, p.a, p.target, mut p.voice, dt),
+        ARC => {
+            let depth = a.sub * clamp((dt * sr - 32.0) / 38.0, 0.0, 1.0)
+            p.sound.depth = if p.tick == 0 { depth } else { lerp(p.sound.depth, depth, k) }
+            arc_play(mut p.sound, a, p.a, p.target, mut p.voice, dt)
+        },
         EMBER => ember_play(mut p.sound, a, p.target, mut p.voice, dt),
         _ => felt_play(mut p.sound, a, p.target, mut p.voice, dt),
     }
