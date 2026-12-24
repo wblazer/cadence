@@ -29,15 +29,21 @@ def check(desk, root, sessions):
     songs = json.loads((catalog / "songs.json").read_text())
     templates = catalog / "templates.json"
     additional = json.loads(templates.read_text()) if templates.is_file() else []
+    variants = catalog / "mixes.json"
+    mixes = json.loads(variants.read_text()) if variants.is_file() else []
     presets = json.loads((catalog / "presets.json").read_text())
     production = desk.command("production")
     assert len(songs) == 6 and len(presets) == 64
-    assert counts == dict(songs=6 + len(additional), presets=64 + len(production["presets"]),
+    assert counts == dict(songs=6 + len(additional) + len(mixes), presets=64 + len(production["presets"]),
                           graphs=7, fx_graphs=4, devices=len(production["devices"]),
                           chains=len(production["chains"])), counts
     assert library["devices"] == production["devices"] and library["chains"] == production["chains"]
-    assert [s["name"] for s in library["songs"]] == [s["name"] for s in songs + additional]
-    assert [bool(s.get("template")) for s in library["songs"]] == [False] * 6 + [True] * len(additional)
+    assert [s["name"] for s in library["songs"]] == [s["name"] for s in songs + additional + mixes]
+    assert [bool(s.get("template")) for s in library["songs"]] == [False] * 6 + [True] * len(additional) + [False] * len(mixes)
+    assert [bool(s.get("mix")) for s in library["songs"]] == [False] * (6 + len(additional)) + [True] * len(mixes)
+    for row, mix in zip(library["songs"][6 + len(additional):], mixes, strict=True):
+        assert all(row[k] == mix[k] for k in ("origin", "category", "about"))
+        assert row["origin"] in [s["name"] for s in songs]
     assert [p["name"] for p in library["presets"]] == [p["name"] for p in presets + production["presets"]]
     print("Default Apricot Radio, catalog:", counts)
     for song in library["songs"]:
@@ -45,6 +51,7 @@ def check(desk, root, sessions):
         desk.pulse()
         assert desk.snapshot["name"] == song["name"]
         assert desk.snapshot["track_count"] == song["tracks"]
+        assert not desk.snapshot["path"] and not desk.snapshot["dirty"]
         print("Factory:", song["name"], "startup peak", play(desk))
     documents = sorted(sessions.rglob("*.cadence"))
     assert len(documents) == 15, len(documents)
@@ -69,7 +76,7 @@ def check(desk, root, sessions):
         assert copy.read_bytes() == path.read_bytes(), path
         print(f"{path.stem}: {len(original['tracks'])} tracks, open {elapsed:.3f}s, "
               f"startup peak {peak:.6f}, byte-identical save {copy.stat().st_size}")
-    print("Standalone: 15 documents, 6 factory songs,", len(additional), "starters,", waves, "media waveform queries")
+    print("Standalone: 15 documents, 6 factory songs,", len(additional), "starters,", len(mixes), "mixes,", waves, "media waveform queries")
 
 
 def main(executable, source):

@@ -90,8 +90,39 @@ def literal(obj):
     return json.dumps(data.replace("$", "\\u0024"), ensure_ascii=False)
 
 
+def mixes(assets):
+    index = assets / "mixes.json"
+    mixes = read(index) if index.exists() else []
+    check(isinstance(mixes, list), index)
+    files = {p.name for p in assets.glob("produced-*.cadence")}
+    check(len(files) == len(mixes) and files == {m["file"] for m in mixes}, index)
+    if not mixes:
+        return
+    songs = {s["name"]: s["file"] for s in read(assets / "songs.json")}
+    names = {name.casefold() for name in songs}
+    names.update(t["name"].casefold() for t in read(assets / "templates.json"))
+    for row in mixes:
+        label(row, names)
+        name = row["name"]
+        check(row["origin"] in songs and text(row["about"]), name)
+        check(re.fullmatch(r"produced-[a-z0-9-]+\.cadence", row["file"]), name)
+        original = read(assets / songs[row["origin"]])
+        project = read(assets / row["file"])
+        check(project["version"] == 1 and project["name"] == name, name)
+        for key in ("bpm", "length", "swing", "conductor", "media"):
+            check(project.get(key, []) == original.get(key, []), (name, key))
+        tracks = {t["id"]: t for t in original["tracks"]}
+        for track in project["tracks"]:
+            source = tracks.pop(track["id"], {})
+            check(track["clips"] == source.get("clips", []) and not track.get("plugins"), (name, track["id"]))
+            sample = track["patch"].get("sample")
+            check(not sample or sample == source.get("patch", {}).get("sample"), (name, track["id"]))
+        check(not tracks, name)
+
+
 def stage(out):
     root = Path(__file__).resolve().parent
+    mixes(root / "assets")
     bank = {"devices": [], "presets": [], "chains": []}
     for path in sorted((root / "production").glob("*.json")):
         rows = read(path)

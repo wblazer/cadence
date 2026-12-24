@@ -81,6 +81,7 @@ priv fn storage_index() -> Vec<str> needs { StorageOS, std.sys.Env } {
     if index.error != "" || !j_valid(index.data) { return [] }
     let rows = j_items(index.data)
     for row in j_items(host_catalog_array("templates.json")) { rows.push(j_set(row,"template","true")) }
+    for row in j_items(host_catalog_array("mixes.json")) { rows.push(j_set(row,"mix","true")) }
     rows
 }
 

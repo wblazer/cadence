@@ -37,9 +37,9 @@ fn host_library(mut h: Host) -> Reply needs { StorageOS, std.sys.Env } {
         let tracks = j_items(j_get(song,"tracks")).len()
         if tracks == 0 || !j_valid(song) { return Reply { error: "Invalid studio catalog" } }
         let summary = "{\"name\":${name},\"tracks\":${tracks},\"bpm\":${j_get(song,"bpm")},\"beats\":${j_get(song,"length")}}"
-        if j_bool(entry,"template") {
-            summary = j_set(summary,"template","true")
-            for key in ["category","about"] {
+        if j_bool(entry,"template") || j_bool(entry,"mix") {
+            summary = j_set(summary,if j_bool(entry,"mix") { "mix" } else { "template" },"true")
+            for key in ["category","about","origin"] {
                 if j_str(entry,key) != "" { summary = j_set(summary,key,j_get(entry,key)) }
             }
         }

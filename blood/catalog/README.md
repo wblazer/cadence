@@ -32,7 +32,7 @@ typed reference value, including sample frames and list order.
 
 `production.py` runs during `blood/studio/build`. It checks the banks in `production/*.json` and embeds device controls, instrument presets and insert chains into the temporary host build. Editing a JSON bank next to a running studio does not change its devices. Rebuild the matching renderer and studio together. The original `assets/presets.json` remains separate.
 
-`library` lists factory songs first, then any starter projects indexed in `assets/templates.json` with `template:true`. These open as detached copies, like the songs. Device and preset IDs should not replace legacy names. The `production` command exposes the new banks; `production kind=...` limits results to the named device and associated presets and chains.
+`library` lists the original songs first, then starters from `assets/templates.json` with `template:true`, then alternate mixes from `assets/mixes.json` with `mix:true` and the original song name in `origin`. Open any of these with `song` as a detached copy. The build checks each mix against the original clips and clock and rejects external plug-ins or added sample content. Device and preset IDs should not replace legacy names. The `production` command exposes the new banks; `production kind=...` limits results to the named device and associated presets and chains.
 
 ## Grid validation
 
