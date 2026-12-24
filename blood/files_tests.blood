@@ -214,6 +214,59 @@ test "files very large stems need a second yes with the size shown" {
     assert s.outbox[sent].contains("\"max_zip_bytes\":6000000000")
 }
 
+test "MP3 exports share the preview format, range, tail and supported rate" {
+    let s = files_sample()
+    let a = r(0.0,0.0,1280.0,800.0)
+    files_open(mut s,"export")
+    s.files.dir = "/music"
+    assert files_destination(s) == "/music/Rain.wav" && s.files.rate == 1 && !s.files.exact
+    files_do(mut s,a,FILES_A_RATE,2)
+    assert (files_export_options(s) ?? "").contains("96000")
+    files_do(mut s,a,FILES_A_FORMAT,4)
+    assert files_destination(s) == "/music/Rain.mp3" && s.files.rate == 1
+    files_do(mut s,a,FILES_A_RATE,2)
+    assert s.files.rate == 1
+    assert (files_export_options(s) ?? "").contains("\"sample_rate\":48000,\"tail\":\"release\"")
+    s.files.fields[1] = files_field("/music/Bounce.02.MP3")
+    assert files_destination(s) == "/music/Bounce.02.MP3"
+    files_do(mut s,a,FILES_A_FORMAT,1)
+    assert files_destination(s) == "/music/Bounce.02.flac"
+    files_do(mut s,a,FILES_A_FORMAT,4)
+    files_do(mut s,a,FILES_A_RATE,0)
+    files_do(mut s,a,FILES_A_RANGE,3)
+    files_ask_preview(mut s)
+    let sent = s.outbox.len()
+    let options = files_export_options(s) ?? ""
+    assert options.contains("\"format\":\"mp3\",\"range\":\"custom\"")
+    assert options.contains("\"sample_rate\":44100,\"tail\":\"exact\"")
+    assert !options.contains("bitrate") && s.outbox[sent-1].contains(options)
+    files_commit(mut s)
+    assert s.outbox[sent].contains(options) && s.outbox[sent].contains("\"path\":\"/music/Bounce.02.mp3\"")
+}
+
+test "MP3 picker avoids unsupported rates and PCM claims even at minimum size" {
+    let s = files_sample()
+    files_open(mut s,"export")
+    s.files.dir = "/music"
+    for size in [(320.0f32,360.0f32),(768.0f32,568.0f32)] {
+        let a = r(0.0,0.0,size.0,size.1)
+        files_do(mut s,a,FILES_A_FORMAT,4)
+        files_do(mut s,a,FILES_A_RANGE,3)
+        s.files.preview = FilesBounce { ready: true, notes: true, frames: 1200 }
+        let panel = files_panel(s,a)
+        let rates = 0u64
+        let label = false
+        let controls = 0.0f32
+        for item in files_items(s,a) {
+            if item.act == FILES_A_RATE { assert item.arg < 2; rates += 1; controls = item.r.y+item.r.h }
+            if item.act == FILES_A_COMMIT { assert item.r.y > controls && item.r.y+item.r.h <= panel.y+panel.h }
+            assert !item.label.contains("24-bit") && !item.label.contains("exact")
+            if item.label.contains("320 kb/s") { label = true }
+        }
+        assert label && rates == 2u64
+    }
+}
+
 test "files bars are right when the first meter change comes later" {
     let s = files_sample()
     s.song.meters = [Meter { beat: 4.0, numerator: 7, denominator: 8 }, Meter { beat: 11.0, numerator: 3, denominator: 4 }]

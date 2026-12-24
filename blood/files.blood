@@ -182,7 +182,16 @@ fn files_stem(s: Studio) -> str {
 }
 
 pub fn files_suffix(format: u64) -> str {
-    match format { 0 => "wav", 1 => "flac", 2 => "zip", _ => "mid" }
+    match format { 0 => "wav", 1 => "flac", 2 => "zip", 4 => "mp3", _ => "mid" }
+}
+
+fn files_export_name(name: str, format: u64) -> str {
+    let ext = files_ext(name)
+    let want = files_suffix(format)
+    if ext == want || format == 3 && ext == "midi" { return name.clone() }
+    let known = ext == "wav" || ext == "flac" || ext == "mp3" || ext == "zip" || ext == "mid" || ext == "midi"
+    let base = if known { name[0..name.len()-ext.len()-1].clone() } else { name.clone() }
+    "$base.$want"
 }
 
 fn files_next_id(mut s: Studio) -> u64 {
@@ -285,10 +294,8 @@ pub fn files_destination(s: Studio) -> str {
     if f.fields.len() < 2 { return "" }
     let typed = f.fields[FILES_F_NAME].text.trim()
     if typed.is_empty() || typed.ends_with("/") || files_base(typed).starts_with(".") { return "" }
-    let want = if f.mode == "export" { files_suffix(f.format) } else if f.mode == "link_score" { "score" } else { "cadence" }
-    let ext = files_ext(typed)
-    let same = ext == want || f.mode == "export" && f.format == 3 && ext == "midi"
-    let name = if same { typed } else { "$typed.$want" }
+    let want = if f.mode == "link_score" { "score" } else { "cadence" }
+    let name = if f.mode == "export" { files_export_name(typed,f.format) } else if files_ext(typed) == want { typed } else { "$typed.$want" }
     if name.starts_with("/") { name } else if name.contains("/") || f.dir.is_empty() || f.dir.starts_with("@") { "" } else { files_join(f.dir, name) }
 }
 
@@ -310,7 +317,8 @@ pub fn files_beat(song: Song, typed: str) -> Option<f32> {
 fn files_export_options(s: Studio) -> Option<str> {
     let f = s.files
     let range = match f.range { 0 => "song", 1 => "loop", 2 => "selection", _ => "custom" }
-    let out = ",\"range\":\"$range\""
+    let format = match f.format { 2 => "stems", 3 => "midi", _ => files_suffix(f.format) }
+    let out = ",\"format\":\"$format\",\"range\":\"$range\""
     if f.range == 3 {
         let .Some(from) = files_beat(s.song, f.fields[FILES_F_FROM].text) else { return .None }
         let .Some(to) = files_beat(s.song, f.fields[FILES_F_TO].text) else { return .None }
@@ -318,7 +326,7 @@ fn files_export_options(s: Studio) -> Option<str> {
         out.push(",\"start\":${num(from)},\"end\":${num(to)}")
     }
     if f.format != 3 {
-        let rate = match f.rate { 0 => "44100", 1 => "48000", _ => "96000" }
+        let rate = match f.rate { 0 => "44100", 1 => "48000", _ => if f.format == 4 { "48000" } else { "96000" } }
         let tail = if f.exact { "exact" } else { "release" }
         out.push(",\"sample_rate\":$rate,\"tail\":\"$tail\"")
     }
@@ -333,9 +341,8 @@ fn files_ask_preview(mut s: Studio) {
         s.files.preview_error = "Use beats from zero, or bars like #5. The end must come after the start."
         return
     }
-    let format = match s.files.format { 0 => "wav", 1 => "flac", 2 => "stems", _ => "midi" }
     s.files.preview_error = ""
-    s.files.preview_id = files_query(mut s, "{\"op\":\"export\",\"preview\":true,\"format\":\"$format\"$options}")
+    s.files.preview_id = files_query(mut s, "{\"op\":\"export\",\"preview\":true$options}")
 }
 
 fn files_changed_export(mut s: Studio) {
@@ -638,11 +645,10 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
     else if act == FILES_A_MODE { files_open(mut s, match arg { 0 => "open", 1 => "import", 2 => "save_as", 3 => "export", 4 => "link_score", _ => "agent" }) }
     else if act == FILES_A_COMMIT { files_commit(mut s) }
     else if act == FILES_A_FORMAT {
-        let old = files_suffix(s.files.format)
         let name = s.files.fields[FILES_F_NAME].text.clone()
         s.files.format = arg
-        let stem = if files_ext(name) == old { name[0..name.len() - old.len() - 1].clone() } else { name.clone() }
-        s.files.fields[FILES_F_NAME] = files_field("$stem.${files_suffix(arg)}")
+        if arg == 4 && s.files.rate > 1 { s.files.rate = 1 }
+        if !name.trim().is_empty() { s.files.fields[FILES_F_NAME] = files_field(files_export_name(name.trim(),arg)) }
         files_changed_export(mut s)
     }
     else if act == FILES_A_RANGE {
@@ -651,7 +657,11 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
         if arg == 3 { s.files.focus = FILES_A_FIELD; s.files.focus_arg = FILES_F_FROM }
         files_changed_export(mut s)
     }
-    else if act == FILES_A_RATE { s.files.rate = arg; files_changed_export(mut s) }
+    else if act == FILES_A_RATE {
+        if s.files.format == 4 && arg > 1 { return }
+        s.files.rate = arg
+        files_changed_export(mut s)
+    }
     else if act == FILES_A_TAIL { s.files.exact = arg == 1; files_changed_export(mut s) }
     else if act == FILES_A_BEAT { s.files.playhead = arg == 0 }
     else if act == FILES_A_SAMPLER { s.files.sampler = true; s.files.lane = 0; s.files.error = "" }
