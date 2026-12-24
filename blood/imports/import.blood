@@ -318,6 +318,7 @@ priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { 
     let track = j_u64(request,"track")
     let sampler = j_bool(request,"sampler")
     imports_require(track != 0 || j_get(request,"track") == "" || j_get(request,"track") == "null","Invalid track ID")?
+    imports_require(track == 0 || host_index_track(h.index,track) < h.index.tracks.len(),"No such track")?
     imports_require(j_get(request,"sampler") == "" || j_get(request,"sampler") == "true" || j_get(request,"sampler") == "false","Invalid sampler flag")?
     imports_require(track == 0 || !sampler,"Sampler creates a new track. Omit track.")?
     let others: Vec<str> = []
@@ -335,6 +336,7 @@ priv fn imports_apply(mut h: Host, request: str, chosen: bool) -> Reply needs { 
         for c in t.clips { notes += c.notes.len() }
     }
     let offline = storage_missing(h,h.project) != "[]"
+    imports_require(!offline || track == 0,"Relink missing recordings before adding to a track")?
     imports_require(!offline || (!stacked && !sampler),"Relink missing recordings one at a time before adding a sampler or stack")?
     imports_require(offline || others.len()+clips < 4096,"The song can hold up to 4096 clips")?
     let sources = j_items(j_get(h.project,"media"))

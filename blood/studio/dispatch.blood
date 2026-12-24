@@ -184,11 +184,22 @@ fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO }
             return midi_action(mut h,action,request)
         }
         if action == "take" && j_str(request,"step") == "keep" {
+            let track = j_get(request,"track")
+            if track != "" && track != "null" {
+                let id = j_u64(request,"track")
+                if id == 0 || host_index_track(h.index,id) == h.index.tracks.len() {
+                    return Reply { error: "Choose an existing track or keep on a new track" }
+                }
+            }
+            if storage_missing(h,h.project) != "[]" {
+                return Reply { error: "Audio missing · Set aside this take, relink the song, then import the WAV" }
+            }
             let beat = std.json.encode(h.device.take_beat)
             let saved = takes_capture(mut h,request)
             if saved.error != "" { return saved }
             let path = j_quote(saved.message)
-            let kept = imports_run(mut h,"{\"action\":\"import\",\"path\":${path},\"beat\":${beat}}",true,false)
+            let placement = j_set("{\"action\":\"import\",\"path\":${path},\"beat\":${beat}}","track",track)
+            let kept = imports_run(mut h,placement,true,false)
             if kept.error != "" { kept.error.push(" · Audio saved at ${saved.message}") }
             return kept
         }
