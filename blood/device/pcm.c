@@ -4,6 +4,7 @@
 #include <alsa/asoundlib.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -33,6 +34,10 @@ static Command queue[256];
 static uint64_t command_song[256];
 static atomic_uint head, tail;
 static atomic_uint listen_mode;
+enum { MATCH_FRAMES = 240000, MATCH_FADE = 4 };
+static float match_a[MATCH_FRAMES*2], match_b[MATCH_FRAMES*2];
+static atomic_uint match_side, match_reading;
+static unsigned match_frame;
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "lock-free monitor required");
 static size_t dispatched;
 static Stream *live, *retired, *active;
@@ -159,6 +164,42 @@ void cadence_device_monitor(uint32_t mode) { listen_mode = mode <= 3 ? mode : 0;
 uint32_t cadence_device_listen_mode(void) { return listen_mode; }
 uint64_t cadence_device_song(void) { return active->song; }
 
+uint32_t cadence_device_match_status(void) {
+    return lost || exited ? 0 : match_side & 3u;
+}
+
+void cadence_device_match_stop(void) {
+    unsigned side = match_side;
+    if (side) atomic_compare_exchange_strong(&match_side, &side, MATCH_FADE);
+}
+
+int32_t cadence_device_match_switch(uint32_t side) {
+    unsigned old = cadence_device_match_status();
+    return old && (side == 1 || side == 2) && atomic_compare_exchange_strong(&match_side, &old, side);
+}
+
+uint32_t cadence_device_match_read(float *a, size_t n, float *b, size_t m) {
+    if (!match_side || n != m || n > 1024) return 0;
+    match_reading = 1;
+    unsigned side = match_side;
+    if (!side || lost || cadence_renderer_playing(active->renderer) || (side == MATCH_FADE && !match_frame)) {
+        if (side) match_side = 0;
+        match_reading = 0;
+        return 0;
+    }
+    unsigned start = match_frame;
+    size_t count = 2*(MATCH_FRAMES-start);
+    if (count > n) count = n;
+    memcpy(a, match_a+2*start, count*sizeof(float));
+    memcpy(b, match_b+2*start, count*sizeof(float));
+    memset(a+count, 0, (n-count)*sizeof(float));
+    memset(b+count, 0, (n-count)*sizeof(float));
+    match_frame += count/2;
+    if (match_frame == MATCH_FRAMES || side == MATCH_FADE) match_side = 0;
+    match_reading = 0;
+    return (start << 3) | side;
+}
+
 int32_t cadence_device_render(uint64_t r, float *samples, size_t n) {
     CadenceRenderer *renderer = (CadenceRenderer *)(uintptr_t)r;
     cadence_renderer_render(renderer, samples, n/2);
@@ -261,6 +302,7 @@ static void *output_thread(void *arg) {
 }
 
 static void close_output(void) {
+    match_side = 0;
     quitting = 1;
     if (running) pthread_join(output, NULL);
     running = 0;
@@ -309,7 +351,35 @@ static Cursor read_cursor(Stream *s) {
     return s->cursor[s->front];
 }
 
+static int decode_match(float *out, const uint8_t *pcm, double trim) {
+    double scale = pow(10.0, trim/20.0)/8388608.0;
+    int nonzero = 0;
+    for (unsigned i = 0; i < MATCH_FRAMES*2; ++i, pcm += 3) {
+        int sample = pcm[0] + 256*pcm[1] + 65536*(int8_t)pcm[2];
+        out[i] = sample*scale;
+        nonzero |= sample;
+    }
+    return nonzero != 0;
+}
+
+int32_t cadence_device_match_play(const uint8_t *a, size_t n, const uint8_t *b, size_t m,
+                                  double a_trim, double b_trim, uint32_t side) {
+    if (!a || !b || n != MATCH_FRAMES*6 || m != n || (side != 1 && side != 2) ||
+        !isfinite(a_trim) || !isfinite(b_trim) || a_trim > 0 || b_trim > 0 || (a_trim && b_trim) ||
+        hz != 48000 || !running || !sink || lost || exited || take || review ||
+        !live || adopted != live || cadence_device_match_status()) return 0;
+    Cursor c = read_cursor(live);
+    if (c.playing || c.consumed != head) return 0;
+    match_side = 0;
+    while (match_reading) usleep(50);
+    if (!decode_match(match_a,a,a_trim) || !decode_match(match_b,b,b_trim) || lost || exited) return 0;
+    match_frame = 0;
+    match_side = side;
+    return 1;
+}
+
 static void publish_stream(Stream *s, int replace, int reconnect) {
+    match_side = 0;
     s->song = live ? live->song + replace : 1;
     if (live && !replace) s->cursor[0] = read_cursor(live);
     else s->cursor[0].consumed = head;
@@ -364,6 +434,7 @@ int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media,
 }
 
 static void enqueue(Command cmd) {
+    match_side = 0;
     if (!running) return;
     unsigned slot = head;
     while (slot-tail == 256 && !exited) usleep(50);
@@ -489,6 +560,7 @@ int32_t cadence_device_capture_fd(void) {
 }
 
 int32_t cadence_device_take(int32_t op, const uint8_t *name, size_t n, uint32_t side) {
+    match_side = 0;
     if (op == 0) {
         if (!running || take) return fail("Audio is not ready for a new take");
         if (pcm(&source, name, n, 1) < 0) return -1;
