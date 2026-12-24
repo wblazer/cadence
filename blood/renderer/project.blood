@@ -64,6 +64,7 @@ pub struct Layout {
     pages: u64 = 0
     page_bytes: u64 = 0
     delay: u64 = 0
+    curves: u64 = 0
 }
 
 priv fn sample_layout(mut n: Layout, sample: std.json.DocNode) {
@@ -136,7 +137,7 @@ pub fn layout(bytes: [u8], mut out: [Layout], sr: u32, absent: [u8], offline: u8
     } else { n.samples += n.disk }
     if n.notes > BASE_VOICES { n.voices = std.num.min(MAX_VOICES, n.notes + BASE_VOICES) }
     n.wires = mix_wires(root)
-    n.delay = mix_storage(root, sr.to_f32())
+    n.delay = mix_storage(root, sr.to_f32(), mut n.curves)
     if !plugins_layout(tracks, sr, mut n) { return 0 }
     out[0] = n
     1

@@ -78,29 +78,30 @@ priv fn mix_effect_size(kind: u8, sr: f32) -> u64 {
     size
 }
 
-priv fn mix_rack_size(node: std.json.DocNode, sr: f32) -> u64 {
+priv fn mix_rack_size(node: std.json.DocNode, sr: f32, mut curves: u64) -> u64 {
     let size = 0u64
     if node.get("inserts") is .Some(rack) {
         let list = rack.elems()
         while list.next(rack) is .Some(e) {
-            size += mix_effect_size(mix_kind(e), sr) + 3 * count(e, "mix_curve")
+            size += mix_effect_size(mix_kind(e), sr)
+            curves += 3 * count(e, "mix_curve")
         }
     }
     size
 }
 
-fn mix_storage(root: std.json.DocNode, sr: f32) -> u64 {
+fn mix_storage(root: std.json.DocNode, sr: f32, mut curves: u64) -> u64 {
     if !(sr >= 8000.0 && sr <= 768000.0) { return 0 }
-    let size = mix_effect_size(MIX_DELAY, sr) + mix_effect_size(MIX_SPACE, sr) + mix_rack_size(root, sr)
+    let size = mix_effect_size(MIX_DELAY, sr) + mix_effect_size(MIX_SPACE, sr) + mix_rack_size(root, sr, mut curves)
     if root.get("tracks") is .Some(tracks) {
         let it = tracks.elems()
-        while it.next(tracks) is .Some(track) { size += mix_rack_size(track, sr) }
+        while it.next(tracks) is .Some(track) { size += mix_rack_size(track, sr, mut curves) }
         size += mix_safety_size(root, tracks.len(), sr)
     }
     size
 }
 
-priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect], mut count: u64, mut offset: u64, mut mem: [f32], mut tail: f64) -> bool needs { Math, MixMath } {
+priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect], mut count: u64, mut offset: u64, mut curves: [f32], mut pos: u64, mut tail: f64) -> bool needs { Math, MixMath } {
     if node.get("inserts") is .Some(rack) {
         if !rack.is_array() || rack.len() > 6 { return false }
         let list = rack.elems()
@@ -117,7 +118,7 @@ priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect],
             if bypass > 1 { return false }
             if bypass == 1 { p[0] = 0.0 }
             offset = mix_init(mut effects[count], kind, p, sr, offset)
-            if !mix_curve_prepare(mut effects[count].curve, e, mut mem, mut offset, bypass) { return false }
+            if !mix_curve_prepare(mut effects[count].curve, e, mut curves, mut pos, bypass) { return false }
             if kind >= MIX_SPATIAL {
                 if !space_init(mut effects[count], e, sr) { return false }
                 if bypass == 0 && (kind == SPACE_RELAY || kind == SPACE_ATRIUM) { tail = 14.0 }
@@ -136,7 +137,7 @@ priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect],
     true
 }
 
-fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32]) -> bool needs { Math, MixMath } {
+fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut curves: [f32]) -> bool needs { Math, MixMath } {
     if !(sr >= 8000.0 && sr <= 768000.0) { return false }
     let tracks = match root.get("tracks") { .Some(t) => t, .None => { return false } }
     if !tracks.is_array() || tracks.len() != strips.len() { return false }
@@ -149,6 +150,7 @@ fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips:
     let offset = mix_init(mut state.echo, MIX_DELAY, [1.0, 0.55, 0.63, 0.625], sr, 0)
     offset = mix_init(mut state.space, MIX_SPACE, [1.0, 0.83, 0.61, 0.74], sr, offset)
     let count = 0u64
+    let pos = 0u64
     let solo = false
     let i = 0u64
     let it = tracks.elems()
@@ -164,13 +166,13 @@ fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips:
         if strips[i].muted > 1 || strips[i].upstream > 1 { return false }
         solo = solo || strips[i].upstream != 0
         strips[i].begin = count
-        if !mix_load_rack(track, sr, mut effects, mut count, mut offset, mut mem, mut state.tail) { return false }
+        if !mix_load_rack(track, sr, mut effects, mut count, mut offset, mut curves, mut pos, mut state.tail) { return false }
         strips[i].end = count
         i += 1
     }
     state.master_begin = count
-    if !mix_load_rack(root, sr, mut effects, mut count, mut offset, mut mem, mut state.tail) { return false }
-    if count != effects.len() || offset > mem.len() { return false }
+    if !mix_load_rack(root, sr, mut effects, mut count, mut offset, mut curves, mut pos, mut state.tail) { return false }
+    if count != effects.len() || offset > mem.len() || pos != curves.len() { return false }
     if !mix_safety_prepare(mut state, root, strips.len(), offset, mem.len()) { return false }
     if !mix_connections(tracks, mut strips, mut wires, sr) { return false }
     if !mix_rank(mut strips, mut wires, solo) { return false }

@@ -78,7 +78,7 @@ priv fn agent_compact(data: str, ask: str) -> str {
     out = j_set(out,"tracks","")
     out = j_set(out,"track_count","${j_items(tracks).len()}")
     if !track.is_empty() {
-        out = j_set(out,"selected_track",agent_pick(track,"id name instrument"))
+        out = j_set(out,"selected_track",agent_pick(track,"id name instrument gain trim_db gain_automated"))
         out = j_set(out,"selected_clip",j_find(j_get(track,"clips"),j_u64(selection,"clip")))
     }
     let transport = j_get(data,"transport")
