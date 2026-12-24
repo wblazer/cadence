@@ -22,7 +22,7 @@ typedef struct { float left, right; } InputPeaks;
 typedef struct {
     CadenceRenderer *renderer;
     size_t tracks;
-    int resume;
+    uint64_t song;
     unsigned front, back;
     atomic_uint middle;
     Cursor cursor[3];
@@ -30,10 +30,12 @@ typedef struct {
 } Stream;
 
 static Command queue[256];
+static uint64_t command_song[256];
 static atomic_uint head, tail;
 static size_t dispatched;
-static Cursor last;
-static _Atomic(Stream *) live, active;
+static Stream *live, *retired, *active;
+static _Atomic(Stream *) pending, adopted;
+_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "lock-free renderer exchange required");
 static pthread_t output, input;
 static snd_pcm_t *sink, *source;
 static unsigned hz, block, channel;
@@ -128,26 +130,25 @@ static int pcm(snd_pcm_t **p, const uint8_t *name, size_t n, int capture) {
 
 uint64_t cadence_device_begin(Command *commands, size_t cap) {
     if (quitting || cap < 258) return 0;
-    Stream *s;
-    do {
-        s = live;
+    unsigned i = tail, end = head;
+    Stream *s = atomic_exchange(&pending, NULL);
+    if (s) {
+        if (active && active->song == s->song)
+            cadence_renderer_apply_edit(active->renderer, s->renderer);
         active = s;
-    } while (s != live);
-    if (!s) return 0;
-    dispatched = 0;
-    if (s->resume) {
-        commands[dispatched++] = (Command){.op = 1, .value = last.beat};
-        commands[dispatched++] = (Command){.op = 0, .value = last.playing};
-        s->resume = 0;
+        adopted = s;
     }
-    unsigned end = head;
-    for (unsigned i = tail; i != end; ++i) {
+    if (!active) return 0;
+    dispatched = 0;
+    for (; i != end; ++i) {
+        if (command_song[i % 256] > active->song) break;
+        if (command_song[i % 256] != active->song) continue;
         Command cmd = queue[i % 256];
         if (cmd.op == 0) pending_play = cmd.track;
         commands[dispatched++] = cmd;
     }
-    tail = end;
-    return (uintptr_t)s->renderer;
+    tail = i;
+    return (uintptr_t)active->renderer;
 }
 
 uint64_t cadence_device_count(void) { return dispatched; }
@@ -160,14 +161,13 @@ int32_t cadence_device_render(uint64_t r, float *samples, size_t n) {
 
 uint64_t cadence_device_preview(float *samples, size_t n) {
     Stream *s = active;
-    last = (Cursor){cadence_renderer_beat(s->renderer), cadence_renderer_playing(s->renderer), tail,
-                    cadence_renderer_failed(s->renderer) ? -1 : cadence_renderer_media_status(s->renderer)};
+    Cursor last = {cadence_renderer_beat(s->renderer), cadence_renderer_playing(s->renderer), tail,
+                   cadence_renderer_failed(s->renderer) ? -1 : cadence_renderer_media_status(s->renderer)};
     s->cursor[s->back] = last;
     if (last.media == 0) xruns++;
     float *levels = s->meters + s->back*(2+2*s->tracks);
     cadence_renderer_meters(s->renderer, levels, s->tracks ? levels+2 : NULL, s->tracks);
     s->back = atomic_exchange(&s->middle, s->back | 4u) & 3u;
-    active = NULL;
     reading = 1;
     float *data = review;
     size_t at = position;
@@ -249,7 +249,6 @@ static void *output_thread(void *arg) {
     (void)arg;
     cadence_device_output_loop(block);
     if (!quitting) lost = 1;
-    active = NULL;
     reading = 0;
     exited = 1;
     return NULL;
@@ -286,12 +285,16 @@ static CadenceRenderer *prepare(const uint8_t *json, size_t n, const uint8_t *me
                                            rate, offline, problem, sizeof problem);
 }
 
-static void swap_stream(Stream *next) {
-    Stream *old = atomic_exchange(&live, next);
-    if (old) {
-        while (active == old) usleep(50);
-        cadence_renderer_free(old->renderer);
-        free(old);
+static void free_stream(Stream *s) {
+    if (!s) return;
+    cadence_renderer_free(s->renderer);
+    free(s);
+}
+
+static void reap_stream(void) {
+    if (retired && adopted == live) {
+        free_stream(retired);
+        retired = NULL;
     }
 }
 
@@ -300,14 +303,35 @@ static Cursor read_cursor(Stream *s) {
     return s->cursor[s->front];
 }
 
+static void publish_stream(Stream *s, int replace, int reconnect) {
+    s->song = live ? live->song + replace : 1;
+    if (live && !replace) s->cursor[0] = read_cursor(live);
+    else s->cursor[0].consumed = head;
+    Stream *unused = atomic_exchange(&pending, NULL);
+    if (unused) {
+        live = retired;
+        retired = NULL;
+    } else {
+        while (adopted != live) usleep(50);
+        reap_stream();
+    }
+    if (!reconnect && live && live->song == s->song)
+        cadence_renderer_plan_edit(live->renderer, s->renderer);
+    retired = live;
+    live = s;
+    pending = s;
+    free_stream(unused);
+}
+
 int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media, size_t m,
                             uint32_t rate, uint32_t frames, const uint8_t *name, size_t count, int32_t mode) {
+    reap_stream();
     CadenceRenderer *next = prepare(json, n, media, m, rate, 0);
     free(missing);
     missing = NULL;
     missing_len = 0;
     if (!next) return -1;
-    if (mode && take) { cadence_renderer_free(next); return fail("Finish the take first"); }
+    if (mode > 0 && take) { cadence_renderer_free(next); return fail("Finish the take first"); }
     size_t count_tracks = cadence_renderer_tracks(next);
     Stream *s = calloc(1, sizeof(*s) + 6*(count_tracks+1)*sizeof(float));
     if (!s) { cadence_renderer_free(next); return fail("Cannot allocate meters"); }
@@ -315,11 +339,9 @@ int32_t cadence_device_load(const uint8_t *json, size_t n, const uint8_t *media,
     s->tracks = count_tracks;
     s->middle = 1;
     s->back = 2;
-    if (mode) close_output();
-    s->resume = live != NULL;
-    if (s->resume) s->cursor[0] = read_cursor(live);
-    swap_stream(s);
-    if (!mode) return 1;
+    if (mode > 0) close_output();
+    publish_stream(s, mode < 0, mode > 0);
+    if (mode <= 0) return 1;
     hz = rate;
     block = frames;
     lost = quitting = exited = 0;
@@ -340,6 +362,7 @@ static void enqueue(Command cmd) {
     while (slot-tail == 256 && !exited) usleep(50);
     if (exited) return;
     queue[slot % 256] = cmd;
+    command_song[slot % 256] = live->song;
     head = slot+1;
     if (cmd.op == 2) position = length;
 }
@@ -365,6 +388,7 @@ uint64_t cadence_device_tracks(void) { return live ? live->tracks : 0; }
 
 void cadence_device_snapshot(double *info, size_t count, float *meters, size_t n) {
     if (count < 8 || n < 2) return;
+    reap_stream();
     Stream *s = live;
     if (s && n == 2+2*s->tracks) {
         Cursor c = read_cursor(s);
@@ -373,6 +397,7 @@ void cadence_device_snapshot(double *info, size_t count, float *meters, size_t n
         if (count >= 9) info[8] = c.media;
         unsigned end = head;
         for (unsigned i = end-c.consumed > 256 ? end-256 : c.consumed; i != end; ++i) {
+            if (command_song[i % 256] != s->song) continue;
             Command cmd = queue[i % 256];
             if (cmd.op == 0) info[1] = cmd.value;
             if (cmd.op == 1) info[0] = cmd.value;
@@ -542,9 +567,11 @@ void cadence_device_stop(void) {
     missing_len = 0;
     close_output();
     discard();
-    swap_stream(NULL);
+    pending = adopted = NULL;
+    free_stream(retired);
+    free_stream(live);
+    active = retired = live = NULL;
     head = tail = 0;
-    last = (Cursor){0};
     xruns = 0;
     if (devices) snd_device_name_free_hint(devices);
     devices = NULL;

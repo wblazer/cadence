@@ -1,0 +1,136 @@
+namespace cadence_sound
+
+priv fn same_player(a: Track, b: Track) -> bool {
+    if a.id != b.id || a.hosted != 0 || b.hosted != 0 || a.instrument != b.instrument ||
+        a.layer != b.layer || a.semitones != b.semitones || a.sample != b.sample { return false }
+    if a.instrument == 12 && a.beats != b.beats { return false }
+    a.sound.mode == b.sound.mode && a.sound.root == b.sound.root &&
+        a.sound.material == b.sound.material && a.sound.stack == b.sound.stack
+}
+
+@export("cadence_audio_same_score")
+pub fn same_score(a: [Track], notes: [Note], tempi: [Tempo], meters: [Signature], gestures: [Gesture],
+                  regions: [Region], takes: [Take], picks: [Pick], wires: [MixWire],
+                  b: [Track], hits: [Note], clock: [Tempo], bars: [Signature], performance: [Gesture],
+                  clips: [Region], lanes: [Take], cuts: [Pick], routes: [MixWire]) -> u32 {
+    if a.len() != b.len() || a.len() > 256 || wires.len() != routes.len() { return 0 }
+    for i in 0..a.len() {
+        if !same_player(a[i], b[i]) { return 0 }
+    }
+    for i in 0..wires.len() {
+        let x = wires[i]
+        let y = routes[i]
+        if x.to != y.to || x.next != y.next || x.key != y.key || x.pre != y.pre { return 0 }
+    }
+    if notes != hits || tempi != clock || meters != bars || gestures != performance ||
+        regions != clips || takes != lanes || picks != cuts { return 0 }
+    1
+}
+
+priv fn edit_player(mut p: Player, a: Track, b: Track, sr: f32) needs { Dsp } {
+    p.target.wave_a = b.wave_a
+    p.target.wave_b = b.wave_b
+    p.target.fm = b.fm
+    p.target.ratio = b.ratio
+    p.target.layer = b.layer_mix
+    p.target.sustain = b.sustain
+    p.target.lfo_step = b.lfo_rate / sr
+    if a.attack != b.attack { p.target.attack = 1.0 / (b.attack.max(0.0008) * sr) }
+    if a.decay != b.decay {
+        p.target.decay = coeff(b.decay.max(0.003) / 4.5, sr)
+        p.target.rates[1] = Dsp.exponential(-1.0 / (sr * (0.125 + 0.36 * b.decay)))
+    }
+    if a.release != b.release { p.target.release = coeff(b.release.max(0.008) / 7.0, sr) }
+    if b.instrument >= ARC {
+        p.target.gain = instrument_gain(b.sound, p.hit.velocity)
+        if b.instrument != FELT && a.sound.sweep != b.sound.sweep {
+            p.sound.rate = Dsp.exponential(-5.0 / (sr * b.sound.sweep))
+        }
+    }
+}
+
+priv fn edit_attacks(s: Session, a: [Track], b: [Track], notes: [Note], mut hits: [u64]) -> u64 {
+    if s.playing == 0 { return 0 }
+    let count = 0u64
+    let i = s.cursor
+    while i > 0 {
+        i -= 1
+        let e = notes[i]
+        if e.last_off <= s.beat { break }
+        if s.cursor - i > 512 { return hits.len() + 1 }
+        if e.off <= s.beat || a[e.track].active != 0 || b[e.track].active == 0 { continue }
+        let kind = b[e.track].instrument
+        if kind == 9 || kind == 11 { continue }
+        if count == hits.len() { return count + 1 }
+        hits[count] = i
+        count += 1
+    }
+    count
+}
+
+@c_fn("cadence_audio_continue", signal_safe: true)
+pub fn continue_edit(source: [Session], a: [Track], mut players: [Player], lanes: [MixLane], prior: [MixState],
+                     before: [MixStrip], previous: [MixEffect], original: [GridInsert],
+                     mut dest: [Session], b: [Track], notes: [Note], tempi: [Tempo], mut mix: [MixState],
+                     mut strips: [MixStrip], mut effects: [MixEffect], mut grid: [GridInsert], planned: u32) -> u32 needs { Math, Dsp } {
+    let old = source[0]
+    let s = dest[0]
+    if old.offline != 0 || s.offline != 0 { return 0 }
+    if (old.playing != 0 || old.draining != 0) && old.audible_beat < s.length {
+        dest[0].last = old.last
+        if mix[0].latency != 0 {
+            let bound = effects[effects.len() - 1].dynamics.threshold
+            for i in 0..2 { dest[0].last[i] = clamp(old.last[i], -bound, bound) }
+        }
+    }
+    if planned == 0 || old.sr != s.sr || old.length != s.length ||
+        old.loop_start != s.loop_start || old.loop_end != s.loop_end || old.looping != s.looping ||
+        old.metronome != s.metronome || old.events != s.events || old.capacity != s.capacity ||
+        old.plugins.delay != s.plugins.delay || old.stream.failed != 0 || old.plugins.failed != 0 { return 0 }
+    let same = planned == 1 && mix_same_bank(prior[0], before, previous, mix[0], strips, effects)
+    if !same && (mix[0].latency != 0 || prior[0].latency != 0) { return 0 }
+    let muted = false
+    let opened = false
+    for i in 0..b.len() {
+        if a[i].active != b[i].active {
+            if b[i].active == 0 { muted = true } else { opened = true }
+        }
+    }
+    if (muted || opened) && old.active > 128 { return 0 }
+    let hits: [u64; 32] = [0; 32]
+    let count = if opened { edit_attacks(old, a, b, notes, mut hits) } else { 0u64 }
+    if count > hits.len() { return 0 }
+    let next = old
+    next.master = s.master
+    next.tail = s.tail
+    next.frames = s.frames
+    let kept = 0u64
+    for i in 0..old.active {
+        let k = players[i].hit.track
+        if b[k].active == 0 { continue }
+        if kept != i { players[kept] = players[i] }
+        edit_player(mut players[kept], a[k], b[k], s.sr)
+        kept += 1
+    }
+    next.active = kept
+    for i in 0..count {
+        if next.active >= next.capacity { break }
+        let hit = notes[hits[i]]
+        let elapsed = (next.seconds - to_seconds(tempi, hit.start)).max(0.0)
+        strike(mut next, b, lanes, mut players, hit, elapsed, false)
+    }
+    if same {
+        if !mix_continue(mut mix[0], mut strips, mut effects, mut grid, prior[0], before, previous, original) {
+            declick(mut next)
+        }
+    } else {
+        next.snap = 1
+        declick(mut next)
+    }
+    if mix[0].latency != 0 && next.fade < 1.0 {
+        let bound = effects[effects.len() - 1].dynamics.threshold
+        for i in 0..2 { next.edge[i] = clamp(next.edge[i], -bound, bound) }
+    }
+    dest[0] = next
+    if same { 1 } else { 2 }
+}

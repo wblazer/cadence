@@ -18,6 +18,8 @@ CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t l
                                                    const char *cache_dir, const uint8_t *missing, size_t missing_len,
                                                    uint32_t sample_rate, int offline, char *error, size_t cap);
 void cadence_renderer_free(CadenceRenderer *r);
+int cadence_renderer_plan_edit(const CadenceRenderer *old, CadenceRenderer *next);
+int cadence_renderer_apply_edit(CadenceRenderer *old, CadenceRenderer *next);
 uint64_t cadence_renderer_frames(const CadenceRenderer *r);
 uint64_t cadence_renderer_release_at(CadenceRenderer *r, double end_beat);
 size_t cadence_renderer_tracks(const CadenceRenderer *r);

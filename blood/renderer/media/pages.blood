@@ -84,7 +84,7 @@ priv fn prime_head(mut stream: StreamState, mut pages: [Page], head: MediaHead) 
 }
 
 priv fn page_bucket(file: u64, index: u64) -> u64 {
-    ((file >> 5) + index) % PAGE_COUNT
+    (file + index) % PAGE_COUNT
 }
 
 priv fn page_find(pages: [Page], file: u64, index: u64) -> u64 {

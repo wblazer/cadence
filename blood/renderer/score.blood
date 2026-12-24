@@ -16,7 +16,7 @@ pub struct Point {
 }
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Gesture {
     beat: f64 = 0.0
     bend: i16 = 0
@@ -61,6 +61,7 @@ pub struct Track {
     trim: f32 = 1.0
     active: u8 = 1
     external: u8 = 0
+    hosted: u8 = 0
 }
 
 @repr(C)
@@ -81,7 +82,7 @@ pub struct MixLane {
 }
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Note {
     id: u64 = 0
     track: u64 = 0
@@ -169,6 +170,12 @@ priv fn parse_track(mut t: Track, n: std.json.DocNode, solo: bool, mut points: [
     t.curves[1].base = real(n, "pan", 0.0)
     t.curves[7].base = real(n, "reverb", 0.1)
     t.curves[8].base = real(n, "delay", 0.0)
+    if n.get("plugins") is .Some(slots) {
+        let list = slots.elems()
+        while list.next(slots) is .Some(slot) {
+            if !truth(slot, "bypass") { t.hosted = 1 }
+        }
+    }
     let patch = n.get("patch") ?? n
     if !parse_patch(mut t, patch) { return false }
     if n.get("automation") is Option.Some(curves) {

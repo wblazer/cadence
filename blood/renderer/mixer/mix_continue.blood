@@ -1,0 +1,84 @@
+namespace cadence_sound
+
+priv fn mix_same_bank(a: MixState, before: [MixStrip], prior: [MixEffect],
+                      b: MixState, after: [MixStrip], current: [MixEffect]) -> bool {
+    if a.master_begin != b.master_begin || prior.len() != current.len() ||
+        a.latency != b.latency || a.safety.extra != b.safety.extra || a.safety.base != b.safety.base { return false }
+    for i in 0..before.len() {
+        if before[i].begin != after[i].begin || before[i].end != after[i].end ||
+            before[i].head != after[i].head { return false }
+    }
+    for i in 0..prior.len() {
+        if prior[i].kind != current[i].kind { return false }
+    }
+    true
+}
+
+priv fn mix_continue_slot(mut next: MixEffect, old: MixEffect) -> bool {
+    let was_on = old.wet > 0.0 || old.curve.count > 0
+    let enabled = next.wet > 0.0 || next.curve.count > 0
+    next.target = old.target
+    next.delay = old.target
+    if !enabled || !was_on { return enabled == was_on }
+    next.delay = old.delay
+    next.h = old.h
+    next.lines = old.lines
+    if next.kind == MIX_EQ || next.kind == MIX_FIELD {
+        if next.tone_stack.active == old.tone_stack.active && next.tone_stack.channel == old.tone_stack.channel {
+            for i in 0..next.tone_stack.active { next.tone_stack.bands[i].state = old.tone_stack.bands[i].state }
+        } else { return false }
+    } else if next.kind == MIX_BUS || next.kind == MIX_DYNAMIC || next.kind == MIX_LIMIT {
+        if next.dynamics.mode != old.dynamics.mode || next.dynamics.source != old.dynamics.source ||
+            next.dynamics.rms != old.dynamics.rms { return false }
+        next.dynamics.env = old.dynamics.env
+    } else if next.kind == SPACE_RELAY {
+        next.fx.travel = old.fx.travel
+        next.fx.previous = old.fx.previous
+        next.fx.slope = old.fx.slope
+        next.fx.fading = old.fx.fading
+        next.fx.old_tap = old.fx.old_tap
+    } else if next.kind == SPACE_ATRIUM {
+        next.fx.bass = old.fx.bass
+        next.fx.phase = old.fx.phase
+        next.fx.gate = old.fx.gate
+        next.fx.gate_left = std.num.min(next.fx.gate_duration, old.fx.gate_left)
+        for i in 0..8 {
+            if next.fx.scatter[i].size != old.fx.scatter[i].size { return false }
+        }
+        next.fx.scatter = old.fx.scatter
+    } else if next.kind == SPACE_SILK {
+        next.fx.phase = old.fx.phase
+    }
+    true
+}
+
+priv fn mix_continue(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut grid: [GridInsert],
+                     old: MixState, before: [MixStrip], previous: [MixEffect], prior: [GridInsert]) -> bool {
+    let tail = state.tail
+    state = old
+    state.tail = tail
+    let smooth = true
+    for i in 0..strips.len() {
+        if strips[i].enabled != before[i].enabled || strips[i].local != before[i].local {
+            smooth = false
+            continue
+        }
+        strips[i].level = before[i].level
+        strips[i].delay = before[i].delay
+        strips[i].reverb = before[i].reverb
+        strips[i].envelope = before[i].envelope
+        strips[i].duck_gain = before[i].duck_gain
+        if grid[i].program.count != 0 {
+            grid[i].state = prior[i].state
+            grid[i].frame = prior[i].frame
+            grid[i].wet = prior[i].wet
+        }
+        for j in strips[i].begin..strips[i].end {
+            if !mix_continue_slot(mut effects[j], previous[j]) { smooth = false }
+        }
+    }
+    for j in state.master_begin..effects.len() {
+        if !mix_continue_slot(mut effects[j], previous[j]) { smooth = false }
+    }
+    smooth
+}
