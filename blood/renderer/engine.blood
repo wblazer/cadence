@@ -8,7 +8,7 @@ priv extern service AudioEntry {
 }
 
 @export("cadence_audio_prepare")
-pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tracks: [Track], mut lanes: [MixLane], mut notes: [Note], mut tempi: [Tempo], mut meters: [Signature], mut points: [Point], mut gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], mut takes: [Take], mut picks: [Pick], mut pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], reader: u64, mut sources: [MediaSource], dir: [u8], cache: [u8], absent: [u8]) -> u32 needs { Math, Dsp, AudioEntry, MixMath, MediaFS, PageQueue, RackIO } {
+pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tracks: [Track], mut lanes: [MixLane], mut notes: [Note], mut tempi: [Tempo], mut meters: [Signature], mut points: [Point], mut gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut curves: [f32], mut grid: [GridInsert], mut regions: [Region], mut takes: [Take], mut picks: [Pick], mut pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], reader: u64, mut sources: [MediaSource], dir: [u8], cache: [u8], absent: [u8]) -> u32 needs { Math, Dsp, AudioEntry, MixMath, MediaFS, PageQueue, RackIO } {
     let _ = AudioEntry.keep()
     let _ = AudioEntry.expression()
     if session.len() != 1 || voices.len() == 0 || tracks.len() != lanes.len() { return 0 }
@@ -29,7 +29,7 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
         meter_decay: 1.0 - coeff(0.31, rate),
     }
     if length < 0.25 || length > 16384.0 || s.loop_start < 0.0 || s.loop_start >= s.loop_end || s.loop_end > length { return 0 }
-    if !mix_prepare(root, rate, mut mix[0], mut strips, mut effects, mut wires, mut mem) { return 0 }
+    if !mix_prepare(root, rate, mut mix[0], mut strips, mut effects, mut wires, mut mem, mut curves) { return 0 }
     let offset = 0u64
     s.stream.reader = reader
     if !media_bank(root, dir, cache, missing, reader, mut sources, mut pcm, mut offset) { return 3 }
@@ -230,7 +230,7 @@ priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64, lat
     else if s.quiet < 1000000 { s.quiet += 1 }
 }
 
-priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut out: [f32]) needs { Math, Dsp, MixMath, PageQueue, RackIO } {
+priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut grid: [GridInsert], mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut out: [f32]) needs { Math, Dsp, MixMath, PageQueue, RackIO } {
     s.stream.rendered = out.len() / 2
     s.stream.hold = 0
     let frame = 0u64
@@ -337,7 +337,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             if mix[0].capture != 0 {
                 mix[0].capture = if mix[0].preroll != 0 || s.plugins.skip != 0 { 2 } else { 1 }
             }
-            let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, mut lanes, mut grid, mix_beat, tempi[tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
+            let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, curves, mut lanes, mut grid, mix_beat, tempi[tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
             if s.draining > 0 { s.draining -= 1 }
             if mix[0].preroll > 0 && (s.offline != 0 || running || s.draining > 0) {
                 mix[0].preroll -= 1
@@ -355,9 +355,9 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
 }
 
 @c_fn("cadence_audio_block", signal_safe: true)
-pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], mut grid: [GridInsert], mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut out: [f32], cmd: u32, id: u64, key: u8, value: f64) -> u32 needs { Math, Dsp, MixMath, PageQueue, RackIO } {
+pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut grid: [GridInsert], mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut out: [f32], cmd: u32, id: u64, key: u8, value: f64) -> u32 needs { Math, Dsp, MixMath, PageQueue, RackIO } {
     if cmd == 0 {
-        render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, mut grid, mut regions, takes, picks, pcm, mut pages, mut racks, mut alignment, mut out)
+        render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, curves, mut grid, mut regions, takes, picks, pcm, mut pages, mut racks, mut alignment, mut out)
     } else {
         if mix[0].latency != 0 && session[0].isolated == 0 {
             if session[0].draining != 0 && (cmd == 1 || cmd == 2 || cmd == 4) {
