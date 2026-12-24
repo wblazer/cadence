@@ -133,6 +133,16 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
             }
         }
     }
+    if t.external == 0 && (t.instrument == 11 || t.instrument == 12) {
+        for i in 0..s.active {
+            if voices[i].hit.track != hit.track { continue }
+            let ms = beat_choke(t, voices[i].hit.key, hit.key)
+            if ms > 0.0 {
+                voices[i].voice.released = 1
+                voices[i].target.choke = voices[i].target.choke.max(1000.0 / (ms * s.sr))
+            }
+        }
+    }
     let slot = s.active
     if slot < s.capacity { s.active += 1 } else {
         slot = 0
@@ -168,7 +178,8 @@ priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [No
         lo -= 1
         let e = notes[lo]
         if e.last_off <= beat { break }
-        if e.off <= beat || (tracks[e.track].external == 0 && tracks[e.track].instrument == 9) { continue }
+        let t = tracks[e.track]
+        if e.off <= beat || (t.external == 0 && (t.instrument == 9 || t.instrument == 11)) { continue }
         let elapsed = if tempi.len() == 1 { (beat - e.start) * 60.0 / tempi[0].bpm } else { to_seconds(tempi, beat) - to_seconds(tempi, e.start) }
         strike(mut s, tracks, lanes, mut voices, e, elapsed, false)
     }

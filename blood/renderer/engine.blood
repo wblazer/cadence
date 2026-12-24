@@ -269,7 +269,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
         }
         if s.stream.reader != 0 {
             for i in 0..s.active {
-                if voices[i].a.kind == 10 { prime_head(mut s.stream, mut pages, voices[i].a.head) }
+                if voices[i].a.kind == 10 || voices[i].a.kind == 12 { prime_head(mut s.stream, mut pages, voices[i].a.head) }
                 if voices[i].b.kind == 10 { prime_head(mut s.stream, mut pages, voices[i].b.head) }
             }
             if s.stream.hold != 0 || s.stream.failed != 0 {

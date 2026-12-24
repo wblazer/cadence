@@ -78,8 +78,8 @@ priv fn prefetch_start(mut stream: StreamState, mut pages: [Page], regions: [Reg
 }
 
 priv fn prime_head(mut stream: StreamState, mut pages: [Page], head: MediaHead) needs { PageQueue } {
-    if head.file != 0 && head.position < head.length.to_f64() {
-        page_prime(mut stream, mut pages, head.file, head.extent, head.lo + head.position.to_u64(), false, true)
+    if head.file != 0 && head.position >= 0.0 && head.position < head.length.to_f64() {
+        page_prime(mut stream, mut pages, head.file, head.extent, head.lo + head.position.to_u64(), head.ratio < 0.0, true)
     }
 }
 

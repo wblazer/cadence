@@ -14,7 +14,7 @@ mkdir -p "$tmp/blood/sound"
 cp -R "$sdk/std" "$tmp/"
 cp "$root"/blood/sound/grid.blood "$root"/blood/sound/modules.blood "$root"/blood/sound/rhythm.blood "$tmp/blood/sound/"
 cp "$src"/*.blood "$root"/blood/plugins/render/*.blood "$tmp/blood/sound/"
-for d in mixer grid media; do
+for d in mixer mixer/space grid media percussion; do
   if [ -d "$src/$d" ]; then cp "$src/$d"/*.blood "$tmp/blood/sound/"; fi
 done
 cp "$src/manifest" "$tmp/blood/sound/package.blood"

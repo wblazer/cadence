@@ -8,6 +8,7 @@ pub struct Player {
     a: Part = Part {}
     b: Part = Part {}
     voice: Voice = Voice {}
+    beats: BeatVoice = BeatVoice {}
     target: Target = Target {}
     held: f32 = 0.0
     tick: u32 = 0
@@ -78,12 +79,13 @@ priv fn start_voice(mut p: Player, hit: Note, t: Track, lane: MixLane, sr: f32, 
     if live { p.gesture = lane.live }
     if t.program.count > 0 { grid_start(mut p.grid, t.program, hit.key.to_f32(), hit.velocity, hit.seed) }
     if t.layer != 0 { p.b = new_part(t.layer, hit.key + t.semitones, hit.velocity, lane, sr, elapsed) }
-    if t.instrument == 10 { p.a.head = media_start(t.sample, hit.key, elapsed, sr) }
+    if t.instrument == 10 || t.instrument == 12 { p.a.head = media_start(t.sample, hit.key, elapsed, sr) }
     if t.layer == 10 { p.b.head = media_start(t.sample, hit.key + t.semitones, elapsed, sr) }
+    if t.instrument == 11 || t.instrument == 12 { beat_start(mut p, t, lane, sr, elapsed) }
 }
 
 priv fn tune(mut part: Part, m: Target, env: f32, pluck: f32, sr: f32) needs { Math, Dsp } {
-    if part.kind == 9 { return }
+    if part.kind == 9 || part.kind == 11 { return }
     let freq = part.step * sr
     let t = m.tone
     let bright = 0.6 + 0.48 * m.velocity
@@ -93,7 +95,7 @@ priv fn tune(mut part: Part, m: Target, env: f32, pluck: f32, sr: f32) needs { M
         4 => freq * 1.25 + 105.0 * Math.exp2(t * 6.4) * (0.3 + 2.8 * pluck),
         5 => freq * 0.7 + 160.0 * Math.exp2(t * 6.2) * (0.52 + 0.6 * env),
         1 | 7 => freq * 1.4 + 375.0 * Math.exp2(t * 5.65),
-        10 => 140.0 * Math.exp2(t * 7.5),
+        10 | 12 => 140.0 * Math.exp2(t * 7.5),
         _ => freq * 0.72 + 135.0 * Math.exp2(t * 6.9) * (0.65 + env * 0.9),
     }
     let a = coefficients(base * bright, 1.46 - 1.22 * m.resonance, sr)
@@ -195,7 +197,9 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
         modulate(mut p, t, lane, sr)
     }
     attack_decay(mut p.voice, p.target, p.tick == 0)
-    let frame = if t.program.count == 0 {
+    let frame = if p.a.kind == 11 || p.a.kind == 12 {
+        beat_play(mut p, t, sr, pcm, pages)
+    } else if t.program.count == 0 {
         play_part(mut p.a, mut p.voice, p.target, pcm, pages)
     } else {
         let e = p.gesture
@@ -219,7 +223,8 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
     let signal = stereo(mut p.voice, p.target, frame)
     for i in 0..2 { lane.input[i] += signal[i] }
     let silent = p.voice.released != 0 && p.voice.env < 0.0001
-    let a_done = p.a.done != 0 || (silent && p.a.kind != 9)
+    let one_shot = p.a.kind == 9 || p.a.kind == 11 || (p.a.kind == 12 && t.beats.shot != 0)
+    let a_done = p.a.done != 0 || (silent && !one_shot)
     let b_done = p.b.kind == 0 || p.b.done != 0 || (silent && p.b.kind != 9)
     p.voice.cut > 0.0 && !(a_done && b_done)
 }

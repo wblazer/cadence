@@ -80,7 +80,7 @@ priv fn media_sampler(node: std.json.DocNode, dir: [u8], cache: [u8], missing: s
             if !media_store(sample, dir, cache, missing, reader, mut pcm, mut offset, mut t.sample) { return false }
         }
     }
-    if t.instrument != 10 && t.layer != 10 { return true }
+    if t.instrument != 10 && t.instrument != 12 && t.layer != 10 { return true }
     if t.sample.frames == 0 {
         let id = unsigned(node, "sample_source", 0)
         if id == 0 && node.get("clips") is .Some(clips) {
