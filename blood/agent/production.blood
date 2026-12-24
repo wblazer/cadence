@@ -1,5 +1,28 @@
 namespace host
 
+priv fn agent_master_rack(op: str) -> bool {
+    host_one_of(op,["insert","inserts","chain","save_chain","recall_chain"])
+}
+
+priv fn agent_param_curve_schema() -> str {
+    let options: Vec<str> = []
+    for device in j_items(STOCK_DEVICES) {
+        if j_str(device,"type") != "effect" { continue }
+        for param in j_items(j_get(device,"params")) {
+            let interpolation = j_str(param,"automation")
+            if interpolation == "" { continue }
+            let hint = "${j_str(device,"name")} · $interpolation"
+            let required = j_str(param,"requires")
+            if required != "" { hint.push("; enable $required first") }
+            let value = "{\"type\":\"number\",\"minimum\":${j_get(param,"min")},\"maximum\":${j_get(param,"max")}}"
+            let point = "{\"type\":\"object\",\"required\":[\"beat\",\"value\"],\"additionalProperties\":false,\"properties\":{\"beat\":{\"type\":\"number\",\"minimum\":0},\"value\":$value}}"
+            options.push("{\"description\":${j_quote(hint)},\"properties\":{\"key\":{\"const\":${j_get(param,"key")}},\"points\":{\"type\":\"array\",\"maxItems\":4096,\"items\":$point}}}")
+        }
+    }
+    if options.is_empty() { return "false" }
+    "{\"type\":\"object\",\"required\":[\"key\",\"points\"],\"additionalProperties\":false,\"properties\":{\"key\":{\"type\":\"string\"},\"points\":{\"type\":\"array\"}},\"oneOf\":${j_array(options)},\"description\":\"One absolute parameter lane per slot. Increasing song beats, native units, endpoint hold. Empty points clear this lane only. Omit to preserve.\"}"
+}
+
 fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     if op == "listen" {
         if key == "preview_strip" { return "{\"type\":\"boolean\",\"description\":\"With audio and track, audition that post-fader strip in context instead of Master. Does not change solo or measurements.\"}" }
@@ -8,10 +31,11 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
         if key == "tail" { return "{\"enum\":[\"exact\",\"release\"],\"default\":\"exact\",\"description\":\"Include export release only in master_only mode with exact pre-roll and without preview or sections.\"}" }
         if key == "range" { return "{\"enum\":[\"song\",\"selection\",\"loop\",\"custom\"],\"description\":\"Instead of beats. Selection is clip bounds, not solo. Use start and end with custom.\"}" }
     }
-    if key == "track" && host_one_of(op,["insert","inserts","chain"]) { return "{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"description\":\"Track ID; omit or null for Master\"}" }
+    if key == "track" && agent_master_rack(op) { return "{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"description\":\"Track ID; omit or null for Master\"}" }
     let unit = "{\"type\":\"number\",\"minimum\":0,\"maximum\":1}"
     let params = "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"number\"},\"description\":\"Device-specific keys in real units. Read production by kind. Choices use zero-based numeric indices.\"}"
     if op == "insert" || op == "inserts" {
+        if key == "param_curve" { return agent_param_curve_schema() }
         let curve = "{\"type\":\"array\",\"maxItems\":4096,\"description\":\"Absolute wet fraction, ascending song beats. [] clears the curve.\",\"items\":{\"type\":\"object\",\"required\":[\"beat\",\"value\"],\"additionalProperties\":false,\"properties\":{\"beat\":{\"type\":\"number\",\"minimum\":0},\"value\":$unit}}}"
         if key == "mix_curve" { return curve }
         if key == "mix" { return j_set(unit,"description","\"Static wet fraction. A nonempty mix_curve overrides this; bypass forces dry.\"") }
@@ -19,7 +43,7 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
         if key == "index" || key == "move_to" { return "{\"type\":\"integer\",\"minimum\":0,\"maximum\":5}" }
         if key == "params" { return params }
         if key == "effects" {
-            return "{\"type\":\"array\",\"maxItems\":6,\"items\":{\"type\":\"object\",\"required\":[\"kind\"],\"additionalProperties\":false,\"properties\":{\"kind\":{\"type\":\"string\"},\"mix\":$unit,\"bypass\":{\"type\":\"boolean\"},\"params\":$params,\"mix_curve\":$curve,\"amount\":$unit,\"tone\":$unit,\"time\":$unit}}}"
+            return "{\"type\":\"array\",\"maxItems\":6,\"items\":{\"type\":\"object\",\"required\":[\"kind\"],\"additionalProperties\":false,\"properties\":{\"kind\":{\"type\":\"string\"},\"mix\":$unit,\"bypass\":{\"type\":\"boolean\"},\"params\":$params,\"mix_curve\":$curve,\"param_curve\":${agent_param_curve_schema()},\"amount\":$unit,\"tone\":$unit,\"time\":$unit}}}"
         }
     }
     if op == "patch" && key == "patch" {
@@ -67,6 +91,13 @@ priv fn agent_slot_summary(slots: str) -> str {
         row = j_set(row,"wet_source",j_quote(wet))
         if points > 0 { row = j_set(row,"wet_points","$points") }
         if agent_keyed(slot) { row = j_set(row,"external","true") }
+        let lane = j_get(slot,"param_curve")
+        if lane.starts_with("{") {
+            let key = j_str(lane,"key")
+            row = j_set(row,"param_automated",j_quote(key))
+            row = j_set(row,"param_points","${j_items(j_get(lane,"points")).len()}")
+            row = j_set(row,"param_static",j_get(j_get(slot,"params"),key))
+        }
         out.push(move row)
     }
     j_array(out)
@@ -110,7 +141,10 @@ fn agent_mix(h: Host, cmd: str) -> Reply {
 }
 
 priv fn agent_sound_summary(group: str, source: str) -> str {
-    if group == "songs" { return j_set(source,"type",if j_bool(source,"template") { "\"template\"" } else { "\"song\"" }) }
+    if group == "songs" {
+        let kind = if j_bool(source,"template") { "template" } else if j_bool(source,"mix") { "mix" } else { "song" }
+        return j_set(source,"type",j_quote(kind))
+    }
     if group == "presets" { return j_set(source,"type","\"preset\"") }
     if group == "devices" { return agent_pick(source,"type name kind category about") }
     let kinds: Vec<str> = []
@@ -141,7 +175,7 @@ fn agent_sounds(mut h: Host, cmd: str) -> Reply needs { StorageOS, std.sys.Env }
             let row = agent_sound_summary(group,source)
             if filter != "" && filter != j_str(row,"type") { continue }
             if !words.is_empty() {
-                let text = std.text.lower("${j_str(row,"name")} ${j_str(row,"category")} ${j_str(row,"about")} ${j_str(row,"instrument")} ${j_str(row,"kind")} ${j_get(row,"kinds")}")
+                let text = std.text.lower("${j_str(row,"name")} ${j_str(row,"origin")} ${j_str(row,"category")} ${j_str(row,"about")} ${j_str(row,"instrument")} ${j_str(row,"kind")} ${j_get(row,"kinds")}")
                 if j_bool(row,"requires_duck_source") { text.push(" external key sidechain duck") }
                 let keep = true
                 for word in words { if !text.contains(word) { keep = false; break } }

@@ -40,11 +40,14 @@ Check `ok`, `data.committed`, label and new `revision`. Repeat steps 2 and 4. Di
 
 | Need | Read or change |
 | --- | --- |
-| Start empty | `sounds {type:"template"}` lists ready-to-record setups. `type:"song"` lists performances. `song {name,if_revision}` opens either as a detached document. |
+| Find a session | `sounds {type:"template"}` lists empty setups. `type:"song"` lists originals. `type:"mix"` finds produced variants; `origin` names the original. `song {name,if_revision}` opens a detached document and replaces your current session. Save dirty work first. |
+| Compare two mixes | Read the variant and its `origin` separately with `mix`, then `listen` over matching beats. Compare the racks, keys and automation. Use `preview_trim_db` to level-match, not a fader edit. Don’t assume track IDs or arrangement lengths match. |
 | Search by role or style | `sounds {query:"drums",type:"chain"}`, `sounds {query:"garage"}`, `sounds {type:"instrument"}`. Words match together; try one broader word if empty. Follow `next_offset` until null. |
 | Identify a control | `production {kind:…}` for one production device. `params[].key` is the wire name; use the stated units, min, max and step. Choices are **zero-based numbers**. `group` labels a panel, `common` lists standard patch fields. `describe effects` covers classic processors. |
 | Keep the performance | `preset` replaces a patch. A following `patch` merges sparse `params`. Changing `instrument` clears old device settings; `tone`, `motion`, `width`, etc. are **patch fields**, not `params`. Check automation and the first native instrument plug-in before changing voices. |
-| Save your settings | `save_patch {track,name,if_revision}` saves the sound, inserts and shared send amounts. `recall_patch` replaces them in one Undo. It does not recreate another track’s key wiring. For FX alone, copy complete `inserts` objects from `mix {track:…}` without copying the patch. |
+| Save the voice too | `save_patch {track,name,if_revision}` saves the sound, inserts and shared send amounts. `recall_patch` replaces them in one Undo. It does not recreate another track’s key wiring. |
+| Keep only the rack | `save_chain {track:9,name:"Air",if_revision:…}` saves the static stock slots, wet settings and bypass. No timeline curves or external plug-ins. Read `files.chains` first. A collision requires explicit `overwrite:true`; use another name unless replacement is intended. |
+| Recall your rack | `recall_chain {track:3,name:"Air.cadence-chain",if_revision:…}` **replaces the entire rack and removes its automation** in one Undo. Check the destination via `mix` first. Voice, trim, routing and sends stay put; active external detectors need an existing key. Omit `track` or set null for Master. Use the `chain` batch edit for factory chains instead. |
 
 For a voice-led session, try `sounds {type:"template",query:"lead plate"}`. In **Vocal Pop**, inspect the Keys bus and its lead-vocal key. For house, `sounds {type:"template",query:"house"}` finds **Sub Club** with the kick separate from the tops. **Fast Breaks** has a parallel crush return, **Pocket Soul** a short tape echo, **Indie Room** a small shared room and **Wide Score** a 3/4 timeline. These start silent. Inspect the routing and meter before adding anything; don’t treat silence as a faulty signal chain.
 
@@ -87,6 +90,32 @@ The curve replaces the previous curve, interpolates linearly and holds its endpo
 Read `mix {track:9}`. If `gain_automated` is true, the lane sets absolute linear gain. The typed `gain` is a fallback, even outside the drawn points. To lower the entire performance by 3 dB when `trim_db` already reads −2, use one named `edit` with `{"op":"track","track":9,"trim_db":-5}`. This sets the **total** trim, not a further −5 dB. Check the same strip over the same beats using `listen` before and after.
 
 Trim applies after either the gain ride or the static fader, including on buses. Omitted on disk or set to 0 dB means unity. Range −90…+12 dB; −90 is exact silence on the post-fader path, not a mute switch. Pre-fader sends and pre keys still receive signal. `trim_db` is not a Master field. `preview_trim_db` only attenuates an attached preview.
+
+### Raise the repeats, then bring them back
+
+Read `mix {track:9}` and `production {kind:"relay"}`. Confirm the track, song length, spare slot and phrase boundary. This example appends a quiet echo. It pushes feedback around beat 8, then returns it to 0.18 because the last point holds. Use live IDs, beats and revision.
+
+```json
+{
+  "name": "cadence_edit",
+  "arguments": {
+    "if_revision": 123,
+    "label": "Answer the phrase",
+    "edits": [{
+      "op": "insert", "track": 9, "kind": "relay", "mix": 0.15,
+      "params": {"feedback": 0.18},
+      "param_curve": {"key": "feedback", "points": [
+        {"beat": 0, "value": 0.18}, {"beat": 7, "value": 0.18},
+        {"beat": 8, "value": 0.48}, {"beat": 9, "value": 0.18}
+      ]}
+    }]
+  }
+}
+```
+
+For an existing Relay, use its current `index` instead of `kind` and omit `params` and `mix` to retain them. Check `slots[].param_automated` and `param_static`, then compare the same phrase and its tail. A moving control overrides the stored number. Each slot holds **one** parameter lane plus an independent wet curve. Changing keys replaces the parameter lane; omitting it preserves it. `param_curve:{"key":"feedback","points":[]}` clears only that lane, returning to the stored feedback. Null is invalid. Curves move with the slot.
+
+Insert points are absolute native values, not offsets. Use at most 4,096 strictly increasing song beats inside the session. `production` marks supported controls with `automation`. Relay `feedback` (0–0.9) and Stereo Field `width_pct` (0–200) interpolate linearly. Width can’t widen Mono. Precision EQ `hp_hz` (20–2,000) and `lp_hz` (500–22,000) interpolate logarithmically; **enter Hz**, and enable the matching `hp_slope` or `lp_slope` named by `requires`. Bypass still wins.
 
 ## Put a local sample under the controls
 

@@ -18,6 +18,7 @@ fn agent_mixing_guide() -> Reply {
     let examples = j_array([
         "{\"label\":\"Key bass from kick\",\"edits\":[{\"op\":\"duck\",\"track\":3,\"sidechain\":{\"source\":1,\"depth_db\":0,\"pre\":true}},{\"op\":\"insert\",\"track\":3,\"kind\":\"bus_comp\",\"params\":{\"external\":1,\"ratio\":2,\"range_db\":3}}]}",
         "{\"label\":\"Bring in the room\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"kind\":\"reverb\",\"mix_curve\":[{\"beat\":0,\"value\":0.04},{\"beat\":8,\"value\":0.2}]}]}",
+        "{\"label\":\"Answer the phrase\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"kind\":\"relay\",\"mix\":0.15,\"params\":{\"feedback\":0.18},\"param_curve\":{\"key\":\"feedback\",\"points\":[{\"beat\":0,\"value\":0.18},{\"beat\":7,\"value\":0.18},{\"beat\":8,\"value\":0.48},{\"beat\":9,\"value\":0.18}]}}]}",
         "{\"label\":\"Lower the ride\",\"edits\":[{\"op\":\"track\",\"track\":1,\"trim_db\":-6}]}",
         "{\"label\":\"Swap slots and bypass the second\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"index\":1,\"move_to\":0},{\"op\":\"insert\",\"track\":1,\"index\":1,\"bypass\":true}]}"
     ])
@@ -35,7 +36,9 @@ fn agent_cadenza() -> Reply {
 
 fn agent_command_examples(op: str) -> str {
     if op == "listen" { return "[{\"op\":\"listen\",\"start\":32,\"beats\":16,\"exact\":true,\"track\":1},{\"op\":\"listen\",\"range\":\"selection\",\"exact\":true},{\"op\":\"listen\",\"master_only\":true,\"section_beats\":16},{\"op\":\"listen\",\"master_only\":true,\"tail\":\"release\"}]" }
-    if op == "sounds" { return "[{\"op\":\"sounds\",\"query\":\"bass\",\"type\":\"preset\"},{\"op\":\"sounds\",\"type\":\"template\"},{\"op\":\"sounds\",\"type\":\"chain\"}]" }
+    if op == "sounds" { return "[{\"op\":\"sounds\",\"query\":\"bass\",\"type\":\"preset\"},{\"op\":\"sounds\",\"type\":\"template\"},{\"op\":\"sounds\",\"type\":\"mix\"},{\"op\":\"sounds\",\"type\":\"chain\"}]" }
+    if op == "save_chain" { return "[{\"op\":\"save_chain\",\"track\":1,\"name\":\"Air\"},{\"op\":\"save_chain\",\"name\":\"Master rack\"}]" }
+    if op == "recall_chain" { return "[{\"op\":\"recall_chain\",\"track\":3,\"name\":\"Air.cadence-chain\"},{\"op\":\"recall_chain\",\"name\":\"Master rack\"}]" }
     if op == "production" { return "[{\"op\":\"production\",\"kind\":\"bus_comp\"}]" }
     if op == "mix" { return "[{\"op\":\"mix\"},{\"op\":\"mix\",\"track\":1}]" }
     if op == "edit" { return "[{\"op\":\"edit\",\"label\":\"Lower reply\",\"edits\":[{\"op\":\"transpose\",\"clip\":2,\"semitones\":-12}]}]" }

@@ -87,6 +87,15 @@ def discovery(mcp):
     assert "previous" in tools["cadence_extension"]["inputSchema"]["properties"]
     assert "side" not in tools["cadence_listen"]["inputSchema"]["properties"]
     assert "propose" not in tools["cadence_recall_patch"]["inputSchema"]["properties"]
+    for op in ("save_chain", "recall_chain"):
+        spec = tools[f"cadence_{op}"]
+        assert not spec["annotations"]["readOnlyHint"]
+        assert set(spec["inputSchema"]["required"]) == {"if_revision", "name"}
+        assert set(spec["inputSchema"]["properties"]["track"]["type"]) == {"integer", "null"}
+        assert "if_revision" in mcp.call(op, False, name="Air")["error"]
+        assert "local file name" in mcp.call(op, False, if_revision=1, name="../Air")["error"]
+        assert "Launch Cadence" in mcp.call(op, False, if_revision=1, name="Air", track=None)["error"]
+    assert "mix" in tools["cadence_sounds"]["inputSchema"]["properties"]["type"]["enum"]
     imports = tools["cadence_import"]["inputSchema"]
     assert {"if_revision", "name"} <= set(imports["required"])
     assert imports["properties"]["alongside"]["items"]["type"] == "string"
@@ -484,10 +493,43 @@ def ideas(mcp, revision):
     return rev
 
 
+def my_chains(mcp, track, key):
+    before = mcp.call("project")
+    revision = before["revision"]
+    mcp.call("save_chain", name="Print", if_revision=revision)
+    curve = [dict(beat=0, value=.2), dict(beat=4, value=.6)]
+    edits = [dict(op="duck", track=track, sidechain=dict(source=key, depth_db=0)),
+             dict(op="inserts", track=track, effects=[
+                 dict(kind="bus_comp", params=dict(external=1), mix=.4, mix_curve=curve),
+                 dict(kind="relay", bypass=True)])]
+    setup = mcp.call("edit", label="Keyed rack", edits=edits, if_revision=revision)["revision"]
+    mcp.call("save_chain", False, name="Air", track=track, if_revision=revision)
+    saved = mcp.call("save_chain", name="Air", track=track, if_revision=setup)
+    assert saved["revision"] == setup
+    assert {"Air.cadence-chain", "Print.cadence-chain"} <= set(ctl("files")["data"]["chains"])
+    mcp.call("save_chain", False, name="Air.cadence-chain", track=track, if_revision=setup)
+    mcp.call("recall_chain", False, name="Air", track=None, if_revision=setup)
+    mcp.call("recall_chain", False, name="Air", track=key, if_revision=setup)
+    target = mcp.call("project")
+    assert target["revision"] == setup
+    applied = ctl("recall_chain", "name=Air.cadence-chain", f"track={track}", "--if-revision", str(setup))
+    assert applied["data"]["committed"] and applied["data"]["undo"]["author"] == "agent"
+    strip = mcp.call("mix", track=track)["data"]["tracks"][0]
+    comp, echo = strip["inserts"]
+    assert comp["mix"] == .4 and not comp.get("mix_curve") and echo["bypass"]
+    assert strip["routing"]["duck"]["source"] == key
+    step = mcp.call("undo", if_revision=applied["revision"])
+    assert mcp.call("project")["data"] == target["data"]
+    step = mcp.call("undo", if_revision=step["revision"])
+    assert mcp.call("project")["data"] == before["data"]
+    mcp.call("save_chain", name="Print", track=None, overwrite=True, if_revision=step["revision"])
+    print("Chains: guarded save, file list, static recall, wet removal, key refusal, named Undo, explicit overwrite.")
+
+
 def stock(mcp):
     library = mcp.call("library")["data"]
     bank = mcp.call("production")["data"]
-    songs = [row for row in library["songs"] if not row.get("template")]
+    songs = [row for row in library["songs"] if not row.get("template") and not row.get("mix")]
     presets = {row["name"]: row["patch"]["instrument"] for row in bank["presets"]}
     classic = [row for row in library["presets"] if row["name"] not in presets]
     assert [len(songs), len(classic), len(library["graphs"]), len(library["fx_graphs"])] == [6, 64, 7, 4]
@@ -497,11 +539,63 @@ def stock(mcp):
     templates = [row for row in library["songs"] if row.get("template")]
     assert mcp.call("sounds", type="template")["data"]["total"] == len(templates)
     assert mcp.call("sounds", type="song")["data"]["total"] == 6
+    mixes = [row for row in library["songs"] if row.get("mix")]
+    assert mcp.call("sounds", type="mix")["data"]["matches"] == [dict(row, type="mix") for row in mixes]
+    assert len(songs) + len(templates) + len(mixes) == len(library["songs"])
+    for row in mixes:
+        assert row["origin"] in {song["name"] for song in songs}
+        assert dict(row, type="mix") in mcp.call("sounds", type="mix", query=row["origin"])["data"]["matches"]
     assert mcp.call("sounds", type="chain")["data"]["total"] == len(bank["chains"])
     for row in bank["devices"]:
         assert mcp.call("production", kind=row["kind"])["data"]["devices"] == [row]
     assert "pcm_f32le" not in json.dumps(library)
     return bank
+
+
+def motion(mcp, track):
+    schema = ctl("describe", "insert")["schema"]["properties"]["param_curve"]
+    assert schema == ctl("describe", "inserts")["schema"]["properties"]["effects"]["items"]["properties"]["param_curve"]
+    supported = {row["properties"]["key"]["const"] for row in schema["oneOf"]}
+    assert supported == {"feedback", "width_pct", "hp_hz", "lp_hz"}
+    snapshot = mcp.call("project")
+    rev = snapshot["revision"]
+    ride = dict(key="feedback", points=[dict(beat=0, value=.18), dict(beat=2, value=.48), dict(beat=3, value=.18)])
+    wet = [dict(beat=0, value=.15), dict(beat=4, value=.2)]
+    slot = dict(kind="relay", mix=.1, mix_curve=wet, params=dict(feedback=.12), param_curve=ride)
+    action = dict(op="inserts", track=track, effects=[slot, dict(kind="oxide")])
+    def edit(index, **values):
+        return dict(op="insert", track=track, index=index, **values)
+
+    for bad in [None, dict(key="duck", points=wet), dict(key="feedback", points=wet[::-1]),
+                dict(key="feedback", points=[dict(beat=0, value=.901)])]:
+        mcp.call("edit", False, label="Invalid ride", if_revision=rev, edits=[action, edit(0, param_curve=bad)])
+    assert mcp.call("project") == snapshot
+    on = mcp.call("edit", label="Echo throw", if_revision=rev, edits=[action, edit(0, move_to=1)])
+    rev = on["revision"]
+    def strip():
+        return mcp.call("mix", track=track)["data"]["tracks"][0]
+
+    def tap():
+        return sp.check_output([EXE, "ctl", "listen", "start=0", "beats=6", f"track={track}", "preview_strip=true",
+                                "stereo=true", "exact=true", "--wav"], env=env)
+
+    moved = strip()
+    assert moved["inserts"][1]["param_curve"] == ride and moved["inserts"][1]["mix_curve"] == wet
+    assert moved["slots"][1]["param_automated"] == "feedback" and moved["slots"][1]["param_static"] == .12
+    printed = tap()
+    change = mcp.call("edit", label="Set fallback", if_revision=rev, edits=[edit(1, params=dict(feedback=.04))])
+    assert strip()["slots"][1]["param_static"] == .04 and tap() == printed
+    off = mcp.call("edit", label="Release feedback", if_revision=change["revision"],
+                   edits=[edit(1, param_curve=dict(key="feedback", points=[]))])
+    result = strip()
+    assert "param_automated" not in result["slots"][1] and result["inserts"][1]["mix_curve"] == wet
+    assert tap() != printed
+    rev = mcp.call("undo", if_revision=off["revision"])["revision"]
+    assert tap() == printed
+    rev = mcp.call("undo", if_revision=rev)["revision"]
+    mcp.call("undo", if_revision=rev)
+    assert mcp.call("project")["data"] == snapshot["data"]
+    print("Movement: descriptors, atomic refusal, two lanes on move, static fallback, audible release and exact Undo.")
 
 
 def fader_trim(mcp, track):
@@ -559,8 +653,12 @@ def production(mcp):
     fader_trim(mcp, tracks["Call sign"])
     rev = mcp.call("inspect")["revision"]
     kit, vox = tracks["Kick & snap"], tracks["Vox chops"]
+    my_chains(mcp, vox, kit)
+    rev = mcp.call("inspect")["revision"]
     sample = mcp.call("mix", track=vox)["data"]["tracks"][0]["patch"]["sample"]
     assert sample["frame_count"] > 0 and "pcm_f32le" not in sample
+    motion(mcp, tracks["Call sign"])
+    rev = mcp.call("inspect")["revision"]
     curve = [{"beat": 0, "value": 0.08}, {"beat": 6, "value": 0.24}]
     label = "Dry drums, rising plate"
     edits = [
