@@ -16,7 +16,13 @@ mkdir "$work/Cadence" "$work/products"
 git archive "$commit" -- cadence-native blood crates/stretch/vendor crates/clap/vst3 \
     crates/studio/assets/cadence.png crates/studio/tests/fixtures skills/cadence \
     ':(exclude,glob)**/*.rs' | tar -xf - -C "$work/Cadence"
-cp "$work/Cadence/blood/studio/README.md" "$work/Cadence/README.md"
+python3 - "$work/Cadence" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+doc = (root / "blood/studio/README.md").read_text()
+(root / "README.md").write_text(doc.replace("](../../skills/", "](skills/"))
+PY
 if find "$work/Cadence" \( -name '*.rs' -o -name 'Cargo.*' -o -type l \) -print | grep .; then
     echo "Unexpected source package content" >&2
     exit 1

@@ -29,6 +29,7 @@ llvmPackages.stdenv.mkDerivation {
       ))
       (repo + "/crates/stretch/vendor")
       (repo + "/crates/clap/vst3")
+      (repo + "/skills/cadence")
     ];
   };
   nativeBuildInputs = [
@@ -63,6 +64,7 @@ llvmPackages.stdenv.mkDerivation {
     ln -s ${sdk.fonts} $out/libexec/fonts
     ln -s ${sdk.licenses} $out/share/doc/licenses
     cp -r ${sdk.blood}/share/doc/blood $out/share/doc/blood
+    cp -r skills $out/share/cadence/skills
     cp crates/stretch/vendor/LICENSE.txt $out/share/doc/Signalsmith-Stretch.txt
     cp crates/stretch/vendor/signalsmith-linear/LICENSE.txt $out/share/doc/Signalsmith-Linear.txt
     cp blood/plugins/worker/clap/LICENSE $out/share/doc/CLAP.txt

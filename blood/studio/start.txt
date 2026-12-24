@@ -14,6 +14,13 @@ Use ./cadence-native ctl inspect to inspect the live document, and
 ./cadence-native mcp for the stdio agent bridge. Keep Example.score as a
 reference; open a writable copy if you want to edit the text.
 
+For an agent session, open skills/cadence/START.md. The built-in instruments,
+effects and how to shape them are in skills/cadence/references/production.md.
+No third-party plug-in or model is required to use these sounds.
+
+For audio from local MP4, MOV and M4A, this kit uses FFmpeg 6 or newer
+at /usr/bin/ffmpeg and /usr/bin/ffprobe. The other formats don't need them.
+
 Agent edits apply immediately. Ctrl+Z undoes a whole edit. Use History
 to name a checkpoint, return to an earlier version or choose a branch.
 Editing after Undo keeps both versions. History stays in your local library,

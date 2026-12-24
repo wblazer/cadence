@@ -67,6 +67,11 @@ for the client and server. A second terminal can run:
 ```
 
 `mcp` is a stdio bridge; the studio owns the document and local socket.
+For setup see [skills/cadence/START.md](../../skills/cadence/START.md).
+The [production reference](../../skills/cadence/references/production.md)
+describes instruments, effects and working with the live mixer. The same
+files ship in the binary kit under `skills/cadence` and in the Nix package
+under `share/cadence/skills/cadence`.
 For a private session without a window use `./cadence-native --serve
 --silent --blank`. `--silent` releases audio devices. It does not prevent
 an explicit offline export. Check `ctl describe` for supported commands.
@@ -119,6 +124,9 @@ Blood notation helper. After SDK setup use `CADENCE_BLOOD_OFFLINE=1` to
 forbid SDK downloads. On Nix, build `./blood/platform#native` from a Git
 checkout or `"path:$PWD?dir=blood/platform#native"` from unpacked source.
 Neither path builds a Cadence Rust crate or needs Cargo or rustc.
+From a Git branch, `blood/studio/release /absolute/new-folder` packages the
+committed HEAD only: Linux kit, native source, full Git history, and a
+three-file checksum manifest. Keep the full-history bundle private.
 
 ## Check
 
@@ -134,6 +142,8 @@ exe="$out/cadence-studio"
 blood/studio/build --host-only --test "$out"
 python3 -B blood/agent/check.py "$exe"
 python3 -B blood/imports/check.py "$exe"
+python3 -B blood/imports/check_movie.py "$exe"
+python3 -B blood/studio/check/production.py "$exe"
 python3 -B blood/imports/check_stretch.py "$exe"
 python3 -B blood/imports/check_relink.py "$exe"
 python3 -B blood/storage/check/linked.py "$exe"

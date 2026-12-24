@@ -103,6 +103,7 @@ def pack(tmp, out, label):
     versions = shared(stage)
     floor = audit(stage)
     shutil.copy2(studio / "launch", stage / "cadence-native")
+    shutil.copytree(root / "skills/cadence", stage / "skills/cadence")
     shutil.copyfile(blood / "score/Example.score", stage / "Example.score")
     shutil.copyfile(root / "crates/studio/assets/cadence.png", stage / "Cadence.png")
     catalog = blood / "catalog/assets"
