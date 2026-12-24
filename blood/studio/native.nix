@@ -4,6 +4,7 @@
   binutils-unwrapped,
   alsa-lib,
   libsndfile,
+  ffmpeg-headless,
   openssl,
   python3,
   rsync,
@@ -40,6 +41,8 @@ llvmPackages.stdenv.mkDerivation {
   buildInputs = [ alsa-lib libsndfile openssl ];
   postPatch = ''
     patchShebangs blood
+    substituteInPlace blood/imports/movie.c \
+      --replace-fail '"/usr/bin"' '"${lib.getBin ffmpeg-headless}/bin"'
   '';
   buildPhase = ''
     runHook preBuild

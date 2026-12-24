@@ -136,7 +136,7 @@ priv fn storage_slots(root: str) -> str needs { StorageOS } {
 priv fn storage_files(h: Host) -> Reply needs { StorageOS, std.sys.Fs } {
     let root = h.storage.root
     let projects = storage_list(h.projects,["cadence"])
-    let imports = storage_list("$root/imports",["wav","wave","flac","mp3","aif","aiff","aifc","ogg","oga","mid","midi"])
+    let imports = storage_list("$root/imports",["wav","wave","flac","mp3","aif","aiff","aifc","ogg","oga","mp4","mov","m4a","mid","midi"])
     let exports = storage_list("$root/exports",["wav","flac","mid","zip"])
     let patches = storage_list("$root/patches",["cadence-patch"])
     let slots = storage_slots(root)

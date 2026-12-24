@@ -49,10 +49,7 @@ fn imports_track(id: u64, title: str, index: u64, instrument: str, clip: str, sa
 fn imports_num(x: f64) -> str { std.json.encode<f64>(x) }
 
 fn imports_follows_audio(track: str) -> bool {
-    let patch = j_get(track,"patch")
-    let sample = j_get(patch,"sample")
-    j_u64(track,"sample_source") == 0 && (sample == "" || sample == "null") &&
-        (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler")
+    j_u64(track,"sample_source") == 0 && model_sampler(track)
 }
 
 fn imports_extend(project: str, clock: str, end: f64) -> str {
@@ -133,6 +130,44 @@ priv fn imports_open(parent: str, base: str) -> i32 needs { StorageOS } fails { 
     fd
 }
 
+priv fn imports_movie_info(fd: i32, mut info: [i64]) needs { ImportsIO } fails { ImportProblem } {
+    let probe = ImportsIO.movie(fd,0,0)
+    imports_require(probe != 0,"For local MP4, M4A or MOV use FFmpeg 6+ with ffprobe, or choose WAV")?
+    defer { ImportsIO.movie_close(probe) }
+    let data: [u8;4096] = [0u8;4096]
+    let size = ImportsIO.movie_read(probe,mut data)
+    imports_require(size > 0 && size < 4096,"Cannot read this movie. Use a local MP4, M4A or MOV with audio.")?
+    let json = std.text.from_utf8_slice(data[0..size.to_u64()]) ?? ""
+    let streams = j_items(j_get(json,"streams"))
+    imports_require(j_valid(json) && streams.len() == 1,"No audio stream in this movie")?
+    let audio = streams[0]
+    let packets = j_items(j_get(json,"packets"))
+    imports_require(packets.len() == 1,"Missing audio packets")?
+    let skip = 0u64
+    for item in j_items(j_get(packets[0],"side_data_list")) {
+        if j_get(item,"skip_samples") != "" { skip = j_u64(item,"skip_samples") }
+    }
+    imports_require(skip <= 536870906,"Invalid audio priming")?
+    let codec = j_str(audio,"codec_name")
+    imports_require(model_in(codec,"aac alac pcm_s16le pcm_s16be pcm_s24le pcm_s24be pcm_s32le pcm_s32be pcm_f32le pcm_f32be"),"Use AAC, ALAC or PCM audio in MP4, M4A or MOV")?
+    let rate = std.num.parse_u64(j_str(audio,"sample_rate")) ?? 0u64
+    let channels = j_u64(audio,"channels")
+    imports_require(rate >= 8000 && rate <= 192000 && (channels == 1 || channels == 2),"Use mono or stereo at 8–192 kHz")?
+    let time = j_str(audio,"time_base").split("/")
+    imports_require(time.len() == 2,"Missing audio time base")?
+    let num = std.num.parse_u64(time[0]) ?? 0u64
+    let den = std.num.parse_u64(time[1]) ?? 0u64
+    let ticks = j_u64(audio,"duration_ts")
+    imports_require(num > 0 && den > 0 && ticks > 0,"No timed audio in this movie")?
+    let frames = (ticks.to_f64()*num.to_f64()*rate.to_f64()/den.to_f64()).round()
+    imports_require(frames >= 1.0 && frames <= 536870906.0,"Use a recording that fits in a 4 GiB stereo WAV")?
+    info[0] = frames.to_i64()
+    info[1] = rate.to_i64()
+    info[2] = channels.to_i64()
+    info[3] = skip.to_i64()
+    info[4] = 1
+}
+
 priv fn imports_audio(parent: str, base: str, ext: str, cache: str, title: str, mut budget: u64, mut peaks: Vec<ViewDiskPeaks>) -> (str,f64) needs { HostIO } fails { ImportProblem } {
     let fd = imports_open(parent,base)?
     defer { StorageOS.close(fd) }
@@ -140,22 +175,31 @@ priv fn imports_audio(parent: str, base: str, ext: str, cache: str, title: str, 
     let size = StorageOS.size(fd)
     imports_require(stamp != "" && size > 0 && size <= 4294967296i64,"Choose a non-empty file up to 4 GiB")?
     let info: [i64;5] = [0i64;5]
-    let decoder = ImportsIO.decoder(fd,mut info)
-    imports_require(decoder != 0,"Cannot decode $title. Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI.")?
-    defer { ImportsIO.close(decoder) }
-    imports_spec(fd,ext,info[3].to_u64(),size.to_u64())?
+    let movie = model_in(ext,"mp4 mov m4a")
+    if movie { imports_movie_info(fd,mut info)? }
+    let decoder = if movie { ImportsIO.movie(fd,info[0].to_u64(),info[3].to_u64()) } else { ImportsIO.decoder(fd,mut info) }
+    imports_require(decoder != 0,if movie { "For MP4, M4A or MOV use FFmpeg 6+ with ffprobe, or choose WAV" } else { "Cannot decode $title. Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI." })?
+    defer { if movie { ImportsIO.movie_close(decoder) } else { ImportsIO.close(decoder) } }
+    if !movie { imports_spec(fd,ext,info[3].to_u64(),size.to_u64())? }
     imports_require(info[2] == 1 || info[2] == 2,"${info[2]} channels · Use mono or stereo")?
     imports_require(info[0] > 0 && info[1] > 0 && info[4] == 1,"Empty or incomplete recording")?
     let rate = info[1].to_u64()
     let frames = info[0].to_u64()
     let sink = ImportSink {}
     defer { imports_clean(mut sink) }
-    imports_begin(mut sink,cache,rate,frames,budget)?
+    imports_begin(mut sink,cache,rate,frames,if movie { imports_min(budget,96000) } else { budget })?
     let buf = std.bytes.Bytes.zeroed(262144)
     while sink.count < frames {
         let count = imports_min(frames-sink.count,32768)
+        if movie {
+            let span = count*info[2].to_u64()*4
+            let chunk = buf.slice_mut(0,span)
+            imports_require(ImportsIO.movie_read(decoder,mut chunk) == span.to_i64(),"Damaged or incomplete movie audio")?
+        } else {
+            let chunk = buf.slice_mut(0,count*8)
+            imports_require(ImportsIO.decode(decoder,mut chunk,count) == count.to_i64(),"Damaged or incomplete $title")?
+        }
         let data = buf.slice_mut(0,count*8)
-        imports_require(ImportsIO.decode(decoder,mut data,count) == count.to_i64(),"Damaged or incomplete $title")?
         if info[2] == 1 {
             let i = count
             while i > 0 {
@@ -170,7 +214,8 @@ priv fn imports_audio(parent: str, base: str, ext: str, cache: str, title: str, 
         imports_append(mut sink,data)?
     }
     let extra: [u8;8] = [0u8;8]
-    imports_require(ImportsIO.decode(decoder,mut extra,1) == 0,"Recording length changed")?
+    let more = if movie { ImportsIO.movie_read(decoder,mut extra) } else { ImportsIO.decode(decoder,mut extra,1) }
+    imports_require(more == 0,"Recording length changed")?
     let sample = imports_finish(mut sink,cache,title,mut peaks)?
     imports_require(stamp == imports_stamp(fd),"Source changed during import")?
     if sink.fd < 0 { budget -= frames }
@@ -241,7 +286,7 @@ priv fn imports_one(h: Host, mut batch: ImportBatch, file: str, chosen: bool, st
     let ext = std.text.lower(base[split..base.len()])
     let title = imports_title(base[0..split-1],"Imported")
     let midi = ext == "mid" || ext == "midi"
-    imports_require(midi || " wav wave flac aif aiff aifc ogg oga mp3 ".contains(" $ext ") && !ext.contains(" "),"Use WAV, FLAC, MP3, AIFF, Ogg Vorbis or MIDI")?
+    imports_require(midi || model_in(ext,"wav wave flac aif aiff aifc ogg oga mp3 mp4 mov m4a"),"Use WAV, FLAC, MP3, AIFF, Ogg Vorbis, MP4, MOV, M4A or MIDI")?
     imports_require(!midi || (!stacked && track == 0 && !sampler),"Import MIDI separately onto new tracks")?
     if !stacked { batch.label = if sampler { "Sampler · $title" } else { "Import $title" } }
     if midi {
