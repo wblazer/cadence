@@ -163,9 +163,16 @@ fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffec
     } else {
         for c in 0u64..2u64 { main[c] = (main[c] + click) * state.gain }
     }
+    if state.capture != 0 { mix_meter_frame(mut state, mut effects, mut mem) }
     if state.latency != 0 {
         let stamp = state.clock_input
-        return mix_protect(mut state, mut effects[end].dynamics, mut mem, mut strips, mut lanes, main, stamp)
+        let measuring = state.capture == 1 && state.safety.detector.written == state.latency
+        let output = mix_protect(mut state, mut effects[end].dynamics, mut mem, mut strips, mut lanes, main, stamp)
+        if measuring {
+            let gain = effects[end].dynamics.env.gain
+            mix_meter_min(mut effects[end], gain)
+        }
+        return output
     }
     mix_guard(mut state, main)
 }

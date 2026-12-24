@@ -150,9 +150,15 @@ priv fn mix_insert(mut e: MixEffect, mut mem: [f32], x: [f32; 2], key: [f32; 2],
         MIX_PHASER => { y = mix_phaser(mut e, x, sr) },
         MIX_EQ => { y = mix_eq(mut e.tone_stack, x) },
         MIX_FIELD => { y = mix_field(mut e.tone_stack, x) },
-        MIX_BUS | MIX_DYNAMIC => { y = mix_compress(mut e.dynamics, x, key) },
+        MIX_BUS | MIX_DYNAMIC => {
+            e.tap_wet = wet
+            y = mix_compress(mut e.dynamics, x, key)
+        },
         MIX_CLIP => { y = mix_clip(e.dynamics, x) },
-        MIX_LIMIT => { y = mix_limit(mut e.dynamics, x) },
+        MIX_LIMIT => {
+            e.tap_wet = wet
+            y = mix_limit(mut e.dynamics, x)
+        },
         _ => {
             if e.kind < MIX_SPATIAL { return x }
             y = space_process(mut e, mut mem, x, beat, sr, smooth)

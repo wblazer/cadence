@@ -24,6 +24,9 @@ pub struct MixState {
     clock_ready: u8 = 0
     clock_input: f64 = 0.0
     audible: f64 = 0.0
+    capture: u8 = 0
+    meter_base: u64 = 0
+    meter_frames: u64 = 0
     safety: MixSafety = MixSafety {}
 }
 
@@ -181,6 +184,7 @@ fn mix_reset(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffec
     state.guard_input = 0.0
     state.preroll = state.latency
     state.clock_ready = 0
+    state.meter_frames = 0
     if state.latency > 0 { mix_safety_reset(mut state.safety) }
     mix_clear(mut state.echo)
     mix_clear(mut state.space)

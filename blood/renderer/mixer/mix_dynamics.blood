@@ -41,6 +41,7 @@ priv fn mix_rate(ms: f32, sr: f32) -> f64 needs { MixMath } {
 }
 
 priv fn mix_dynamics_init(mut d: MixDynamics, kind: u8, p: std.json.DocNode, sr: f32) needs { Math, MixMath } {
+    d = MixDynamics {}
     if kind == MIX_CLIP || kind == MIX_LIMIT {
         d.input = mix_db(mix_param(p, "input_db", 0.0, -18.0, 24.0))
         d.threshold = mix_db(mix_param(p, "ceiling_db", -1.0, -18.0, 0.0))
