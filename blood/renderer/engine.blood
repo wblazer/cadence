@@ -29,7 +29,7 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
         meter_decay: 1.0 - coeff(0.31, rate),
     }
     if length < 0.25 || length > 16384.0 || s.loop_start < 0.0 || s.loop_start >= s.loop_end || s.loop_end > length { return 0 }
-    if !mix_prepare(root, rate, mut mix[0], mut strips, mut effects, mut wires, mem.len()) { return 0 }
+    if !mix_prepare(root, rate, mut mix[0], mut strips, mut effects, mut wires, mut mem) { return 0 }
     let offset = 0u64
     s.stream.reader = reader
     if !media_bank(root, dir, cache, missing, reader, mut sources, mut pcm, mut offset) { return 3 }
@@ -45,7 +45,7 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
     while scan.next(rows) is Option.Some(r) {
         if truth(r, "solo") { muting = true }
     }
-    let tail = 4.0f64
+    let tail = mix[0].tail.max(4.0)
     let swing = real(root, "swing", 0.0).to_f64()
     let pi = 0u64
     let gi = 0u64
@@ -135,6 +135,7 @@ pub fn release_at(mut session: [Session], tempi: [Tempo], end: f64) -> u64 needs
 
 priv fn reset_audio(mut s: Session) {
     declick(mut s)
+    s.draining = 0
     s.active = 0
     s.tail_frame = 0
     s.stream.hold = 0
@@ -209,12 +210,12 @@ pub fn live_expression(tracks: [Track], mut lanes: [MixLane], mut voices: [Playe
     }
 }
 
-priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64) {
+priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64, latency: u64) {
     let fading = s.fade < 1.0
     if fading { s.fade = (s.fade + 1.0 / (0.003 * s.sr)).min(1.0) }
     let tail = 1.0f32
     if s.offline != 0 {
-        let tick = s.tick - std.num.min(s.tick, s.plugins.delay)
+        let tick = s.tick - std.num.min(s.tick, s.plugins.delay + latency)
         tail = if tick >= s.frames { 0.0 } else { ((s.frames - tick - 1).to_f32() / (s.sr * 0.08)).min(1.0) }
     }
     for ch in 0..2 {
@@ -238,7 +239,11 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             for i in frame * 2..out.len() { out[i] = 0.0 }
             return
         }
-        let wrap_now = s.playing != 0 && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
+        let running = s.playing != 0
+        let wrap_now = running && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
+        if running && s.playing == 0 && mix[0].latency != 0 && s.isolated == 0 {
+            s.draining = mix[0].latency + s.plugins.delay
+        }
         let control = wrap_now || (s.tick & 31) == 0 || s.snap != 0 || s.stream.control != 0
         let delayed = if control && s.plugins.delay != 0 { plugins_delayed(s, alignment) } else { s.beat }
         for i in 0..tracks.len() {
@@ -326,7 +331,15 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
         } else {
             let tempo = if delayed != s.beat { tempo_index(tempi, delayed, false) } else { s.tempo }
             let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, mut lanes, mut grid, mix_beat, tempi[tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
-            finish(mut s, mixed, mut out, frame * 2)
+            if s.draining > 0 { s.draining -= 1 }
+            if mix[0].preroll > 0 && (s.offline != 0 || running || s.draining > 0) {
+                mix[0].preroll -= 1
+                s.tick += 1
+                s.snap = 0
+                advance(mut s, tempi)
+                continue
+            }
+            finish(mut s, mixed, mut out, frame * 2, mix[0].latency)
         }
         if s.plugins.skip > 0 { s.plugins.skip -= 1 } else { frame += 1 }
         s.snap = 0
@@ -339,7 +352,20 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
     if cmd == 0 {
         render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, mut grid, mut regions, takes, picks, pcm, mut pages, mut racks, mut alignment, mut out)
     } else {
-        if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length) {
+        if mix[0].latency != 0 && session[0].isolated == 0 {
+            if cmd == 2 && session[0].playing == 0 {
+                mix[0].preroll = mix[0].latency
+                session[0].draining = 0
+            }
+            if (cmd == 3 || cmd == 4) && (session[0].playing != 0 || session[0].draining != 0) {
+                let at = session[0].audible_beat
+                locate(mut session[0], tempi, at)
+                session[0].error = 0.0
+                session[0].after_loop = flag(at >= session[0].loop_end)
+                session[0].cursor = note_cursor(notes, session[0].events, at)
+            }
+        }
+        if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length && session[0].playing == 0) {
             plugins_reset(mut session[0], mut racks)
             mix_reset(mut mix[0], mut strips, mut effects)
             mix_clear_taps(mut mix[0], mut lanes)
@@ -348,5 +374,8 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
         transport(mut session[0], tracks, mut lanes, notes, tempi, meters, points, mut voices, cmd, id, key, value)
     }
     session[0].audible_beat = if session[0].playing != 0 { plugins_delayed(session[0], alignment) } else { session[0].beat }
+    if (session[0].playing != 0 || session[0].draining != 0) && session[0].isolated == 0 && mix[0].latency != 0 && mix[0].clock_ready != 0 && mix[0].preroll == 0 {
+        session[0].audible_beat = mix[0].audible
+    }
     1
 }

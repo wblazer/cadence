@@ -161,7 +161,7 @@ uint64_t cadence_renderer_release_at(CadenceRenderer *r, double end_beat) {
 }
 size_t cadence_renderer_tracks(const CadenceRenderer *r) { return r->layout.tracks; }
 double cadence_renderer_beat(const CadenceRenderer *r) { return r->session.audible_beat; }
-int cadence_renderer_playing(const CadenceRenderer *r) { return r->session.playing; }
+int cadence_renderer_playing(const CadenceRenderer *r) { return r->session.playing || r->session.draining; }
 double cadence_renderer_seconds_at(const CadenceRenderer *r, double beat) {
     return cadence_audio_seconds(r->tempi, r->layout.tempos, beat);
 }
