@@ -97,7 +97,10 @@ fn agent_mix(h: Host, cmd: str) -> Reply {
 }
 
 priv fn agent_sound_summary(group: str, source: str) -> str {
-    if group == "songs" { return j_set(source,"type",if j_bool(source,"template") { "\"template\"" } else { "\"song\"" }) }
+    if group == "songs" {
+        let kind = if j_bool(source,"template") { "template" } else if j_bool(source,"mix") { "mix" } else { "song" }
+        return j_set(source,"type",j_quote(kind))
+    }
     if group == "presets" { return j_set(source,"type","\"preset\"") }
     if group == "devices" { return agent_pick(source,"type name kind category about") }
     let kinds: Vec<str> = []
@@ -128,7 +131,7 @@ fn agent_sounds(mut h: Host, cmd: str) -> Reply needs { StorageOS, std.sys.Env }
             let row = agent_sound_summary(group,source)
             if filter != "" && filter != j_str(row,"type") { continue }
             if !words.is_empty() {
-                let text = std.text.lower("${j_str(row,"name")} ${j_str(row,"category")} ${j_str(row,"about")} ${j_str(row,"instrument")} ${j_str(row,"kind")} ${j_get(row,"kinds")}")
+                let text = std.text.lower("${j_str(row,"name")} ${j_str(row,"origin")} ${j_str(row,"category")} ${j_str(row,"about")} ${j_str(row,"instrument")} ${j_str(row,"kind")} ${j_get(row,"kinds")}")
                 if j_bool(row,"requires_duck_source") { text.push(" external key sidechain duck") }
                 let keep = true
                 for word in words { if !text.contains(word) { keep = false; break } }

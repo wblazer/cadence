@@ -481,7 +481,7 @@ def ideas(mcp, revision):
 def stock(mcp):
     library = mcp.call("library")["data"]
     bank = mcp.call("production")["data"]
-    songs = [row for row in library["songs"] if not row.get("template")]
+    songs = [row for row in library["songs"] if not row.get("template") and not row.get("mix")]
     presets = {row["name"]: row["patch"]["instrument"] for row in bank["presets"]}
     classic = [row for row in library["presets"] if row["name"] not in presets]
     assert [len(songs), len(classic), len(library["graphs"]), len(library["fx_graphs"])] == [6, 64, 7, 4]
@@ -491,6 +491,12 @@ def stock(mcp):
     templates = [row for row in library["songs"] if row.get("template")]
     assert mcp.call("sounds", type="template")["data"]["total"] == len(templates)
     assert mcp.call("sounds", type="song")["data"]["total"] == 6
+    mixes = [row for row in library["songs"] if row.get("mix")]
+    assert mcp.call("sounds", type="mix")["data"]["matches"] == [dict(row, type="mix") for row in mixes]
+    assert len(songs) + len(templates) + len(mixes) == len(library["songs"])
+    for row in mixes:
+        assert row["origin"] in {song["name"] for song in songs}
+        assert dict(row, type="mix") in mcp.call("sounds", type="mix", query=row["origin"])["data"]["matches"]
     assert mcp.call("sounds", type="chain")["data"]["total"] == len(bank["chains"])
     for row in bank["devices"]:
         assert mcp.call("production", kind=row["kind"])["data"]["devices"] == [row]

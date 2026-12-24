@@ -40,7 +40,8 @@ Check `ok`, `data.committed`, label and new `revision`. Repeat steps 2 and 4. Di
 
 | Need | Read or change |
 | --- | --- |
-| Start empty | `sounds {type:"template"}` lists ready-to-record setups. `type:"song"` lists performances. `song {name,if_revision}` opens either as a detached document. |
+| Find a session | `sounds {type:"template"}` lists empty setups. `type:"song"` lists originals. `type:"mix"` finds produced variants; `origin` names the original. `song {name,if_revision}` opens a detached document and replaces your current session. Save dirty work first. |
+| Compare two mixes | Read the variant and its `origin` separately with `mix`, then `listen` over matching beats. Compare the racks, keys and automation. Use `preview_trim_db` to level-match, not a fader edit. Don’t assume track IDs or arrangement lengths match. |
 | Search by role or style | `sounds {query:"drums",type:"chain"}`, `sounds {query:"garage"}`, `sounds {type:"instrument"}`. Words match together; try one broader word if empty. Follow `next_offset` until null. |
 | Identify a control | `production {kind:…}` for one production device. `params[].key` is the wire name; use the stated units, min, max and step. Choices are **zero-based numbers**. `group` labels a panel, `common` lists standard patch fields. `describe effects` covers classic processors. |
 | Keep the performance | `preset` replaces a patch. A following `patch` merges sparse `params`. Changing `instrument` clears old device settings; `tone`, `motion`, `width`, etc. are **patch fields**, not `params`. Check automation and the first native instrument plug-in before changing voices. |

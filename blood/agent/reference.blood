@@ -33,7 +33,7 @@ fn agent_cadenza() -> Reply {
 
 fn agent_command_examples(op: str) -> str {
     if op == "listen" { return "[{\"op\":\"listen\",\"start\":32,\"beats\":16,\"exact\":true,\"track\":1},{\"op\":\"listen\",\"range\":\"selection\",\"exact\":true},{\"op\":\"listen\",\"master_only\":true,\"section_beats\":16},{\"op\":\"listen\",\"master_only\":true,\"tail\":\"release\"}]" }
-    if op == "sounds" { return "[{\"op\":\"sounds\",\"query\":\"bass\",\"type\":\"preset\"},{\"op\":\"sounds\",\"type\":\"template\"},{\"op\":\"sounds\",\"type\":\"chain\"}]" }
+    if op == "sounds" { return "[{\"op\":\"sounds\",\"query\":\"bass\",\"type\":\"preset\"},{\"op\":\"sounds\",\"type\":\"template\"},{\"op\":\"sounds\",\"type\":\"mix\"},{\"op\":\"sounds\",\"type\":\"chain\"}]" }
     if op == "production" { return "[{\"op\":\"production\",\"kind\":\"bus_comp\"}]" }
     if op == "mix" { return "[{\"op\":\"mix\"},{\"op\":\"mix\",\"track\":1}]" }
     if op == "edit" { return "[{\"op\":\"edit\",\"label\":\"Lower reply\",\"edits\":[{\"op\":\"transpose\",\"clip\":2,\"semitones\":-12}]}]" }
