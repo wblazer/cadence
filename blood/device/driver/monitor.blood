@@ -1,0 +1,56 @@
+namespace cadence_device
+
+struct Monitor {
+    song: u64 = 0
+    mode: u32 = 0
+    remaining: u32 = 0
+    weights: [f32; 4] = [1.0, 0.0, 0.0, 0.0]
+    bass: f32 = 0.0
+    treble: f32 = 0.0
+}
+
+fn listen(mut m: Monitor, mut samples: [f32], rate: u32, song: u64, mode: u32) {
+    if song != m.song { m = Monitor { song: song } }
+    if mode != m.mode {
+        m.mode = mode
+        m.remaining = rate / 125
+    }
+    if mode == 0 && m.remaining == 0 { return }
+    let bass_cut = std.f32.PI * 220.0
+    let treble_cut = std.f32.PI * 4600.0
+    let hp = bass_cut / (rate.to_f32() + bass_cut)
+    let lp = treble_cut / (rate.to_f32() + treble_cut)
+    for i in 0u64..(samples.len() / 2) {
+        if m.remaining > 0 {
+            let step = 1.0f32 / m.remaining.to_f32()
+            for j in 0u64..4u64 {
+                let target = if j == mode.to_u64() { 1.0f32 } else { 0.0f32 }
+                m.weights[j] = if m.remaining == 1 { target } else { m.weights[j] + step*(target-m.weights[j]) }
+            }
+            m.remaining -= 1
+            if mode == 0 && m.remaining == 0 {
+                m = Monitor { song: song }
+                return
+            }
+        }
+        let l = samples[2*i]
+        let r = samples[2*i+1]
+        let mid = l*0.5 + r*0.5
+        let side = l*0.5 - r*0.5
+        let small = 0.0f32
+        if m.weights[3] > 0.0 && mid.is_finite() {
+            let low = hp*(mid-m.bass)
+            let high = mid-(m.bass+low)
+            m.bass += 2.0*low
+            let band = lp*(high-m.treble)
+            small = m.treble+band
+            m.treble += 2.0*band
+        } else {
+            m.bass = 0.0
+            m.treble = 0.0
+        }
+        let dual = mid*m.weights[1] + side*m.weights[2] + small*m.weights[3]
+        samples[2*i] = l*m.weights[0] + dual
+        samples[2*i+1] = r*m.weights[0] + dual
+    }
+}

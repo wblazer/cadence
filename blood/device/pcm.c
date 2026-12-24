@@ -32,6 +32,8 @@ typedef struct {
 static Command queue[256];
 static uint64_t command_song[256];
 static atomic_uint head, tail;
+static atomic_uint listen_mode;
+_Static_assert(ATOMIC_INT_LOCK_FREE == 2, "lock-free monitor required");
 static size_t dispatched;
 static Stream *live, *retired, *active;
 static _Atomic(Stream *) pending, adopted;
@@ -153,6 +155,10 @@ uint64_t cadence_device_begin(Command *commands, size_t cap) {
 
 uint64_t cadence_device_count(void) { return dispatched; }
 
+void cadence_device_monitor(uint32_t mode) { listen_mode = mode <= 3 ? mode : 0; }
+uint32_t cadence_device_listen_mode(void) { return listen_mode; }
+uint64_t cadence_device_song(void) { return active->song; }
+
 int32_t cadence_device_render(uint64_t r, float *samples, size_t n) {
     CadenceRenderer *renderer = (CadenceRenderer *)(uintptr_t)r;
     cadence_renderer_render(renderer, samples, n/2);
@@ -247,7 +253,7 @@ int32_t cadence_device_submit(const float *samples, size_t n) {
 
 static void *output_thread(void *arg) {
     (void)arg;
-    cadence_device_output_loop(block);
+    cadence_device_output_loop(block, hz);
     if (!quitting) lost = 1;
     reading = 0;
     exited = 1;
@@ -319,6 +325,7 @@ static void publish_stream(Stream *s, int replace, int reconnect) {
         cadence_renderer_plan_edit(live->renderer, s->renderer);
     retired = live;
     live = s;
+    if (replace || reconnect) cadence_device_monitor(0);
     pending = s;
     free_stream(unused);
 }
