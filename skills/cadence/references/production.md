@@ -1,0 +1,106 @@
+# Production: a reversible session
+
+Pick the moment that tells you whether the change worked. A roomy lead might need space **between** words, not a longer tail over every word. A flat drop might need less sustain in the preceding section, not another limiter. Check a sparse passage as well as the busiest one. Keep the performance intact unless the brief says otherwise.
+
+## A first pass on Apricot Radio
+
+Use a copy of the factory song. The **Kick & snap** and **Heel bass** tracks overlap in the first eight beats. Try a shorter kick, then narrow the bass dip to the kick’s body. Check whether the bass recovers between hits. The following uses the factory IDs, not track numbers; look them up again in the current session.
+
+1. `cadence_inspect {}` → song, selection, `revision`, `dirty`, current `version`. If you’re not already in the right song, **do not switch away from unsaved work**. The rest of this page omits `cadence_` and uses argument shorthand. Pin dependent calls with `if_revision`.
+2. `mix {}` → master and channel summaries. `mix {track:280}` and `mix {track:719}` → full racks. Check that 280 is the kit and 719 is the bass. Check for an existing key, which `duck` would replace. Here the bass already has one insert, so appending a one-slot chain makes **index 1**.
+3. `sounds {type:"preset",query:"club"}` → exact preset name. `sounds {type:"chain",query:"kick"}` → candidate chains. `sounds {name:"Bass · Kick Pocket"}` → exact processor settings. `production {kind:"alloy"}` and `production {kind:"dynamic_eq"}` → real controls. The latter chain needs an external key.
+4. `listen {start:0,beats:8,exact:true,track:719}` → mix and detailed bass tap. Save the bounds, mix and bass readings. Listen to a short extract with `audio:true,stereo:true` in an audio-capable client, or monitor the song yourself.
+5. Use the **current** revision in one `cadence_edit` call:
+
+```json
+{
+  "label": "Kick pocket",
+  "if_revision": 123,
+  "edits": [
+    {"op":"preset","track":280,"name":"Redline Club"},
+    {"op":"patch","track":280,"patch":{"params":{"kick_ms":290,"hat_db":-2}}},
+    {"op":"duck","track":719,"sidechain":{"source":280,"pre":true,"depth_db":0}},
+    {"op":"chain","track":719,"name":"Bass · Kick Pocket","append":true},
+    {"op":"insert","track":719,"index":1,"params":{"freq_hz":70,"range_db":3}}
+  ]
+}
+```
+
+This changes the **whole kit**, not just one pad. To keep an existing Alloy kit, omit `preset` and tweak only the relevant controls. The key is the whole source strip, not an isolated kick. A separate kick track gives finer control. `depth_db:0` avoids extra broadband ducking; `external:1` on the insert listens to the routed source. An inactive or silent key can leave the processor doing nothing. `max_reduction_db` measures the **strip duck**, so zero here is expected. Compare against a bypassed insert rather than inferring the amount of dynamic EQ from that field.
+
+Check `ok`, `data.committed`, label and new `revision`. Repeat steps 2 and 4. Did the intended instrument and key change? Did an unrelated part vanish? Does the kick have definition without the low end disappearing? Adjust monitoring level to compare; don’t keep a louder version just because it’s louder.
+
+**Back out:** verify `history` still shows this edit at the top. `undo {if_revision:…}` reverses the batch. Edit from there for another branch. `versions` lists IDs; `restore {version:…,if_revision:…}` visits either branch. Use `versions.return_version` to get back. The revision is the concurrency guard, **not** the version to recall. On stale or missing replies, read the actual state and history first; never retry blindly.
+
+## Find and shape a sound
+
+| Need | Read or change |
+| --- | --- |
+| Start empty | `sounds {type:"template"}` lists ready-to-record setups. `type:"song"` lists performances. `song {name,if_revision}` opens either as a detached document. |
+| Search by role or style | `sounds {query:"drums",type:"chain"}`, `sounds {query:"garage"}`, `sounds {type:"instrument"}`. Words match together; try one broader word if empty. Follow `next_offset` until null. |
+| Identify a control | `production {kind:…}` for one production device. `params[].key` is the wire name; use the stated units, min, max and step. Choices are **zero-based numbers**. `group` labels a panel, `common` lists standard patch fields. `describe effects` covers classic processors. |
+| Keep the performance | `preset` replaces a patch. A following `patch` merges sparse `params`. Changing `instrument` clears old device settings; `tone`, `motion`, `width`, etc. are **patch fields**, not `params`. Check automation and the first native instrument plug-in before changing voices. |
+| Save your settings | `save_patch {track,name,if_revision}` saves the sound, inserts and shared send amounts. `recall_patch` replaces them in one Undo. It does not recreate another track’s key wiring. For FX alone, copy complete `inserts` objects from `mix {track:…}` without copying the patch. |
+
+**Start at the source.** On an existing bass performance, compare **Foundation Sub** (Ember) with **Silverline** (Arc) at similar level. If the sub disappears on a small speaker, try more Morph before boosting lows. On an existing keys part, **Golden Tines** (Felt) lets you shorten the ring at the instrument rather than gating the whole mix. Read `production` by kind (`ember`, `arc`, `felt`) for the actual mapping. Legato glide responds to overlapping notes; a patch won’t create overlap.
+
+## Work the rack
+
+The following are individual items **inside** `edits`. Read the desk first. Slots are zero-based and shift after a move or removal. Use the **resulting** index for subsequent operations. A rack holds six slots. **Omit `track` only for Master.**
+
+| Intention | Edit |
+| --- | --- |
+| Append a processor | `{"op":"insert","track":9,"kind":"atrium","mix":0.12,"params":{"predelay_ms":32}}` |
+| Change one control | `{"op":"insert","track":9,"index":0,"params":{"decay_s":1.4}}` |
+| Move the second slot before the first | `{"op":"insert","track":9,"index":1,"move_to":0}` |
+| Bypass without losing settings | `{"op":"insert","track":9,"index":0,"bypass":true}` |
+| Delete one slot | `{"op":"insert","track":9,"index":0,"remove":true}` |
+| Swap the whole rack | `{"op":"chain","track":9,"name":"Velvet Plate"}` |
+| Replace explicitly | `{"op":"inserts","track":9,"effects":[{"kind":"oxide","mix":0.27,"params":{"drive_db":2}}]}` |
+
+`chain` replaces by default; `append:true` preserves existing inserts. `inserts` **replaces everything**, including curves, and `effects:[]` clears the rack. For a single-device swap, append the new device, move it and remove the old one, or remove first if full. Keep related operations in one batch.
+
+### Different ways to make space
+
+- **Pop / close vocal.** Place Dynamic EQ before brightening or saturation. Use its detector listen mode to find the consonants, then turn `listen` back to 0 in the mix. Start with only a few dB of reduction. A darker plate with 30–60 ms pre-delay can keep the word clear. Check the end of the phrase, not just the loudest syllable.
+- **House / garage.** Shorten the kick before compressing the whole bass line. For more movement use `duck` with a nonzero depth **instead** of double-keying. Try a recovery shorter than the gap between hits. At constant BPM a quarter is `60000 / BPM` ms. Listen across a tempo change before fixing the release.
+- **Indie / live kit.** Keep dry transients. Try a wet parallel return with `add_bus {id:NEW,tracks:[ID],return_fx:"bus_comp"}` and set the level with `send {track:ID,target:NEW,db:-18,pre:false}`. Use the live `next_id` for NEW. Without `return_fx`, `add_bus` groups the main outputs instead. Listen for cymbals surging on every kick.
+- **Dub / spacious electronic.** Let a filtered Relay echo pick up a phrase ending. For an insert, automate wet amount in **absolute song beats**, not clip time. A wet curve changes what comes out; it doesn’t stop dry material feeding the effect. For a true send throw use a dedicated return and control the feed separately.
+- **Wide pads / acoustic layers.** Check mono before adding width. Try Stereo Field’s bass mono near the range where the side energy competes with bass; bypass and compare. Widen only if the center and attacks survive. Use a high-pass on the **Side** component of Precision EQ when the mid needs to keep its weight.
+
+Example wet ride, assuming slot 0 is the desired effect:
+
+```json
+{"op":"insert","track":9,"index":0,"mix_curve":[{"beat":0,"value":0.04},{"beat":7.5,"value":0.04},{"beat":8,"value":0.24},{"beat":10,"value":0.04}]}
+```
+
+The curve replaces the previous curve, interpolates linearly and holds its endpoints. Use `mix_curve:[]` to return to static `mix`. `bypass:true` wins. For track gain, pan and other standard lanes use `automate`; this replaces the **whole lane**, so read the full `track` first. Gains are linear, not dB; a relative change of Δ dB multiplies gain by `10^(Δ/20)`.
+
+## Put a local sample under the controls
+
+Use only a source you’re allowed to use. `files` lists managed imports. `import {name:"Source.wav",sampler:true,if_revision:…}` creates a playable source on a new track, not a new performance. Omit `sampler` to place ordinary timeline audio. If media is missing, relink the matching original first.
+
+For a phone clip, use the same import with an MP4, M4A or MOV name. Cadence reads the first mono/stereo AAC, ALAC or PCM audio stream, not the video. The Nix build supplies the decoders. The standalone Linux kit needs FFmpeg 6+ and ffprobe under `/usr/bin` for these formats. Keep the `.media` folder with the saved project.
+
+Read `mix {track:ID}` for sample name, rate, frame count, trim and active controls. Inspect the audio `clip` for `audio.source`, offset in seconds and speed. For an embedded sample keep its existing source. For a track with several audio clips use `patch.sample_source` with that track’s **source ID**, not a clip or track ID. `sample_start` and `sample_end` are fractions of the whole sample: `0 ≤ start < end ≤ 1`. Use `production {kind:"chop"}` for mapping and fades.
+
+```json
+{"op":"patch","track":9,"patch":{"instrument":"chop","sample_start":0.1,"sample_end":0.9,"params":{"map":1,"root":36,"slices":8,"shot":1,"fade_out_ms":8}}}
+```
+
+Pads maps equal slices of the trimmed region upward from root. Keys is chromatic; Layers selects by velocity, Variants varies the slice, One pad accepts only root and Fixed keeps original speed. Confirm which pitches the existing performance uses before switching modes. The patch acts on instrument triggers; it **doesn’t rearrange an audio clip**. Keep the original audio out of the way if it would double a triggered part. For timeline cuts use `split`, `clip` or `stretch`, not a sampler patch.
+
+For **uneven hits**, use `cut_1` through `cut_7` where listed by `production`. These are **percentages inside the trim**, not seconds or sample fractions. `cut_1:18, cut_2:67.5` makes three regions. To place a mark at time `t` in a trim from `a` to `b` seconds, use `100 × (t−a)/(b−a)`. Interior cuts override `slices` in Pads, Layers and Variants. Clear all cuts to 0 to return to equal slices.
+
+## Check the print
+
+| Question | Measurement |
+| --- | --- |
+| Does the chorus lift? | `listen {master_only:true,section_beats:16}` returns up to 64 consecutive sections. Pick the span using `conductor`, not an assumed meter. Compare integrated and momentary loudness, crest and bass power, then listen to the transition. Don’t average LUFS values. |
+| What’s causing the peak? | `listen {range:"selection",track:ID,exact:true}` gives the full mix across selected clip bounds plus a detailed post-fader tap. Convert `peak_frame` with `conductor {sample:N,sample_rate:48000}`. Buses may already contain their children. Don’t add the track readings. |
+| Is the center disappearing? | `mono_delta_db` compares the mono average `(L+R)/2` to stereo power. Identical sides give 0 dB, uncorrelated channels about −3 dB; opposed channels can cancel. `bass_correlation` isolates the low end below 120 Hz. Check the source and return separately. |
+| Is the master safe? | `peak_dbfs` is the largest sample, `true_peak_dbtp` a 4× estimate. The latter can exceed zero without any clipped samples. `overload_frames` counts frames above full scale at the safety guard input. Not evidence of clipping in a particular insert. For protective lookahead make Peak Limit last on Master, fully wet, not bypassed and without a wet curve. |
+
+`listen` reads a separate 48 kHz stereo render. Normal calls cover at most 12 seconds, with up to 12 seconds of pre-roll; `from_origin:false` warns that early tails or state can differ. `exact:true` renders from the beginning. `master_only:true` drops strip and guard readings, defaults to the full song from origin and allows up to 10 minutes. Check `truncated` and actual bounds. `audio:true` limits the range to six seconds and attaches a faded 24 kHz mono preview; add `stereo:true` for unfaded 48 kHz PCM24. Don’t send audio to a model unless intended.
+
+For export parity choose the **same tail**. `listen` defaults to `tail:"exact"`; whole-song WAV export defaults to release. Use `listen {master_only:true,tail:"release"}` for the complete print, without sections or preview. `end_frame` is the musical boundary; `frames` includes `tail_frames`. To pin a selection for export, use its returned `start` and `end` in `export {format:"wav",sample_rate:48000,range:"custom",start,end,tail:"exact",name,if_revision}`. Check `rendered_revision` and `bounce`. Save the project separately under a fresh managed name. A checkpoint isn’t a file backup.

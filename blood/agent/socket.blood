@@ -19,6 +19,7 @@ pub extern service AgentIO {
     fn tracks(handle: u64) -> u64 = "cadence_agent_tracks"
     fn seek(handle: u64, beat: f64) = "cadence_agent_seek"
     fn play(handle: u64) = "cadence_agent_play"
+    fn release_at(handle: u64, end: f64) -> u64 = "cadence_agent_release_at"
     fn seconds(handle: u64, beat: f64) -> f64 = "cadence_agent_seconds"
     fn beat(handle: u64, seconds: f64) -> f64 = "cadence_agent_beat"
     fn render(handle: u64, mut stereo: [f32]) = "cadence_agent_render"
@@ -26,6 +27,8 @@ pub extern service AgentIO {
     fn last(handle: u64, mut stereo: [f32], mut duck: [f32]) -> f32 = "cadence_agent_last"
     fn spawn(handle: u64, payload: [u8], cap: u32) -> u64 = "cadence_agent_spawn"
     fn ready(worker: u64) -> i32 = "cadence_agent_ready"
+    fn cancel(worker: u64) = "cadence_agent_cancel"
+    fn cancelled() -> i32 = "cadence_agent_cancelled"
     fn join(worker: u64, mut dst: [u8]) = "cadence_agent_join"
 }
 
@@ -72,9 +75,13 @@ pub fn agent_start(mut h: Host) -> Reply needs { AgentIO, std.sys.Env } {
 }
 
 pub fn agent_stop(mut h: Host) needs { AgentIO } {
-    if h.agent.meter != 0 { agent_drop_meter(mut h.agent) }
+    if h.agent.meter != 0 {
+        AgentIO.cancel(h.agent.meter)
+        agent_drop_meter(mut h.agent)
+    }
     for c in h.agent.clients {
         if c.worker != 0 {
+            AgentIO.cancel(c.worker)
             let skip: [u8; 1] = [0u8; 1]
             AgentIO.join(c.worker,mut skip)
         }
@@ -220,7 +227,11 @@ pub fn agent_tick(mut h: Host) needs { HostIO } {
             if c.fd == h.melody.fd { h.agent.clients.push(move c); continue }
             if c.worker != 0 {
                 let ready = AgentIO.ready(c.worker)
-                if ready == 0 { h.agent.clients.push(move c); continue }
+                if ready == 0 {
+                    if AgentIO.connected(c.fd) != 1 { AgentIO.cancel(c.worker) }
+                    h.agent.clients.push(move c)
+                    continue
+                }
                 let size = if ready < 0 { 1u64 } else { ready.to_u64() }
                 let data = std.buf.filled<u8>(size,0u8)
                 let dst = std.buf.slice_u8_mut(mut data,0,size)

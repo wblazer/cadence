@@ -23,6 +23,9 @@ void cadence_agent_free(uintptr_t r) { cadence_renderer_free((CadenceRenderer *)
 size_t cadence_agent_tracks(uintptr_t r) { return cadence_renderer_tracks((CadenceRenderer *)r); }
 void cadence_agent_seek(uintptr_t r, double beat) { cadence_renderer_seek((CadenceRenderer *)r, beat); }
 void cadence_agent_play(uintptr_t r) { cadence_renderer_play((CadenceRenderer *)r, 1); }
+uint64_t cadence_agent_release_at(uintptr_t r, double end) {
+    return cadence_renderer_release_at((CadenceRenderer *)r, end);
+}
 double cadence_agent_seconds(uintptr_t r, double beat) {
     return cadence_renderer_seconds_at((CadenceRenderer *)r, beat);
 }
@@ -50,11 +53,16 @@ struct Worker {
     size_t len, capacity;
     uint8_t *input, *output;
     _Atomic int32_t result;
+    _Atomic int32_t cancelled;
 };
+
+static _Thread_local struct Worker *current;
 
 static void *run(void *arg) {
     struct Worker *w = arg;
+    current = w;
     int32_t n = cadence_agent_measure(w->handle, w->input, w->len, w->output, w->capacity);
+    current = NULL;
     atomic_store(&w->result, n > 0 && (size_t)n <= w->capacity ? n : -1);
     return NULL;
 }
@@ -68,6 +76,7 @@ uintptr_t cadence_agent_spawn(uintptr_t handle, const uint8_t *src, size_t len, 
     w->input = malloc(len);
     w->output = malloc(capacity);
     atomic_init(&w->result, 0);
+    atomic_init(&w->cancelled, 0);
     if (w->input && w->output) {
         memcpy(w->input, src, len);
         if (!pthread_create(&w->thread, NULL, run, w)) return (uintptr_t)w;
@@ -81,6 +90,14 @@ uintptr_t cadence_agent_spawn(uintptr_t handle, const uint8_t *src, size_t len, 
 int32_t cadence_agent_ready(uintptr_t worker) {
     struct Worker *w = (struct Worker *)worker;
     return atomic_load(&w->result);
+}
+
+void cadence_agent_cancel(uintptr_t worker) {
+    atomic_store(&((struct Worker *)worker)->cancelled, 1);
+}
+
+int32_t cadence_agent_cancelled(void) {
+    return current && atomic_load(&current->cancelled);
 }
 
 void cadence_agent_join(uintptr_t worker, uint8_t *dst, size_t capacity) {

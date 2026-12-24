@@ -183,3 +183,72 @@ priv fn agent_metrics(mut m: AgentAnalysis, image: AgentImage, peak: f32, from: 
     result.push(",\"bass_correlation\":${agent_correlation(m.bass)},\"bass_mono_delta_db\":${agent_mono(m.bass)},\"spectrum\":$spectrum")
     result
 }
+
+priv struct AgentSection {
+    levels: AgentLevels = AgentLevels {}
+    weight_l: AgentWeight = AgentWeight {}
+    weight_r: AgentWeight = AgentWeight {}
+    low_l: AgentBand
+    low_r: AgentBand
+    power: f64 = 0.0
+    bass: f64 = 0.0
+    blocks: Vec<f64> = []
+}
+
+priv fn agent_section() -> AgentSection {
+    AgentSection { low_l: agent_filter(120.0), low_r: agent_filter(120.0) }
+}
+
+priv struct AgentSections {
+    enabled: bool = false
+    error: str = ""
+    beats: Vec<f64> = []
+    frames: Vec<u64> = []
+    rows: Vec<str> = []
+    current: AgentSection
+}
+
+priv fn agent_sections(handle: u64, span: f64, start: f64, end: f64, from: u64, until: u64) -> AgentSections needs { AgentIO } {
+    let list = AgentSections { enabled: span > 0.0, current: agent_section() }
+    if !list.enabled { return list }
+    list.beats.push(start)
+    list.frames.push(from)
+    for i in 1u64..65u64 {
+        let at = (start+i.to_f64()*span).min(end)
+        let frame = if at >= end { until } else { (AgentIO.seconds(handle,at)*48000.0).round().to_u64() }
+        if frame <= list.frames[i-1] {
+            list.error = "Use a section length of at least one audio frame"
+            return list
+        }
+        list.beats.push(if frame == until { end } else { at })
+        list.frames.push(frame)
+        if frame == until { return list }
+    }
+    list.error = "Up to 64 sections. Increase section_beats or choose a shorter mix range."
+    list
+}
+
+priv fn agent_section_frame(mut sections: AgentSections, frame: u64, l: f32, r: f32) {
+    let i = sections.rows.len()
+    let first = sections.frames[i]
+    let count = frame+1-first
+    agent_meter(mut sections.current.levels,l,r,1.0,frame)
+    sections.current.power += agent_weighted(mut sections.current.weight_l,l.to_f64())+agent_weighted(mut sections.current.weight_r,r.to_f64())
+    if count%4800 == 0 {
+        sections.current.blocks.push(sections.current.power)
+        sections.current.power = 0.0
+    }
+    let (a,_) = agent_split(mut sections.current.low_l,l)
+    let (b,_) = agent_split(mut sections.current.low_r,r)
+    sections.current.bass += a.to_f64()*a.to_f64()+b.to_f64()*b.to_f64()
+    if frame+1 < sections.frames[i+1] { return }
+    let level = sections.current.levels
+    let total = level.left+level.right
+    let image = AgentImage { l: level.left, r: level.right, cross: level.cross }
+    let loud = agent_loudness(sections.current.blocks,first)
+    let bass = if total <= 1e-15 { "null" } else { agent_round((sections.current.bass/total).min(1.0)*100.0) }
+    let row = "{\"start\":${agent_number(sections.beats[i])},\"end\":${agent_number(sections.beats[i+1])},\"start_frame\":$first,\"end_frame\":${frame+1}"
+    row.push(",${agent_levels(level,count.to_f64())},$loud,\"crest_db\":${agent_crest(level.peak,total,count)},\"bass_pct\":$bass,\"mono_delta_db\":${agent_mono(image)}}")
+    sections.rows.push(move row)
+    sections.current = agent_section()
+}

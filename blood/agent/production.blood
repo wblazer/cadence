@@ -1,6 +1,11 @@
 namespace host
 
 fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
+    if op == "listen" {
+        if key == "section_beats" { return "{\"type\":\"number\",\"exclusiveMinimum\":0,\"description\":\"Split the measured mix into up to 64 equal beat spans for comparing sections; short last span allowed.\"}" }
+        if key == "tail" { return "{\"enum\":[\"exact\",\"release\"],\"default\":\"exact\",\"description\":\"Include export release only in master_only mode with exact pre-roll and without preview or sections.\"}" }
+        if key == "range" { return "{\"enum\":[\"song\",\"selection\",\"loop\",\"custom\"],\"description\":\"Instead of beats. Selection is clip bounds, not solo. Use start and end with custom.\"}" }
+    }
     if key == "track" && host_one_of(op,["insert","inserts","chain"]) { return "{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"description\":\"Track ID; omit or null for Master\"}" }
     let unit = "{\"type\":\"number\",\"minimum\":0,\"maximum\":1}"
     let params = "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"number\"},\"description\":\"Device-specific keys in real units. Read production by kind. Choices use zero-based numeric indices.\"}"
@@ -31,6 +36,11 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     fallback.clone()
 }
 
+priv fn agent_keyed(slot: str) -> bool {
+    let kind = j_str(slot,"kind")
+    (kind == "bus_comp" || kind == "dynamic_eq") && j_f64(j_get(slot,"params"),"external") == 1.0
+}
+
 priv fn agent_slot_summary(slots: str) -> str {
     let out: Vec<str> = []
     for slot in j_items(slots) {
@@ -38,6 +48,7 @@ priv fn agent_slot_summary(slots: str) -> str {
         row = j_set(row,"index","${out.len()}")
         let points = j_items(j_get(slot,"mix_curve")).len()
         if points > 0 { row = j_set(row,"wet_points","$points") }
+        if agent_keyed(slot) { row = j_set(row,"external","true") }
         out.push(move row)
     }
     j_array(out)
@@ -49,6 +60,7 @@ fn agent_mix(h: Host, cmd: str) -> Reply {
     let size = agent_limit(cmd,16)
     let rows: Vec<str> = []
     let tracks = j_items(j_get(h.project,"tracks"))
+    let presets = view_presets(h.presets)
     let page: Vec<str> = []
     if id == 0 { page = agent_page(tracks,offset,size) } else {
         if offset != 0 || j_get(cmd,"limit") != "" { return Reply { error: "Choose a track or page, not both" } }
@@ -60,6 +72,8 @@ fn agent_mix(h: Host, cmd: str) -> Reply {
         let patch = j_get(t,"patch")
         let row = agent_pick(t,"id name gain pan muted solo reverb delay routing print_source sample_source")
         row = j_set(row,"instrument",j_get(patch,"instrument"))
+        let voice = ViewTrack { id: j_u64(t,"id"), patch: patch.clone(), plugins: agent_get(t,"plugins","[]") }
+        row = j_set(row,"voice",j_quote(view_voice(voice,j_str(patch,"instrument"),presets)))
         let lanes: Vec<str> = []
         for a in j_items(j_get(t,"automation")) { lanes.push(j_get(a,"param")) }
         row = j_set(row,"automated",j_array(lanes))
@@ -85,8 +99,13 @@ priv fn agent_sound_summary(group: str, source: str) -> str {
     if group == "presets" { return j_set(source,"type","\"preset\"") }
     if group == "devices" { return agent_pick(source,"type name kind category about") }
     let kinds: Vec<str> = []
-    for fx in j_items(j_get(source,"effects")) { kinds.push(j_get(fx,"kind")) }
+    let external = false
+    for fx in j_items(j_get(source,"effects")) {
+        kinds.push(j_get(fx,"kind"))
+        if agent_keyed(fx) { external = true }
+    }
     let row = j_set(agent_pick(source,"name category about"),"type","\"chain\"")
+    if external { row = j_set(row,"requires_duck_source","true") }
     j_set(row,"kinds",j_array(kinds))
 }
 
@@ -108,6 +127,7 @@ fn agent_sounds(mut h: Host, cmd: str) -> Reply needs { StorageOS, std.sys.Env }
             if filter != "" && filter != j_str(row,"type") { continue }
             if !words.is_empty() {
                 let text = std.text.lower("${j_str(row,"name")} ${j_str(row,"category")} ${j_str(row,"about")} ${j_str(row,"instrument")} ${j_str(row,"kind")} ${j_get(row,"kinds")}")
+                if j_bool(row,"requires_duck_source") { text.push(" external key sidechain duck") }
                 let keep = true
                 for word in words { if !text.contains(word) { keep = false; break } }
                 if !keep { continue }
