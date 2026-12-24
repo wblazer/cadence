@@ -1,0 +1,83 @@
+namespace cadence_sound
+
+priv fn relay_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid: bool) needs { MixMath } {
+    e.fx.mode = space_choice(node, "mode", 1.0, 1.0, mut valid)
+    e.fx.clock = space_choice(node, "clock", 0.0, 1.0, mut valid)
+    e.fx.divisions[0] = space_choice(node, "left", 5.0, 8.0, mut valid)
+    e.fx.divisions[1] = space_choice(node, "right", 4.0, 8.0, mut valid)
+    e.fx.free[0] = space_param(node, "left_ms", 96.0, 5.0, 2000.0, mut valid) * sr * 0.001
+    e.fx.free[1] = space_param(node, "right_ms", 122.0, 5.0, 2000.0, mut valid) * sr * 0.001
+    e.fx.feedback = space_param(node, "feedback", 0.42, 0.0, 0.9, mut valid)
+    let low = space_param(node, "low_cut_hz", 175.0, 20.0, 1600.0, mut valid)
+    let high = space_param(node, "high_cut_hz", 5400.0, 500.0, 20000.0, mut valid)
+    let drive = space_param(node, "drive_db", 3.0, 0.0, 30.0, mut valid)
+    let drift = space_param(node, "drift", 0.0, 0.0, 1.0, mut valid)
+    e.fx.motion = drift * drift * sr * 0.0034
+    e.fx.fade_step = 1.0 / (sr * 0.014)
+    e.gain = MixMath.pow(10.0, drive * 0.05) - 1.0
+    if e.gain > 0.0 { e.makeup = 1.0 / e.gain }
+    e.first = mix_filter_coeff(low, 1.41421356, sr)
+    e.second = mix_filter_coeff(high, 1.41421356, sr)
+    e.cycle = 0.417 / sr.to_f64()
+}
+
+priv fn space_sync(mut e: MixEffect, seconds: [f32; 9], sr: f32, bpm: f32, snap: bool) {
+    if e.kind != SPACE_RELAY { return }
+    let beats: [f32; 9] = [0.125, 1.0 / 6.0, 0.25, 1.0 / 3.0, 0.5, 0.75, 1.0, 1.5, 2.0]
+    for i in 0u64..2u64 {
+        let frames = e.fx.free[i]
+        if e.fx.clock == 0 {
+            let k = e.fx.divisions[i]
+            let t = if seconds[k] > 0.0 { seconds[k] } else { beats[k] * 60.0 / bpm }
+            frames = sr * t.min(2.0)
+        }
+        let target = frames.to_f64()
+        let current = e.fx.travel[i]
+        if current == 0.0 || (target - current).abs() > 0.008 * sr.to_f64() {
+            if current > 0.0 {
+                e.fx.fading[i] = 1.0
+                e.fx.old_tap[i] = current.to_f32()
+            }
+            e.fx.travel[i] = target
+            e.fx.slope[i] = 0.0
+        } else {
+            let predicted = target + (target - e.fx.previous[i])
+            e.fx.slope[i] = (predicted - current) / 32.0
+        }
+        e.fx.previous[i] = target
+    }
+    e.h.count = 32
+}
+
+priv fn relay(mut e: MixEffect, mut mem: [f32], x: [f32; 2], sr: f32) -> [f32; 2] {
+    let y = [0.0f32; 2]
+    let phase = e.h.phase.to_f32()
+    e.h.phase = (e.h.phase + e.cycle).fract()
+    for i in 0u64..2u64 {
+        let drift = 0.0f32
+        if e.fx.motion > 0.0 {
+            let p = phase + 0.12 * i.to_f32()
+            drift = e.fx.motion * (0.84 * sine(p) + 0.16 * sine(7.0 * p + 0.31))
+        }
+        let delay = clamp(e.fx.travel[i].to_f32() + drift, 1.0, sr * 2.0)
+        if e.h.count != 0 { e.fx.travel[i] += e.fx.slope[i] }
+        let tap = mix_read(e.lines[i], mem, delay)
+        let f = e.fx.fading[i]
+        if f > 0.0 {
+            let prior = clamp(e.fx.old_tap[i] + drift, 1.0, sr * 2.0)
+            tap = lerp(tap, mix_read(e.lines[i], mem, prior), f * f * (3.0 - 2.0 * f))
+            e.fx.fading[i] = f - e.fx.fade_step
+        }
+        let hp = mix_filter(mut e.h.filters[i], tap, e.first)[2]
+        y[i] = mix_filter(mut e.h.filters[i + 2], hp, e.second)[0]
+    }
+    if e.h.count != 0 { e.h.count -= 1 }
+    let send = if e.fx.mode == 0 { x } else { [0.5 * (x[0] + x[1]), 0.0f32] }
+    for i in 0u64..2u64 {
+        let side = if e.fx.mode == 0 { i } else { 1 - i }
+        let v = send[i] + e.fx.feedback * y[side]
+        if e.gain > 0.0 { v = e.makeup * sat(e.gain * v) }
+        mix_write(mut e.lines[i], mut mem, bounded(v, -16.0, 16.0))
+    }
+    y
+}

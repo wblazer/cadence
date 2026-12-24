@@ -1,0 +1,140 @@
+namespace cadence_sound
+
+priv const SPACE_ATRIUM: u8 = 64
+priv const SPACE_RELAY: u8 = 65
+priv const SPACE_SILK: u8 = 66
+priv const SPACE_OXIDE: u8 = 67
+
+@repr(C)
+@derive(Copy)
+pub struct SpaceFX {
+    mode: u64 = 0
+    width: f32 = 1.0
+    duck: f32 = 0.0
+    motion: f32 = 0.0
+    spread: f32 = 0.0
+    predelay: u64 = 0
+    reflections: [u64; 14] = [0; 14]
+    early: f32 = 0.0
+    late: f32 = 0.0
+    scatter: [MixLine; 8] = [MixLine {}; 8]
+    diffusion: f32 = 0.0
+    loop_gain: [f32; 8] = [0.0; 8]
+    lengths: [f32; 8] = [0.0; 8]
+    taps: [u64; 8] = [0; 8]
+    phase: [f64; 8] = [0.0; 8]
+    step: [f64; 8] = [0.0; 8]
+    clock: u64 = 0
+    divisions: [u64; 2] = [0; 2]
+    free: [f32; 2] = [0.0; 2]
+    feedback: f32 = 0.0
+    travel: [f64; 2] = [0.0; 2]
+    previous: [f64; 2] = [0.0; 2]
+    slope: [f64; 2] = [0.0; 2]
+    fading: [f32; 2] = [0.0; 2]
+    old_tap: [f32; 2] = [0.0; 2]
+    fade_step: f32 = 0.0
+    bias: f32 = 0.0
+    offset: f32 = 0.0
+    slope_trim: f32 = 0.0
+    color: [f32; 2] = [0.0; 2]
+}
+
+priv fn space_kind(name: str) -> u8 {
+    match name {
+        "atrium" => SPACE_ATRIUM,
+        "relay" => SPACE_RELAY,
+        "silk" => SPACE_SILK,
+        "oxide" => SPACE_OXIDE,
+        _ => 0,
+    }
+}
+
+priv fn space_length(kind: u8, i: u64, sr: f32) -> u64 {
+    if kind == SPACE_ATRIUM {
+        if i < 8 { return (sr * 0.11).ceil().to_u64() + 4 }
+        if i < 10 { return (sr * 0.31).ceil().to_u64() + 4 }
+        if i < 12 { return (sr * 0.06).ceil().to_u64() + 16 }
+    }
+    if i >= 2 { return 0 }
+    match kind {
+        SPACE_RELAY => (sr * 2.0).to_u64() + 2,
+        SPACE_SILK => (sr * 0.04).ceil().to_u64() + 4,
+        _ => 0,
+    }
+}
+
+priv fn space_param(n: std.json.DocNode, name: str, default_value: f32, lo: f32, hi: f32, mut valid: bool) -> f32 {
+    let Option.Some(p) = n.get("params") else { return default_value }
+    let Option.Some(field) = p.get(name) else { return default_value }
+    let Option.Some(value) = field.as_f64() else { valid = false; return default_value }
+    let v = value.to_f32()
+    if !(v >= lo && v <= hi) { valid = false; return default_value }
+    v
+}
+
+priv fn space_choice(n: std.json.DocNode, name: str, fallback: f32, hi: f32, mut valid: bool) -> u64 {
+    let v = space_param(n, name, fallback, 0.0, hi, mut valid)
+    if v != v.round() { valid = false }
+    v.to_u64()
+}
+
+priv fn space_init(mut e: MixEffect, node: std.json.DocNode, sr: f32) -> bool needs { Math, MixMath } {
+    if node.get("params") is .Some(p) { if !p.is_object() { return false } }
+    e.fx = SpaceFX {}
+    let valid = true
+    if e.kind != SPACE_OXIDE {
+        e.fx.width = space_param(node, "width", 1.0, 0.0, 1.5, mut valid)
+    }
+    if e.kind == SPACE_ATRIUM || e.kind == SPACE_RELAY {
+        let echo = e.kind == SPACE_RELAY
+        let duck = if echo { 0.25f32 } else { 0.0f32 }
+        e.fx.duck = space_param(node, "duck", duck, 0.0, 1.0, mut valid)
+        let release = if echo { space_param(node, "release_ms", 180.0, 30.0, 1200.0, mut valid) } else { 215.0f32 }
+        e.attack = mix_coeff(0.004, sr)
+        e.release = mix_coeff(release * 0.001, sr)
+    }
+    match e.kind {
+        SPACE_ATRIUM => atrium_init(mut e, node, sr, mut valid),
+        SPACE_RELAY => relay_init(mut e, node, sr, mut valid),
+        SPACE_SILK => silk_init(mut e, node, sr, mut valid),
+        SPACE_OXIDE => oxide_init(mut e, node, sr, mut valid),
+        _ => { return false },
+    }
+    valid
+}
+
+priv fn space_reset(mut e: MixEffect) {
+    if e.kind == SPACE_ATRIUM || e.kind == SPACE_SILK {
+        for i in 0u64..8u64 {
+            e.fx.scatter[i].valid = 0
+            e.fx.scatter[i].cursor = 0
+            e.fx.phase[i] = (i.to_f64() * 0.38196601125).fract()
+        }
+    }
+    if e.kind == SPACE_RELAY {
+        e.fx.fading = [0.0; 2]
+        e.fx.travel = [0.0; 2]
+        e.fx.slope = [0.0; 2]
+    }
+}
+
+priv fn space_process(mut e: MixEffect, mut mem: [f32], x: [f32; 2], beat: f64, sr: f32, glide: f32) -> [f32; 2] needs { Math, MixMath } {
+    if e.kind == SPACE_OXIDE { return oxide(mut e, x) }
+    let wet = match e.kind {
+        SPACE_ATRIUM => atrium(mut e, mut mem, x),
+        SPACE_RELAY => relay(mut e, mut mem, x, sr),
+        SPACE_SILK => silk(mut e, mut mem, x),
+        _ => { return x },
+    }
+    let gain = 1.0f32
+    if e.fx.duck > 0.0 {
+        let peak = mix_peak(x)
+        let reduction = peak / (peak + 0.063)
+        let k = if reduction > e.h.env { e.attack } else { e.release }
+        e.h.env = flush(lerp(e.h.env, reduction, k))
+        gain -= e.fx.duck * e.h.env
+    }
+    let side = 0.5 * (wet[0] - wet[1]) * (e.fx.width - 1.0)
+    [(wet[0] + side) * gain, (wet[1] - side) * gain]
+}
