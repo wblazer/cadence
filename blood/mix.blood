@@ -148,6 +148,7 @@ pub const MA_SCAN: u32 = 74
 pub const MA_SCAN_STRIP: u32 = 75
 pub const MA_REPLACE_CHAIN: u32 = 76
 pub const MA_LANE: u32 = 77
+pub const MA_MONITOR: u32 = 78
 
 pub const MO_PRESETS: u32 = 1
 pub const MO_SOURCE: u32 = 2
@@ -852,6 +853,7 @@ fn mix_hint(s: Studio, h: MixHit) -> str {
         69 => "Clear this curve · Return to the static setting"
         70 => "Show the whole song or follow the arrangement view"
         77 => "Open this automation lane"
+        78 => "Monitor live output only · Exports and meters stay stereo"
         71 => "${eq_name(h.n)} · Drag for frequency${if h.n > 0u64 && h.n < 6u64 { " and gain" } else { "" }} · Shift for fine"
         72 => "Edit ${eq_name(h.n)}"
         73 => "Drag cut · Right-click to remove"
@@ -926,6 +928,14 @@ fn mix_key(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     }
     if !e.repeat && (e.key == 109u32 || e.key == 115u32) { mix_toggle(mut s,s.track,e.key == 115u32); return true }
     false
+}
+
+fn mix_open_voice(mut s: Studio) {
+    s.mix.master = false
+    s.mix.common = false
+    s.mix.page = 0
+    s.mix.scroll = 0.0
+    tab_open(mut s,2u32)
 }
 
 /// Play one note suited to a kind of sound, unless the song is already playing.
@@ -1039,6 +1049,7 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         }
         70 => { s.mix.wet.all = !s.mix.wet.all }
         77 => if s.mix.fx < chain.len() { stock_lane_open(mut s,chain[s.mix.fx],h.n) }
+        78 => monitor_menu(mut s)
         72 => { s.mix.eq_band = h.n }
         74 => scan_start(mut s,h.n)
         75 => { s.mix.scan.strip = h.n == 1u64; s.mix.offset = 0.0 }

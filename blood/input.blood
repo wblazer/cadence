@@ -420,6 +420,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
             if b > 0.0 { edit(mut s,"Remove meter","{\"op\":\"remove_meter\",\"beat\":${num(b)}}") } else { toast(mut s,"The first meter stays") }
         }
         A_HELP => s.sh.help = true
+        A_MONITOR => monitor_set(mut s,arg)
         A_MARK => { s.sh.tempo = true; s.sh.tempo_beat = arg.to_f32()/1000.0; s.sh.menu_x = x }
         A_HISTORY_ROW => history_restore(mut s,arg)
         A_HISTORY_FILTER => { s.sh.history_filter = arg; history_filter(mut s) }

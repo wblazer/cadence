@@ -120,7 +120,7 @@ pub fn layout(s: Studio) -> Layout {
     let w = s.width
     let h = s.height
     let top = if h < 420.0 { 48.0 } else { 60.0 }
-    let status: f32 = if h < 460.0 || w < 340.0 { 0.0 } else { 28.0 }
+    let status: f32 = if (h < 460.0 || w < 340.0) && !monitor_active(s) { 0.0 } else { 28.0 }
     let head: f32 = if w >= 900.0 { 218.0 } else if w >= 560.0 { 164.0 } else { 64.0 }
     let over: f32 = if h < 380.0 { 0.0 } else { 28.0 }
     let body = h-top-status
@@ -246,6 +246,7 @@ pub const A_FIT_CLIPS: u32 = 211
 pub const A_TOGGLE_SNAP: u32 = 212
 pub const A_SOUND_PAGE: u32 = 213
 pub const A_SOUND_POP: u32 = 214
+pub const A_MONITOR: u32 = 216
 
 fn chip(mut p: Paint, a: ui.Rect, id: u32, name: u32, tip: str, c: u32 = 0xc9c8d1, on: bool = false, size: f32 = 16.0) {
     let over = hot(p,a)
@@ -484,6 +485,12 @@ fn draw_status(mut p: Paint, s: Studio, l: Layout) {
     if a.h <= 0.0 { return }
     fill(mut p,a,0x1c1c22)
     fill(mut p,r(0.0,a.y,a.w,1.0),0x33333c)
+    if monitor_active(s) {
+        let b = r(a.w-138.0,a.y+3.0,130.0,a.h-5.0)
+        button(mut p,b,"${mix_title(s.live.monitor)}  →  Stereo",true,PEACH)
+        hit(mut p,b,A_MONITOR,"Reset monitoring · Exports stay stereo")
+        a.w -= 142.0
+    }
     let note = s.notice != "" && s.now < s.notice_end
     let tip = ""
     // A dialog explains itself; hints from what it covers would mislead.

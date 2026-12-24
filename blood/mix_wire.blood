@@ -681,6 +681,10 @@ pub fn mix_fx_format(kind: str, field: u32, v: f32) -> str {
 
 pub fn mix_title(raw: str) -> str {
     match raw {
+        "stereo" => "Stereo"
+        "mono" => "Mono"
+        "sides" => "Sides"
+        "small" => "Small"
         "keys" => "Keys"
         "kit" => "Kit"
         "bass" => "Bass"

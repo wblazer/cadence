@@ -603,13 +603,7 @@ fn files_result(mut s: Studio) {
     }
     if op == FILES_Q_IMPORT && s.files.missing.len() == 0u64 {
         s.sh.imported = files_whole(v,"generation")
-        if s.files.sampler {
-            s.mix.master = false
-            s.mix.common = false
-            s.mix.page = 0
-            s.mix.scroll = 0.0
-            tab_open(mut s,2u32)
-        }
+        if s.files.sampler { mix_open_voice(mut s) }
     }
     files_close(mut s)
 }
