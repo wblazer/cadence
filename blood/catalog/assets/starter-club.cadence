@@ -8,7 +8,7 @@
   "looping": false,
   "metronome": false,
   "swing": 0,
-  "master": 0.82,
+  "master": 0.78,
   "inserts": [
     {
       "kind": "stereo_field",
@@ -393,7 +393,7 @@
           "level_db": 1.3
         }
       },
-      "gain": 0.57,
+      "gain": 0.49,
       "pan": -0.12,
       "muted": false,
       "solo": false,

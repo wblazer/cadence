@@ -623,13 +623,13 @@
         {
           "kind": "oxide",
           "bypass": false,
-          "mix": 0.38,
+          "mix": 0.32,
           "params": {
-            "drive_db": 16.0,
+            "drive_db": 14.0,
             "bias": 0.18,
             "focus_hz": 325.0,
             "weight": 0.38,
-            "output_db": -1.8
+            "output_db": -1.4
           }
         },
         {
@@ -675,7 +675,7 @@
         "sample_start": 0.0,
         "sample_end": 1.0
       },
-      "gain": 0.72,
+      "gain": 0.85,
       "pan": 0,
       "muted": false,
       "solo": false,
@@ -718,7 +718,7 @@
             "external": 0.0,
             "key_hz": 140.0,
             "listen": 0.0,
-            "makeup_db": 4.0
+            "makeup_db": 6.5
           }
         },
         {
