@@ -93,6 +93,7 @@ def discovery(mcp):
     stretch = tools["cadence_stretch"]["inputSchema"]
     assert "if_revision" in stretch["required"]
     assert set(stretch["properties"]["anchors"]["items"]["required"]) == {"seconds", "beat"}
+    tune_schema(mcp, stretch["properties"])
     assert set(tools["cadence_cancel_stretch"]["inputSchema"]["required"]) == {"job", "if_revision"}
     assert tools["cadence_takes"]["annotations"]["readOnlyHint"]
     assert not any(key in name for name in tools for key in ("punch", "microphone", "start_capture"))
@@ -148,6 +149,30 @@ def discovery(mcp):
         assert json.loads(mcp.proc.stdout.readline())["error"]["code"] == code
     assert mcp.rpc("ping") == {}
     print("Offline discovery, versions, schema, disconnected client, size and syntax guards: OK")
+
+
+def tune_schema(mcp, fields):
+    assert fields["mode"]["enum"] == ["music", "drums", "tune"]
+    assert fields["voice_range"]["enum"] == ["wide", "low", "high"]
+    assert fields["scale"]["enum"] == ["chromatic", "major", "minor"]
+    guide = mcp.call("describe", operation="tune")
+    assert guide == ctl("describe", "tune")
+    assert guide["examples"] == ctl("describe", "cadence_stretch")["examples"]
+    for key, lo, hi in [("amount", .01, 1), ("retune_ms", 0, 250), ("vibrato", 0, 1), ("root", 0, 11)]:
+        assert fields[key]["minimum"] == lo and fields[key]["maximum"] == hi
+        assert fields[key]["type"] == ("integer" if key == "root" else "number")
+        for value in [lo, hi]:
+            err = mcp.call("stretch", False, mode="tune", if_revision=0, **{key: value})["error"]
+            assert "Launch Cadence" in err, err
+        for value in [lo-.01, hi+1, False, None, str(lo)]:
+            assert key in mcp.call("stretch", False, mode="tune", if_revision=0, **{key: value})["error"]
+    for key, value in dict(scale="dorian", voice_range="auto", root=1.5, bars=1, beats=4,
+                           seconds=2, anchors=[], semitones=0, restore=False).items():
+        assert key in mcp.call("stretch", False, mode="tune", if_revision=0, **{key: value})["error"]
+    for key, value in dict(amount=.5, retune_ms=70, vibrato=1, root=5, scale="major", voice_range="low").items():
+        assert key in mcp.call("stretch", False, mode="music", if_revision=0, **{key: value})["error"]
+    assert "if_revision" in mcp.call("stretch", False, mode="tune")["error"]
+    print("Tune: offline guide, schema, bounds, combinations and revision guard verified.")
 
 
 def live(mcp):
@@ -579,6 +604,7 @@ def production(mcp):
     mcp.call("open", name="Studio proof", if_revision=fresh["revision"])
     assert mcp.call("project")["data"] == after
     reduction(mcp, kit, tracks["Heel bass"])
+    tune(mcp, tracks["Call sign"])
     print("Stock controls: sparse edits, atomic rejection, single Undo, branches, save and reopen; unchanged clips.")
     print(f"Stereo preview = exact export ({len(wav)} bytes); strip, sections and master-only scan verified.")
 
@@ -620,6 +646,59 @@ def reduction(mcp, kit, bass):
         assert section["track_gr"] == [dict(id=bass, insert_gr=cut["tracks"][0]["insert_gr"])]
     assert scan["sections"][1]["insert_gr"][0]["peak_reduction_db"] is None
     print("Insert GR: wet blend, inactive vs unity, scope, duck, aligned section cuts and master lookahead verified.")
+
+
+def tune(mcp, source):
+    def finish(start):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            info = mcp.call("inspect")
+            state = info["data"]["stretch"]
+            assert state["job"] == start["data"]["job"] and state["mode"] == "tune"
+            if state["state"] not in ("rendering", "cancelling"):
+                assert state["revision"] == info["revision"]
+                return state
+            time.sleep(.03)
+        raise TimeoutError(state)
+
+    folder = Path(env["CADENCE_HOME"], "imports")
+    line = folder / "Call sign.wav"
+    line.write_bytes(sp.check_output([EXE, "ctl", "listen", "start=0", "beats=8", f"track={source}",
+                                      "preview_strip=true", "stereo=true", "exact=true", "--wav"], env=env))
+    loaded = mcp.call("import", name=line.name, if_revision=mcp.call("inspect")["revision"])
+    clip, = loaded["data"]["created"]["clips"]
+    rev = loaded["revision"]
+    before = mcp.call("project")
+    dry = mcp.call("clip", clip=clip)["data"]
+    mcp.call("stretch", False, clip=clip, mode="tune", if_revision=rev-1)
+    started = mcp.call("stretch", mode="tune", clip=clip, if_revision=rev)
+    mcp.call("cancel_stretch", job=started["data"]["job"], if_revision=rev)
+    assert finish(started)["state"] == "cancelled"
+    assert mcp.call("project") == before
+    args = dict(amount=.6, retune_ms=85, vibrato=.9, root=9, scale="minor", voice_range="high")
+    ready = finish(mcp.call("stretch", mode="tune", clip=clip, if_revision=rev, **args))
+    assert ready["state"] == "ready" and ready["committed"] and ready["voiced_seconds"] > 0, ready
+    assert ready["undo"]["author"] == "agent" and "Tune" in ready["undo"]["label"]
+    corrected = mcp.call("clip", clip=clip)["data"]
+    assert corrected["audio"]["original"]["source"] == dry["audio"]["source"] != corrected["audio"]["source"]
+    assert corrected["length"] == dry["length"] and corrected["media"]["frame_count"] == dry["media"]["frame_count"]
+    mcp.call("stretch", False, mode="tune", clip=clip, if_revision=ready["revision"])
+    undone = mcp.call("undo", if_revision=ready["revision"])
+    assert mcp.call("project")["data"] == before["data"]
+    redone = mcp.call("redo", if_revision=undone["revision"])
+    assert mcp.call("clip", clip=clip)["data"] == corrected
+    restored = ctl("stretch", f"clip={clip}", "restore=true", "--if-revision", str(redone["revision"]))
+    assert restored["data"]["state"] == "ready" and mcp.call("clip", clip=clip)["data"] == dry
+    silence = folder / "Silence.wav"
+    with wave.open(str(silence), "wb") as output:
+        output.setparams((1, 2, 48000, 0, "NONE", ""))
+        output.writeframes(bytes(96000))
+    loaded = mcp.call("import", name=silence.name, if_revision=restored["revision"])
+    silent = mcp.call("project")
+    failed = finish(mcp.call("stretch", mode="tune", if_revision=loaded["revision"]))
+    assert failed["state"] == "failed" and failed["error"], failed
+    assert mcp.call("project") == silent
+    print(f"Tune: {ready['voiced_seconds']} voiced seconds, fixed length, cancel, Undo, redo, restore and silence refusal.")
 
 
 def catalog(mcp):
