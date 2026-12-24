@@ -286,6 +286,41 @@ def live(mcp):
     print("MCP, wire and CLI: retired previews refused, atomic failure, direct notes + pan, stale guard, checkpoint, sibling branches, return, targeted Redo: OK")
 
 
+def peak_edges(mcp):
+    path = Path(env["CADENCE_HOME"], "imports", "edges.wav")
+    pcm = bytearray(48000 * 4)
+    pcm[12000*4:12001*4] = b"\0\0\0\xb0"
+    pcm[18000*4:18004*4] = b"\0\x50\0\0" * 2 + b"\0\xb0\0\0" * 2
+    with wave.open(str(path), "wb") as out:
+        out.setparams((2, 2, 48000, 0, "NONE", ""))
+        out.writeframes(pcm)
+    saved = mcp.call("save", name="Before edges", if_revision=mcp.call("inspect")["revision"])
+    fresh = mcp.call("new", if_revision=saved["revision"])
+    loaded = mcp.call("import", name=path.name, beat=0, if_revision=fresh["revision"])
+    track, = loaded["data"]["created"]["tracks"]
+    step = mcp.call("project")["data"]["bpm"] / (60 * 48000)
+
+    def scan(start, count):
+        a = mcp.call("listen", track=track, start=start*step, beats=count*step, exact=True)["data"]["analysis"]
+        assert a["frames"] == count and a["start_frame"] == start
+        row, = a["tracks"]
+        assert row["true_peak_dbtp"] >= row["peak_dbfs"]
+        return row
+
+    rev = loaded["revision"]
+    for gain, risk in ((1.59985, False), (1.6, False), (1.60015, True)):
+        rev = mcp.call("edit", if_revision=rev, label="Test threshold",
+                       edits=[dict(op="track", track=track, gain=gain)])["revision"]
+        for start, count in ((12000, 1), (11998, 3), (12000, 17)):
+            row = scan(start, count)
+            assert row["peak_frame"] == 12000 and row["peak_dbfs"] == row["true_peak_dbtp"] == 0
+            assert row["over_0_dbtp"] is risk
+    mcp.call("edit", if_revision=rev, label="Inter-sample test", edits=[dict(op="track", track=track, gain=1.5)])
+    row = scan(18000, 4)
+    assert row["peak_dbfs"] < 0 < row["true_peak_dbtp"] and row["over_0_dbtp"]
+    print("Peak: 1/3/17-frame edge transients below, at and above unity; four-frame inter-sample overload.")
+
+
 def listen(mcp):
     info = mcp.call("inspect")
     mcp.call("listen", False, side="b")
@@ -526,7 +561,8 @@ def my_chains(mcp, track, key):
     edits = [dict(op="duck", track=track, sidechain=dict(source=key, depth_db=0)),
              dict(op="inserts", track=track, effects=[
                  dict(kind="bus_comp", params=dict(external=1), mix=.4, mix_curve=curve),
-                 dict(kind="relay", bypass=True)])]
+                 dict(kind="relay", bypass=True, params=dict(feedback=.12),
+                      param_curve=dict(key="feedback", points=curve))])]
     setup = mcp.call("edit", label="Keyed rack", edits=edits, if_revision=revision)["revision"]
     mcp.call("save_chain", False, name="Air", track=track, if_revision=revision)
     saved = mcp.call("save_chain", name="Air", track=track, if_revision=setup)
@@ -542,6 +578,7 @@ def my_chains(mcp, track, key):
     strip = mcp.call("mix", track=track)["data"]["tracks"][0]
     comp, echo = strip["inserts"]
     assert comp["mix"] == .4 and not comp.get("mix_curve") and echo["bypass"]
+    assert echo["params"]["feedback"] == .12 and not echo.get("param_curve")
     assert strip["routing"]["duck"]["source"] == key
     step = mcp.call("undo", if_revision=applied["revision"])
     assert mcp.call("project")["data"] == target["data"]
@@ -554,6 +591,10 @@ def my_chains(mcp, track, key):
 def stock(mcp):
     library = mcp.call("library")["data"]
     bank = mcp.call("production")["data"]
+    catalog = Path(__file__).resolve().parents[1] / "catalog" / "production"
+    banks = [json.loads(path.read_bytes()) for path in sorted(catalog.glob("*.json"))]
+    for key in ("devices", "presets", "chains"):
+        assert bank[key] == [row for group in banks for row in group[key]], key
     songs = [row for row in library["songs"] if not row.get("template") and not row.get("mix")]
     presets = {row["name"]: row["patch"]["instrument"] for row in bank["presets"]}
     classic = [row for row in library["presets"] if row["name"] not in presets]
@@ -570,10 +611,26 @@ def stock(mcp):
     for row in mixes:
         assert row["origin"] in {song["name"] for song in songs}
         assert dict(row, type="mix") in mcp.call("sounds", type="mix", query=row["origin"])["data"]["matches"]
-    assert mcp.call("sounds", type="chain")["data"]["total"] == len(bank["chains"])
+    for kind in ("instrument", "effect", "preset", "chain"):
+        rows = library[kind + "s"] if kind in ("preset", "chain") else [d for d in bank["devices"] if d["type"] == kind]
+        names = []
+        while True:
+            page = mcp.call("sounds", type=kind, offset=len(names), limit=8)["data"]
+            assert page["total"] == len(rows)
+            names.extend(r["name"] for r in page["matches"])
+            if page["next_offset"] is None:
+                break
+            assert page["matches"] and page["next_offset"] == len(names) < len(rows)
+        assert names == [row["name"] for row in rows]
     for row in bank["devices"]:
-        assert mcp.call("production", kind=row["kind"])["data"]["devices"] == [row]
+        kind = row["kind"]
+        detail = mcp.call("production", kind=kind)["data"]
+        assert detail["devices"] == [row]
+        assert detail["presets"] == [p for p in bank["presets"] if p["patch"]["instrument"] == kind]
+        assert detail["chains"] == [c for c in bank["chains"] if any(fx["kind"] == kind for fx in c["effects"])]
+        assert mcp.call("sounds", type=row["type"], name=row["name"])["data"]["matches"] == [row]
     assert "pcm_f32le" not in json.dumps(library)
+    print("Bank: source, paging, names and per-device visibility:", {k: len(v) for k, v in bank.items()})
     return bank
 
 
@@ -717,7 +774,9 @@ def production(mcp):
     assert source["insert_gr"] == [dict(index=0, kind="bus_comp", scope="full", peak_reduction_db=None)]
     assert source["id"] == vox and source["integrated_lufs"] is not None and len(scan["sections"]) == 2
     assert scan["sections"][0]["end_frame"] == scan["sections"][1]["start_frame"]
-    assert scan["from_origin"] and scan["true_peak_dbtp"] >= scan["peak_dbfs"] - .06
+    assert scan["from_origin"]
+    for tap in (scan, source):
+        assert tap["true_peak_dbtp"] >= tap["peak_dbfs"]
     assert abs(sum(scan["spectrum"]["power_pct"]) - 100) <= .04
     master = mcp.call("listen", master_only=True, **window)["data"]["analysis"]
     assert scan["insert_gr"] == master["insert_gr"]
@@ -1408,6 +1467,7 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                 wire_guards(mcp)
                 if sys.argv[2:] == ["--production"]:
                     production(mcp)
+                    peak_edges(mcp)
                     sys.exit(0)
                 live(mcp)
                 listen(mcp)
