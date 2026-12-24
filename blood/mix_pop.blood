@@ -319,7 +319,7 @@ fn mix_route_height(s: Studio) -> f32 {
     if i == s.song.tracks.len() { return 200.0 }
     let route = mix_route(s.song.tracks[i])
     let n = maxf(1.0,route.sends.len().to_f32())
-    178.0+n*36.0+(if route.duck is .Some(_) { 128.0 } else { 34.0 })
+    214.0+n*36.0+(if route.duck is .Some(_) { 128.0 } else { 34.0 })
 }
 
 /// A sentence naming what feeds this channel.
@@ -356,6 +356,8 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
     text(mut p,r(a.x+2.0,y,60.0,31.0),"Output",DIM,12.5)
     mix_selector(mut p,mut h,r(a.x+62.0,y,a.w-62.0-124.0,31.0),name,oc,MO_OUTPUT)
     mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,31.0),"+ Group bus",MA_POP,0u64,MO_GROUP.to_u64() << 32)
+    y += 36.0
+    mix_bar(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_TRIM },r(a.x,y,a.w,30.0),LILAC)
     y += 36.0
     text(mut p,r(a.x+2.0,y,a.w,18.0),mix_inputs(s),MUTED,12.0)
     y += 27.0
@@ -552,6 +554,7 @@ fn mix_quiet(s: Studio, i: u64) -> str {
     if t.muted { return "This track is muted. Switch off M to hear it." }
     if i < s.mix.heard.len() && !s.mix.heard[i] { return "Check solo and mute on this track and its output bus." }
     if mix_at(t,MixPatch {},MP_GAIN,s.live.beat) <= 0.0 { return "Track volume is at zero here. Check the mixer or automation." }
+    if t.trim_db <= -90.0 { return "Trim is at −∞ dB. Raise it in Route." }
     ""
 }
 
@@ -762,7 +765,10 @@ fn mix_pop_key(mut s: Studio, e: Input) -> bool {
         return true
     }
     if e.key == UP_KEY || e.key == DOWN_KEY {
-        if s.mix.pop == MO_ROUTE && s.mix.focus.kind >= MC_SEND { mix_nudge(mut s,s.mix.focus,if e.key == UP_KEY { 1.0 } else { -1.0 }) }
+        if s.mix.pop == MO_ROUTE && s.mix.focus.track == mix_here(s) && (s.mix.focus.kind >= MC_SEND || mix_trim(s.mix.focus)) {
+            let step: f32 = if e.shift { 0.2 } else { 1.0 }
+            mix_nudge(mut s,s.mix.focus,if e.key == UP_KEY { step } else { 0.0-step })
+        }
         else { mix_row(mut s,e.key == DOWN_KEY) }
         return true
     }

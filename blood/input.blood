@@ -1241,6 +1241,7 @@ fn agent_panel(mut s: Studio) {
 fn tick(mut s: Studio, seconds: f32) {
     agent_panel(mut s)
     scan_tick(mut s)
+    roll_tune_tick(mut s)
     let l = layout(s)
     let d = s.sh.drag
     jam_tick(mut s)

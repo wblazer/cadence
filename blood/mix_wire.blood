@@ -115,6 +115,9 @@ pub const MP_MOTION: u32 = 5
 pub const MP_WIDTH: u32 = 6
 pub const MP_REVERB: u32 = 7
 pub const MP_DELAY: u32 = 8
+pub const MP_TRIM: u32 = 9
+
+fn mix_trim(c: MixCtl) -> bool { c.kind == MC_TRACK && c.field == MP_TRIM }
 
 pub const MF_ATTACK: u32 = 0
 pub const MF_DECAY: u32 = 1
@@ -151,6 +154,7 @@ pub fn mix_param(field: u32) -> str {
         5 => "motion"
         6 => "width"
         7 => "reverb"
+        9 => "trim_db"
         _ => "delay"
     }
 }
@@ -212,6 +216,7 @@ fn mix_base(t: Track, p: MixPatch, field: u32) -> f32 {
         5 => p.motion
         6 => p.width
         7 => t.reverb
+        9 => t.trim_db
         _ => t.delay
     }
 }
@@ -279,7 +284,7 @@ pub fn mix_value(s: Studio, c: MixCtl) -> f32 {
 pub fn mix_bounds(c: MixCtl) -> (f32, f32) {
     match c.kind {
         1 => (0.0,2.0)
-        2 => if c.field == MP_GAIN { (0.0,2.0) } else if c.field == MP_PAN { (-1.0,1.0) } else { (0.0,1.0) }
+        2 => if c.field == MP_GAIN { (0.0,2.0) } else if c.field == MP_PAN { (-1.0,1.0) } else if mix_trim(c) { (-90.0,12.0) } else { (0.0,1.0) }
         3 => match c.field {
             0 => (0.0,10.0)
             1 => (0.0,12.0)
@@ -312,6 +317,7 @@ fn mix_shape(c: MixCtl) -> u32 {
 
 pub fn mix_position(c: MixCtl, v: f32) -> f32 {
     let (lo,hi) = mix_bounds(c)
+    if mix_trim(c) { return clamp(if v < -24.0 { (v+90.0)/264.0 } else { 0.75+v/48.0 },0.0,1.0) }
     let shape = mix_shape(c)
     if shape == 2u32 { return clamp(std.f32.ln(maxf(v,lo)/lo)/std.f32.ln(hi/lo),0.0,1.0) }
     let t = clamp((v-lo)/(hi-lo),0.0,1.0)
@@ -321,6 +327,7 @@ pub fn mix_position(c: MixCtl, v: f32) -> f32 {
 pub fn mix_from(c: MixCtl, at: f32) -> f32 {
     let (lo,hi) = mix_bounds(c)
     let t = clamp(at,0.0,1.0)
+    if mix_trim(c) { return if t < 0.25 { t*264.0-90.0 } else { (t-0.75)*48.0 } }
     let shape = mix_shape(c)
     if shape == 2u32 { return clamp(lo*std.f32.exp(t*std.f32.ln(hi/lo)),lo,hi) }
     let v = lo+(hi-lo)*(if shape == 1u32 { t*t } else { t })
@@ -332,7 +339,7 @@ pub fn mix_reset(s: Studio, c: MixCtl) -> f32 {
     if c.kind >= MC_PLUG { return mix_rack_reset(s,c) }
     match c.kind {
         1 => 1.0
-        2 => match c.field { 0 => 1.0, 1 => 0.0, 7 => 0.1, 8 => 0.0, _ => mix_base_patch(c.field) }
+        2 => match c.field { 0 => 1.0, 1 => 0.0, 7 => 0.1, 8 => 0.0, 9 => 0.0, _ => mix_base_patch(c.field) }
         3 => mix_patch_value(MixPatch {},c.field)
         5 => {
             let chain = mix_effects(s,c.track)
@@ -371,6 +378,7 @@ pub fn mix_format(s: Studio, c: MixCtl, v: f32) -> str {
         1 => mix_level(v)
         2 => {
             if c.field == MP_GAIN { mix_level(v) }
+            else if mix_trim(c) { if v <= -90.0 { "−∞ dB" } else { "${mix_signed(v,1)} dB" } }
             else if c.field == MP_PAN {
                 if v.abs() < 0.01 { "Center" } else if v < 0.0 { "L ${mix_fixed(0.0-v*100.0,0)}" } else { "R ${mix_fixed(v*100.0,0)}" }
             } else { mix_percent(v) }
@@ -418,6 +426,7 @@ pub fn mix_name(s: Studio, c: MixCtl) -> str {
             5 => "Motion"
             6 => "Width"
             7 => "Space"
+            9 => "Trim"
             _ => "Delay"
         }
         3 => match c.field {

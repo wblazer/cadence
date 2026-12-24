@@ -409,6 +409,9 @@ fn mix_place(s: Studio, c: MixCtl) -> str {
     if c.kind == MC_MASTER || c.kind == MC_NONE { return "" }
     let i = mix_find(s,c.track)
     if i == s.song.tracks.len() { return "gone" }
+    if mix_trim(c) || c.kind == MC_TRACK && c.field == MP_GAIN {
+        return if mix_automated(s,MixCtl { field: MP_GAIN, ..c }) { "ride" } else { "static" }
+    }
     if c.kind == MC_MOD {
         let p = mix_patch(s.song.tracks[i])
         return if c.index < p.mods.len() { "${p.mods[c.index].source}>${p.mods[c.index].target}" } else { "gone" }
@@ -449,6 +452,7 @@ fn mix_label(s: Studio) -> str {
     if s.mix.hit.act == MA_TRIM { return "Trim sample" }
     if c.kind == MC_MASTER { return "Change master volume" }
     if c.kind == MC_TRACK && c.field == MP_GAIN { return "Change volume" }
+    if mix_trim(c) { return "Adjust channel trim" }
     if c.kind == MC_SEND { return "Change send" }
     if c.kind == MC_DUCK { return "Shape sidechain" }
     if c.kind == MC_MOD { return "Change modulation" }
@@ -622,7 +626,10 @@ fn mix_move(mut s: Studio, e: Input) {
     s.mix.other = mix_from(side,s.mix.at_other)
     if stock_control(main) { let k = stock_spec(s,main); s.mix.now = stock_position(k,stock_real(k,s.mix.at)) }
     // A fader settles on exact unity instead of a hair either side of it.
-    if h.act == MA_FADER && !e.shift && (s.mix.at-0.70710678).abs() < 0.012 { s.mix.now = 1.0 }
+    if h.act == MA_FADER && !e.shift {
+        let unity = mix_reset(s,main)
+        if (s.mix.at-mix_position(main,unity)).abs() < 0.012 { s.mix.now = unity }
+    }
     if h.act == MA_SCRUB && !e.shift {
         let (lo,_) = mix_bounds(main)
         if lo < 0.0 && (main.kind == MC_TRACK || main.kind == MC_MOD) && s.mix.now.abs() < 0.015 { s.mix.now = 0.0 }
@@ -634,6 +641,7 @@ fn mix_nudge(mut s: Studio, c: MixCtl, steps: f32) {
     if mix_automated(s,c) { return }
     let whole = c.kind == MC_PATCH && (c.field == MF_LAYER || c.field == MF_INTERVAL)
     let v = mix_value(s,c)
+    if mix_trim(c) { mix_set(mut s,c,v+steps*0.5); return }
     if stock_control(c) {
         let k = stock_spec(s,c)
         let to = stock_nudge(k,v,steps)
@@ -783,6 +791,10 @@ fn mix_module(s: Studio, c: MixCtl) -> str {
 }
 
 fn mix_hint(s: Studio, h: MixHit) -> str {
+    if mix_trim(h.ctl) && (h.act == MA_FADER || h.act == MA_SCRUB) {
+        let value = mix_format(s,h.ctl,mix_value(s,h.ctl))
+        return "Trim  $value · After volume automation · Shift for fine · Double-click for 0 dB"
+    }
     if h.act == MA_SCRUB && stock_control(h.ctl) {
         let k = stock_spec(s,h.ctl)
         let value = "${k.name}  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}"
@@ -945,7 +957,7 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
             s.mix.seen = s.track
             s.tab = 2
         }
-        14 => mix_set(mut s,h.ctl,1.0)
+        14 => mix_set(mut s,h.ctl,mix_reset(s,h.ctl))
         15 => { s.mix.seen = 0; s.mix.first = mix_first(s,a); s.mix.seen = s.track }
         16 => { s.mix.page = h.n.to_u32(); s.mix.scroll = 0.0; if h.n != 2u64 { s.mix.master = false } }
         17 => { s.mix.master = h.n == 1u64; s.mix.fx = 0; s.mix.scroll = 0.0 }

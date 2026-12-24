@@ -43,6 +43,7 @@ pub struct Track {
     instrument: str
     color: u64
     gain: f32
+    trim_db: f32 = 0.0
     pan: f32
     muted: bool
     solo: bool

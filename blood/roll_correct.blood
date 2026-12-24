@@ -1,0 +1,164 @@
+namespace cadence
+
+pub struct RollCorrection {
+    open: bool = false
+    root: u64 = 0
+    scale: u64 = 0
+    range: u64 = 0
+    amount: f32 = 75.0
+    retune: f32 = 55.0
+    vibrato: f32 = 80.0
+    job: u64 = 0
+    poll: u64 = 0
+    clip: u64 = 0
+    revision: u64 = 0
+    voiced: f32 = 0.0
+}
+
+@derive(std.Json)
+struct RollTuneJob {
+    job: u64 = 0
+    clip: u64 = 0
+    revision: u64 = 0
+    state: str = ""
+    voiced_seconds: f32 = 0.0
+}
+
+@derive(std.Json)
+struct RollTuneStatus { stretch: Option<RollTuneJob> = .None }
+
+@derive(std.Json)
+struct RollTuneReply { data: RollTuneStatus = RollTuneStatus {} }
+
+@derive(std.Json)
+struct RollTuneStart { data: RollTuneJob = RollTuneJob {} }
+
+fn roll_tune_take(mut s: Studio) {
+    let packet = std.json.decode<Packet>(s.result) ?? Packet {}
+    if packet.id == 6508u64 && packet.ok {
+        let job = (std.json.decode<RollTuneStart>(s.result) ?? RollTuneStart {}).data
+        s.roll.tune.job = job.job
+        s.roll.tune.poll = s.now+300000000u64
+    }
+    if packet.id != 6509u64 || s.roll.tune.job == 0u64 { return }
+    let result = std.json.decode<RollTuneReply>(s.result) ?? RollTuneReply {}
+    if result.data.stretch is .Some(job) && job.job == s.roll.tune.job {
+        if job.state == "rendering" { s.roll.tune.poll = s.now+300000000u64; return }
+        if job.state == "ready" {
+            s.roll.tune.clip = job.clip
+            s.roll.tune.revision = job.revision
+            s.roll.tune.voiced = job.voiced_seconds
+        }
+    }
+    s.roll.tune.job = 0
+}
+
+fn roll_tune_tick(mut s: Studio) {
+    if s.roll.tune.job == 0u64 || s.roll.tune.poll == 0u64 || s.now < s.roll.tune.poll || s.live.task == "stretch" { return }
+    s.roll.tune.poll = 0
+    command(mut s,6509u64,"{\"op\":\"status\"}")
+}
+
+fn roll_tune_request(s: Studio) -> str {
+    let t = s.roll.tune
+    let scale = if t.scale == 1u64 { "major" } else if t.scale == 2u64 { "minor" } else { "chromatic" }
+    let voice = if t.range == 1u64 { "low" } else if t.range == 2u64 { "high" } else { "wide" }
+    "{\"op\":\"stretch\",\"mode\":\"tune\",\"clip\":${s.clip},\"root\":${t.root},\"scale\":\"$scale\",\"voice_range\":\"$voice\",\"amount\":${num(t.amount/100.0)},\"retune_ms\":${num(t.retune)},\"vibrato\":${num(t.vibrato/100.0)}}"
+}
+
+fn roll_tune_block(s: Studio, v: RollWave) -> str {
+    if v.clip.original is .Some(_) {
+        if s.roll.tune.clip == s.clip && s.roll.tune.revision == s.song.generation && s.roll.tune.voiced > 0.0 {
+            return "Tuned · ${roll_round(s.roll.tune.voiced,2)} s voiced"
+        }
+        return "Restore before tuning"
+    }
+    if v.clip.speed != 1.0 { return "Set speed to 1× first" }
+    if s.roll.file.source == v.clip.source && !s.roll.file.online { return "Relink the audio first" }
+    ""
+}
+
+fn roll_tune_drag(kind: u32) -> bool { kind >= ROLL_AMOUNT && kind <= ROLL_VIBRATO }
+fn roll_tune_max(kind: u32) -> f32 { if kind == ROLL_RETUNE { 250.0 } else { 100.0 } }
+fn roll_tune_value(t: RollCorrection, kind: u32) -> f32 {
+    if kind == ROLL_AMOUNT { t.amount } else if kind == ROLL_RETUNE { t.retune } else { t.vibrato }
+}
+
+fn roll_tune_set(mut t: RollCorrection, kind: u32, v: f32) {
+    let at = clamp(v.round(),if kind == ROLL_AMOUNT { 1.0 } else { 0.0 },roll_tune_max(kind))
+    if kind == ROLL_AMOUNT { t.amount = at } else if kind == ROLL_RETUNE { t.retune = at } else { t.vibrato = at }
+}
+
+fn roll_tune_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
+    let out: Vec<RollButton> = []
+    let a = v.deck
+    let x = a.x+8.0
+    let y = a.y+4.0
+    if v.clip.original is .Some(_) {
+        out.push(RollButton { id: 132, a: r(a.x+a.w-134.0,y,126.0,26.0), label: "Restore original" })
+        return out
+    }
+    if roll_tune_block(s,v) != "" { return out }
+    let t = s.roll.tune
+    let tiny = a.w < 520.0
+    let one = a.h < 50.0
+    let width = a.w-16.0
+    let action = if tiny { 68.0 } else { 110.0 }
+    let group = if one { 328.0 } else { width-action-4.0 }
+    let scale = if t.scale == 1u64 { "Major" } else if t.scale == 2u64 { "Minor" } else { "Chromatic" }
+    let roots = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"]
+    let root = if t.scale == 0u64 { "All" } else { roots[t.root].clone() }
+    let voice = if t.range == 1u64 { "Low" } else if t.range == 2u64 { "High" } else { "Wide" }
+    let hints = [scale,if tiny { root } else { "Root · $root" },if tiny { voice } else { "Range · $voice" }]
+    let widths = [0.38f32,0.25,0.37]
+    for i in 0u64..3u64 {
+        let w = widths[i]*group
+        out.push(RollButton { id: 140u32+i.to_u32(), a: r(x,y,w-4.0,26.0), label: hints[i].clone(), on: i != 1u64 || t.scale != 0u64 })
+        x += w
+    }
+    out.push(RollButton { id: 146, a: r(a.x+a.w-action-8.0,y,action,26.0), label: if tiny { "Apply" } else { "Apply Tune" }, on: true })
+    if !one { x = a.x+8.0; y += 32.0 }
+    let size = if one { (width-action-group)/3.0 } else { (width+4.0)/3.0 }
+    let names = ["Amount",if tiny { "Time" } else { "Retune" },if tiny { "Vibrato" } else { "Keep vibrato" }]
+    for i in 0u64..3u64 {
+        let value = roll_tune_value(t,ROLL_AMOUNT+i.to_u32()).to_u64()
+        let unit = if i == 1u64 { " ms" } else { "%" }
+        out.push(RollButton { id: 143u32+i.to_u32(), a: r(x,y,size-4.0,26.0), label: "${names[i]} $value$unit" })
+        x += size
+    }
+    out
+}
+
+fn roll_tune_press(mut s: Studio, v: RollWave, id: u32, e: Input) -> u32 {
+    let back = e.shift || e.button == 1u32
+    if id == 140u32 { s.roll.tune.scale = (s.roll.tune.scale+if back { 2u64 } else { 1u64 })%3 }
+    if id == 141u32 && s.roll.tune.scale != 0u64 { s.roll.tune.root = (s.roll.tune.root+if back { 11u64 } else { 1u64 })%12 }
+    if id == 142u32 { s.roll.tune.range = (s.roll.tune.range+if back { 2u64 } else { 1u64 })%3 }
+    if id >= 143u32 && id <= 145u32 {
+        let kind = ROLL_AMOUNT+(id-143u32)
+        if e.double || e.button == 1u32 { roll_tune_set(mut s.roll.tune,kind,roll_tune_value(RollCorrection {},kind)); return ROLL_PRESS }
+        return kind
+    }
+    if id == 146u32 && e.button == 0u32 && !e.double && s.roll.tune.job == 0u64 && roll_tune_block(s,v) == "" && !roll_locked(mut s) {
+        command(mut s,6508u64,roll_tune_request(s))
+    }
+    ROLL_PRESS
+}
+
+fn roll_tune_draw(mut p: Paint, s: Studio, v: RollWave) {
+    let problem = roll_tune_block(s,v)
+    if problem != "" {
+        let w = v.deck.w-(if v.clip.original is .Some(_) { 152.0 } else { 24.0 })
+        text(mut p,r(v.deck.x+12.0,v.deck.y,w,34.0),problem,DIM,12.0,2)
+    }
+    for b in roll_tune_buttons(s,v) {
+        if b.id >= 143u32 && b.id <= 145u32 {
+            let kind = ROLL_AMOUNT+(b.id-143u32)
+            let at = roll_tune_value(s.roll.tune,kind)/roll_tune_max(kind)
+            fill(mut p,b.a,if hot(p,b.a) || s.roll.g.kind == kind { RULE } else { BG },4.0)
+            fill(mut p,r(b.a.x,b.a.y,b.a.w*at,b.a.h),blend(BG,LILAC,0.23),4.0)
+            fill(mut p,r(b.a.x,b.a.y+b.a.h-2.0,b.a.w*at,2.0),LILAC,1.0)
+            text(mut p,b.a,b.label,WHITE,if b.a.w < 107.0 { 11.0 } else { 12.0 },2,1)
+        } else { button(mut p,b.a,b.label,b.on,if b.id == 146u32 { MINT } else { LILAC }) }
+    }
+}

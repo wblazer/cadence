@@ -80,6 +80,7 @@ pub struct Roll {
     file: RollFile = RollFile {}
     trial: RollTrial = RollTrial {}
     deck: bool = false
+    tune: RollCorrection = RollCorrection {}
     deck_key: str = ""
     unit: u32 = 0
     amount: f32 = 0.0
@@ -115,6 +116,9 @@ const ROLL_SLIP: u32 = 23
 const ROLL_SPEED: u32 = 24
 const ROLL_TUNE: u32 = 25
 const ROLL_PIN: u32 = 26
+const ROLL_AMOUNT: u32 = 27
+const ROLL_RETUNE: u32 = 28
+const ROLL_VIBRATO: u32 = 29
 
 const ROLL_MIN: f32 = 0.00026041668
 
@@ -514,6 +518,7 @@ fn roll_cancel(mut s: Studio) {
         }
         if s.roll.g.kind == ROLL_PIN { s.roll.pins = s.roll.stroke.clone() }
         if s.roll.g.kind == ROLL_TUNE { s.roll.semis = s.roll.g.value0 }
+        if roll_tune_drag(s.roll.g.kind) { roll_tune_set(mut s.roll.tune,s.roll.g.kind,s.roll.g.value0) }
         roll_reset(mut s)
     }
     roll_silence(mut s)
@@ -605,7 +610,7 @@ pub fn roll_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     roll_settle(mut s)
     roll_file_ask(mut s)
     if e.kind == SYNC { roll_prune(mut s); return false }
-    if e.kind == RESULT { roll_file_take(mut s); roll_peaks_take(mut s); return false }
+    if e.kind == RESULT { roll_file_take(mut s); roll_peaks_take(mut s); roll_tune_take(mut s); return false }
     if e.kind == KEY_UP {
         s.roll.releases = true
         for i in 0u64..s.roll.held.len() {
