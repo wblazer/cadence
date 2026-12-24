@@ -38,6 +38,12 @@ The studio validates the whole batch and applies it at once. Check `ok`, the ret
 
 ## Produce and measure
 
+`ctl sounds type=song` finds originals, `type=template` empty setups and `type=mix` produced versions. A mix’s `origin` names the original. Open by exact name with `song` after saving current work.
+
+`save_chain` and `recall_chain` are revision-guarded commands, not batch edits. Use `files.chains` names with or without `.cadence-chain`, and `track=ID` or omit for Master. Save stores the static rack including bypass and wet only; no silent overwrites. Recall replaces **all** stock inserts, clearing their automation in one Undo. It does not transfer routing, trim, voice, sends or plug-ins. An active external detector needs an existing key. `chain` inside `edit` is for factory recipes.
+
+To move one control alongside wet, supply `insert.param_curve` with a `key` and `points`. `production kind=…` gives eligible keys, units, `automation` interpolation and any `requires` slope. Check `slots[].param_automated` and `param_static`; the stored setting is not the active target. Clear with `points:[]`, not null. Omission preserves the lane.
+
 See [the production guide](../../skills/cadence/references/production.md) for a complete kick/bass example, sample slicing, external keys and genre-specific techniques. `ctl describe mixing` and `ctl describe meters` work without a running studio.
 
 ```sh

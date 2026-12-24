@@ -546,6 +546,52 @@ def stock(mcp):
     return bank
 
 
+def motion(mcp, track):
+    schema = ctl("describe", "insert")["schema"]["properties"]["param_curve"]
+    assert schema == ctl("describe", "inserts")["schema"]["properties"]["effects"]["items"]["properties"]["param_curve"]
+    supported = {row["properties"]["key"]["const"] for row in schema["oneOf"]}
+    assert supported == {"feedback", "width_pct", "hp_hz", "lp_hz"}
+    snapshot = mcp.call("project")
+    rev = snapshot["revision"]
+    ride = dict(key="feedback", points=[dict(beat=0, value=.18), dict(beat=2, value=.48), dict(beat=3, value=.18)])
+    wet = [dict(beat=0, value=.15), dict(beat=4, value=.2)]
+    slot = dict(kind="relay", mix=.1, mix_curve=wet, params=dict(feedback=.12), param_curve=ride)
+    action = dict(op="inserts", track=track, effects=[slot, dict(kind="oxide")])
+    def edit(index, **values):
+        return dict(op="insert", track=track, index=index, **values)
+
+    for bad in [None, dict(key="duck", points=wet), dict(key="feedback", points=wet[::-1]),
+                dict(key="feedback", points=[dict(beat=0, value=.901)])]:
+        mcp.call("edit", False, label="Invalid ride", if_revision=rev, edits=[action, edit(0, param_curve=bad)])
+    assert mcp.call("project") == snapshot
+    on = mcp.call("edit", label="Echo throw", if_revision=rev, edits=[action, edit(0, move_to=1)])
+    rev = on["revision"]
+    def strip():
+        return mcp.call("mix", track=track)["data"]["tracks"][0]
+
+    def tap():
+        return sp.check_output([EXE, "ctl", "listen", "start=0", "beats=6", f"track={track}", "preview_strip=true",
+                                "stereo=true", "exact=true", "--wav"], env=env)
+
+    moved = strip()
+    assert moved["inserts"][1]["param_curve"] == ride and moved["inserts"][1]["mix_curve"] == wet
+    assert moved["slots"][1]["param_automated"] == "feedback" and moved["slots"][1]["param_static"] == .12
+    printed = tap()
+    change = mcp.call("edit", label="Set fallback", if_revision=rev, edits=[edit(1, params=dict(feedback=.04))])
+    assert strip()["slots"][1]["param_static"] == .04 and tap() == printed
+    off = mcp.call("edit", label="Release feedback", if_revision=change["revision"],
+                   edits=[edit(1, param_curve=dict(key="feedback", points=[]))])
+    result = strip()
+    assert "param_automated" not in result["slots"][1] and result["inserts"][1]["mix_curve"] == wet
+    assert tap() != printed
+    rev = mcp.call("undo", if_revision=off["revision"])["revision"]
+    assert tap() == printed
+    rev = mcp.call("undo", if_revision=rev)["revision"]
+    mcp.call("undo", if_revision=rev)
+    assert mcp.call("project")["data"] == snapshot["data"]
+    print("Movement: descriptors, atomic refusal, two lanes on move, static fallback, audible release and exact Undo.")
+
+
 def production(mcp):
     bank = stock(mcp)
     devices = {d["kind"]: d for d in bank["devices"]}
@@ -564,6 +610,8 @@ def production(mcp):
     rev = mcp.call("inspect")["revision"]
     sample = mcp.call("mix", track=vox)["data"]["tracks"][0]["patch"]["sample"]
     assert sample["frame_count"] > 0 and "pcm_f32le" not in sample
+    motion(mcp, tracks["Call sign"])
+    rev = mcp.call("inspect")["revision"]
     curve = [{"beat": 0, "value": 0.08}, {"beat": 6, "value": 0.24}]
     label = "Dry drums, rising plate"
     edits = [

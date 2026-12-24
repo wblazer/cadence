@@ -85,6 +85,32 @@ Example wet ride, assuming slot 0 is the desired effect:
 
 The curve replaces the previous curve, interpolates linearly and holds its endpoints. Use `mix_curve:[]` to return to static `mix`. `bypass:true` wins. For track gain, pan and other standard lanes use `automate`; this replaces the **whole lane**, so read the full `track` first. Gains are linear, not dB; a relative change of Δ dB multiplies gain by `10^(Δ/20)`.
 
+### Raise the repeats, then bring them back
+
+Read `mix {track:9}` and `production {kind:"relay"}`. Confirm the track, song length, spare slot and phrase boundary. This example appends a quiet echo. It pushes feedback around beat 8, then returns it to 0.18 because the last point holds. Use live IDs, beats and revision.
+
+```json
+{
+  "name": "cadence_edit",
+  "arguments": {
+    "if_revision": 123,
+    "label": "Answer the phrase",
+    "edits": [{
+      "op": "insert", "track": 9, "kind": "relay", "mix": 0.15,
+      "params": {"feedback": 0.18},
+      "param_curve": {"key": "feedback", "points": [
+        {"beat": 0, "value": 0.18}, {"beat": 7, "value": 0.18},
+        {"beat": 8, "value": 0.48}, {"beat": 9, "value": 0.18}
+      ]}
+    }]
+  }
+}
+```
+
+For an existing Relay, use its current `index` instead of `kind` and omit `params` and `mix` to retain them. Check `slots[].param_automated` and `param_static`, then compare the same phrase and its tail. A moving control overrides the stored number. Each slot holds **one** parameter lane plus an independent wet curve. Changing keys replaces the parameter lane; omitting it preserves it. `param_curve:{"key":"feedback","points":[]}` clears only that lane, returning to the stored feedback. Null is invalid. Curves move with the slot.
+
+Insert points are absolute native values, not offsets. Use at most 4,096 strictly increasing song beats inside the session. `production` marks supported controls with `automation`. Relay `feedback` (0–0.9) and Stereo Field `width_pct` (0–200) interpolate linearly. Width can’t widen Mono. Precision EQ `hp_hz` (20–2,000) and `lp_hz` (500–22,000) interpolate logarithmically; **enter Hz**, and enable the matching `hp_slope` or `lp_slope` named by `requires`. Bypass still wins.
+
 ## Put a local sample under the controls
 
 Use only a source you’re allowed to use. `files` lists managed imports. `import {name:"Source.wav",sampler:true,if_revision:…}` creates a playable source on a new track, not a new performance. Omit `sampler` to place ordinary timeline audio. If media is missing, relink the matching original first.
