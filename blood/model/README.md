@@ -31,6 +31,8 @@ Use `production` for device controls, units, ranges, defaults, presets and chain
 
 `inserts` replaces an entire rack of up to six processors. `chain` replaces it with a named collection or appends when `append:true`. An `insert` with `kind` appends one processor. Use `index` instead of `kind` to change an existing slot, `move_to` to reposition it or `remove:true` to delete it. Slot indexes are zero-based. Omit `track` or use `null` for the master.
 
+`{"op":"track","track":1,"trim_db":-6}` turns down the entire strip by 6 dB without changing any automation points. A gain lane sets absolute levels in place of the static `gain`; trim applies to either one. On tracks and buses use −90 to +12 dB. Zero restores unity and removes the optional field. Exactly −90 silences the post-fader path without muting the track or its pre-fader sends and keys. There is no master trim.
+
 `mix_curve` is an absolute wet level, not an offset from `mix`. Use up to 4,096 strictly increasing `{beat,value}` points inside the song, values from 0 to 1; pass `[]` to return to the static setting. Moving a slot keeps its curve. An external detector on `bus_comp` or `dynamic_eq` needs a track's `duck` source. Use `depth_db:0` for a key without an additional routing gain change. Removing the key bypasses the dependent processors. The master has no external detector source.
 
 ## Checks

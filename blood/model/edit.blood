@@ -55,7 +55,7 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "insert" => "track index kind mix bypass params mix_curve amount tone time move_to remove",
         "chain" => "track name append",
         "automate" => "track param points",
-        "track" => "track name color muted solo gain pan reverb delay",
+        "track" => "track name color muted solo gain trim_db pan reverb delay",
         "midi_route" => "channel track clip",
         "midi_learn" => "channel cc track param",
         "performance" => "clip points",
@@ -98,6 +98,7 @@ priv fn model_wire(edit: str) -> str fails { ModelError } {
     }
     if model_some(edit,"pitch") { model_assert(j_u64(edit,"pitch") <= 127,"Pitch must be 0–127")? }
     if op == "send" && j_get(edit,"pre") != "" { model_bool(edit,"pre")? }
+    if j_get(edit,"trim_db") != "" { model_range(edit,"trim_db",-90.0,12.0)? }
     op
 }
 
@@ -203,6 +204,10 @@ priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str, bank
         "track" => {
             let i = model_track_at(doc,j_u64(edit,"track"))?
             doc.tracks[i].body = model_fields(doc.tracks[i].body,edit,"name color muted solo gain pan reverb delay")
+            if j_get(edit,"trim_db") != "" {
+                let trim = if j_f64(edit,"trim_db") == 0.0 { "" } else { j_get(edit,"trim_db") }
+                doc.tracks[i].body = j_set(doc.tracks[i].body,"trim_db",trim)
+            }
         },
         _ => {
             let (i,j) = model_clip_at(doc,j_u64(edit,"clip"))?

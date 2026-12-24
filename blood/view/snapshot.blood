@@ -35,6 +35,7 @@ struct ViewTrack {
     name: str = "Keys"
     color: u64 = 0
     gain: f32 = 0.7
+    trim_db: f32 = 0.0
     pan: f32 = 0.0
     muted: bool = false
     solo: bool = false
@@ -187,7 +188,7 @@ priv fn view_row(h: Host, t: ViewTrack, media: Vec<ViewMedia>, presets: Vec<View
     let sample = view_sampler(h,t,media,instrument,waves,full)
     let patch = j_set(t.patch,"sample","")
     let row = "{\"id\":${t.id},\"name\":${j_quote(t.name)},\"voice\":${j_quote(voice)},\"color\":${t.color},\"instrument\":${j_quote(instrument)},\"muted\":${t.muted},\"solo\":${t.solo},\"gain\":${std.json.encode(t.gain)},\"pan\":${std.json.encode(t.pan)},\"reverb\":${std.json.encode(t.reverb)},\"delay\":${std.json.encode(t.delay)}"
-    "${row},\"patch\":${patch},\"sample\":${sample},\"routing\":${t.routing},\"automation\":${t.automation},\"inserts\":${t.inserts},\"plugins\":${t.plugins},\"print_source\":${t.print_source},\"clips\":${clips}}"
+    "${row},\"trim_db\":${std.json.encode(t.trim_db)},\"patch\":${patch},\"sample\":${sample},\"routing\":${t.routing},\"automation\":${t.automation},\"inserts\":${t.inserts},\"plugins\":${t.plugins},\"print_source\":${t.print_source},\"clips\":${clips}}"
 }
 
 priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: str) -> str {

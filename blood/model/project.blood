@@ -309,6 +309,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         model_name(j_str(t.body,"name"))?
         model_assert(model_integer(t.body,"color")? < 10,"Choose a color between 0 and 9")?
         model_range(t.body,"gain",0.0,2.0)?
+        if j_get(t.body,"trim_db") != "" { model_range(t.body,"trim_db",-90.0,12.0)? }
         model_range(t.body,"pan",-1.0,1.0)?
         model_range(t.body,"delay",0.0,1.0)?
         model_range(t.body,"reverb",0.0,1.0)?
