@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$(realpath "$0")")/../.."
+if [[ $# != 1 || "$1" != /* ]]; then
+    echo "Usage: blood/studio/release /absolute/new-folder" >&2
+    exit 2
+fi
+out=$1
+ref=$(git symbolic-ref HEAD)
+commit=$(git rev-parse HEAD)
+name=Cadence-Native-${commit:0:12}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/Cadence" "$work/products"
+git archive "$commit" -- cadence-native blood crates/stretch/vendor crates/clap/vst3 \
+    crates/studio/assets/cadence.png crates/studio/tests/fixtures skills/cadence \
+    ':(exclude,glob)**/*.rs' | tar -xf - -C "$work/Cadence"
+cp "$work/Cadence/blood/studio/README.md" "$work/Cadence/README.md"
+if find "$work/Cadence" \( -name '*.rs' -o -name 'Cargo.*' -o -type l \) -print | grep .; then
+    echo "Unexpected source package content" >&2
+    exit 1
+fi
+tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --mode=u+rwX,go+rX,go-w \
+    -C "$work" -czf "$work/products/$name-source.tar.gz" Cadence
+"$work/Cadence/blood/studio/kit" "$work/products" --label "${commit:0:12}"
+git bundle create "$work/products/$name-full.bundle" HEAD "$ref"
+git bundle verify "$work/products/$name-full.bundle"
+git clone -q "$work/products/$name-full.bundle" "$work/verify"
+test "$(git -C "$work/verify" rev-parse HEAD)" = "$commit"
+cd "$work/products"
+files=("$name-linux-x86_64.tar.gz" "$name-source.tar.gz" "$name-full.bundle")
+sha256sum "${files[@]}" > "$name-SHA256SUMS"
+sha256sum -c "$name-SHA256SUMS"
+mkdir "$out"
+cp "${files[@]}" "$name-SHA256SUMS" "$out"
