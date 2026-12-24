@@ -1,0 +1,160 @@
+namespace cadence
+
+@derive(std.Json)
+pub struct MixPair {
+    pinned: bool = false
+    ready: bool = false
+    pending: bool = false
+    job: u64 = 0
+    playing: bool = false
+    side: str = ""
+    start: f32 = 0.0
+    end: f32 = 0.0
+    a_lufs: f32 = 0.0
+    b_lufs: f32 = 0.0
+    a_trim_db: f32 = 0.0
+    b_trim_db: f32 = 0.0
+}
+
+@derive(std.Json)
+struct CompareReply { data: MixPair = MixPair {} }
+
+pub struct MixCompare {
+    open: bool = false
+    serial: u64 = 84000000
+    waiting: str = ""
+    poll: u64 = 0
+    problem: str = ""
+}
+
+fn compare_send(mut s: Studio, step: str, extra: str = "") {
+    s.mix.compare.poll = 0
+    s.mix.compare.problem = ""
+    s.mix.compare.serial += 1
+    if !s.connected { s.mix.compare.waiting = ""; return }
+    s.mix.compare.waiting = step.clone()
+    send(mut s,"{\"action\":\"match\",\"id\":${s.mix.compare.serial},\"step\":\"$step\"$extra}")
+}
+
+fn compare_leave(mut s: Studio) {
+    s.mix.compare.open = false
+    if s.live.pair is .Some(_) || s.mix.compare.waiting != "" { compare_send(mut s,"dismiss") }
+}
+
+fn compare_answer(mut s: Studio, packet: Packet) {
+    s.mix.compare.waiting = ""
+    if !s.mix.compare.open || s.mix.pop != MO_SCAN { return }
+    if !packet.ok { s.mix.compare.problem = packet.text.clone(); return }
+    if packet.generation < s.song.generation { return }
+    let reply = std.json.decode<CompareReply>(s.result) catch { _ => {
+        s.mix.compare.problem = "Could not read the comparison"
+        return
+    } }
+    if reply.data.pending && reply.data.job > 0u64 { s.mix.compare.poll = s.now+250000000u64 }
+    s.live.pair = .Some(move reply.data)
+}
+
+fn compare_tick(mut s: Studio) {
+    if !s.mix.compare.open || s.mix.compare.poll == 0u64 || s.now < s.mix.compare.poll { return }
+    s.mix.compare.poll = 0
+    if s.live.pair is .Some(pair) && pair.pending && pair.job != 0u64 {
+        compare_send(mut s,"poll",",\"job\":${pair.job}")
+    }
+}
+
+fn compare_block(s: Studio, play: bool) -> str {
+    if !s.connected { return "Offline" }
+    if s.live.pair is .None { return "Comparison unavailable" }
+    if s.live.recording || s.live.take is .Some(_) { return "Finish the take first" }
+    if s.live.playing { return "Stop the transport first" }
+    if s.mix.scan.busy { return "Wait for the scan" }
+    if s.live.preview || s.live.task != "" { return "Finish the current preview or render" }
+    if play {
+        if s.live.silent || s.live.output != "streaming" { return "Playback needs an active output" }
+        if s.live.sample_rate != 48000u64 { return "Playback needs a 48 kHz output" }
+    }
+    ""
+}
+
+fn compare_act(mut s: Studio, n: u64) {
+    if n == 0u64 {
+        if s.mix.compare.open { compare_leave(mut s) }
+        else {
+            s.mix.compare.open = true
+            if s.live.pair is .Some(_) { compare_send(mut s,"status") }
+        }
+        return
+    }
+    if !s.mix.compare.open { return }
+    if n == 5u64 { compare_send(mut s,"stop"); return }
+    if n == 6u64 { compare_send(mut s,"clear"); return }
+    let .Some(pair) = s.live.pair else { return }
+    if pair.pending || s.mix.compare.waiting != "" || compare_block(s,n >= 3u64) != "" { return }
+    if n == 1u64 && !pair.playing { compare_send(mut s,"pin") }
+    if n == 2u64 && !pair.playing && pair.pinned { compare_send(mut s,"prepare") }
+    if (n == 3u64 || n == 4u64) && pair.ready {
+        let side = if n == 3u64 { "a" } else { "b" }
+        if !pair.playing || pair.side != side {
+            compare_send(mut s,if pair.playing { "switch" } else { "play" },",\"side\":\"$side\"")
+        }
+    }
+}
+
+fn compare_button(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, n: u64, enabled: bool, on: bool, c: u32) {
+    if enabled { mix_chip(mut p,mut h,a,label,MA_COMPARE,0u64,n,on,c) }
+    else {
+        fill(mut p,a,blend(BG,RAISED,0.5),5.0)
+        text(mut p,a,label,MUTED,12.0,2,1)
+    }
+}
+
+fn compare_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let pair = s.live.pair ?? MixPair {}
+    let brief = a.w < 398.0
+    let waiting = s.mix.compare.waiting
+    let busy = pair.pending || waiting == "pin" || waiting == "prepare" || waiting == "poll"
+    let capture = !pair.playing && !busy && waiting == "" && compare_block(s,false) == ""
+    let listen = !busy && waiting == "" && pair.ready && compare_block(s,true) == ""
+    let at = if pair.pinned { "${stamp(s.song,pair.start)}–${stamp(s.song,pair.end)}" } else { "Playhead · ${stamp(s.song,s.live.beat)}" }
+    text(mut p,r(a.x+3.0,a.y,a.w-76.0,28.0),"$at  ·  5 s",WHITE,12.0,2)
+    compare_button(mut p,mut h,r(a.x+a.w-65.0,a.y,65.0,28.0),"Clear",6u64,pair.pinned || busy,false,PEACH)
+    let width = (a.w-8.0)*0.5
+    let height = a.h-130.0
+    for i in 0u64..2u64 {
+        let b = r(a.x+i.to_f32()*(width+8.0),a.y+36.0,width,height)
+        let active = pair.playing && pair.side == (if i == 0 { "a" } else { "b" })
+        let c = if i == 0 { MINT } else { LILAC }
+        fill(mut p,b,if active { blend(BG,c,0.12) } else { BG },8.0)
+        if active { outline(mut p,b,c,8.0) }
+        let name = if i == 0 { if pair.pinned { "A · Pinned" } else { "A · Reference" } } else { "B · Current" }
+        text(mut p,r(b.x+10.0,b.y+8.0,b.w-20.0,20.0),name,c,13.0,2)
+        let ready = if i == 0 { pair.pinned } else { pair.ready }
+        let lufs = if i == 0 { pair.a_lufs } else { pair.b_lufs }
+        let trim = if i == 0 { pair.a_trim_db } else { pair.b_trim_db }
+        let value = if ready { "${mix_fixed(lufs,1)} LUFS" } else { "—" }
+        text(mut p,r(b.x+10.0,b.y+32.0,b.w-20.0,26.0),value,WHITE,if brief { 15.0 } else { 19.0 },2)
+        if pair.ready { text(mut p,r(b.x+10.0,b.y+60.0,b.w-20.0,18.0),"Trim ${mix_fixed(trim,2)} dB",DIM,11.5,1) }
+        let action = if i == 0 { if pair.pinned { "Repin A" } else { "Pin A · 5 s" } } else { "Prepare B" }
+        compare_button(mut p,mut h,r(b.x+8.0,b.y+b.h-38.0,b.w-16.0,30.0),action,i+1,capture && (i == 0 || pair.pinned),!ready,c)
+    }
+    let y = a.y+a.h-86.0
+    let step = (a.w+6.0)/3.0
+    for i in 0u64..2u64 {
+        let side = if i == 0 { "A" } else { "B" }
+        let label = if !pair.playing { "Play $side" } else if pair.side == mix_lower(side) { "$side playing" } else { "Switch to $side" }
+        compare_button(mut p,mut h,r(a.x+step*i.to_f32(),y,step-6.0,34.0),label,i+3,listen,!pair.playing || pair.side == mix_lower(side),if i == 0 { MINT } else { LILAC })
+    }
+    compare_button(mut p,mut h,r(a.x+2.0*step,y,step-6.0,34.0),"Stop",5u64,pair.playing || waiting == "play",pair.playing,PEACH)
+    let error = s.mix.compare.problem
+    let why = compare_block(s,pair.ready)
+    let hint = if error != "" { error } else if busy { "Rendering 5 seconds…" } else if why != "" { why }
+        else if !pair.pinned { "Pin the master at the playhead." }
+        else if !pair.ready { "Edit the mix, then prepare B at A’s position." }
+        else if monitor_active(s) { "Level matched · ${mix_title(s.live.monitor)} monitor" }
+        else { "Level matched · Stereo" }
+    let lines = files_wrap(s.files.adv,hint,a.w-8.0,12.0,1)
+    for i in 0u64..lines.len() {
+        if i >= 2u64 { break }
+        text(mut p,r(a.x+4.0,y+41.0+i.to_f32()*18.0,a.w-8.0,18.0),lines[i],if error != "" { RED } else { DIM },12.0,1,1)
+    }
+}

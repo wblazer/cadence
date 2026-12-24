@@ -115,6 +115,7 @@ fn field_commit(mut s: Studio) {
 }
 
 fn tab_open(mut s: Studio, tab: u32) {
+    if s.mix.pop == MO_SCAN { mix_close(mut s) }
     grid_close(mut s)
     s.tab = tab
     s.sh.panel_open = true
@@ -600,6 +601,7 @@ fn press(mut s: Studio, p: Paint, l: Layout, e: Input) {
 }
 
 pub fn ask_quit(mut s: Studio) {
+    if s.mix.pop == MO_SCAN { mix_close(mut s) }
     if takes_leave(mut s) { return }
     if s.connected { s.sh.wish = "quit" } else { s.sh.quit = true }
 }
@@ -1242,6 +1244,7 @@ fn agent_panel(mut s: Studio) {
 fn tick(mut s: Studio, seconds: f32) {
     agent_panel(mut s)
     scan_tick(mut s)
+    compare_tick(mut s)
     roll_tune_tick(mut s)
     let l = layout(s)
     if s.sh.imported != 0u64 && s.song.generation >= s.sh.imported && s.live.generation >= s.sh.imported {

@@ -127,6 +127,7 @@ pub struct Pulse {
     take: Option<MicTake> = .None
     output: str = ""
     monitor: str = "stereo"
+    @std.Json(rename: "match") pair: Option<MixPair> = .None
     problem: Option<str> = .None
     task: str = ""
     percent: f32 = 0.0

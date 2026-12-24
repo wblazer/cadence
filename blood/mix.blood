@@ -36,6 +36,7 @@ pub struct Mix {
     keying: bool = false
     wet: StockWet = StockWet {}
     scan: StockScan = StockScan {}
+    compare: MixCompare = MixCompare {}
     // Routing derived from the newest snapshot, one entry per track.
     stamp: u64 = 0
     heard: Vec<bool> = []
@@ -149,6 +150,7 @@ pub const MA_SCAN_STRIP: u32 = 75
 pub const MA_REPLACE_CHAIN: u32 = 76
 pub const MA_LANE: u32 = 77
 pub const MA_MONITOR: u32 = 78
+pub const MA_COMPARE: u32 = 79
 
 pub const MO_PRESETS: u32 = 1
 pub const MO_SOURCE: u32 = 2
@@ -705,7 +707,12 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         return false
     }
     if e.kind == RESULT { return mix_answer(mut s) }
-    if e.kind == CANCEL { mix_drop(mut s); s.mix.typing = false; return true }
+    if e.kind == CANCEL {
+        if s.mix.pop == MO_SCAN && s.mix.compare.open { mix_close(mut s) }
+        mix_drop(mut s)
+        s.mix.typing = false
+        return true
+    }
     if e.kind == KEY { return if mix_modal(s) { mix_pop_key(mut s,e) } else { mix_key(mut s,a,e) } }
     if e.kind == KEY_UP {
         if e.key == 32u32 && s.mix.drag && s.mix.hit.act == MA_LISTEN { mix_drop(mut s); return true }
@@ -715,7 +722,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         if mix_modal(s) {
             if shelf_open(s.mix.pop) { shelf_scroll(mut s,e); return true }
             if s.mix.pop == MO_CHOICE { stock_scroll_choices(mut s,e.dy); return true }
-            if s.mix.pop == MO_SCAN { scan_scroll(mut s,e.dy); return true }
+            if s.mix.pop == MO_SCAN { if !s.mix.compare.open { scan_scroll(mut s,e.dy) }; return true }
             s.mix.offset = maxf(0.0,s.mix.offset+e.dy)
             return true
         }
@@ -1050,6 +1057,7 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         70 => { s.mix.wet.all = !s.mix.wet.all }
         77 => if s.mix.fx < chain.len() { stock_lane_open(mut s,chain[s.mix.fx],h.n) }
         78 => monitor_menu(mut s)
+        79 => compare_act(mut s,h.n)
         72 => { s.mix.eq_band = h.n }
         74 => scan_start(mut s,h.n)
         75 => { s.mix.scan.strip = h.n == 1u64; s.mix.offset = 0.0 }
