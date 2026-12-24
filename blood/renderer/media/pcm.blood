@@ -1,7 +1,7 @@
 namespace cadence_sound
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct MediaSource {
     missing: u8 = 0
     file: u64 = 0

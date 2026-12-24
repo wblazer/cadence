@@ -1,7 +1,7 @@
 namespace cadence_sound
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Tempo {
     beat: f64 = 0.0
     bpm: f64 = 112.0
@@ -12,7 +12,7 @@ pub struct Tempo {
 }
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Signature {
     beat: f64 = 0.0
     width: f64 = 4.0

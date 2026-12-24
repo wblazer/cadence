@@ -83,6 +83,11 @@ pub fn device_load(mut h: Host) -> Reply needs { DeviceIO } {
     Reply {}
 }
 
+pub fn device_replace(mut h: Host) -> Reply needs { DeviceIO } {
+    if dev_load(h,h.device,-1) < 0 { return dev_error() }
+    Reply {}
+}
+
 pub fn device_play(playing: bool) needs { DeviceIO } { DeviceIO.control(0,if playing { 1.0 } else { 0.0 },0,0) }
 pub fn device_seek(beat: f64) needs { DeviceIO } { DeviceIO.control(1,beat,0,0) }
 pub fn device_panic() needs { DeviceIO } { DeviceIO.control(2,0.0,0,0) }

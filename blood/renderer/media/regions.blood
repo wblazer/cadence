@@ -1,7 +1,7 @@
 namespace cadence_sound
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Window {
     source: MediaSource = MediaSource {}
     lo: u64 = 0
@@ -20,7 +20,7 @@ pub struct Window {
 }
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Region {
     id: u64 = 0
     duration: f64 = 0.0
@@ -39,12 +39,11 @@ pub struct Region {
     joined: u64 = 0
     tail: u64 = 0
     tail_slot: u64 = 0
-    slot: u64 = 0
     order: u64 = 0
 }
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Take {
     audio: Window = Window {}
     origin: f64 = 0.0
@@ -55,7 +54,7 @@ pub struct Take {
 }
 
 @repr(C)
-@derive(Copy)
+@derive(Copy, std.Eq)
 pub struct Pick {
     take: u64 = 0
     start: f64 = 0.0
@@ -337,7 +336,7 @@ pub fn print_comp(mut session: [Session], regions: [Region], pcm: [f32], mut pag
     0
 }
 
-priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut lanes: [MixLane], position: f64, until: f64) needs { PageQueue } {
+priv fn media_mix(mut s: Session, regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut lanes: [MixLane], position: f64, until: f64) needs { PageQueue } {
     if s.stream.reader != 0 && (s.tick & 255) == 0 {
         let ahead = position + s.stream.lookahead
         for i in s.next_region..regions.len() {
@@ -346,7 +345,7 @@ priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [
             prefetch_region(mut s.stream, mut pages, regions[i], takes, picks, position)
         }
         for i in 0..s.ringing {
-            let j = regions[i].slot
+            let j = slots[i]
             if regions[j].picks != 0 { prefetch_region(mut s.stream, mut pages, regions[j], takes, picks, ahead) }
         }
         if s.offline == 0 && s.looping != 0 && s.after_loop == 0 && ahead >= s.stream.loop_end {
@@ -356,15 +355,15 @@ priv fn media_mix(mut s: Session, mut regions: [Region], takes: [Take], picks: [
     }
     let kept = 0u64
     for i in 0..s.ringing {
-        let j = regions[i].slot
+        let j = slots[i]
         if region_sound(regions[j], pcm, mut s.stream, mut pages, takes, picks, mut lanes, position, until) {
-            regions[kept].slot = j
+            slots[kept] = j
             kept += 1
         }
     }
     while s.next_region < regions.len() && regions[s.next_region].start <= until {
         if region_sound(regions[s.next_region], pcm, mut s.stream, mut pages, takes, picks, mut lanes, position, until) {
-            regions[kept].slot = s.next_region
+            slots[kept] = s.next_region
             kept += 1
         }
         s.next_region += 1

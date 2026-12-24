@@ -15,7 +15,6 @@ extern int32_t cadence_audio_file_unchanged(int32_t fd, const uint64_t *stamp, s
 typedef struct MediaFile {
     int fd;
     uint64_t stamp[4];
-    struct MediaFile *next;
 } MediaFile;
 
 typedef struct {
@@ -30,6 +29,7 @@ typedef struct {
     pthread_t thread;
     atomic_int quit;
     MediaFile *files;
+    size_t used, capacity;
     size_t count, width;
     Request requests[];
 } Reader;
@@ -84,12 +84,8 @@ void cadence_audio_reader_free(uintptr_t reader) {
     if (!r) return;
     atomic_store_explicit(&r->quit, 1, memory_order_relaxed);
     pthread_join(r->thread, NULL);
-    while (r->files) {
-        MediaFile *f = r->files;
-        r->files = f->next;
-        close(f->fd);
-        free(f);
-    }
+    for (size_t i = 0; i < r->used; ++i) close(r->files[i].fd);
+    free(r->files);
     free(r->requests[0].bytes);
     free(r);
 }
@@ -112,21 +108,35 @@ int cadence_audio_reader_prime(uintptr_t reader) {
 uintptr_t cadence_audio_reader_attach(uintptr_t reader, int32_t fd, const uint64_t *stamp, size_t count) {
     Reader *r = (Reader *)reader;
     if (!r || count != 4) return 0;
-    MediaFile *file = malloc(sizeof(*file));
-    if (!file) return 0;
+    if (r->used == r->capacity) {
+        size_t n = r->capacity ? r->capacity * 2 : 8;
+        if (n > SIZE_MAX / sizeof(MediaFile) || n < r->capacity) return 0;
+        MediaFile *files = realloc(r->files, n * sizeof(*files));
+        if (!files) return 0;
+        r->files = files;
+        r->capacity = n;
+    }
+    MediaFile *file = &r->files[r->used++];
     file->fd = fd;
     memcpy(file->stamp, stamp, sizeof(file->stamp));
-    file->next = r->files;
-    r->files = file;
-    return (uintptr_t)file;
+    return r->used;
+}
+
+int cadence_audio_reader_match(uintptr_t first, uintptr_t second) {
+    const Reader *a = (Reader *)first, *b = (Reader *)second;
+    if (!a || !b) return a == b;
+    if (a->used != b->used || a->width != b->width || a->count != b->count) return 0;
+    for (size_t i = 0; i < a->used; ++i)
+        if (memcmp(a->files[i].stamp, b->files[i].stamp, sizeof(a->files[i].stamp))) return 0;
+    return 1;
 }
 
 int32_t cadence_audio_reader_request(uintptr_t reader, uint64_t slot, uintptr_t file, uint64_t offset, uint64_t length) {
     Reader *r = (Reader *)reader;
-    if (!r || slot >= r->count || !file || !length || length > r->width) return 0;
+    if (!r || slot >= r->count || !file || file > r->used || !length || length > r->width) return 0;
     Request *req = &r->requests[slot];
     if (atomic_load_explicit(&req->state, memory_order_acquire) == 1) return 0;
-    req->file = (MediaFile *)file;
+    req->file = &r->files[file - 1];
     req->offset = offset;
     req->length = length;
     atomic_store_explicit(&req->state, 1, memory_order_release);
