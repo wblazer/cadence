@@ -229,42 +229,42 @@
       "name": "Felt Room", "category": "Keys",
       "patch": {
         "instrument": "felt", "attack": 0.006, "decay": 1.67, "sustain": 0.61, "release": 0.32, "tone": 0.24, "resonance": 0.62, "morph": 0.33, "motion": 0.09, "width": 0.68, "lfo_rate": 0.78, "mods": [{"source": "key", "target": "pan", "amount": 0.61}],
-        "params": {"material": 0, "strike": 0.239, "stretch_ct": 6, "ring_s": 5.6, "body": 0.75, "hammer": 0.52, "double_ct": 4.4, "drive_db": 1.6, "level_db": 0.3, "touch": 0.94}
+        "params": {"material": 0, "strike": 0.239, "stretch_ct": 6, "ring_s": 5.6, "body": 0.75, "hammer": 0.52, "double_ct": 4.4, "drive_db": 1.6, "level_db": 0.7, "touch": 0.94}
       }
     },
     {
       "name": "Golden Tines", "category": "Keys",
       "patch": {
         "instrument": "felt", "attack": 0.003, "decay": 1.72, "sustain": 0.7, "release": 0.48, "tone": 0.69, "resonance": 0.18, "morph": 0.68, "motion": 0.55, "width": 0.86, "lfo_rate": 4.35, "mods": [],
-        "params": {"material": 2, "strike": 0.09, "stretch_ct": 8, "ring_s": 9, "body": 0.41, "hammer": 0.13, "double_ct": 1.7, "drive_db": 3, "level_db": -4.8, "touch": 0.84}
+        "params": {"material": 2, "strike": 0.09, "stretch_ct": 8, "ring_s": 9, "body": 0.41, "hammer": 0.13, "double_ct": 1.7, "drive_db": 3, "level_db": -3.9, "touch": 0.84}
       }
     },
     {
       "name": "Split Reed", "category": "Keys",
       "patch": {
         "instrument": "felt", "attack": 0.004, "decay": 0.74, "sustain": 0.6, "release": 0.3, "tone": 0.88, "resonance": 0.54, "morph": 0.86, "motion": 0.29, "width": 0.69, "lfo_rate": 5.7, "mods": [],
-        "params": {"material": 2, "strike": 0.056, "stretch_ct": 22, "ring_s": 5.4, "body": 0.67, "hammer": 0.31, "double_ct": 4.8, "drive_db": 9, "level_db": -3.2, "touch": 0.87}
+        "params": {"material": 2, "strike": 0.056, "stretch_ct": 22, "ring_s": 5.4, "body": 0.67, "hammer": 0.31, "double_ct": 4.8, "drive_db": 9, "level_db": 0.3, "touch": 0.87}
       }
     },
     {
       "name": "Copper Wire", "category": "Pluck",
       "patch": {
         "instrument": "felt", "attack": 0.0017, "decay": 1.14, "sustain": 0.37, "release": 0.34, "tone": 0.77, "resonance": 0.52, "morph": 0.53, "motion": 0.15, "width": 0.79, "lfo_rate": 0.83, "mods": [{"source": "random", "target": "pan", "amount": 0.16}],
-        "params": {"material": 1, "strike": 0.114, "stretch_ct": 7, "ring_s": 5.8, "body": 0.52, "hammer": 0.57, "double_ct": 4.5, "drive_db": 1, "level_db": -1.4, "touch": 0.86}
+        "params": {"material": 1, "strike": 0.114, "stretch_ct": 7, "ring_s": 5.8, "body": 0.52, "hammer": 0.57, "double_ct": 4.5, "drive_db": 1, "level_db": -0.2, "touch": 0.86}
       }
     },
     {
       "name": "Nylon Porch", "category": "Pluck",
       "patch": {
         "instrument": "felt", "attack": 0.003, "decay": 0.88, "sustain": 0.38, "release": 0.21, "tone": 0.53, "resonance": 0.66, "morph": 0.36, "motion": 0.09, "width": 0.41, "lfo_rate": 2.9, "mods": [],
-        "params": {"material": 1, "strike": 0.35, "stretch_ct": 3.6, "ring_s": 4.4, "body": 0.86, "hammer": 0.47, "double_ct": 1.1, "drive_db": 1.4, "level_db": 0.8, "touch": 0.89}
+        "params": {"material": 1, "strike": 0.35, "stretch_ct": 3.6, "ring_s": 4.4, "body": 0.86, "hammer": 0.47, "double_ct": 1.1, "drive_db": 1.4, "level_db": 1.7, "touch": 0.89}
       }
     },
     {
       "name": "Walnut Thumb", "category": "Bass",
       "patch": {
         "instrument": "felt", "attack": 0.003, "decay": 0.71, "sustain": 0.45, "release": 0.16, "tone": 0.44, "resonance": 0.68, "morph": 0.54, "motion": 0.12, "width": 0.09, "lfo_rate": 3.7, "mods": [],
-        "params": {"material": 1, "strike": 0.27, "stretch_ct": 4, "ring_s": 4.1, "body": 0.69, "hammer": 0.58, "double_ct": 0, "drive_db": 4, "level_db": 1.6, "touch": 0.71, "mode": 2, "glide_ms": 29}
+        "params": {"material": 1, "strike": 0.27, "stretch_ct": 4, "ring_s": 4.1, "body": 0.69, "hammer": 0.58, "double_ct": 0, "drive_db": 4, "level_db": 2.6, "touch": 0.71, "mode": 2, "glide_ms": 29}
       }
     },
     {
@@ -278,21 +278,21 @@
       "name": "Mercury Bell", "category": "Mallet",
       "patch": {
         "instrument": "felt", "attack": 0.002, "decay": 2.23, "sustain": 0.43, "release": 1.2, "tone": 0.74, "resonance": 0.22, "morph": 0.44, "motion": 0.23, "width": 0.84, "lfo_rate": 4.35, "mods": [{"source": "random", "target": "pan", "amount": 0.24}],
-        "params": {"material": 3, "strike": 0.066, "stretch_ct": 37, "ring_s": 8.1, "body": 0.28, "hammer": 0.21, "double_ct": 6, "drive_db": 0, "level_db": -4.3, "touch": 0.83}
+        "params": {"material": 3, "strike": 0.066, "stretch_ct": 37, "ring_s": 8.1, "body": 0.28, "hammer": 0.21, "double_ct": 6, "drive_db": 0, "level_db": -4.0, "touch": 0.83}
       }
     },
     {
       "name": "Rosin Section", "category": "Strings",
       "patch": {
         "instrument": "felt", "attack": 0.146, "decay": 0.82, "sustain": 0.89, "release": 0.84, "tone": 0.73, "resonance": 0.65, "morph": 0.39, "motion": 0.54, "width": 0.94, "lfo_rate": 5.2, "mods": [{"source": "key", "target": "pan", "amount": 0.59}, {"source": "envelope", "target": "tone", "amount": 0.1}],
-        "params": {"material": 4, "strike": 0.107, "stretch_ct": 21, "ring_s": 12, "body": 0.75, "hammer": 0.38, "double_ct": 11, "drive_db": 1, "level_db": -4.1, "touch": 0.87}
+        "params": {"material": 4, "strike": 0.107, "stretch_ct": 21, "ring_s": 12, "body": 0.75, "hammer": 0.38, "double_ct": 11, "drive_db": 1, "level_db": -1.8, "touch": 0.87}
       }
     },
     {
       "name": "Cello Bridge", "category": "Strings",
       "patch": {
         "instrument": "felt", "attack": 0.068, "decay": 0.58, "sustain": 0.79, "release": 0.54, "tone": 0.66, "resonance": 0.74, "morph": 0.56, "motion": 0.37, "width": 0.43, "lfo_rate": 4.85, "mods": [],
-        "params": {"material": 4, "strike": 0.172, "stretch_ct": 6, "ring_s": 10, "body": 0.88, "hammer": 0.61, "double_ct": 2.6, "drive_db": 2.4, "level_db": -1.4, "touch": 0.82, "mode": 2, "glide_ms": 58}
+        "params": {"material": 4, "strike": 0.172, "stretch_ct": 6, "ring_s": 10, "body": 0.88, "hammer": 0.61, "double_ct": 2.6, "drive_db": 2.4, "level_db": 0.6, "touch": 0.82, "mode": 2, "glide_ms": 58}
       }
     }
   ],

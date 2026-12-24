@@ -6,12 +6,34 @@ priv fn band_limit(step: f32) -> f32 {
 }
 
 @inline
+priv fn smooth_edge(t: f32, dt: f32) -> f32 {
+    let x = t.min(1.0 - t)
+    if x >= 2.0 * dt { return 0.0 }
+    let u = x / dt
+    let a = (2.0 - u) * (2.0 - u)
+    let b = (1.0 - u).max(0.0)
+    let v = (a*a - 4.0 * b*b*b*b) * (1.0 / 12.0)
+    if t < 0.5 { -v } else { v }
+}
+
+@inline
+priv fn arc_saw(t: f32, dt: f32) -> f32 {
+    1.0 - 2.0 * t + smooth_edge(t, dt)
+}
+
+@inline
+priv fn arc_pulse(t: f32, dt: f32, width: f32) -> f32 {
+    let level: f32 = if t < width { 2.0 } else { 0.0 }
+    level - 2.0 * width + smooth_edge(t, dt) - smooth_edge(wrap(t - width), dt)
+}
+
+@inline
 priv fn arc_shape(kind: u32, t: f32, dt: f32, n: f32, width: f32) -> f32 {
     let x = match kind {
         0 => sine(t) * 0.79,
         1 => 1.0 - 4.0 * (wrap(t + 0.25) - 0.5).abs(),
-        2 => -saw(t, dt),
-        3 => square(wrap(t + 0.5 * width - 0.25), dt, width) * 0.64,
+        2 => arc_saw(t, dt),
+        3 => arc_pulse(wrap(t + 0.5 * width - 0.25), dt, width) * 0.64,
         _ => n,
     }
     x * band_limit(2.0 * dt)
@@ -31,7 +53,19 @@ priv fn arc_pole(mut bp: f32, mut lp: f32, x: f32, c: [f32; 3], mode: u32, reson
     }
 }
 
-priv fn arc_play(mut v: InstrumentVoice, a: Instrument, p: Part, m: Target, mut voice: Voice, step: f32) -> [f32; 2] {
+@inline
+priv fn arc_decimate(mut h: [f32; 28], j: u64, even: f32, odd: f32) -> f32 {
+    let out = 0.01525676 * (odd + h[j+12]) + 0.02292208 * (even + h[j+11])
+        - 0.01091042 * (h[j] + h[j+10]) - 0.05661941 * (h[j+1] + h[j+9])
+        - 0.04194349 * (h[j+2] + h[j+8]) + 0.09710073 * (h[j+3] + h[j+7])
+        + 0.28545345 * (h[j+4] + h[j+6]) + 0.37748059 * h[j+5]
+    for i in 0..11 { h[j+12-i] = h[j+10-i] }
+    h[j+1] = even
+    h[j] = odd
+    out
+}
+
+priv fn arc_play(mut v: InstrumentVoice, a: Instrument, p: Part, m: Target, mut voice: Voice, step: f32) -> [f32; 2] needs { Dsp } {
     let drift = v.motion * v.lfo
     let duty = clamp(a.pulse + 0.28 * drift, 0.055, 0.945)
     let dt = step * 0.5 * (1.0 + 0.0032 * drift)
@@ -69,20 +103,19 @@ priv fn arc_play(mut v: InstrumentVoice, a: Instrument, p: Part, m: Target, mut 
         side *= norm
         for ch in 0..2 {
             let input = if ch == 0 { mid - side } else { mid + side }
-            let value = sat(a.drive * input)
+            let driven = a.drive * input
+            let magnitude = Dsp.sqrt(1.0 + driven * driven)
+            let value = (driven + v.previous[ch]) / (magnitude + v.magnitude[ch])
+            v.previous[ch] = driven
+            v.magnitude[ch] = magnitude
             let x = arc_pole(mut v.band[ch], mut v.low[ch], value, v.poles, a.circuit, v.peak)
             if a.circuit == 1 { x = arc_pole(mut v.bridge[ch].ic1, mut v.bridge[ch].ic2, x, v.poles, 0, v.peak) }
             let clipped = sat(warmth * x * 1.9)
-            let j = ch * 4
             if half == 0 {
                 stereo[ch] = clipped
             } else {
                 let even = stereo[ch]
-                stereo[ch] = 0.39 * (0.5 * v.decimator[j] + 0.28125 * (v.decimator[j+1] + v.decimator[j+2]) - 0.03125 * (v.decimator[j+3] + clipped))
-                v.decimator[j+3] = v.decimator[j+2]
-                v.decimator[j+2] = v.decimator[j+1]
-                v.decimator[j+1] = clipped
-                v.decimator[j] = even
+                stereo[ch] = 0.412 * arc_decimate(mut v.decimator, ch * 14, even, clipped)
             }
         }
     }

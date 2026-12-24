@@ -7,7 +7,10 @@ priv fn felt_start(mut v: InstrumentVoice, a: Instrument, hit: Note, step: f32, 
     let key = (hit.key.to_f32() - 60.0) / 12.0
     let damping = Math.exp2(0.35 * key)
     let time = elapsed * sr.to_f64() * step.to_f64()
-    let point = 0.5 * a.position
+    let seed = std.num.max(hit.seed, 1)
+    let position = a.position * (1.0 + 0.045 * random_sample(mut seed))
+    let point = 0.5 * position
+    let force = 1.0 + (a.drive - 1.0) * (0.28 + 0.72 * hit.velocity)
     for i in 0..12 {
         let k = (i + 1).to_f32()
         let ratio = match a.material { 2 => tine[i], 3 => bar[i], _ => k }
@@ -29,11 +32,12 @@ priv fn felt_start(mut v: InstrumentVoice, a: Instrument, hit: Note, step: f32, 
             _ => 0.013 + 0.006 * (k - 1.0),
         }
         let speed = -6.9078 * loss / a.ring
-        v.gain[i] = amplitude * Dsp.exponential(speed * elapsed.to_f32())
+        v.gain[i] = sat(force * amplitude) * Dsp.exponential(speed * elapsed.to_f32())
         v.loss[i] = Dsp.exponential(speed / sr)
-        v.phase[i] = (time * partial.to_f64()).fract().to_f32()
+        let offset = (0.013 * (k - 1.0) + 0.07 * random_sample(mut seed)) * (k - 1.0).min(1.0)
+        v.phase[i] = wrap((time * partial.to_f64()).fract().to_f32() + offset)
         if i < 4 {
-            v.phase[i+12] = (time * partial.to_f64() * a.chorus.to_f64()).fract().to_f32()
+            v.phase[i+12] = wrap((time * partial.to_f64() * a.chorus.to_f64()).fract().to_f32() + offset)
         }
     }
     let low: f32 = match a.material { 1 => 113.0, 2 => 320.0, 3 => 235.0, 4 => 278.0, _ => 178.0 }
@@ -63,11 +67,13 @@ priv fn felt_play(mut v: InstrumentVoice, a: Instrument, m: Target, mut voice: V
     let balance = v.morph * 2.0 - 1.0
     let mid = 0.0f32
     let side = 0.0f32
+    let load = 0.0f32
     for i in 0..12 {
         let speed = dt * v.ratio[i]
         let f = i.to_f32()
         let weight = if i == 0 { 1.0f32 } else if i & 1 == 0 { 1.0 - 0.64 * balance } else { 1.0 + 0.66 * balance }
         let gain = v.gain[i] * band_limit(speed) * weight / (1.0 + slope * f)
+        load += gain.abs()
         v.gain[i] = flush(v.gain[i] * v.loss[i])
         v.phase[i] = wrap(v.phase[i] + speed)
         let single = sine(v.phase[i])
@@ -89,13 +95,14 @@ priv fn felt_play(mut v: InstrumentVoice, a: Instrument, m: Target, mut voice: V
     let lift = 0.10 * a.punch * (release - v.damper)
     v.damper = lerp(v.damper, release, 0.35 * m.smooth)
     v.knock = flush(lerp(v.knock, n * (key_noise + lift), 0.12 + 0.58 * v.tone))
-    let input = mid + v.knock
+    let cushion = 1.0 / (1.0 + 0.37 * (load - 1.3).max(0.0))
+    side *= cushion
+    let input = mid * cushion + v.knock
     let body = felt_box(mut v.bridge[0], input) * 0.35 + felt_box(mut v.bridge[1], input) * 0.18
     let resonance = a.body * (0.32 + 1.1 * v.peak)
     let x = lerp(input, body, resonance * 0.55)
     let tremolo = if a.material == 2 { 0.31 * vibrato } else { 0.08 * vibrato }
-    let gain = (0.31 + 0.08 / a.drive) * (1.0 + tremolo)
-    let drive = lerp(1.0, a.drive, band_limit(dt * (3.0 + 1.2 * a.drive)))
+    let gain = (0.26 + 0.16 / a.drive) * (1.0 + tremolo)
     let pan = if a.material == 2 { 0.47 * vibrato } else { 0.0f32 }
-    [sat((x - side) * drive) * gain * (1.0 - pan), sat((x + side) * drive) * gain * (1.0 + pan)]
+    [(x - side) * gain * (1.0 - pan), (x + side) * gain * (1.0 + pan)]
 }

@@ -56,7 +56,9 @@ pub struct InstrumentVoice {
     poles: [f32; 3] = [0.0; 3]
     band: [f32; 2] = [0.0; 2]
     low: [f32; 2] = [0.0; 2]
-    decimator: [f32; 8] = [0.0; 8]
+    decimator: [f32; 28] = [0.0; 28]
+    previous: [f32; 2] = [0.0; 2]
+    magnitude: [f32; 2] = [1.0; 2]
     depth: f32 = 0.0
     ratio: [f32; 12] = [1.0; 12]
     gain: [f32; 12] = [0.0; 12]
