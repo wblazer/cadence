@@ -87,6 +87,15 @@ def discovery(mcp):
     assert "previous" in tools["cadence_extension"]["inputSchema"]["properties"]
     assert "side" not in tools["cadence_listen"]["inputSchema"]["properties"]
     assert "propose" not in tools["cadence_recall_patch"]["inputSchema"]["properties"]
+    for op in ("save_chain", "recall_chain"):
+        spec = tools[f"cadence_{op}"]
+        assert not spec["annotations"]["readOnlyHint"]
+        assert set(spec["inputSchema"]["required"]) == {"if_revision", "name"}
+        assert set(spec["inputSchema"]["properties"]["track"]["type"]) == {"integer", "null"}
+        assert "if_revision" in mcp.call(op, False, name="Air")["error"]
+        assert "local file name" in mcp.call(op, False, if_revision=1, name="../Air")["error"]
+        assert "Launch Cadence" in mcp.call(op, False, if_revision=1, name="Air", track=None)["error"]
+    assert "mix" in tools["cadence_sounds"]["inputSchema"]["properties"]["type"]["enum"]
     imports = tools["cadence_import"]["inputSchema"]
     assert {"if_revision", "name"} <= set(imports["required"])
     assert imports["properties"]["alongside"]["items"]["type"] == "string"
@@ -478,6 +487,39 @@ def ideas(mcp, revision):
     return rev
 
 
+def my_chains(mcp, track, key):
+    before = mcp.call("project")
+    revision = before["revision"]
+    mcp.call("save_chain", name="Print", if_revision=revision)
+    curve = [dict(beat=0, value=.2), dict(beat=4, value=.6)]
+    edits = [dict(op="duck", track=track, sidechain=dict(source=key, depth_db=0)),
+             dict(op="inserts", track=track, effects=[
+                 dict(kind="bus_comp", params=dict(external=1), mix=.4, mix_curve=curve),
+                 dict(kind="relay", bypass=True)])]
+    setup = mcp.call("edit", label="Keyed rack", edits=edits, if_revision=revision)["revision"]
+    mcp.call("save_chain", False, name="Air", track=track, if_revision=revision)
+    saved = mcp.call("save_chain", name="Air", track=track, if_revision=setup)
+    assert saved["revision"] == setup
+    assert {"Air.cadence-chain", "Print.cadence-chain"} <= set(ctl("files")["data"]["chains"])
+    mcp.call("save_chain", False, name="Air.cadence-chain", track=track, if_revision=setup)
+    mcp.call("recall_chain", False, name="Air", track=None, if_revision=setup)
+    mcp.call("recall_chain", False, name="Air", track=key, if_revision=setup)
+    target = mcp.call("project")
+    assert target["revision"] == setup
+    applied = ctl("recall_chain", "name=Air.cadence-chain", f"track={track}", "--if-revision", str(setup))
+    assert applied["data"]["committed"] and applied["data"]["undo"]["author"] == "agent"
+    strip = mcp.call("mix", track=track)["data"]["tracks"][0]
+    comp, echo = strip["inserts"]
+    assert comp["mix"] == .4 and not comp.get("mix_curve") and echo["bypass"]
+    assert strip["routing"]["duck"]["source"] == key
+    step = mcp.call("undo", if_revision=applied["revision"])
+    assert mcp.call("project")["data"] == target["data"]
+    step = mcp.call("undo", if_revision=step["revision"])
+    assert mcp.call("project")["data"] == before["data"]
+    mcp.call("save_chain", name="Print", track=None, overwrite=True, if_revision=step["revision"])
+    print("Chains: guarded save, file list, static recall, wet removal, key refusal, named Undo, explicit overwrite.")
+
+
 def stock(mcp):
     library = mcp.call("library")["data"]
     bank = mcp.call("production")["data"]
@@ -518,6 +560,8 @@ def production(mcp):
     before = mcp.call("project")["data"]
     tracks = {t["name"]: t["id"] for t in before["tracks"]}
     kit, vox = tracks["Kick & snap"], tracks["Vox chops"]
+    my_chains(mcp, vox, kit)
+    rev = mcp.call("inspect")["revision"]
     sample = mcp.call("mix", track=vox)["data"]["tracks"][0]["patch"]["sample"]
     assert sample["frame_count"] > 0 and "pcm_f32le" not in sample
     curve = [{"beat": 0, "value": 0.08}, {"beat": 6, "value": 0.24}]

@@ -1,5 +1,9 @@
 namespace host
 
+priv fn agent_master_rack(op: str) -> bool {
+    host_one_of(op,["insert","inserts","chain","save_chain","recall_chain"])
+}
+
 fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     if op == "listen" {
         if key == "preview_strip" { return "{\"type\":\"boolean\",\"description\":\"With audio and track, audition that post-fader strip in context instead of Master. Does not change solo or measurements.\"}" }
@@ -8,7 +12,7 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
         if key == "tail" { return "{\"enum\":[\"exact\",\"release\"],\"default\":\"exact\",\"description\":\"Include export release only in master_only mode with exact pre-roll and without preview or sections.\"}" }
         if key == "range" { return "{\"enum\":[\"song\",\"selection\",\"loop\",\"custom\"],\"description\":\"Instead of beats. Selection is clip bounds, not solo. Use start and end with custom.\"}" }
     }
-    if key == "track" && host_one_of(op,["insert","inserts","chain"]) { return "{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"description\":\"Track ID; omit or null for Master\"}" }
+    if key == "track" && agent_master_rack(op) { return "{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"description\":\"Track ID; omit or null for Master\"}" }
     let unit = "{\"type\":\"number\",\"minimum\":0,\"maximum\":1}"
     let params = "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"number\"},\"description\":\"Device-specific keys in real units. Read production by kind. Choices use zero-based numeric indices.\"}"
     if op == "insert" || op == "inserts" {
