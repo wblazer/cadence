@@ -1,0 +1,146 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct BeatPatch {
+    tuning: f32 = 1.0
+    level: f32 = 1.0
+    drive: f32 = 0.0
+    kick_hz: f32 = 50.0
+    kick_ms: f32 = 590.0
+    drop: f32 = 0.56
+    knock: f32 = 0.62
+    snare_hz: f32 = 185.0
+    snare_ms: f32 = 410.0
+    wire: f32 = 0.58
+    clap_ms: f32 = 24.0
+    hat_ms: f32 = 130.0
+    open_ms: f32 = 710.0
+    metal: f32 = 0.48
+    snap: f32 = 0.60
+    room: f32 = 0.17
+    tail: f32 = 1.0
+    levels: [f32; 7] = [1.0; 7]
+    root: u8 = 60
+    slices: u8 = 8
+    mapping: u8 = 0
+    reverse: u8 = 0
+    shot: u8 = 1
+    choke_ms: f32 = 0.0
+    fade_in: f32 = 0.5
+    fade_out: f32 = 4.0
+    jitter: f32 = 0.0
+    bend: f32 = 0.0
+    bend_ms: f32 = 22.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct BeatVoice {
+    pad: u32 = 0
+    rng: u32 = 1
+    amp: [f32; 6] = [1.0; 6]
+    rate: [f32; 6] = [0.0; 6]
+    phase: [f32; 5] = [0.0; 5]
+    step: [f32; 5] = [0.0; 5]
+    modes: [DrumFilter; 6] = [DrumFilter {}; 6]
+    air: DrumFilter = DrumFilter {}
+    band: DrumFilter = DrumFilter {}
+    room: DrumFilter = DrumFilter {}
+    side: DrumFilter = DrumFilter {}
+    noise_lp: [DrumFilter; 2] = [DrumFilter {}; 2]
+    low: [f32; 2] = [0.0; 2]
+    gain: f32 = 0.0
+    pan: f32 = 0.0
+    scatter: f32 = 0.0
+    attack: f32 = 0.0
+    distance: f32 = 0.0
+    strength: f32 = 0.0
+    noise: f32 = 0.0
+    tilt: f32 = 0.0
+    roll: f32 = 0.0
+}
+
+priv fn beat_gain(n: std.json.DocNode, key: str) -> f32 needs { Math } {
+    let db = bounded(real(n, key, 0.0), -60.0, 6.0)
+    if db <= -60.0 { 0.0 } else { Math.exp2(db / 6.0206) }
+}
+
+priv fn beat_patch(mut t: Track, node: std.json.DocNode) -> bool needs { Math } {
+    let n = node.get("params") ?? node
+    let b = BeatPatch {
+        tuning: Math.exp2(bounded(real(n, "tune", 0.0), -24.0, 24.0) / 12.0),
+        level: Math.exp2(bounded(real(n, "level_db", 0.0), -24.0, 12.0) / 6.0206),
+        drive: bounded(real(n, "drive", 0.0), 0.0, 1.0),
+    }
+    if t.instrument == 11 {
+        b.kick_hz = bounded(real(n, "kick_hz", b.kick_hz), 32.0, 100.0)
+        b.kick_ms = bounded(real(n, "kick_ms", b.kick_ms), 120.0, 2100.0)
+        b.drop = bounded(real(n, "drop", b.drop), 0.0, 1.0)
+        b.knock = bounded(real(n, "knock", b.knock), 0.0, 1.0)
+        b.snare_hz = bounded(real(n, "snare_hz", b.snare_hz), 105.0, 330.0)
+        b.snare_ms = bounded(real(n, "snare_ms", b.snare_ms), 85.0, 1100.0)
+        b.wire = bounded(real(n, "wire", b.wire), 0.0, 1.0)
+        b.clap_ms = bounded(real(n, "clap_ms", b.clap_ms), 4.0, 60.0)
+        b.hat_ms = bounded(real(n, "hat_ms", b.hat_ms), 35.0, 480.0)
+        b.open_ms = bounded(real(n, "open_ms", b.open_ms), 130.0, 2400.0)
+        b.metal = bounded(real(n, "metal", b.metal), 0.0, 1.0)
+        b.snap = bounded(real(n, "snap", b.snap), 0.0, 1.0)
+        b.room = bounded(real(n, "room", b.room), 0.0, 1.0)
+        b.tail = bounded(real(n, "tail", b.tail), 0.35, 2.0)
+        b.levels = [
+            beat_gain(n, "kick_db"), beat_gain(n, "snare_db"), beat_gain(n, "clap_db"),
+            beat_gain(n, "hat_db"), beat_gain(n, "cymbal_db"), beat_gain(n, "tom_db"),
+            beat_gain(n, "perc_db"),
+        ]
+    } else {
+        b.root = bounded(real(n, "root", 60.0), 0.0, 127.0).to_u8()
+        b.slices = bounded(real(n, "slices", 8.0), 1.0, 64.0).max(1.0).to_u8()
+        b.mapping = bounded(real(n, "map", 0.0), 0.0, 5.0).to_u8()
+        b.reverse = flag(real(n, "reverse", 0.0) >= 0.5)
+        b.shot = flag(real(n, "shot", 1.0) >= 0.5)
+        b.choke_ms = bounded(real(n, "choke_ms", 0.0), 0.0, 120.0)
+        b.fade_in = bounded(real(n, "fade_in_ms", b.fade_in), 0.0, 300.0)
+        b.fade_out = bounded(real(n, "fade_out_ms", b.fade_out), 0.0, 1000.0)
+        b.jitter = bounded(real(n, "jitter_ms", 0.0), 0.0, 100.0)
+        b.bend = bounded(real(n, "bend_st", 0.0), -24.0, 24.0)
+        b.bend_ms = bounded(real(n, "bend_ms", b.bend_ms), 1.0, 400.0)
+    }
+    t.beats = b
+    true
+}
+
+priv fn beat_choke(t: Track, prior: i32, next: i32) -> f32 {
+    if t.instrument == 12 {
+        let b = t.beats
+        let index = next - b.root.to_i32()
+        if b.mapping == 1 && (index < 0 || index >= b.slices.to_i32()) { return 0.0 }
+        if b.mapping == 4 && index != 0 { return 0.0 }
+        return b.choke_ms
+    }
+    if hat(prior) && hat(next) {
+        return if next == 44 { 2.4 } else if next == 46 { 11.0 } else { 5.0 }
+    }
+    if prior == next && (next == 35 || next == 36) { return 12.0 }
+    if (prior == 81 && next == 80) || (prior == 63 && next == 62) { return 9.0 }
+    0.0
+}
+
+priv fn beat_start(mut p: Player, t: Track, lane: MixLane, sr: f32, elapsed: f64) needs { Math, Dsp } {
+    let b = t.beats
+    if t.instrument == 12 {
+        chop_start(mut p, t.sample, b, sr, elapsed)
+    } else {
+        alloy_start(mut p.beats, b, p.hit, lane, sr)
+        p.a.done = flag(elapsed > 0.005 || p.beats.gain == 0.0)
+    }
+}
+
+priv fn beat_play(mut p: Player, t: Track, sr: f32, pcm: [f32], pages: [Page]) -> [f32; 2] needs { Math, Dsp } {
+    if p.a.done != 0 { return [0.0; 2] }
+    if t.instrument == 12 { return chop_play(mut p, t.beats, pcm, pages) }
+    let frame = alloy_play(mut p.beats, t.beats, p.target, p.voice.pitch, p.tick.to_f32() / sr)
+    let a = p.beats.amp
+    p.a.done = flag(a[0].max(a[1]).max(a[3]).max(a[5]) < 0.0002)
+    frame
+}
