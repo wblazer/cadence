@@ -48,6 +48,9 @@ pub struct AgentState {
     dispatching: bool = false
     launched: u64 = 0
     workers: u64 = 0
+    meter: u64 = 0
+    meter_id: u64 = 0
+    meter_revision: u64 = 0
 }
 
 fn agent_path() -> str needs { AgentIO, std.sys.Env } {
@@ -69,6 +72,7 @@ pub fn agent_start(mut h: Host) -> Reply needs { AgentIO, std.sys.Env } {
 }
 
 pub fn agent_stop(mut h: Host) needs { AgentIO } {
+    if h.agent.meter != 0 { agent_drop_meter(mut h.agent) }
     for c in h.agent.clients {
         if c.worker != 0 {
             let skip: [u8; 1] = [0u8; 1]

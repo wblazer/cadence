@@ -31,6 +31,8 @@ pub fn agent_command(mut h: Host, command: str, agent: bool) -> Reply needs { Ho
         return Reply { data: state }
     }
     if op == "phrases" || op == "phrase" { return phrase_command(mut h,command,agent) }
+    if op == "mix" { return agent_mix(h,command) }
+    if op == "sounds" { return agent_sounds(mut h,command) }
     if op == "listen" { return agent_listen(mut h,command) }
     if op == "sketch" {
         let cells = j_str(command,"cells")

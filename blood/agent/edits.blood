@@ -1,7 +1,7 @@
 namespace host
 
 fn agent_edit_names() -> Vec<str> {
-    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track remove_track duplicate_track move_track add_bus output send duck track patch preset plugin_rack inserts automate add_clip remove_clip duplicate_clip clip split arrange comp launch_take midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
+    std.text.split_whitespace("tempo tempo_point remove_tempo meter remove_meter time_map rename length loop swing metronome master add_track remove_track duplicate_track move_track add_bus output send duck track patch preset plugin_rack inserts insert chain automate add_clip remove_clip duplicate_clip clip split arrange comp launch_take midi_route midi_learn performance performance_range add_notes replace_notes remove_notes note transpose quantize humanize reverse velocity")
 }
 
 priv fn agent_edit_fields(op: str) -> str {
@@ -30,6 +30,8 @@ priv fn agent_edit_fields(op: str) -> str {
         "preset" => "!track:u !name:s",
         "plugin_rack" => "!track:u !plugins:rack",
         "inserts" => "track:u !effects:list",
+        "insert" => "track:positive_id index:u kind:s move_to:u remove:b mix:n bypass:b params:obj mix_curve:list amount:n tone:n time:n",
+        "chain" => "track:positive_id !name:s append:b",
         "automate" => "!track:u !param:s !points:list",
         "arrange" => "!clips:ids !action:obj",
         "comp" => "!clip:u !action:obj",
@@ -61,12 +63,18 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
     let help = match op {
         "add_clip" | "add_notes" | "replace_notes" => "Use notes like [{\"start\":0,\"length\":0.5,\"pitch\":60,\"velocity\":0.8}]. Note starts are clip-relative. Omit id for allocation.",
         "note" => "Change one note by stable note and clip ID. Supply only fields that should change.",
-        "patch" => "Update a track's sound, e.g. patch: {\"tone\":0.55}. Read track first. Only change the requested fields.",
-        "track" => "Change mix or track label. Pan goes from -1 (left) to 1 (right). Omit fields to preserve them.",
-        "add_bus" => "Create a bus grouping tracks by ID. For a parallel return use return_fx instead of rerouting the dry signals.",
+        "patch" => "Update only supplied fields. Read mix track=ID first. For new instruments patch.params merges device controls by key; see production kind=ID for ranges. Changing instrument resets device params and clears the old voice graph.",
+        "preset" => "Replace a track's sound by exact factory preset name from sounds. Follow with a sparse patch in the same edit to adapt it. Check the track for existing layers or instruments first.",
+        "insert" => "Read mix first. Omit track for Master. Append with kind and NO index. Otherwise use index (zero-based) and sparse controls, move_to (final index) OR remove:true. Move/remove separately in the same batch. Use production kind=ID for params. mix_curve replaces absolute wet automation in song beats (linear, holds endpoints, [] restores mix); bypass wins.",
+        "inserts" => "REPLACE all inserts in order, [] clears. Omit track for Master. Use insert to tweak, move, append or remove without rewriting other slots. Use production for new kinds, describe effects for classic ones.",
+        "chain" => "Replace inserts by exact factory chain name from sounds; append:true adds instead (six slots total). Omit track for Master. Leaves routing, strip and voice unchanged. Use insert afterwards to personalize by slot.",
+        "automate" => "Replace an entire lane in project beats, [] clears. Gain 0–2 linear, pan -1–1, others 0–1. For wet automation use insert.mix_curve.",
+        "master" => "Master fader, linear amplitude (1 = unity), not dB. Check master inserts and overloaded frames using mix and listen.",
+        "track" => "Change mix or track label. Gain is linear (1 = unity); pan -1 left, 1 right; reverb and delay are shared sends. Omit fields to preserve them. Check automated lanes in mix first.",
+        "add_bus" => "Group tracks by ID. For a parallel return use return_fx with an effect kind instead of rerouting dry signals. Supply id from inspect.next_id to address that bus later in the same batch.",
         "output" => "Route track to a bus target. Omit target for Master.",
         "send" => "Send track to a bus target at db. Send pre-fader with pre:true. Omit db to remove the send.",
-        "duck" => "Supply a sidechain with source track ID, threshold_db, ratio, attack_ms and release_ms. Omit sidechain to disable.",
+        "duck" => "Replace the strip sidechain; omit sidechain to disable. To key a supported insert without extra broadband ducking: set source track ID, pre:true, depth_db:0, then insert params.external:1 in the same batch. No external key on Master.",
         "arrange" => "Batch selected clips, e.g. action:{\"kind\":\"duplicate\",\"beats\":4}. Project beats.",
         "comp" => "Edit an audio lead's take lanes. Add by clip ID with action:{\"kind\":\"add\",\"take\":12,\"mute\":true}. Pick by lane in project beats, nudge and blend in milliseconds. Lane zero restores the original.",
         "launch_take" => "Replace the arrangement with runs like [{\"clip\":2,\"start\":0,\"end\":8}]. Use as the only edit. Set once:true on a run for a single pass.",
