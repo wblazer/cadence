@@ -37,6 +37,7 @@ def run(probe, effects, rate=48000, seconds=1, pcm=None, reset=False, live=False
     project = {"length": 256, "bpm": bpm, "media": [source], "tracks": [track]}
     if conductor:
         project["conductor"] = conductor
+        clip["length"] *= 0.75
     payload = json.dumps(project).encode()
     n = round(rate * seconds)
     rendered = subprocess.run([probe, str(len(payload)), str(rate), str(n), str(int(not live)), str(int(reset))],
@@ -48,6 +49,11 @@ def run(probe, effects, rate=48000, seconds=1, pcm=None, reset=False, live=False
 
 def power(buf):
     return sum(x * x for x in buf)
+
+
+def test_signal(hz, rate=48000, duration=0.5):
+    return array("f", (0.29 * math.sin(2 * math.pi * hz * (i // 2) / rate)
+                       for i in range(round(duration * rate) * 2)))
 
 
 def test_devices(probe):
@@ -81,6 +87,38 @@ def test_relay(probe):
     params.update(mode=0, clock=1, left_ms=5, right_ms=7, feedback=0.9, high_cut_hz=20000)
     x, y = run(probe, [{"kind": "relay", "params": params}], seconds=2)
     assert max(map(abs, x[-4800:] + y[-4800:])) < 1e-9
+    params.update(left_ms=70, right_ms=70, feedback=0, low_cut_hz=300, high_cut_hz=3800)
+    for hz, target in ((64, -26.88), (300, -3.01), (1000, -0.054), (3800, -3.01), (10000, -19.26)):
+        pcm = test_signal(hz)
+        out = run(probe, [{"kind": "relay", "params": params}], seconds=0.46, pcm=pcm)[0]
+        ratio = 10 * math.log10(power(out[9600:19200]) / power(pcm[19200:38400:2]))
+        assert abs(ratio - target) < 0.15, (hz, ratio)
+    clean = run(probe, [{"kind": "relay", "params": params}], pcm=pcm)[0]
+    params.update(duck=1, release_ms=30)
+    ducked = run(probe, [{"kind": "relay", "params": params}], pcm=pcm)[0]
+    assert power(ducked[12000:19200]) < power(clean[12000:19200]) * 0.1
+    assert power(ducked[26400:27000]) > power(clean[26400:27000]) * 0.65
+    print("Relay high feedback decay, filter response, duck and recovery OK")
+
+
+def test_clock(probe):
+    params = {"mode": 0, "left": 5, "duck": 0, "drive_db": 0, "feedback": 0}
+    for rate in (44100, 48000, 96000):
+        for bpm, end, span in [(100, 160, 4), (180, 90, 3)]:
+            slope = (end - bpm) / span
+            arrival = math.expm1(slope * 0.01 / 60) * bpm / slope + 0.75
+            expected = 60 * math.log1p(arrival * slope / bpm) / slope * rate
+            conductor = {"tempos": [{"beat": span, "bpm": end, "ramp": True}]}
+            x = run(probe, [{"kind": "relay", "params": params}], rate, bpm=bpm, conductor=conductor)[0]
+            i = next(i for i, v in enumerate(x) if abs(v) > 1e-5)
+            assert abs(i - expected) <= 1, (rate, bpm, end, i, expected)
+    fx = {"kind": "relay", "params": params}
+    throw = [dict(beat=0, value=0), dict(beat=0.5, value=0), dict(beat=0.55, value=1)]
+    wet = run(probe, [fx])
+    auto = run(probe, [dict(fx, mix=0, mix_curve=throw)], reset=True)
+    assert auto[0][480] == 0.25 and auto[0][18000:] == wet[0][18000:]
+    assert run(probe, [dict(fx, bypass=True, mix_curve=throw)]) == run(probe, [])
+    print("Relay ramp timing, throw from mix=0 and bypass priority OK")
 
 
 def test_atrium(probe):
@@ -94,11 +132,22 @@ def test_atrium(probe):
         fold = sum((a + b) ** 2 for a, b in zip(x, y)) / (2 * (power(x) + power(y)))
         assert 0.25 < fold < 0.8
         print("Atrium", mode, "pre-delay, early, late and tail OK; mono energy fraction", round(fold, 3))
+    def response(**p):
+        return run(probe, [{"kind": "atrium", "params": p}], seconds=1.2)[0]
+    gated = response(gate_ms=130)
+    assert power(gated[3200:6400]) > 1e-5 and power(gated[14400:]) < 1e-10
+    assert not any(response(gate_ms=130, gate_db=-10))
+    bloom = response(mode=3, early=0, predelay_ms=0)
+    assert power(bloom[9600:14400]) > power(bloom[:4800]) * 3
+    small = response(bass_time=0.4, low_cut_hz=40)
+    long = response(bass_time=1.5, low_cut_hz=40)
+    assert power(long[-9600:]) > power(small[-9600:]) * 3
+    print("Atrium threshold, gate close, Bloom swell and low-band decay OK")
 
 
 def test_color(probe):
     rate = 48000
-    probe_signal = array("f", (0.29 * math.sin(2 * math.pi * 500 * (i // 2) / rate) for i in range(rate)))
+    probe_signal = test_signal(500)
     def harmonic(x, h):
         return abs(sum(v * math.sin(2 * math.pi * 500 * h * i / rate) for i, v in enumerate(x[12000:])))
     clean = run(probe, [], seconds=0.48, pcm=probe_signal)[0]
@@ -106,6 +155,12 @@ def test_color(probe):
     assert harmonic(driven, 3) > harmonic(clean, 1) * 0.01
     assert run(probe, [{"kind": "oxide", "params": {"drive_db": 0}}], seconds=0.48, pcm=probe_signal)[0] == clean
     print("Oxide zero-drive null and third harmonic OK")
+    still = run(probe, [{"kind": "silk", "params": {"depth_ms": 0}}], pcm=probe_signal)
+    moving = run(probe, [{"kind": "silk"}], pcm=probe_signal)
+    assert still[0] == still[1] and moving[0] != moving[1]
+    assert power(moving[0]) > 0.25 * power(clean)
+    assert not any(moving[0][28800:])
+    print("Silk motion, stereo spread and bounded tail OK")
 
 
 def test_bank(probe):
@@ -120,6 +175,7 @@ if __name__ == "__main__":
         runner = build(Path(sys.argv[1]), Path(tmp))
         test_devices(runner)
         test_relay(runner)
+        test_clock(runner)
         test_atrium(runner)
         test_color(runner)
         test_bank(runner)
