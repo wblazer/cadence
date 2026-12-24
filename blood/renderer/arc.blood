@@ -7,11 +7,11 @@ priv fn band_limit(step: f32) -> f32 {
 
 @inline
 priv fn smooth_edge(t: f32, dt: f32) -> f32 {
-    let x = t.min(1.0 - t)
+    let x = if t < 0.5 { t } else { 1.0 - t }
     if x >= 2.0 * dt { return 0.0 }
     let u = x / dt
     let a = (2.0 - u) * (2.0 - u)
-    let b = (1.0 - u).max(0.0)
+    let b = if u < 1.0 { 1.0 - u } else { 0.0f32 }
     let v = (a*a - 4.0 * b*b*b*b) * (1.0 / 12.0)
     if t < 0.5 { -v } else { v }
 }
@@ -65,11 +65,112 @@ priv fn arc_decimate(mut h: [f32; 28], j: u64, even: f32, odd: f32) -> f32 {
     out
 }
 
+@inline
+priv fn arc_all(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+@inline
+priv fn arc_wrap(t: simd<f32, 8>) -> simd<f32, 8> {
+    let x = t.to_array()
+    for i in 0..8 { x[i] = wrap(x[i]) }
+    std.simd.f32x8.from_array(x)
+}
+
+@inline
+priv fn arc_sines(t: simd<f32, 8>) -> simd<f32, 8> {
+    let x = (arc_all(0.25) - (arc_wrap(t + arc_all(0.25)) - arc_all(0.5)).abs()) * arc_all(std.f32.TAU)
+    let z = x*x
+    let p = arc_all(-0.000198409) + z * (arc_all(2.7526e-6) - z * arc_all(2.388e-8))
+    x * (arc_all(1.0) + z * (arc_all(-0.16666667) + z * (arc_all(0.008333331) + z * p)))
+}
+
+@inline
+priv fn arc_edge(t: simd<f32, 8>, dt: simd<f32, 8>) -> simd<f32, 8> {
+    let x = t.min(arc_all(1.0) - t)
+    let active = x < arc_all(2.0) * dt
+    if !active.any() { return arc_all(0.0) }
+    let u = x / dt
+    let a = (arc_all(2.0) - u) * (arc_all(2.0) - u)
+    let b = (arc_all(1.0) - u).max(arc_all(0.0))
+    let v = (a*a - arc_all(4.0) * b*b*b*b) * arc_all(1.0 / 12.0)
+    let y = std.simd.f32x8.select(t < arc_all(0.5), -v, v)
+    std.simd.f32x8.select(active, y, arc_all(0.0))
+}
+
+@inline
+priv fn arc_band(dt: simd<f32, 8>) -> simd<f32, 8> {
+    ((arc_all(0.48) - arc_all(2.0) * dt) * arc_all(10.0)).clamp(0.0, 1.0)
+}
+
+@inline
+priv fn arc_waves(kind: u32, t: simd<f32, 8>, dt: simd<f32, 8>, n: f32, width: f32) -> simd<f32, 8> {
+    let x = match kind {
+        0 => arc_sines(t) * arc_all(0.79),
+        1 => arc_all(1.0) - arc_all(4.0) * (arc_wrap(t + arc_all(0.25)) - arc_all(0.5)).abs(),
+        2 => arc_all(1.0) - arc_all(2.0) * t + arc_edge(t, dt),
+        3 => {
+            let phase = arc_wrap(t + arc_all(0.5 * width) - arc_all(0.25))
+            let level = std.simd.f32x8.select(phase < arc_all(width), arc_all(2.0), arc_all(0.0))
+            (level - arc_all(2.0 * width) + arc_edge(phase, dt) - arc_edge(arc_wrap(phase - arc_all(width)), dt)) * arc_all(0.64)
+        },
+        _ => arc_all(n),
+    }
+    x * arc_band(dt)
+}
+
+priv fn arc_stack(mut v: InstrumentVoice, a: Instrument, m: Target, dt: f32, duty: f32,
+                  noise: [f32; 2], mut center: [f32; 2], mut sides: [f32; 2]) {
+    let rates = [dt; 8]
+    for i in 0..7 { rates[i] = dt * a.detune[i] }
+    let rate = std.simd.f32x8.from_array(rates)
+    let rate_b = rate * arc_all(m.ratio)
+    let x = std.simd.f32x8.load_slice(v.phase, 0)
+    let y = std.simd.f32x8.load_slice(v.phase, 7)
+    let fm = m.fm * m.fm
+    let index = arc_all(fm * (0.18 + 0.38 * v.fall)) * arc_band(rate + rate_b * arc_all(1.0 + 4.0 * fm))
+    for half in 0..2 {
+        x = arc_wrap(x + rate)
+        y = arc_wrap(y + rate_b)
+        let tone = arc_waves(m.wave_a, x, rate, noise[half], duty)
+        let color = arc_waves(m.wave_b, y, rate_b, noise[half], duty)
+        let raw = tone + (color - tone) * arc_all(v.morph)
+        let values = raw.to_array()
+        if fm > 0.0 {
+            let shifted = arc_sines(x + index * arc_sines(y)) * arc_band(rate)
+            let mixed = raw + (shifted - raw) * arc_all(fm)
+            for i in 0..3 { values[i] = mixed.lane(i) }
+        }
+        for i in 0..a.stack {
+            center[half] += values[i]
+            sides[half] += a.spread[i] * values[i]
+        }
+    }
+    for i in 0..7 {
+        v.phase[i] = x.lane(i)
+        v.phase[i+7] = y.lane(i)
+    }
+}
+
+priv fn arc_single(mut v: InstrumentVoice, m: Target, dt: f32, duty: f32, noise: f32) -> f32 {
+    let fm = m.fm * m.fm
+    let rate_b = dt * m.ratio
+    let x = wrap(v.phase[0] + dt)
+    let y = wrap(v.phase[7] + rate_b)
+    v.phase[0] = x
+    v.phase[7] = y
+    let tone = arc_shape(m.wave_a, x, dt, noise, duty)
+    let color = arc_shape(m.wave_b, y, rate_b, noise, duty)
+    let value = lerp(tone, color, v.morph)
+    if fm > 0.0 {
+        let index = fm * (0.18 + 0.38 * v.fall) * band_limit(2.0 * (dt + rate_b * (1.0 + 4.0 * fm)))
+        value = lerp(value, sine(x + index * sine(y)) * band_limit(2.0 * dt), fm)
+    }
+    value
+}
+
 priv fn arc_play(mut v: InstrumentVoice, a: Instrument, p: Part, m: Target, mut voice: Voice, step: f32) -> [f32; 2] needs { Dsp } {
     let drift = v.motion * v.lfo
     let duty = clamp(a.pulse + 0.28 * drift, 0.055, 0.945)
     let dt = step * 0.5 * (1.0 + 0.0032 * drift)
-    let fm = m.fm * m.fm
     let smooth = m.smooth * 4.0
     v.poles[0] = lerp(v.poles[0], p.a1, smooth)
     v.poles[1] = lerp(v.poles[1], p.a2, smooth)
@@ -77,30 +178,18 @@ priv fn arc_play(mut v: InstrumentVoice, a: Instrument, p: Part, m: Target, mut 
     let stereo: [f32; 2] = [0.0; 2]
     let norm: f32 = match a.stack { 1 => 1.0, 3 => 0.566, 5 => 0.41, _ => 0.34 }
     let warmth = (1.0 - 0.58 * v.peak * v.peak) * (0.38 + 0.12 / a.drive)
+    let center = [0.0f32; 2]
+    let sides = [0.0f32; 2]
+    let noise = [random_sample(mut voice.rng), random_sample(mut voice.rng)]
+    if a.stack > 1 {
+        arc_stack(mut v, a, m, dt, duty, noise, mut center, mut sides)
+    } else {
+        for half in 0..2 { center[half] = arc_single(mut v, m, dt, duty, noise[half]) }
+    }
     for half in 0..2 {
-        let mid = 0.0f32
-        let side = 0.0f32
-        let n = random_sample(mut voice.rng)
-        for i in 0..a.stack {
-            let rate = dt * a.detune[i]
-            let rate_b = rate * m.ratio
-            let x = wrap(v.phase[i] + rate)
-            let y = wrap(v.phase[i+7] + rate_b)
-            v.phase[i] = x
-            v.phase[i+7] = y
-            let tone = arc_shape(m.wave_a, x, rate, n, duty)
-            let color = arc_shape(m.wave_b, y, rate_b, n, duty)
-            let value = lerp(tone, color, v.morph)
-            if fm > 0.0 && i < 3 {
-                let index = fm * (0.18 + 0.38 * v.fall) * band_limit(2.0 * (rate + rate_b * (1.0 + 4.0 * fm)))
-                value = lerp(value, sine(x + index * sine(y)) * band_limit(2.0 * rate), fm)
-            }
-            mid += value
-            side += a.spread[i] * value
-        }
         v.bass = (v.bass + dt.to_f64() * 0.5).fract()
-        mid = norm * mid + v.depth * sine(v.bass.to_f32()) * band_limit(dt)
-        side *= norm
+        let mid = norm * center[half] + v.depth * sine(v.bass.to_f32()) * band_limit(dt)
+        let side = sides[half] * norm
         for ch in 0..2 {
             let input = if ch == 0 { mid - side } else { mid + side }
             let driven = a.drive * input
