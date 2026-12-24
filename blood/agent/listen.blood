@@ -72,7 +72,8 @@ priv fn agent_db(x: f64) -> f64 { (200.0*x.max(0.000001).log10()).round()/10.0 }
 priv fn agent_levels(level: AgentLevels, samples: f64) -> str {
     let rms = ((level.left+level.right)/(2.0*samples)).sqrt()
     let at = if level.peak == 0.0 { "null" } else { "${level.at}" }
-    "\"peak_dbfs\":${agent_number(agent_db(level.peak.to_f64()))},\"rms_dbfs\":${agent_number(agent_db(rms))},\"peak_frame\":$at"
+    let peak = if level.peak > 0.0 { agent_round(20.0*level.peak.to_f64().log10()) } else { "-120" }
+    "\"peak_dbfs\":$peak,\"rms_dbfs\":${agent_number(agent_db(rms))},\"peak_frame\":$at"
 }
 
 priv fn agent_balance(p: AgentPower) -> str {
