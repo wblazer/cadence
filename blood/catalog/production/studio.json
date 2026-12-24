@@ -7,8 +7,8 @@
       "category": "Vocals",
       "about": "Intimate lead. Gentle levelling, soft consonants and a narrow slap. Set the compressor for the quiet lines.",
       "effects": [
-        {"kind":"precision_eq","params":{"hp_slope":1,"hp_hz":68,"bell1_hz":215,"bell1_db":-1.5,"bell1_q":0.9,"high_hz":11400,"high_db":1.6}},
-        {"kind":"bus_comp","params":{"detector":1,"threshold_db":-26,"ratio":2.1,"attack_ms":14,"release_ms":175,"knee_db":10,"range_db":4,"key_hz":130,"makeup_db":1.1}},
+        {"kind":"precision_eq","params":{"hp_slope":1,"hp_hz":68,"bell1_hz":215,"bell1_db":-1.1,"bell1_q":0.9,"high_hz":11400,"high_db":1.6}},
+        {"kind":"bus_comp","mix":0.84,"params":{"detector":1,"threshold_db":-24,"ratio":2,"attack_ms":19,"release_ms":175,"knee_db":10,"range_db":3,"key_hz":130,"makeup_db":1.6}},
         {"kind":"oxide","mix":0.36,"params":{"drive_db":11,"bias":0.44,"focus_hz":580,"weight":0.68,"output_db":-1.5}},
         {"kind":"dynamic_eq","params":{"mode":1,"freq_hz":7300,"q":1.05,"threshold_db":-34,"ratio":3,"range_db":3.2,"attack_ms":0.4,"release_ms":64}},
         {"kind":"relay","mix":0.078,"params":{"clock":1,"mode":0,"left_ms":79,"right_ms":91,"low_cut_hz":260,"high_cut_hz":3600,"feedback":0.06,"drive_db":4,"duck":0.32,"release_ms":110,"width":0.62}}
@@ -20,9 +20,9 @@
       "about": "Aggressive lead or rap. Fast peak control into bright parallel grit; tuck the bite with the last band.",
       "effects": [
         {"kind":"precision_eq","params":{"hp_slope":2,"hp_hz":85,"bell1_hz":390,"bell1_db":-2,"bell1_q":1.1,"bell3_hz":2450,"bell3_db":1.8,"bell3_q":0.82}},
-        {"kind":"bus_comp","params":{"threshold_db":-19,"ratio":4.5,"attack_ms":3.5,"release_ms":74,"range_db":6,"key_hz":165,"makeup_db":1.8}},
-        {"kind":"oxide","mix":0.53,"params":{"drive_db":22,"bias":0.59,"focus_hz":1050,"weight":0.25,"output_db":-1.4}},
-        {"kind":"dynamic_eq","params":{"mode":1,"freq_hz":5750,"q":0.94,"threshold_db":-32,"ratio":5,"range_db":5,"attack_ms":0.28,"release_ms":55}}
+        {"kind":"bus_comp","params":{"threshold_db":-18,"ratio":4,"attack_ms":4.2,"release_ms":74,"range_db":4,"key_hz":165,"makeup_db":1.8}},
+        {"kind":"oxide","mix":0.48,"params":{"drive_db":20,"bias":0.58,"focus_hz":1050,"weight":0.25,"output_db":-1.5}},
+        {"kind":"dynamic_eq","params":{"mode":1,"freq_hz":5800,"q":0.94,"threshold_db":-30,"ratio":5,"range_db":4.5,"attack_ms":0.28,"release_ms":55}}
       ]
     },
     {
@@ -32,7 +32,7 @@
       "effects": [
         {"kind":"precision_eq","params":{"hp_slope":1,"hp_hz":26,"bell1_hz":360,"bell1_db":-1.7,"bell1_q":1.15,"bell3_hz":4200,"bell3_db":1.2,"bell3_q":0.9}},
         {"kind":"bus_comp","mix":0.65,"params":{"threshold_db":-20,"ratio":3.5,"attack_ms":24,"release_ms":68,"range_db":5,"key_hz":96,"makeup_db":1.5}},
-        {"kind":"oxide","mix":0.38,"params":{"drive_db":16,"bias":0.18,"focus_hz":325,"weight":0.38,"output_db":-1.8}},
+        {"kind":"oxide","mix":0.32,"params":{"drive_db":14,"bias":0.18,"focus_hz":325,"weight":0.38,"output_db":-1.4}},
         {"kind":"soft_clip","params":{"ceiling_db":-4,"softness":32}}
       ]
     },
@@ -42,7 +42,7 @@
       "about": "Send drums to a new bus. All wet: a short live room hammered into the compressor. Ride the return under the dry kit.",
       "effects": [
         {"kind":"atrium","mix":1,"params":{"mode":0,"predelay_ms":9,"decay_s":0.52,"size":0.32,"early":0.74,"diffusion":0.61,"low_cut_hz":150,"damping_hz":6200,"motion":0.05,"width":1.08}},
-        {"kind":"bus_comp","params":{"threshold_db":-37,"ratio":7,"attack_ms":8,"release_ms":83,"knee_db":4,"range_db":10,"key_hz":140,"makeup_db":4}},
+        {"kind":"bus_comp","params":{"threshold_db":-37,"ratio":7,"attack_ms":8,"release_ms":83,"knee_db":4,"range_db":10,"key_hz":140,"makeup_db":6.5}},
         {"kind":"oxide","mix":0.65,"params":{"drive_db":19,"bias":0.32,"focus_hz":690,"weight":0.64,"output_db":-2.2}}
       ]
     },

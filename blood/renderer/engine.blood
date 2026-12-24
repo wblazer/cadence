@@ -235,7 +235,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
     s.stream.hold = 0
     let frame = 0u64
     while frame < out.len() / 2 {
-        if s.playing == 0 && s.active == 0 && s.tail_frame == 0 && s.quiet > s.sr.to_u64() * 3 {
+        if s.playing == 0 && s.draining == 0 && s.active == 0 && s.tail_frame == 0 && s.quiet > s.sr.to_u64() * 3 {
             mix_clear_taps(mut mix[0], mut lanes)
             for i in frame * 2..out.len() { out[i] = 0.0 }
             return

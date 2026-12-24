@@ -180,7 +180,7 @@
         "sample_start": 0.0,
         "sample_end": 1.0
       },
-      "gain": 0.76,
+      "gain": 0.86,
       "pan": 0,
       "muted": false,
       "solo": false,
@@ -198,7 +198,7 @@
             "low_hz": 120.0,
             "low_db": 0.0,
             "bell1_hz": 215.0,
-            "bell1_db": -1.5,
+            "bell1_db": -1.1,
             "bell1_q": 0.9,
             "bell2_hz": 1200.0,
             "bell2_db": 0.0,
@@ -216,19 +216,19 @@
         {
           "kind": "bus_comp",
           "bypass": false,
-          "mix": 1.0,
+          "mix": 0.84,
           "params": {
-            "threshold_db": -26.0,
-            "ratio": 2.1,
+            "threshold_db": -24.0,
+            "ratio": 2.0,
             "knee_db": 10.0,
-            "range_db": 4.0,
-            "attack_ms": 14.0,
+            "range_db": 3.0,
+            "attack_ms": 19.0,
             "release_ms": 175.0,
             "detector": 1.0,
             "external": 0.0,
             "key_hz": 130.0,
             "listen": 0.0,
-            "makeup_db": 1.1
+            "makeup_db": 1.6
           }
         },
         {
@@ -550,7 +550,7 @@
           "level_db": 0.0
         }
       },
-      "gain": 0.65,
+      "gain": 0.6,
       "pan": 0,
       "muted": false,
       "solo": false,
@@ -681,7 +681,7 @@
           "level_db": -3.9
         }
       },
-      "gain": 0.65,
+      "gain": 0.54,
       "pan": -0.13,
       "muted": false,
       "solo": false,
