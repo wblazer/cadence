@@ -553,6 +553,15 @@ def production(mcp):
         assert scan[key] == master[key], key
     audio = mcp.rpc("tools/call", dict(name="cadence_listen", arguments=dict(window, audio=True, stereo=True)))
     wav = base64.b64decode(audio["content"][1]["data"], validate=True)
+    tap = dict(window, audio=True, stereo=True, track=vox, preview_strip=True, preview_trim_db=-6)
+    audition = mcp.rpc("tools/call", dict(name="cadence_listen", arguments=tap))
+    measured = json.loads(audition["content"][0]["text"])["data"]["analysis"]
+    assert measured["preview"]["tap"] == "post_fader" and measured["preview"]["track"] == vox
+    assert measured["tracks"] == [source] and measured["integrated_lufs"] == scan["integrated_lufs"]
+    preview = base64.b64decode(audition["content"][1]["data"], validate=True)
+    assert preview != wav and len(preview) == len(wav)
+    mcp.call("listen", False, audio=True, preview_trim_db=3)
+    mcp.call("listen", False, audio=True, preview_strip=True)
     exported = mcp.call("export", name="Stereo proof", range="custom", start=0, end=8,
                         tail="exact", format="wav", sample_rate=48000, if_revision=current)
     assert wav == Path(exported["data"]["path"]).read_bytes()

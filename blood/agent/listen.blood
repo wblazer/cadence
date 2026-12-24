@@ -150,6 +150,9 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     let length = j_f64(payload,"length")
     let audio = j_bool(payload,"audio")
     let stereo = j_bool(payload,"stereo")
+    let preview_strip = j_bool(payload,"preview_strip")
+    let trim = j_f64(payload,"preview_trim_db")
+    let preview_gain = std.f64.pow(10.0,trim/20.0).to_f32()
     let exact = j_bool(payload,"exact")
     let master_only = j_bool(payload,"master_only")
     let focus = j_u64(payload,"track")
@@ -209,6 +212,8 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     let before: f32 = 0.0
     let block_start = 0u64
     let block_end = 0u64
+    let tap_l = 0.0f32
+    let tap_r = 0.0f32
     for i in 0u64..count {
         if (i&4095) == 0 && AgentIO.cancelled() != 0 { return Reply { error: "Scan cancelled" } }
         if i == block_end {
@@ -225,7 +230,11 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
             for k in first..last {
                 let a = out[k*2]
                 let b = out[k*2+1]
-                if focus != 0 { agent_analyse_frame(mut focused,i,a,b) }
+                if focus != 0 {
+                    agent_analyse_frame(mut focused,i,a,b)
+                    tap_l = a
+                    tap_r = b
+                }
                 agent_meter(mut strips[k].levels,a,b,duck[k],from+i)
                 let (l,_) = agent_split(mut strips[k].left,a)
                 let (r,_) = agent_split(mut strips[k].right,b)
@@ -241,10 +250,14 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
         if sections.enabled { agent_section_frame(mut sections,from+i,left,right) }
         if left.abs() >= 1.0 { clipped += 1 }
         if right.abs() >= 1.0 { clipped += 1 }
-        if stereo {
-            agent_pcm24(mut wav,left)
-            agent_pcm24(mut wav,right)
-        } else if audio { std.buf.set<f32>(mut mono,i,(left+right)*0.5f32) }
+        if audio {
+            let a = (if preview_strip { tap_l } else { left })*preview_gain
+            let b = (if preview_strip { tap_r } else { right })*preview_gain
+            if stereo {
+                agent_pcm24(mut wav,a)
+                agent_pcm24(mut wav,b)
+            } else { std.buf.set<f32>(mut mono,i,(a+b)*0.5f32) }
+        }
     }
     if AgentIO.failed(handle) != 0 {
         return Reply { error: "Offline render failed. Check media and plug-ins before trying again." }
@@ -269,9 +282,14 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     let preview = "null"
     let block = ""
     if audio {
+        if preview_strip && strips[first].levels.peak*preview_gain > 1.0 {
+            let db = (20.0*strips[first].levels.peak.to_f64().log10()).ceil()+1.0
+            return Reply { error: "Post-fader strip would clip the WAV. Set preview_trim_db to -${agent_number(db)} or lower, or omit audio for measurements." }
+        }
         if !stereo { wav = agent_wav(std.buf.slice<f32>(mono,0,count)) }
         let format = if stereo { "\"sample_rate\":48000,\"channels\":2,\"bits_per_sample\":24" } else { "\"sample_rate\":24000,\"channels\":1,\"bits_per_sample\":16" }
-        preview = "{\"mime_type\":\"audio/wav\",$format,\"bytes\":${wav.len()}}"
+        let tap = if preview_strip { "\"tap\":\"post_fader\",\"track\":$focus" } else { "\"tap\":\"master\"" }
+        preview = "{\"mime_type\":\"audio/wav\",$format,\"bytes\":${wav.len()},$tap,\"trim_db\":${agent_number(trim)}}"
         block = ",\"wav_base64\":\"${std.enc.base64_str(wav.view_of(),.Standard)}\""
     }
     let analysis = "{\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"beats\":${agent_number(end-start)},\"start_frame\":$from,\"end_frame\":${from+count-tail},\"duration_seconds\":${agent_number(count.to_f64()/48000.0)},\"frames\":$count,\"sample_rate\":48000,\"truncated\":${requested_end > end+1e-9},\"preroll_seconds\":${agent_number(warm.to_f64()/48000.0)},\"tail_frames\":$tail"
@@ -351,6 +369,13 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, Impo
     if stereo && !j_bool(cmd,"audio") { return Reply { error: "Use stereo:true with audio:true or ctl listen --wav" } }
     let focus = j_u64(cmd,"track")
     if focus != 0 && master_only { return Reply { error: "Omit master_only when measuring a track" } }
+    let preview_strip = j_bool(cmd,"preview_strip")
+    let trim = j_f64(cmd,"preview_trim_db")
+    if (preview_strip || j_get(cmd,"preview_trim_db") != "") && !j_bool(cmd,"audio") {
+        return Reply { error: "Preview options require audio:true or ctl listen --wav" }
+    }
+    if preview_strip && focus == 0 { return Reply { error: "Choose a track ID for a strip preview" } }
+    if !(trim >= -60.0 && trim <= 0.0) { return Reply { error: "Use preview_trim_db between -60 and 0 dB" } }
     let exact = if j_get(cmd,"exact") == "" { master_only } else { j_bool(cmd,"exact") }
     let named = j_get(cmd,"range") != ""
     let release = j_str(cmd,"tail") == "release"
@@ -391,7 +416,7 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, Impo
     if !master_only {
         for track in j_items(j_get(project,"tracks")) { tracks.push(agent_pick(track,"name id routing")) }
     }
-    let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"stereo\":$stereo,\"revision\":${h.generation},\"master_only\":$master_only,\"exact\":$exact,\"tail_frames\":$tail,\"track\":$focus,\"section_beats\":${agent_get(cmd,"section_beats","0")}}"
+    let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"stereo\":$stereo,\"preview_strip\":$preview_strip,\"preview_trim_db\":${agent_number(trim)},\"revision\":${h.generation},\"master_only\":$master_only,\"exact\":$exact,\"tail_frames\":$tail,\"track\":$focus,\"section_beats\":${agent_get(cmd,"section_beats","0")}}"
     if background {
         h.agent.meter = AgentIO.spawn(handle,payload,AGENT_OUTPUT.to_u32())
         if h.agent.meter == 0 {
