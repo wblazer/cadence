@@ -4,6 +4,7 @@ pub extern service ExportsIO {
     fn create(path: [u8], replace: i32) -> i64 = "cadence_exports_create"
     fn write(file: u64, offset: u64, bytes: [u8]) -> i32 = "cadence_exports_write"
     fn available(file: u64) -> i64 = "cadence_exports_available"
+    fn header(file: u64, mut bytes: [u8]) -> i64 = "cadence_exports_header"
     fn limit() -> i64 = "cadence_exports_limit"
     fn finish(file: u64, commit: i32, replace: i32) -> i64 = "cadence_exports_finish"
     fn renderer(project: [u8], media: [u8], cache: [u8], rate: u32) -> u64 = "cadence_exports_renderer"
@@ -14,6 +15,7 @@ pub extern service ExportsIO {
     fn failed(handle: u64) -> i32 = "cadence_exports_failed"
     fn free(handle: u64) = "cadence_exports_free"
     fn flac(file: u64, rate: u32, writing: i32) -> u64 = "cadence_exports_flac"
+    fn mp3(file: u64, rate: u32, writing: i32, frames: u64) -> u64 = "cadence_exports_mp3"
     fn encode(codec: u64, samples: [i32]) -> i32 = "cadence_exports_encode"
     fn decode(codec: u64, mut samples: [i32]) -> i32 = "cadence_exports_decode"
     fn close(codec: u64) -> i32 = "cadence_exports_close"
@@ -23,7 +25,7 @@ fn exports_pcm(value: f32) -> i32 {
     (value.min(1.0).max(-1.0)*8388607.0).round().to_i32()
 }
 
-priv fn exports_flac_block(codec: u64, render: u64, frames: u64) -> u64 needs { ExportsIO } {
+priv fn exports_codec_blocks(codec: u64, render: u64, frames: u64, checksum: bool) -> u64 needs { ExportsIO } {
     let mix = [0.0f32; 4096]
     let pcm = [0i32; 4096]
     let left = frames
@@ -39,7 +41,9 @@ priv fn exports_flac_block(codec: u64, render: u64, frames: u64) -> u64 needs { 
             }
             if ExportsIO.encode(codec,pcm[0..n]) == 0 { return 0 }
         } else if ExportsIO.decode(codec,mut pcm[0..n]) == 0 { return 0 }
-        for i in 0..n { check = (check ^ pcm[i].to_u32().to_u64()).wrapping_mul(1099511628211) }
+        if checksum {
+            for i in 0..n { check = (check ^ pcm[i].to_u32().to_u64()).wrapping_mul(1099511628211) }
+        }
         left -= step
     }
     check | 1
@@ -48,12 +52,32 @@ priv fn exports_flac_block(codec: u64, render: u64, frames: u64) -> u64 needs { 
 priv fn exports_flac(file: u64, render: u64, rate: u32, frames: u64) -> Reply needs { ExportsIO } {
     let writer = ExportsIO.flac(file,rate,1)
     if writer == 0 { return Reply { error: "Cannot initialize the 24-bit FLAC encoder" } }
-    let expected = exports_flac_block(writer,render,frames)
+    let expected = exports_codec_blocks(writer,render,frames,true)
     if ExportsIO.close(writer) != 0 || expected == 0 { return Reply { error: "Could not encode FLAC" } }
     let reader = ExportsIO.flac(file,rate,0)
     if reader == 0 { return Reply { error: "Could not reopen the encoded FLAC" } }
-    let actual = exports_flac_block(reader,0,frames)
+    let actual = exports_codec_blocks(reader,0,frames,true)
     if ExportsIO.close(reader) != 0 || actual != expected { return Reply { error: "FLAC verification failed" } }
+    Reply {}
+}
+
+priv fn exports_mp3(file: u64, render: u64, rate: u32, frames: u64) -> Reply needs { ExportsIO } {
+    let writer = ExportsIO.mp3(file,rate,1,frames)
+    if writer == 0 { return Reply { error: "Cannot initialize the 320 kb/s MP3 encoder. Try WAV or FLAC." } }
+    let written = exports_codec_blocks(writer,render,frames,false)
+    if ExportsIO.close(writer) != 0 || written == 0 { return Reply { error: "Could not encode MP3. Check free space." } }
+    let header = [0u8; 52]
+    let size = ExportsIO.header(file,mut header)
+    let mpeg = std.bytes.load_u32_be(header,0) & 0xfffefc00
+    let expected = if rate == 48000 { 0xfffae400u32 } else { 0xfffae000u32 }
+    if size <= 0 || mpeg != expected || std.bytes.load_u32_be(header,36) != 0x496e666f ||
+        std.bytes.load_u32_be(header,48).to_i64() != size {
+        return Reply { error: "Incomplete or unexpected MP3 stream. Check encoder and free space." }
+    }
+    let reader = ExportsIO.mp3(file,rate,0,frames)
+    if reader == 0 { return Reply { error: "Could not verify MP3 format and duration" } }
+    let decoded = exports_codec_blocks(reader,0,frames,false)
+    if ExportsIO.close(reader) != 0 || decoded == 0 { return Reply { error: "MP3 decode verification failed" } }
     Reply {}
 }
 
@@ -72,7 +96,9 @@ priv fn exports_audio(file: u64, render: u64, plan: str, stems: ExportsStems) ->
         left -= n
     }
     if stems.upper > 0 { return exports_stems(file,render,plan,stems) }
-    exports_flac(file,render,j_u64(plan,"sample_rate").to_u32(),frames)
+    let rate = j_u64(plan,"sample_rate").to_u32()
+    if j_str(plan,"format") == "mp3" { return exports_mp3(file,render,rate,frames) }
+    exports_flac(file,render,rate,frames)
 }
 
 priv fn exports_write(h: Host, file: u64, plan: str, stems: ExportsStems) -> Reply needs { ExportsIO } {
@@ -98,8 +124,9 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     let valid = match format {
         "midi" => target.ends_with(".mid") || target.ends_with(".midi"),
         "flac" => target.ends_with(".flac"),
+        "mp3" => target.ends_with(".mp3"),
         "stems" => target.ends_with(".zip"),
-        _ => return Reply { error: "Choose FLAC, MIDI or stems" },
+        _ => return Reply { error: "Choose FLAC, MP3, MIDI or stems" },
     }
     if !preview && (!target.starts_with("/") || !valid) { return Reply { error: "Choose a matching export destination" } }
     let measured = device_plan(h,request,format)
@@ -108,7 +135,11 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     if format == "flac" && j_u64(plan,"sample_rate") > 96000 { return Reply { error: "Use 8–96 kHz for FLAC, or WAV for higher rates" } }
     let output = std.bytes.Bytes.new()
     let stems = ExportsStems {}
-    if midi {
+    if format == "mp3" {
+        let rate = j_u64(plan,"sample_rate")
+        if rate != 44100 && rate != 48000 { return Reply { error: "Choose 44.1 or 48 kHz for MP3" } }
+        plan = j_set(plan,"bitrate_kbps","320")
+    } else if midi {
         let score = exports_midi(h.project,plan,preview,mut output)
         if score.error != "" { return score }
         plan = move score.data
@@ -119,7 +150,11 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     }
     if preview { return Reply { data: "{\"preview\":true,\"bounce\":$plan}" } }
     let limit = ExportsIO.limit()
-    let maximum = if midi { output.len() } else if format == "stems" { stems.upper } else { 65536+8*j_u64(plan,"frames") }
+    let maximum = if midi { output.len() } else if format == "stems" { stems.upper }
+        else if format == "mp3" {
+            let rate = j_u64(plan,"sample_rate")
+            ((j_u64(plan,"frames")+1151)/1152+2)*((144*320000+rate-1)/rate)
+        } else { 65536+8*j_u64(plan,"frames") }
     if limit >= 0 && maximum > limit.to_u64() { return Reply { error: "Export exceeds the file size limit" } }
     let replace = if overwrite { 1i32 } else { 0i32 }
     let opened = ExportsIO.create(target,replace)
@@ -128,7 +163,10 @@ pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: b
     if opened <= 0 { return Reply { error: "Cannot create export. Check the folder, permissions and symlinks." } }
     let file = opened.to_u64()
     let result = Reply {}
-    if midi {
+    let available = if format == "mp3" { ExportsIO.available(file) } else { -1i64 }
+    if available >= 0 && available.to_u64() < maximum {
+        result.error = "Insufficient free space for MP3"
+    } else if midi {
         if ExportsIO.write(file,0,output.view_of()) == 0 { result.error = "Cannot write MIDI file" }
     } else { result = exports_write(h,file,plan,stems) }
     let bytes = ExportsIO.finish(file,if result.error == "" { 1 } else { 0 },replace)

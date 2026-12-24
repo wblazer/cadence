@@ -124,7 +124,9 @@ def discovery(mcp):
     assert mcp.call("describe", operation="melody")["requires_revision"]
     assert mcp.call("describe", operation="cadenza") == ctl("describe", "cadenza")
     export = tools["cadence_export"]["inputSchema"]["properties"]
-    assert set(export["format"]["enum"]) == {"wav", "flac", "midi", "stems"}
+    assert set(export["format"]["enum"]) == {"wav", "flac", "mp3", "midi", "stems"}
+    assert export["format"]["default"] == "wav"
+    assert mcp.call("describe", operation="export")["examples"][0]["format"] == "mp3"
     assert export["max_zip_bytes"] == {"type": "integer", "minimum": 0}
     for name in ("print_track", "cancel_print", "return_to_source", "print_plugins"):
         assert "if_revision" in tools[f"cadence_{name}"]["inputSchema"]["required"]

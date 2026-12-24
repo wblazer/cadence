@@ -212,7 +212,10 @@ the RIFF header.
   guarantee. MIDI timing follows the control loop, not a hardware clock.
 - MIDI export writes the audible score at 960 ticks per quarter, including
   tempo, meter and performance messages. It does not contain audio, effects
-  or instrument sounds. Use WAV or FLAC for the mix.
+  or instrument sounds. Use WAV or FLAC for the master. Export a smaller
+  listening copy with `format=mp3`: stereo, constant 320 kbps, 44.1 or
+  48 kHz, using the MPEG encoder in libsndfile. MP3 is lossy and its
+  decoded peaks can exceed those of the original master.
 - Exact exports stop at the chosen end. Release exports allow at least
   14 seconds for an active Atrium or Relay on any strip or the master.
   A final, fully wet master Peak Limit without wet automation enables

@@ -18,6 +18,7 @@ typedef struct {
     int samplerate, channels, format, sections, seekable;
 } SF_INFO;
 extern SNDFILE *sf_open_fd(int, int, SF_INFO *, int);
+extern int sf_command(SNDFILE *, int, void *, int);
 extern int64_t sf_writef_int(SNDFILE *, const int *, int64_t);
 extern int64_t sf_readf_int(SNDFILE *, int *, int64_t);
 extern int sf_error(SNDFILE *);
@@ -98,6 +99,13 @@ int64_t cadence_exports_available(uint64_t handle) {
            (int64_t)(stats.f_bavail * stats.f_frsize);
 }
 
+int64_t cadence_exports_header(uint64_t handle, uint8_t *bytes, size_t n) {
+    Output *out = (Output *)(uintptr_t)handle;
+    struct stat st;
+    if (fstat(out->fd, &st) || pread(out->fd, bytes, n, 0) != (ssize_t)n) return -1;
+    return st.st_size;
+}
+
 int64_t cadence_exports_limit(void) {
     struct rlimit limit;
     if (getrlimit(RLIMIT_FSIZE, &limit) || limit.rlim_cur > INT64_MAX) return -1;
@@ -158,6 +166,31 @@ uint64_t cadence_exports_flac(uint64_t handle, int rate, int writing) {
     }
     return (uintptr_t)file;
 }
+
+uint64_t cadence_exports_mp3(uint64_t handle, int rate, int writing, uint64_t frames) {
+    enum { LAYER_III = 0x230082, SET_COMPRESSION_LEVEL = 0x1301,
+           GET_BITRATE_MODE = 0x1304, SET_BITRATE_MODE = 0x1305, CBR = 0 };
+    Output *out = (Output *)(uintptr_t)handle;
+    SF_INFO info = { .samplerate = rate, .channels = 2, .format = LAYER_III };
+    if (lseek(out->fd, 0, SEEK_SET)) return 0;
+    SNDFILE *file = sf_open_fd(out->fd, writing ? 0x20 : 0x10, &info, 0);
+    if (!file) return 0;
+    int ok = info.channels == 2 && info.samplerate == rate && info.format == LAYER_III;
+    if (writing) {
+        int mode = CBR;
+        double compression = 0.0;
+        ok = ok && sf_command(file, SET_BITRATE_MODE, &mode, sizeof mode) == CBR &&
+             sf_command(file, SET_COMPRESSION_LEVEL, &compression, sizeof compression) == 1;
+    } else {
+        ok = ok && info.frames == (int64_t)frames && sf_command(file, GET_BITRATE_MODE, NULL, 0) == CBR;
+    }
+    if (!ok || sf_error(file)) {
+        sf_close(file);
+        return 0;
+    }
+    return (uintptr_t)file;
+}
+
 int cadence_exports_encode(uint64_t handle, const int *data, size_t n) {
     SNDFILE *file = (SNDFILE *)(uintptr_t)handle;
     return sf_writef_int(file, data, n / 2) == (int64_t)(n / 2) && !sf_error(file);

@@ -20,13 +20,14 @@ fn host_export(h: Host, request: str, chosen: bool) -> Reply needs { HostIO } {
         if j_get(request,"format") == "" {
             if target.ends_with(".wav") { format = "wav" }
             if target.ends_with(".flac") { format = "flac" }
+            if target.ends_with(".mp3") { format = "mp3" }
             if target.ends_with(".mid") || target.ends_with(".midi") { format = "midi" }
             if target.ends_with(".zip") { format = "stems" }
         }
     } else {
         if j_get(request,"path") != "" { return Reply { error: "Choose a name in Exports, not a path" } }
     }
-    if !host_one_of(format,["wav","flac","midi","stems"]) { return Reply { error: "Choose WAV, FLAC, MIDI or stems for this export" } }
+    if !host_one_of(format,["wav","flac","mp3","midi","stems"]) { return Reply { error: "Choose WAV, FLAC, MP3, MIDI or stems for this export" } }
     if !chosen && !preview {
         let name = j_str(request,"name")
         if name == "" { name = j_str(h.project,"name") }

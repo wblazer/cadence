@@ -75,6 +75,8 @@ Prefer timed `preview` for single notes. `record` captures notes and MIDI expres
 
 **Export:** `export {range:"loop",format:"stems",preview:true,if_revision:123}` checks timing and size without writing. Read `data.bounce`; selection means clip bounds, not solo. To pin that window, use `range:"custom",start,end` (zero-based quarter beats, end excluded) with `if_revision`. Excerpts default to `tail:"exact"`; a full song adds release tails unless set to exact. MIDI has no audio tail. Verify the returned bounds and rendered revision.
 
+**Listening copy:** `cadence_export {format:"mp3",name:"Radio",sample_rate:48000,range:"song",tail:"release",if_revision:123}` prints the audible master as stereo 320 kb/s CBR. Use 44100 or 48000 Hz. Check `data.bounce.bitrate_kbps` and `data.rendered_revision`. Leave headroom: MP3 playback can peak higher. Keep WAV or FLAC for mastering.
+
 **Large stems:** If `fits_zip` is false, use `zip_issue` to adjust. ZIP64 is automatic, but each WAV must fit under 4 GiB. Check `zip_upper_bytes`, `disk_available_bytes`, `render_seconds_at_1x` and `write_seconds_at_100_mib_s`. These are estimates. When `zip_budget_required`, use the exact `zip_upper_bytes` as `max_zip_bytes` if within budget. Never pass an unlimited cap.
 
 **MIDI:** Check `transport.midi`. `monitor_track` and `record_clip` may be pinned away from selection. Playback and live keys can reach an active output. A `performance` edit replaces the entire expression pass. Page `inspect {clip}` via `performance_next_offset`; each point is a full state on a clip-relative beat, not a delta.
