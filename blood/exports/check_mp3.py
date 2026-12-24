@@ -133,6 +133,8 @@ def exercise(exe, root, desk, song, rate):
     assert len(audit(Path(tiny["path"]), tiny["bounce"])) == 2
     default = desk.command("export", format="mp3", preview=True)["bounce"]
     assert default["range"] == "song" and default["tail"] == "release" and default["sample_rate"] == 48000
+    desk.send("device", do="release")
+    assert desk.pulse()["output"] == "released"
     limit = resource.prlimit(desk.process.pid, resource.RLIMIT_FSIZE)
     resource.prlimit(desk.process.pid, resource.RLIMIT_FSIZE, (1024, limit[1]))
     try:
