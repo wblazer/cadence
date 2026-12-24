@@ -84,8 +84,7 @@ priv fn storage_patch_text(track: str, prior: str, catalog: Vec<str>) -> (str,st
 
 priv fn storage_describe(project: str, page: StoragePage, force: bool) -> str needs { StorageOS, std.sys.Env } fails { StorageProblem } {
     let old = j_get(page.score,"tracks")
-    let source = storage_resource("presets.json")
-    let catalog = if source.error == "" && j_valid(source.data) { j_items(source.data) } else { [] }
+    let catalog = model_bank()
     let mark = j_str(page.score,"studio")
     let companion = force || page.companion != "" || !storage_known(project,"version name bpm length loop_start loop_end looping swing metronome master conductor inserts tracks") || storage_or(project,"inserts","[]") != "[]"
     let tracks: Vec<str> = []
@@ -96,7 +95,7 @@ priv fn storage_describe(project: str, page: StoragePage, force: bool) -> str ne
         if sound == "" || j_u64(track,"color") != tracks.len() % 10 || storage_or(track,"automation","[]") != "[]" ||
             storage_or(track,"inserts","[]") != "[]" || !storage_known(track,"id name color gain pan reverb delay solo muted clips patch inserts automation") { companion = true }
         let patch = j_get(track,"patch")
-        let kit = j_str(patch,"instrument") == "kit" && j_get(patch,"graph") == ""
+        let kit = model_in(j_str(patch,"instrument"),"kit alloy") && j_get(patch,"graph") == ""
         let row = storage_fields("{\"id\":$id,\"sound\":${j_quote(sound)},\"kit\":$kit,\"tweaks\":$tweaks}",track,"name gain pan muted solo reverb delay")
         let clips: Vec<str> = []
         for clip in j_items(j_get(track,"clips")) {

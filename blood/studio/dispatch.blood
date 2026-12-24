@@ -76,6 +76,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if host_one_of(op,["chord_palette","chords","idea","form_chart","form","melody"]) { return ideas_command(mut h,command,agent) }
     if op == "history" { return Reply { data: host_history(h) } }
     if op == "library" { return host_library(mut h) }
+    if op == "production" { return host_production(command) }
     if op == "checkpoint" { return host_name_version(mut h,j_str(command,"name")) }
     if op == "restore" || (op == "redo" && j_get(command,"version") != "") {
         return host_checkout(mut h,j_u64(command,"version"),op)

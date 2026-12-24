@@ -98,6 +98,7 @@ priv fn model_list(obj: str, key: str) -> Vec<str> fails { ModelError } {
     if !raw.starts_with("[") { fail ModelError { reason: "Expected array '$key'" } }
     let limit: u64 = match key {
         "inserts" | "effects" => 6,
+        "mix_curve" => 4096,
         "mods" => 8,
         "nodes" => 32,
         "params" => 16384,
@@ -288,6 +289,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     model_range(p,"swing",0.0,1.0)?
     model_range(p,"master",0.0,2.0)?
     let _ = model_inserts(p,"inserts",false)?
+    model_mix_curves(p,length,true)?
     model_midi_check(doc)?
     let budget = ModelBudget { score: 16*model_count(j_get(j_get(p,"midi"),"mappings")) }
     model_chain_cost(mut budget,j_get(p,"inserts"))
@@ -313,6 +315,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         model_bool(t.body,"muted")?
         model_bool(t.body,"solo")?
         let _ = model_inserts(t.body,"inserts",false)?
+        model_mix_curves(t.body,length,false)?
         if j_get(t.body,"plugins") != "" { let _ = model_rack(j_get(t.body,"plugins"),false)? }
         model_automation_check(t.body,length)?
         let patch = j_get(t.body,"patch")

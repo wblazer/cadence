@@ -68,7 +68,7 @@ fn host_preview(mut h: Host, edits: str) -> Reply needs { HostIO } {
     for edit in j_items(edits) {
         let op = j_str(edit,"op")
         let allowed = false
-        for name in ["track","patch","preset","plugin_rack","inserts","send","duck","master","swing","clip","automate","performance","performance_range"] {
+        for name in ["track","patch","preset","plugin_rack","inserts","insert","chain","send","duck","master","swing","clip","automate","performance","performance_range"] {
             if op == name { allowed = true; break }
         }
         if !allowed { return Reply { error: "Preview supports mixer, sound, clip and automation changes" } }

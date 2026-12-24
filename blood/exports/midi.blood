@@ -131,7 +131,7 @@ fn exports_midi(project: str, plan: str, preview: bool, mut out: std.bytes.Bytes
     for i in 0..nodes.len() {
         if !nodes[i].audible { continue }
         let ch = 9u8
-        if song.tracks[i].patch.instrument != "kit" {
+        if !model_in(song.tracks[i].patch.instrument,"kit alloy") {
             ch = if melodic >= 9 { melodic+1 } else { melodic }
             melodic = (melodic+1)%15
         }

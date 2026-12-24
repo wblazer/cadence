@@ -15,7 +15,7 @@ priv fn storage_save_patch(h: Host, track: str, path: str, overwrite: bool) -> R
     let name = filename[0..filename.len() - ".cadence-patch".len()]
     let patch = j_get(track,"patch")
     let source: u64 = 0
-    if (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler") && j_get(patch,"sample") == "" {
+    if model_sampler(track) {
         source = j_u64(track,"sample_source")
         if source == 0 {
             for clip in j_items(j_get(track,"clips")) {

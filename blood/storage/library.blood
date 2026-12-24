@@ -79,7 +79,9 @@ pub fn storage_resource(file: str) -> Reply needs { StorageOS, std.sys.Env } {
 priv fn storage_index() -> Vec<str> needs { StorageOS, std.sys.Env } {
     let index = storage_resource("songs.json")
     if index.error != "" || !j_valid(index.data) { return [] }
-    j_items(index.data)
+    let rows = j_items(index.data)
+    for row in j_items(host_catalog_array("templates.json")) { rows.push(j_set(row,"template","true")) }
+    rows
 }
 
 pub fn storage_songs() -> str needs { StorageOS, std.sys.Env } {

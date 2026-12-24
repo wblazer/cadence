@@ -52,6 +52,8 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "plugin_rack" => "track plugins",
         "preset" => "track name",
         "inserts" => "track effects",
+        "insert" => "track index kind mix bypass params mix_curve amount tone time move_to remove",
+        "chain" => "track name append",
         "automate" => "track param points",
         "track" => "track name color muted solo gain pan reverb delay",
         "midi_route" => "channel track clip",
@@ -109,10 +111,14 @@ priv fn model_add(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) fail
     if op == "add_track" {
         let id = model_id(mut ids,edit,"track")?
         let instrument = if model_some(edit,"instrument") { j_str(edit,"instrument") } else { "keys" }
-        model_assert(model_in(instrument,MODEL_INSTRUMENTS),"Unknown instrument")?
+        model_assert(model_in(instrument,MODEL_INSTRUMENTS) || model_stock(instrument,"instrument"),"Unknown instrument")?
         let name = if model_some(edit,"name") { j_str(edit,"name") } else { "${std.text.upper(instrument[0..1])}${instrument[1..instrument.len()]}" }
         let color = if model_some(edit,"color") { j_u64(edit,"color") } else { doc.tracks.len()%10 }
-        doc.tracks.push(ModelTrack { id, body: model_track_body(id,name,color,instrument) })
+        let body = model_track_body(id,name,color,instrument)
+        if !model_in(instrument,MODEL_INSTRUMENTS) {
+            body = j_set(body,"patch",model_stock_patch(j_get(body,"patch"))?)
+        }
+        doc.tracks.push(ModelTrack { id, body })
         return
     }
     let row = model_track_at(doc,j_u64(edit,"track"))?
@@ -130,8 +136,9 @@ priv fn model_add(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str) fail
 
 priv fn model_bank() -> Vec<str> needs { StorageOS, std.sys.Env } {
     let result = storage_resource("presets.json")
-    if !result.error.is_empty() || !j_valid(result.data) { return [] }
-    j_items(result.data)
+    let bank = if result.error == "" && j_valid(result.data) { j_items(result.data) } else { [] }
+    for row in model_stock_bank() { bank.push(row.clone()) }
+    bank
 }
 
 priv fn model_patch_lookup(bank: Vec<str>, name: str) -> str {
@@ -177,7 +184,7 @@ priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str, bank
         "add_track" | "add_clip" => model_add(mut doc,mut ids,edit,op)?,
         "add_bus" => model_bus(mut doc,mut ids,edit)?,
         "remove_track" | "move_track" | "duplicate_track" | "output" | "send" | "duck" => model_track_edit(mut doc,mut ids,edit,op)?,
-        "patch" | "preset" | "automate" | "inserts" => model_sound(mut doc,edit,op,bank)?,
+        "patch" | "preset" | "automate" | "inserts" | "insert" | "chain" => model_sound(mut doc,edit,op,bank)?,
         "plugin_rack" => {
             let row = model_track_at(doc,j_u64(edit,"track"))?
             let plugins = model_rack(j_get(edit,"plugins"),true)?

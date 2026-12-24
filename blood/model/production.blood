@@ -1,0 +1,160 @@
+namespace host
+
+@derive(std.Json)
+priv struct StockControl {
+    key: str
+    min: f64
+    max: f64
+    default: f64
+    step: f64 = 0.0
+}
+
+@derive(std.Json)
+priv struct StockDevice {
+    kind: str
+    @std.Json(rename: "type") role: str
+    params: Vec<StockControl>
+}
+
+priv fn model_stock(kind: str, role: str) -> bool {
+    j_str(stock_device(kind),"type") == role
+}
+
+priv fn model_values(raw: str, kind: str) -> Map<str,f64> fails { ModelError } {
+    if raw == "" { return Map.new() }
+    model_assert(raw.len() <= 65536,"Too many settings on $kind")?
+    std.json.decode<Map<str,f64>>(raw) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Use a named object of numbers for $kind params" } },
+    }
+}
+
+priv fn model_params(kind: str, role: str, old: str, update: str, fill: bool) -> str fails { ModelError } {
+    let device = std.json.decode<StockDevice>(stock_device(kind)) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "Unknown $role '$kind'" } },
+    }
+    model_assert(device.role == role,"$kind is not an $role")?
+    let base = model_values(old,kind)?
+    let changes = model_values(update,kind)?
+    let matched: u64 = 0
+    let out = std.text.Builder.with_capacity(if fill { 512u64 } else { 0u64 })
+    out.push_byte('{')
+    for p in device.params {
+        let n = base.lookup(p.key) ?? p.default
+        if changes.lookup(p.key) is .Some(x) {
+            n = x
+            matched += 1
+        }
+        model_assert(n.is_finite() && n >= p.min && n <= p.max,"$kind.${p.key} must be ${p.min} to ${p.max}")?
+        model_assert(p.step != 1.0 || n.round() == n,"Use a whole number for $kind.${p.key}")?
+        if fill {
+            if out.len() > 1 { out.push_byte(',') }
+            out.push_str("\"${p.key}\":${model_num(n)}")
+        }
+    }
+    if matched != changes.len() {
+        for key in j_keys(update) {
+            let known = false
+            for p in device.params { if p.key == key { known = true; break } }
+            if !known { fail ModelError { reason: "Unknown $kind control '$key'" } }
+        }
+        fail ModelError { reason: "Invalid $kind settings" }
+    }
+    out.push_byte('}')
+    out.finish()
+}
+
+priv fn model_stock_patch(input: str) -> str fails { ModelError } {
+    let kind = j_str(input,"instrument")
+    let patch = model_fields(MODEL_PATCH,input,MODEL_PATCH_FIELDS)
+    let params = model_params(kind,"instrument","",j_get(input,"params"),true)?
+    j_set(patch,"params",params)
+}
+
+priv fn model_stock_bank() -> Vec<str> {
+    let added: Vec<str> = []
+    for row in j_items(STOCK_PRESETS) {
+        let patch = model_stock_patch(j_get(row,"patch")) ?? ""
+        if patch != "" { added.push(j_set(row,"patch",patch)) }
+    }
+    added
+}
+
+priv fn model_chain(name: str) -> str fails { ModelError } {
+    let wanted = std.text.ascii_lower_str(name)
+    for row in j_items(STOCK_CHAINS) {
+        if std.text.ascii_lower_str(j_str(row,"name")) == wanted { return row.clone() }
+    }
+    fail ModelError { reason: "Unknown insert chain '$name'" }
+}
+
+priv fn model_insert_edit(body: str, edit: str, op: str) -> str fails { ModelError } {
+    if op == "inserts" { return j_set(body,"inserts",model_inserts(edit,"effects",true)?) }
+    let rack = j_items(j_get(body,"inserts"))
+    if op == "chain" {
+        if j_get(edit,"append") != "" { model_bool(edit,"append")? }
+        if !j_bool(edit,"append") { rack.clear() }
+        let row = model_chain(j_str(edit,"name"))?
+        for e in model_list(row,"effects")? { rack.push(model_effect(e,true)?) }
+        model_assert(rack.len() <= 6,"Up to 6 inserts per chain")?
+    } else if j_get(edit,"kind") != "" {
+        model_assert(rack.len() < 6,"Up to 6 inserts per chain")?
+        let item = j_set(j_set(edit,"track",""),"op","")
+        rack.push(model_effect(item,true)?)
+    } else {
+        let index = model_integer(edit,"index")?
+        model_assert(index < rack.len(),"No insert at index $index")?
+        if j_get(edit,"remove") != "" {
+            model_keys(edit,"op track index remove")?
+            model_assert(j_bool(edit,"remove"),"Use remove:true to delete an insert")?
+            let _ = rack.remove(index) ?? ""
+            return j_set(body,"inserts",j_array(rack))
+        }
+        if j_get(edit,"move_to") != "" {
+            model_keys(edit,"op track index move_to")?
+            let target = model_integer(edit,"move_to")?
+            model_assert(target < rack.len(),"Destination outside insert chain")?
+            let item = rack.remove(index) ?? ""
+            rack.insert(target,item) ?? ()
+            return j_set(body,"inserts",j_array(rack))
+        }
+        let effect = rack[index].clone()
+        let kind = j_str(effect,"kind")
+        let changed = false
+        for key in ["mix","bypass","mix_curve","amount","tone","time","params"] {
+            let raw = j_get(edit,key)
+            if raw == "" { continue }
+            changed = true
+            model_assert(raw != "null","Invalid insert field '$key'")?
+            if key == "params" {
+                let values = model_params(kind,"effect",j_get(effect,key),raw,true)?
+                effect = j_set(effect,key,values)
+            } else {
+                model_assert(!model_in(key,"amount tone time") || model_in(kind,MODEL_FX),"Use $kind params for this control")?
+                effect = j_set(effect,key,raw)
+            }
+        }
+        model_assert(changed,"Choose an insert setting to change")?
+        rack[index] = move effect
+    }
+    j_set(body,"inserts",j_array(rack))
+}
+
+priv fn model_mix_curves(body: str, length: f64, master: bool) fails { ModelError } {
+    let rack = j_get(body,"inserts")
+    if rack == "[]" { return }
+    for effect in j_items(rack) {
+        let kind = j_str(effect,"kind")
+        if model_in(kind,"bus_comp dynamic_eq") && j_f64(j_get(effect,"params"),"external") == 1.0 {
+            model_assert(!master && model_some(j_get(body,"routing"),"duck"),"Assign a track key with duck before enabling External")?
+        }
+        if j_get(effect,"mix_curve") == "" { continue }
+        let prev = -1.0f64
+        for p in model_list(effect,"mix_curve")? {
+            model_keys(p,"beat value")?
+            let beat = model_number(p,"beat")?
+            model_assert(beat > prev && beat >= 0.0 && beat <= length,"Insert points must be ordered, unique and within the song")?
+            model_range(p,"value",0.0,1.0)?
+            prev = beat
+        }
+    }
+}

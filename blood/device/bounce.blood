@@ -16,7 +16,9 @@ priv struct DeviceRequest {
 @derive(std.Json)
 priv struct DevicePatch { release: f32 = 0.0 }
 @derive(std.Json)
-priv struct DeviceTrack { solo: bool = false, patch: DevicePatch = DevicePatch {} }
+priv struct DeviceSlot { kind: str, bypass: bool = false }
+@derive(std.Json)
+priv struct DeviceTrack { solo: bool = false, patch: DevicePatch = DevicePatch {}, inserts: Vec<DeviceSlot> = [] }
 @derive(std.Json)
 priv struct DeviceSong {
     name: str = ""
@@ -24,6 +26,14 @@ priv struct DeviceSong {
     loop_start: f64 = 0.0
     loop_end: f64 = 0.0
     tracks: Vec<DeviceTrack> = []
+    inserts: Vec<DeviceSlot> = []
+}
+
+priv fn dev_tail(slots: Vec<DeviceSlot>) -> f64 {
+    for slot in slots {
+        if !slot.bypass && (slot.kind == "atrium" || slot.kind == "relay") { return 14.0 }
+    }
+    4.0
 }
 
 @derive(std.Json)
@@ -107,10 +117,10 @@ pub fn device_plan(h: Host, request: str, format: str) -> Reply {
     if format == "midi" && tail != "exact" { return Reply { error: "MIDI has no release tail" } }
     if tail != "release" && tail != "exact" { return Reply { error: "Choose release or exact" } }
     let solo: u64 = 0
-    let release: f64 = 4.0
+    let release = dev_tail(song.inserts)
     for t in song.tracks {
         if t.solo { solo += 1 }
-        release = release.max(t.patch.release.to_f64()+2.0)
+        release = release.max(t.patch.release.to_f64()+2.0).max(dev_tail(t.inserts))
     }
     let conductor = j_get(h.project,"conductor")
     let clock = "{\"bpm\":${j_get(h.project,"bpm")},\"conductor\":${if conductor == "" { "{}" } else { conductor }}}"

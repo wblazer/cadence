@@ -1,5 +1,83 @@
 namespace host
 
+test "every device resolves and accepts its defaults, and unknown controls fail" {
+    provide { HostIO } {
+        let original = model_new("Stock")
+        for row in j_items(STOCK_DEVICES) {
+            let kind = j_str(row,"kind")
+            let device = j_get(row,"kind")
+            let instrument = j_str(row,"type") == "instrument"
+            let choose = if instrument { "{\"op\":\"patch\",\"track\":1,\"patch\":{\"instrument\":$device}}" }
+                else { "{\"op\":\"inserts\",\"track\":1,\"effects\":[{\"kind\":$device}]}" }
+            let loaded = model_edit(original,3,"[$choose]")
+            assert loaded.error == ""
+            let track = j_items(j_get(loaded.data,"tracks"))[0]
+            let slot = if instrument { j_get(track,"patch") } else { j_items(j_get(track,"inserts"))[0].clone() }
+            let params = j_get(slot,"params")
+            assert j_keys(params).len() == j_items(j_get(row,"params")).len()
+            for p in j_items(j_get(row,"params")) {
+                assert j_f64(params,j_str(p,"key")) == j_f64(p,"default")
+            }
+            let bad = model_params(kind,j_str(row,"type"),params,"{\"_typo\":0}",true) ?? ""
+            assert bad == ""
+        }
+    }
+}
+
+test "factory patches and chains are editable without a catalog pointer" {
+    provide { HostIO } {
+        let original = model_new("Studio")
+        let bank = model_stock_bank()
+        assert bank.len() == j_items(STOCK_PRESETS).len()
+        for row in bank {
+            let name = j_get(row,"name")
+            let result = model_batch(original,3,["{\"op\":\"preset\",\"track\":1,\"name\":$name}"],bank)
+            assert result.error == ""
+            assert j_get(j_items(j_get(result.data,"tracks"))[0],"patch") == j_get(row,"patch")
+        }
+        for row in j_items(STOCK_CHAINS) {
+            let name = j_get(row,"name")
+            let result = model_edit(original,3,"[{\"op\":\"chain\",\"track\":1,\"name\":$name}]")
+            assert result.error == ""
+            let saved = j_items(j_get(j_items(j_get(result.data,"tracks"))[0],"inserts"))
+            assert saved.len() == j_items(j_get(row,"effects")).len()
+        }
+    }
+}
+
+test "insert wet automation is atomic on the master and leaves the other slots intact" {
+    provide { HostIO } {
+        let h = Host {}
+        let original = model_new("Parallel")
+        assert host_replace(mut h,original,"",false).error == ""
+        let add = "{\"op\":\"inserts\",\"track\":null,\"effects\":[{\"kind\":\"drive\"},{\"kind\":\"delay\"}]}"
+        let points = "[{\"beat\":0,\"value\":0.1},{\"beat\":3,\"value\":0.8}]"
+        let set = "{\"op\":\"insert\",\"index\":1,\"mix_curve\":$points}"
+        let edit = "{\"op\":\"edit\",\"label\":\"Open space\",\"edits\":[$add,$set]}"
+        assert host_command(mut h,edit,false).error == ""
+        let updated = h.project.clone()
+        assert h.previous.len() == 1
+        let effects = j_items(j_get(updated,"inserts"))
+        assert j_str(effects[0],"kind") == "drive"
+        assert j_get(effects[1],"mix_curve") == points
+        let append = "{\"op\":\"insert\",\"kind\":\"compressor\"}"
+        let reorder = "{\"op\":\"insert\",\"index\":1,\"move_to\":0}"
+        let drop = "{\"op\":\"insert\",\"index\":1,\"remove\":true}"
+        let result = model_edit(updated,3,"[$append,$reorder,$drop]")
+        assert result.error == ""
+        let reordered = j_items(j_get(result.data,"inserts"))
+        assert reordered.len() == 2 && reordered[0] == effects[1] && j_str(reordered[1],"kind") == "compressor"
+        for bad in ["[{\"beat\":65,\"value\":0.5}]","[{\"beat\":0,\"value\":2}]","[{\"beat\":1,\"value\":0},{\"beat\":1,\"value\":0.1}]","null"] {
+            let invalid = j_set(set,"mix_curve",bad)
+            let next = j_set(edit,"edits","[$add,$invalid]")
+            assert host_command(mut h,next,false).error != ""
+            assert h.project == updated && h.previous.len() == 1
+        }
+        assert host_travel(mut h,true).error == "" && h.project == original
+        assert host_travel(mut h,false).error == "" && h.project == updated
+    }
+}
+
 test "MIDI control coalesces a gesture but respects saves and manual edits" {
     provide { HostIO } {
         let h = Host {}

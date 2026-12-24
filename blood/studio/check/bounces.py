@@ -2,6 +2,7 @@
 """Compare whole-song PCM output through the editor wire to precomputed reference hashes."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,8 @@ def main(executable, sessions, catalog, oracle):
         root = Path(private)
         shutil.copytree(sessions, root / "Sessions")
         shutil.copytree(catalog, root / "Factory")
-        files = sorted((root / "Sessions").rglob("*.cadence")) + sorted((root / "Factory").glob("*.cadence"))
+        songs = json.loads((root / "Factory/songs.json").read_text())
+        files = sorted((root / "Sessions").rglob("*.cadence")) + sorted(root / "Factory" / s["file"] for s in songs)
         assert len(files) == len(references) == 21
         desk = Feed(Path(executable).resolve(), root, files[0])
         desk.channel.settimeout(300)

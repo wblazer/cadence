@@ -108,7 +108,12 @@ priv fn view_voice_key(patch: str) -> str {
     let voice = std.json.decode<ViewVoice>(patch) catch {
         std.json.Bad { .. } => { return "" }
     }
-    std.json.encode(voice)
+    let key = std.json.encode(voice)
+    if !model_in(voice.instrument,MODEL_INSTRUMENTS) {
+        let values = model_params(voice.instrument,"instrument","",j_get(patch,"params"),true) ?? ""
+        key.push(values)
+    }
+    key
 }
 
 priv fn view_presets(raw: str) -> Vec<ViewPreset> {
@@ -139,7 +144,10 @@ priv fn view_voice(t: ViewTrack, instrument: str, presets: Vec<ViewPreset>) -> s
     match instrument {
         "keys" => "Keys", "kit" => "Kit", "bass" => "Bass", "sub" => "Sub", "pluck" => "Pluck",
         "pad" => "Pad", "lead" => "Lead", "bell" => "Bell", "synth" => "Synth", "sampler" => "Sampler",
-        _ => instrument.clone(),
+        _ => {
+            let label = j_str(stock_device(instrument),"name")
+            if label == "" { instrument.clone() } else { label }
+        },
     }
 }
 
@@ -151,7 +159,7 @@ priv fn view_source(s: ViewSample, peaks: str) -> str {
 }
 
 priv fn view_sampler(h: Host, t: ViewTrack, media: Vec<ViewMedia>, instrument: str, waves: Vec<ViewWave>, full: bool) -> str {
-    if instrument != "sampler" && j_str(t.patch,"layer") != "sampler" { return "null" }
+    if instrument != "sampler" && instrument != "chop" && j_str(t.patch,"layer") != "sampler" { return "null" }
     let embedded = std.json.decode<Option<ViewSample>>(j_get(t.patch,"sample")) ?? .None
     if embedded is .Some(s) { return view_source(s,if full { view_sample_strip(view_decode(h,s,0)) } else { "[]" }) }
     let id = t.sample_source ?? 0u64
@@ -239,7 +247,7 @@ pub fn view_snapshot(h: Host) -> str {
     let p = std.json.decode<ViewProject>(h.project) catch {
         std.json.Bad { expected, .. } => { return view_problem(h,"Cannot show project: expected ${expected}") }
     }
-    let presets = view_presets(h.presets)
+    let presets = if h.voices.is_empty() { view_presets(h.presets) } else { h.voices.clone() }
     for partial in ["","peaks","notes"] {
         let frame = view_song(h,p,presets,partial)
         if frame != "" { return frame }

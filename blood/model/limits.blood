@@ -16,12 +16,19 @@ priv fn model_count(raw: str) -> u64 {
 priv fn model_chain_cost(mut usage: ModelBudget, inserts: str) {
     for effect in j_items(inserts) {
         usage.score += 20
+        usage.score += j_get(effect,"params").len()
+        let points = model_count(j_get(effect,"mix_curve"))
+        usage.score += 16*points
+        usage.fx += 12*points
         usage.fx += 512
         usage.fx += match j_str(effect,"kind") {
             "delay" => 768016,
             "reverb" => 77824,
             "chorus" => 19216,
             "tape" => 1184,
+            "atrium" => 385024,
+            "relay" => 768016,
+            "silk" => 19232,
             _ => 0,
         }
     }
@@ -32,6 +39,7 @@ priv fn model_track_cost(mut usage: ModelBudget, track: ModelTrack, patch: str) 
     let routing = j_get(body,"routing")
     let sends = model_count(j_get(routing,"sends"))
     usage.score += 392+j_str(body,"name").len()+8*model_count(j_get(patch,"mods"))
+    usage.score += j_get(patch,"params").len()
     usage.score += track.clips.len()*304+sends*16
     usage.fx += sends*96
     if model_some(routing,"output") { usage.fx += 96 }

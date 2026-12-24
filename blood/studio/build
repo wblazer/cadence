@@ -23,6 +23,7 @@ def stage(out, tests):
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
+    runpy.run_path(str(blood / "catalog/production.py"))["stage"](dest / "catalog_stock.blood")
     sources = []
     symbols = []
     for name in modules:

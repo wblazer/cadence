@@ -25,7 +25,20 @@ def check(desk, root, sessions):
     assert desk.snapshot["name"] == "Apricot Radio" and not desk.snapshot["dirty"]
     library = desk.command("library")
     counts = {key: len(values) for key, values in library.items()}
-    assert counts == dict(songs=6, presets=64, graphs=7, fx_graphs=4), counts
+    catalog = Path(os.environ["CADENCE_CATALOG"])
+    songs = json.loads((catalog / "songs.json").read_text())
+    templates = catalog / "templates.json"
+    additional = json.loads(templates.read_text()) if templates.is_file() else []
+    presets = json.loads((catalog / "presets.json").read_text())
+    production = desk.command("production")
+    assert len(songs) == 6 and len(presets) == 64
+    assert counts == dict(songs=6 + len(additional), presets=64 + len(production["presets"]),
+                          graphs=7, fx_graphs=4, devices=len(production["devices"]),
+                          chains=len(production["chains"])), counts
+    assert library["devices"] == production["devices"] and library["chains"] == production["chains"]
+    assert [s["name"] for s in library["songs"]] == [s["name"] for s in songs + additional]
+    assert [bool(s.get("template")) for s in library["songs"]] == [False] * 6 + [True] * len(additional)
+    assert [p["name"] for p in library["presets"]] == [p["name"] for p in presets + production["presets"]]
     print("Default Apricot Radio, catalog:", counts)
     for song in library["songs"]:
         desk.command("song", name=song["name"])
@@ -56,7 +69,7 @@ def check(desk, root, sessions):
         assert copy.read_bytes() == path.read_bytes(), path
         print(f"{path.stem}: {len(original['tracks'])} tracks, open {elapsed:.3f}s, "
               f"startup peak {peak:.6f}, byte-identical save {copy.stat().st_size}")
-    print("Standalone: 15 documents, 6 factory songs,", waves, "media waveform queries")
+    print("Standalone: 15 documents, 6 factory songs,", len(additional), "starters,", waves, "media waveform queries")
 
 
 def main(executable, source):

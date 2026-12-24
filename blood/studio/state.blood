@@ -53,6 +53,7 @@ pub struct Host {
     path: str = ""
     projects: str = ""
     presets: str = "[]"
+    voices: Vec<ViewPreset> = []
     library: str = ""
     wave_media: Vec<ViewDiskPeaks> = []
     socket: str = ""

@@ -77,9 +77,13 @@ priv fn model_audio_check(audio: str, seconds: f64, media: Map<u64,ModelSample>)
     }
 }
 
+priv fn model_uses_sample(patch: str) -> bool {
+    model_in(j_str(patch,"instrument"),"sampler chop") || j_str(patch,"layer") == "sampler"
+}
+
 priv fn model_sampler(body: str) -> bool {
     let patch = j_get(body,"patch")
-    (j_str(patch,"instrument") == "sampler" || j_str(patch,"layer") == "sampler") && !model_some(patch,"sample")
+    model_uses_sample(patch) && !model_some(patch,"sample")
 }
 
 priv fn model_first(t: ModelTrack) -> u64 {
