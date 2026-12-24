@@ -544,11 +544,14 @@ def production(mcp):
     window = dict(start=0, beats=8, exact=True, if_revision=current)
     scan = mcp.call("listen", track=vox, section_beats=4, **window)["data"]["analysis"]
     source, = scan["tracks"]
+    assert source["insert_gr"] == [dict(index=0, kind="bus_comp", scope="full", peak_reduction_db=None)]
     assert source["id"] == vox and source["integrated_lufs"] is not None and len(scan["sections"]) == 2
     assert scan["sections"][0]["end_frame"] == scan["sections"][1]["start_frame"]
     assert scan["from_origin"] and scan["true_peak_dbtp"] >= scan["peak_dbfs"] - .06
     assert abs(sum(scan["spectrum"]["power_pct"]) - 100) <= .04
     master = mcp.call("listen", master_only=True, **window)["data"]["analysis"]
+    assert scan["insert_gr"] == master["insert_gr"]
+    assert scan["insert_gr"][-1]["kind"] == "peak_limit"
     for key in ["spectrum", "integrated_lufs", "true_peak_dbtp", "stereo", "crest_db", "mono_delta_db"]:
         assert scan[key] == master[key], key
     audio = mcp.rpc("tools/call", dict(name="cadence_listen", arguments=dict(window, audio=True, stereo=True)))
@@ -575,8 +578,48 @@ def production(mcp):
     fresh = mcp.call("new", if_revision=chosen["revision"])
     mcp.call("open", name="Studio proof", if_revision=fresh["revision"])
     assert mcp.call("project")["data"] == after
+    reduction(mcp, kit, tracks["Heel bass"])
     print("Stock controls: sparse edits, atomic rejection, single Undo, branches, save and reopen; unchanged clips.")
     print(f"Stereo preview = exact export ({len(wav)} bytes); strip, sections and master-only scan verified.")
+
+
+def reduction(mcp, kit, bass):
+    driven = dict(threshold_db=-60, ratio=10, range_db=6, attack_ms=.1)
+    effects = [
+        dict(kind="low_cut"),
+        dict(kind="dynamic_eq", params=dict(driven, freq_hz=70, external=1)),
+        dict(kind="bus_comp", mix=.5, params=driven),
+        dict(kind="peak_limit", mix=0),
+        dict(kind="dynamic_eq", params=dict(mode=1, listen=1)),
+        dict(kind="bus_comp", params=dict(ratio=1)),
+    ]
+    edits = [
+        dict(op="duck", track=bass, sidechain=dict(source=kit, depth_db=0, pre=True)),
+        dict(op="inserts", track=bass, effects=effects),
+        dict(op="inserts", effects=[dict(kind="bus_comp", params=driven, mix_curve=[
+            dict(beat=0, value=1), dict(beat=1, value=1), dict(beat=1.9, value=0)]),
+            dict(kind="peak_limit", params=dict(input_db=18, ceiling_db=-3))]),
+    ]
+    current = mcp.call("inspect")["revision"]
+    rev = mcp.call("edit", label="Measure dynamics", if_revision=current, edits=edits)["revision"]
+    window = dict(if_revision=rev, start=0, beats=4, section_beats=2, exact=True)
+    scan = mcp.call("listen", track=bass, **window)["data"]["analysis"]
+    strip, = scan["tracks"]
+    assert strip["reduction_source"] == "routing.duck" and strip["max_reduction_db"] == 0
+    slots = strip["insert_gr"]
+    assert [v["index"] for v in slots] == [1, 2, 3, 4, 5]
+    assert [v["scope"] for v in slots] == ["band", "full", "full", "high", "full"]
+    assert [v["peak_reduction_db"] for v in slots] == [6, 2.49, None, None, 0], slots
+    comp, limiter = scan["insert_gr"]
+    assert comp["peak_reduction_db"] == 6 and limiter["peak_reduction_db"] > 0
+    master = mcp.call("listen", master_only=True, **window)["data"]["analysis"]
+    assert master["insert_gr"] == scan["insert_gr"]
+    for section, wide in zip(scan["sections"], master["sections"], strict=True):
+        cut = mcp.call("listen", start=section["start"], beats=2, exact=True, track=bass)["data"]["analysis"]
+        assert section["insert_gr"] == cut["insert_gr"] == wide["insert_gr"]
+        assert section["track_gr"] == [dict(id=bass, insert_gr=cut["tracks"][0]["insert_gr"])]
+    assert scan["sections"][1]["insert_gr"][0]["peak_reduction_db"] is None
+    print("Insert GR: wet blend, inactive vs unity, scope, duck, aligned section cuts and master lookahead verified.")
 
 
 def catalog(mcp):
