@@ -561,7 +561,8 @@ def my_chains(mcp, track, key):
     edits = [dict(op="duck", track=track, sidechain=dict(source=key, depth_db=0)),
              dict(op="inserts", track=track, effects=[
                  dict(kind="bus_comp", params=dict(external=1), mix=.4, mix_curve=curve),
-                 dict(kind="relay", bypass=True)])]
+                 dict(kind="relay", bypass=True, params=dict(feedback=.12),
+                      param_curve=dict(key="feedback", points=curve))])]
     setup = mcp.call("edit", label="Keyed rack", edits=edits, if_revision=revision)["revision"]
     mcp.call("save_chain", False, name="Air", track=track, if_revision=revision)
     saved = mcp.call("save_chain", name="Air", track=track, if_revision=setup)
@@ -577,6 +578,7 @@ def my_chains(mcp, track, key):
     strip = mcp.call("mix", track=track)["data"]["tracks"][0]
     comp, echo = strip["inserts"]
     assert comp["mix"] == .4 and not comp.get("mix_curve") and echo["bypass"]
+    assert echo["params"]["feedback"] == .12 and not echo.get("param_curve")
     assert strip["routing"]["duck"]["source"] == key
     step = mcp.call("undo", if_revision=applied["revision"])
     assert mcp.call("project")["data"] == target["data"]
@@ -589,6 +591,10 @@ def my_chains(mcp, track, key):
 def stock(mcp):
     library = mcp.call("library")["data"]
     bank = mcp.call("production")["data"]
+    catalog = Path(__file__).resolve().parents[1] / "catalog" / "production"
+    banks = [json.loads(path.read_bytes()) for path in sorted(catalog.glob("*.json"))]
+    for key in ("devices", "presets", "chains"):
+        assert bank[key] == [row for group in banks for row in group[key]], key
     songs = [row for row in library["songs"] if not row.get("template") and not row.get("mix")]
     presets = {row["name"]: row["patch"]["instrument"] for row in bank["presets"]}
     classic = [row for row in library["presets"] if row["name"] not in presets]
@@ -605,10 +611,26 @@ def stock(mcp):
     for row in mixes:
         assert row["origin"] in {song["name"] for song in songs}
         assert dict(row, type="mix") in mcp.call("sounds", type="mix", query=row["origin"])["data"]["matches"]
-    assert mcp.call("sounds", type="chain")["data"]["total"] == len(bank["chains"])
+    for kind in ("instrument", "effect", "preset", "chain"):
+        rows = library[kind + "s"] if kind in ("preset", "chain") else [d for d in bank["devices"] if d["type"] == kind]
+        names = []
+        while True:
+            page = mcp.call("sounds", type=kind, offset=len(names), limit=8)["data"]
+            assert page["total"] == len(rows)
+            names.extend(r["name"] for r in page["matches"])
+            if page["next_offset"] is None:
+                break
+            assert page["matches"] and page["next_offset"] == len(names) < len(rows)
+        assert names == [row["name"] for row in rows]
     for row in bank["devices"]:
-        assert mcp.call("production", kind=row["kind"])["data"]["devices"] == [row]
+        kind = row["kind"]
+        detail = mcp.call("production", kind=kind)["data"]
+        assert detail["devices"] == [row]
+        assert detail["presets"] == [p for p in bank["presets"] if p["patch"]["instrument"] == kind]
+        assert detail["chains"] == [c for c in bank["chains"] if any(fx["kind"] == kind for fx in c["effects"])]
+        assert mcp.call("sounds", type=row["type"], name=row["name"])["data"]["matches"] == [row]
     assert "pcm_f32le" not in json.dumps(library)
+    print("Bank: source, paging, names and per-device visibility:", {k: len(v) for k, v in bank.items()})
     return bank
 
 
