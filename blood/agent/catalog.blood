@@ -78,6 +78,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("pause", "", "Pause playback.", false),
         agent_spec("stop", "", "Stop playback.", false),
         agent_spec("seek", "!beat:n", "Move the playhead in project beats.", false),
+        agent_spec("monitor", "!mode:monitor_mode", "Only on request, switch this session’s live monitor: stereo resets, mono sums, sides checks the difference, small is band-limited mono. Does not start playback or change the song, history, measurements or exports. Check transport.monitor and output state, not proof of audible sound.", false),
         agent_spec("preview", "!track:u !pitch:u velocity:n seconds:n", "Play a timed note on one channel. Pitch 0–127, velocity (0,1], duration 0.01–12 seconds.", false),
         agent_spec("note_on", "!track:u !pitch:u velocity:n", "Hold a note until note_off. Prefer timed preview.", false),
         agent_spec("note_off", "!track:u !pitch:u", "Release a held note by track and pitch.", false),
@@ -109,6 +110,7 @@ priv fn agent_schema_field(kind: str) -> str {
         return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":64,\"items\":$block}"
     }
     if kind == "range" { return "{\"type\":\"string\",\"enum\":[\"song\",\"selection\",\"custom\",\"loop\"]}" }
+    if kind == "monitor_mode" { return "{\"type\":\"string\",\"enum\":[\"stereo\",\"mono\",\"sides\",\"small\"]}" }
     if kind == "sound_type" { return "{\"type\":\"string\",\"enum\":[\"instrument\",\"effect\",\"preset\",\"chain\",\"template\",\"song\",\"mix\"]}" }
     if kind == "tail" { return "{\"type\":\"string\",\"enum\":[\"release\",\"exact\"]}" }
     if kind == "edits" {
@@ -258,7 +260,7 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
         }
         return true
     }
-    if host_one_of(kind,["panel","export_format","range","tail","stretch_mode","tune_scale","tune_range","feel","idea_kind","idea_style","sound_type"]) {
+    if host_one_of(kind,["panel","export_format","range","tail","monitor_mode","stretch_mode","tune_scale","tune_range","feel","idea_kind","idea_style","sound_type"]) {
         let word = j_quote(std.json.decode<str>(raw) ?? "")
         return j_items(j_get(agent_schema_field(kind),"enum")).contains(word)
     }
