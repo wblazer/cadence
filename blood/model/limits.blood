@@ -16,12 +16,16 @@ priv fn model_count(raw: str) -> u64 {
 priv fn model_chain_cost(mut usage: ModelBudget, inserts: str) {
     for effect in j_items(inserts) {
         usage.score += 20
-        usage.score += j_get(effect,"params").len()
+        let kind = j_str(effect,"kind")
+        if !model_in(kind,MODEL_FX) {
+            usage.score += j_get(effect,"params").len()
+            usage.fx += 3072
+        }
         let points = model_count(j_get(effect,"mix_curve"))
         usage.score += 16*points
         usage.fx += 12*points
         usage.fx += 512
-        usage.fx += match j_str(effect,"kind") {
+        usage.fx += match kind {
             "delay" => 768016,
             "reverb" => 77824,
             "chorus" => 19216,
@@ -31,6 +35,17 @@ priv fn model_chain_cost(mut usage: ModelBudget, inserts: str) {
             "silk" => 19232,
             _ => 0,
         }
+    }
+}
+
+priv fn model_master_cost(mut usage: ModelBudget, inserts: str, tracks: u64) {
+    model_chain_cost(mut usage,inserts)
+    let rack = j_items(inserts)
+    if rack.is_empty() { return }
+    let last = rack[rack.len()-1]
+    if j_str(last,"kind") == "peak_limit" && !j_bool(last,"bypass") &&
+        (std.json.decode<f32>(j_get(last,"mix")) ?? 1.0) == 1.0 && model_count(j_get(last,"mix_curve")) == 0 {
+        usage.fx += (tracks*3+9)*144*4
     }
 }
 

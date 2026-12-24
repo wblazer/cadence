@@ -292,7 +292,7 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     model_mix_curves(p,length,true)?
     model_midi_check(doc)?
     let budget = ModelBudget { score: 16*model_count(j_get(j_get(p,"midi"),"mappings")) }
-    model_chain_cost(mut budget,j_get(p,"inserts"))
+    model_master_cost(mut budget,j_get(p,"inserts"),doc.tracks.len())
     let seen: Set<u64> = Set.new()
     let next: u64 = 1
     let clips: u64 = 0
