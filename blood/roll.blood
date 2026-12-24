@@ -200,6 +200,7 @@ fn roll_drum(pitch: u64) -> str {
         39 => "Clap"
         41 => "Tom"
         42 => "Hat"
+        44 => "Pedal"
         46 => "Open"
         49 => "Crash"
         51 => "Ride"
@@ -337,7 +338,7 @@ fn roll_view(s: Studio, a: ui.Rect) -> RollView {
     let offset: f32 = 0.0
     if t < s.song.tracks.len() {
         c = clip_index(s)
-        kit = s.song.tracks[t].instrument == "kit"
+        kit = mix_kit(s.song.tracks[t].instrument)
         if c < s.song.tracks[t].clips.len() {
             kind = if s.song.tracks[t].clips[c].audio { 2 } else { 1 }
             length = maxf(ROLL_MIN,s.song.tracks[t].clips[c].length)

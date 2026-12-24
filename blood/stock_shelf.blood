@@ -1,0 +1,210 @@
+namespace cadence
+
+const SHELF_NEW: u64 = 0xfffffffe
+const SHELF_SWAP: u64 = 0xffffffff
+
+pub struct StockRow {
+    name: str
+    group: str
+    detail: str
+    kind: str = ""
+    index: u64 = 0
+    tint: u32 = PEACH
+}
+
+pub struct StockShelf {
+    page: u32 = 0
+    rows: Vec<StockRow> = []
+    groups: Vec<str> = []
+    matches: Vec<u64> = []
+    filter: u64 = 0
+    start: f32 = 0.0
+    append: bool = false
+    swap: bool = false
+    new_track: bool = false
+}
+
+fn shelf_open(pop: u32) -> bool { pop == MO_PRESETS || pop == MO_SOURCE || pop == MO_SAVED || shelf_fx(pop) }
+fn shelf_fx(pop: u32) -> bool { pop == MO_INSERT || pop == MO_CHAINS }
+
+fn shelf_title(s: Studio) -> str {
+    let i = track_index(s)
+    let track = if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "" }
+    if s.mix.shelf.new_track { return "New instrument track" }
+    if !shelf_fx(s.mix.pop) { return "Sounds   ·   ${track}" }
+    let op = if s.mix.pop == MO_CHAINS { "Channel chain" } else if s.mix.shelf.swap { "Swap effect" } else { "Add effect" }
+    "${op}   ·   ${if s.mix.master { "Master" } else { track }}"
+}
+
+fn shelf_add(mut shelf: StockShelf, row: StockRow) {
+    if row.group != "" && !shelf.groups.contains(row.group) { shelf.groups.push(row.group.clone()) }
+    shelf.rows.push(row.clone())
+}
+
+fn shelf_fx_group(kind: str) -> str {
+    match kind {
+        "drive" | "tape" => "Color"
+        "bell_eq" | "low_cut" | "filter" => "EQ"
+        "delay" | "reverb" => "Space"
+        "pump" | "compressor" => "Dynamics"
+        _ => "Modulation"
+    }
+}
+
+fn shelf_refresh(mut s: Studio) {
+    let pop = s.mix.pop
+    let shelf = StockShelf { page: pop, groups: ["All"], new_track: s.mix.shelf.new_track, swap: s.mix.shelf.swap, append: s.mix.shelf.append }
+    if pop == MO_PRESETS {
+        for n in 0u64..s.mix.presets.len() {
+            let p = s.mix.presets[n]
+            let grid = p.grid_nodes is .Some(_) || p.fx_grid is .Some(_)
+            let engine = stock_name(s,p.instrument)
+            let group = if p.category != "" { p.category.clone() } else if grid { "Grid" } else { engine.clone() }
+            let detail = if p.fx_grid is .Some(_) { "${engine} · FX Grid" } else if p.grid_nodes is .Some(_) { "${engine} · Grid" } else if engine != group { "${group} · ${engine}" } else { engine.clone() }
+            shelf_add(mut shelf,StockRow { name: p.name.clone(), group, detail, kind: p.instrument.clone(), index: n, tint: mix_family_color(p.instrument) })
+        }
+    } else if pop == MO_SAVED {
+        for n in 0u64..s.mix.patches.len() {
+            shelf_add(mut shelf,StockRow { name: mix_stem(s.mix.patches[n]), group: "", detail: "Saved sound", index: n })
+        }
+    } else if pop == MO_CHAINS {
+        for n in 0u64..s.mix.chains.len() {
+            let chain = s.mix.chains[n]
+            let path: Vec<str> = []
+            for fx in chain.effects { path.push(stock_name(s,fx.kind)) }
+            shelf_add(mut shelf,StockRow { name: chain.name.clone(), group: chain.category.clone(), detail: std.text.join(path,"  ›  "), index: n, tint: MINT })
+        }
+    } else {
+        let fx = pop == MO_INSERT
+        for d in s.mix.devices {
+            if fx != (d.role == "effect") { continue }
+            if d.kind == "chop" && !shelf_sample(s) { continue }
+            shelf_add(mut shelf,StockRow { name: d.name.clone(), group: d.category.clone(), detail: d.about.clone(), kind: d.kind.clone(), tint: if fx { mix_fx_color(d.kind) } else { mix_family_color(d.kind) } })
+        }
+        if fx {
+            for n in 0u64..12u64 {
+                let k = mix_kind(n)
+                shelf_add(mut shelf,StockRow { name: mix_fx_title(k), group: shelf_fx_group(k), detail: mix_fx_about(k), kind: k.clone(), tint: mix_fx_color(k) })
+            }
+        } else {
+            let kinds = mix_list(MO_SOURCE)
+            if shelf_sample(s) { kinds.push("sampler") }
+            for k in kinds { shelf_add(mut shelf,StockRow { name: mix_title(k), group: "Classic", detail: "Classic", kind: k.clone(), tint: mix_family_color(k) }) }
+        }
+    }
+    s.mix.shelf = move shelf
+    shelf_filter(mut s)
+}
+
+fn shelf_sample(s: Studio) -> bool {
+    let i = track_index(s)
+    if i >= s.song.tracks.len() || s.mix.shelf.new_track { return false }
+    if mix_sample(s.song.tracks[i]) is .Some(_) { return true }
+    for clip in s.song.tracks[i].clips { if clip.audio { return true } }
+    false
+}
+
+fn shelf_filter(mut s: Studio) {
+    let matches: Vec<u64> = []
+    let group = if s.mix.shelf.filter < s.mix.shelf.groups.len() { s.mix.shelf.groups[s.mix.shelf.filter].clone() } else { "All" }
+    for i in 0u64..s.mix.shelf.rows.len() {
+        let row = s.mix.shelf.rows[i]
+        if group != "All" && row.group != group { continue }
+        if mix_matches("${row.name} ${row.kind} ${row.group} ${row.detail}",s.mix.query) { matches.push(i) }
+    }
+    s.mix.shelf.matches = move matches
+    s.mix.row = 0
+    s.mix.offset = 0.0
+}
+
+fn shelf_steps(s: Studio) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if s.mix.shelf.page == MO_PRESETS {
+        for n in s.mix.shelf.matches { out.push(s.mix.shelf.rows[n].index) }
+    }
+    if out.len() == 0u64 { for i in 0u64..s.mix.presets.len() { out.push(i) } }
+    out
+}
+
+fn shelf_effect_op(s: Studio, id: u64, row: StockRow) -> str {
+    let chain = mix_effects(s,id)
+    if s.mix.pop == MO_CHAINS {
+        if s.mix.shelf.append && chain.len()+s.mix.chains[row.index].effects.len() > 6u64 { return "" }
+        return "{\"op\":\"chain\",${stock_channel(id)}\"name\":${quote(row.name)},\"append\":${s.mix.shelf.append}}"
+    }
+    let op = "{\"op\":\"insert\",${stock_channel(id)}\"kind\":${quote(row.kind)}"
+    let swap = s.mix.shelf.swap && s.mix.fx < chain.len()
+    if !swap && chain.len() >= 6u64 { return "" }
+    if stock_find(s,row.kind) == s.mix.devices.len() {
+        let fx = mix_new_fx(row.kind)
+        op.push(",\"amount\":${num(fx.amount)},\"tone\":${num(fx.tone)},\"time\":${num(fx.time)}")
+        if !swap { op.push(",\"mix\":${num(fx.mix)}") }
+    }
+    if !swap { return "${op}}" }
+    let k = s.mix.fx
+    let old = chain[k]
+    op.push(",\"mix\":${num(old.mix)},\"bypass\":${old.bypass}")
+    if old.mix_curve != "" { op.push(",\"mix_curve\":${old.mix_curve}") }
+    let remove = stock_insert(id,k,"\"remove\":true")
+    let back = if k+1 < chain.len() { ",${stock_insert(id,chain.len()-1,"\"move_to\":${k}")}" } else { "" }
+    "${remove},${op}}${back}"
+}
+
+fn shelf_voice_op(s: Studio, id: u64, row: StockRow) -> str {
+    if s.mix.pop == MO_PRESETS { return "{\"op\":\"preset\",\"track\":${id},\"name\":${quote(row.name)}}" }
+    let i = mix_find(s,id)
+    let clear = if i < s.song.tracks.len() && mix_patch(s.song.tracks[i]).graph is .Some(_) { ",\"clear_graph\":true" } else { "" }
+    mix_patch_op(id,"\"instrument\":${quote(row.kind)}${clear}")
+}
+
+fn shelf_pick(mut s: Studio, n: u64, listen: bool) {
+    if n >= s.mix.shelf.matches.len() { return }
+    let row = s.mix.shelf.rows[s.mix.shelf.matches[n]].clone()
+    let fx = shelf_fx(s.mix.pop)
+    let master = fx && s.mix.master
+    let add = s.mix.shelf.new_track && !listen
+    let i = track_index(s)
+    if !master && !add && i >= s.song.tracks.len() { return }
+    let id = if master { 0u64 } else if add { s.song.next_id } else { s.track }
+    let op = if fx { shelf_effect_op(s,id,row) } else { shelf_voice_op(s,id,row) }
+    if op == "" { toast(mut s,"Not enough room · six effects per chain"); return }
+    s.mix.row = n
+    if listen {
+        if s.mix.pop == MO_SAVED || s.mix.drag { return }
+        mix_drop(mut s)
+        let note = !s.live.playing && !master
+        if note { let quiet = mix_quiet(s,i); if quiet != "" { toast(mut s,quiet); return } }
+        s.mix.drag = true
+        s.mix.mute_preview = false
+        s.mix.hit = MixHit { act: MA_LISTEN, id: if note { id } else { 0u64 }, n }
+        s.mix.previewed = true
+        send(mut s,"{\"action\":\"preview\",\"id\":${MIX_PREVIEW},\"edits\":[${op}]}")
+        if note {
+            s.mix.pitch = mix_pitch(if fx { s.song.tracks[i].instrument.clone() } else { row.kind.clone() })
+            mix_audition(mut s,id,0.78)
+        }
+        return
+    }
+    if s.mix.drag { mix_drop(mut s) }
+    if fx {
+        let chain = s.mix.pop == MO_CHAINS
+        let replace = !chain && s.mix.shelf.swap
+        if !replace { s.mix.fx = if chain && !s.mix.shelf.append { 0u64 } else { mix_effects(s,id).len() }; s.mix.adding = true }
+        let verb = if chain { if s.mix.shelf.append { "Append" } else { "Load" } } else if replace { "Swap to" } else { "Add" }
+        mix_edit(mut s,"${verb} ${row.name}",op)
+        s.mix.page = 2
+    } else if add {
+        let create = "{\"op\":\"add_track\",\"id\":${id},\"name\":${quote(row.name)},\"instrument\":${quote(row.kind)},\"color\":${s.song.tracks.len()%10u64}}"
+        mix_edit(mut s,"Add ${row.name}",if s.mix.pop == MO_PRESETS { "${create},${op}" } else { create })
+        select(mut s,id,0u64)
+        s.sh.reveal = true
+    } else if s.mix.pop == MO_PRESETS { mix_load(mut s,row.index) }
+    else if s.mix.pop == MO_SAVED { mix_recall(mut s,row.index) }
+    else { mix_edit(mut s,"Switch to ${row.name}",op); mix_note(mut s,row.kind) }
+    if !fx { s.mix.page = 0; s.mix.master = false }
+    s.mix.common = false
+    s.mix.scroll = 0.0
+    s.mix.focus = MixCtl {}
+    mix_close(mut s)
+    tab_open(mut s,2u32)
+}

@@ -11,6 +11,10 @@ fn mix_page_height(s: Studio, b: ui.Rect) -> f32 {
         let card = clamp(b.h,188.0,330.0)
         let at = mix_find(s,s.track)
         if at < s.song.tracks.len() { if mix_player(s.song.tracks[at]) is .Some(_) { return card } }
+        if at < s.song.tracks.len() && !s.mix.common {
+            let which = stock_source(s,s.song.tracks[at])
+            if which < s.mix.devices.len() { return stock_voice_height(s.mix.devices[which],b) }
+        }
         let n = mix_cards(b.w)
         let rows: f32 = if n == 3u64 { 1.0 } else if n == 2u64 { 2.0 } else { 3.0 }
         return card*rows+10.0*(rows-1.0)
@@ -22,11 +26,7 @@ fn mix_page_height(s: Studio, b: ui.Rect) -> f32 {
         let list = 42.0+maxf(1.0,n.to_f32())*37.0
         return if b.w >= 800.0 { maxf(maxf(b.h,160.0),list) } else { list+190.0 }
     }
-    if b.w < 480.0 {
-        let n = mix_effects(s,if s.mix.master { 0u64 } else { s.track }).len()
-        return maxf(b.h,mix_fx_rail(s,n)+272.0)
-    }
-    maxf(b.h,178.0)
+    stock_fx_height(s,b)
 }
 
 pub fn mix_sound_room(s: Studio, a: ui.Rect) -> f32 {
@@ -103,9 +103,9 @@ fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         if s.mix.page == 3u32 { mix_rack_page(mut p,mut h,s,t,c) }
         else if s.mix.page == 1u32 { mix_mod_page(mut p,mut h,s,t,patch,c,accent) } else { mix_voice_page(mut p,mut h,s,t,patch,c,clamp(b.h,188.0,330.0),accent) }
     }
-    if mix_sound_room(s,a) > 1.0 {
+    if c.h > b.h+1.0 {
         let tall = maxf(24.0,b.h*b.h/c.h)
-        fill(mut p,r(a.x+a.w-8.0,b.y+(b.h-tall)*scroll/mix_sound_room(s,a),4.0,tall),0x5a5a64,2.0)
+        fill(mut p,r(a.x+a.w-8.0,b.y+(b.h-tall)*scroll/(c.h-b.h),4.0,tall),0x5a5a64,2.0)
     }
     p.clip = keep
 }
@@ -122,17 +122,23 @@ fn mix_voice_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: 
         mix_chip(mut p,mut h,r(b.x+b.w*0.5+4.0,y+58.0,122.0,31.0),"Use built-in",MA_RACK_TOGGLE,0u64,0u64)
         return
     }
+    let which = stock_source(s,t)
+    if which < s.mix.devices.len() && !s.mix.common { stock_voice(mut p,mut h,s,t,patch,s.mix.devices[which],which,a,accent); return }
     let n = mix_cards(a.w)
     let w = (a.w-10.0*(n-1).to_f32())/n.to_f32()
     mix_source_card(mut p,mut h,s,t,patch,r(a.x,a.y,w,tall),accent)
     if n == 1u64 {
-        mix_envelope_card(mut p,mut h,s,t,r(a.x,a.y+tall+10.0,w,tall),accent)
+        mix_voice_middle(mut p,mut h,s,t,r(a.x,a.y+tall+10.0,w,tall),accent)
         mix_color_card(mut p,mut h,s,t,patch,r(a.x,a.y+(tall+10.0)*2.0,w,tall),accent)
     } else {
-        mix_envelope_card(mut p,mut h,s,t,r(a.x+w+10.0,a.y,w,tall),accent)
+        mix_voice_middle(mut p,mut h,s,t,r(a.x+w+10.0,a.y,w,tall),accent)
         if n == 2u64 { mix_color_card(mut p,mut h,s,t,patch,r(a.x,a.y+tall+10.0,a.w,tall),accent) }
         else { mix_color_card(mut p,mut h,s,t,patch,r(a.x+(w+10.0)*2.0,a.y,w,tall),accent) }
     }
+}
+
+fn mix_voice_middle(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect, accent: u32) {
+    if t.instrument == "alloy" { stock_drums(mut p,mut h,s,t,a,accent) } else { mix_envelope_card(mut p,mut h,s,t,a,accent) }
 }
 
 fn mix_pc(t: Track, field: u32) -> MixCtl { MixCtl { kind: MC_PATCH, track: t.id, field } }
@@ -198,8 +204,12 @@ fn mix_track_value(s: Studio, t: Track, patch: MixPatch, field: u32) -> f32 {
 fn mix_source_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, accent: u32) {
     fill(mut p,a,MIX_CARD,8.0)
     let u = a.w-22.0
-    text(mut p,r(a.x+12.0,a.y+8.0,80.0,28.0),"Source",WHITE,12.5,2)
-    let sw = minf(u-148.0,170.0)
+    let custom = stock_source(s,t) < s.mix.devices.len()
+    let slice = patch.instrument == "sampler" && mix_sample(t) is .Some(_) && stock_find(s,"chop") < s.mix.devices.len()
+    if custom { mix_chip(mut p,mut h,r(a.x+10.0,a.y+8.0,84.0,27.0),"Instrument",MA_COMMON,0u64,0u64,true,accent) }
+    else if slice { mix_chip(mut p,mut h,r(a.x+10.0,a.y+8.0,66.0,27.0),"Chop",MA_CHOP,0u64,0u64,true,accent) }
+    else { text(mut p,r(a.x+12.0,a.y+8.0,80.0,28.0),"Source",WHITE,12.5,2) }
+    let sw = minf(u-(if custom { 177.0 } else if slice { 162.0 } else { 148.0 }),170.0)
     mix_chip(mut p,mut h,r(a.x+a.w-11.0-sw-31.0-56.0,a.y+8.0,52.0,27.0),"Grid",MA_GRID,0u64,0u64,patch.graph is .Some(_),LILAC)
     mix_selector(mut p,mut h,r(a.x+a.w-11.0-sw-31.0,a.y+8.0,sw,27.0),if patch.graph is .Some(g) { g.name.clone() } else { mix_title(patch.instrument) },accent,MO_SOURCE)
     let b = r(a.x+a.w-38.0,a.y+8.0,27.0,27.0)
@@ -207,8 +217,8 @@ fn mix_source_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch:
     mix_play(mut p,b.x+13.5,b.y+13.5,accent)
     let pad = r(a.x+11.0,a.y+42.0,u,maxf(44.0,a.h-127.0))
     let built = patch.graph is .None
-    let synth = built && patch.instrument == "synth"
-    let sampler = built && patch.instrument == "sampler" && mix_sample(t) is .Some(_)
+    let synth = built && (patch.instrument == "synth" || patch.instrument == "arc")
+    let sampler = built && (patch.instrument == "sampler" || patch.instrument == "chop") && mix_sample(t) is .Some(_)
     let dials: Vec<MixCtl> = []
     fill(mut p,pad,BG,6.0)
     let keep = p.clip
@@ -250,7 +260,7 @@ fn mix_source_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch:
     p.clip = keep
     if sampler { dials.push(mix_pc(t,MF_START)); dials.push(mix_pc(t,MF_END)) }
     else if synth { dials.push(mix_pc(t,MF_DETUNE)); dials.push(mix_pc(t,MF_INTERVAL)); dials.push(mix_pc(t,MF_FM)) }
-    else if built && patch.instrument != "kit" { dials.push(mix_pc(t,MF_FM)) }
+    else if built && !mix_kit(patch.instrument) && !custom { dials.push(mix_pc(t,MF_FM)) }
     if !synth { dials.push(mix_pc(t,MF_LFO)) }
     dials.push(MixCtl { kind: MC_TRACK, track: t.id, field: if sampler { MP_REVERB } else { MP_MORPH } })
     mix_dials(mut p,mut h,s,dials,a.x+11.0,a.y+a.h-76.0,u,37.0,accent)
@@ -467,7 +477,7 @@ fn mix_fx_rail(s: Studio, n: u64) -> f32 {
     let i = mix_find(s,s.track)
     let track = !s.mix.master && i < s.song.tracks.len()
     let blend = track && mix_patch(s.song.tracks[i]).fx_graph is .Some(_)
-    33.0+n.to_f32()*30.0+(if n < 6u64 { 31.0 } else { 0.0 })+(if track { 35.0 } else { 0.0 })+(if blend { 33.0 } else { 0.0 })+14.0
+    33.0+n.to_f32()*28.0+34.0+(if track { 32.0 } else { 0.0 })+(if blend { 32.0 } else { 0.0 })+10.0
 }
 
 fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
@@ -475,8 +485,8 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let some = i < s.song.tracks.len()
     let id = if s.mix.master || !some { 0u64 } else { s.track }
     let chain = mix_effects(s,id)
-    let stacked = a.w < 480.0
-    let rw = if stacked { a.w } else { clamp(a.w*0.24,164.0,280.0) }
+    let stacked = a.w < 518.0
+    let rw = stock_rail_width(a.w)
     let half = (rw-4.0)*0.5
     if some {
         mix_chip(mut p,mut h,r(a.x,a.y,half,27.0),"Track",MA_CHAIN,0u64,0u64,id != 0u64,color(s.song.tracks[i].color))
@@ -485,8 +495,7 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let y = a.y+33.0
     let patch = if id != 0u64 { mix_patch(s.song.tracks[i]) } else { MixPatch {} }
     let wet = patch.fx_graph is .Some(_)
-    let foot: f32 = 32.0+(if id != 0u64 { 31.0 } else { 0.0 })+(if wet { 31.0 } else { 0.0 })
-    let row = if stacked { 30.0 } else { clamp((a.h-33.0-foot)/6.0,22.0,31.0) }
+    let row: f32 = 28.0
     for k in 0u64..chain.len() {
         let c = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
         let b = r(a.x,y,rw,row-2.0)
@@ -498,19 +507,21 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let cy = b.y+b.h*0.5
         circle(mut p,b.x+14.0,cy,if lit { 6.5 } else { 5.5 },c)
         if chain[k].bypass { circle(mut p,b.x+14.0,cy,if lit { 4.5 } else { 3.5 },if on { blend(PANEL,c,0.17) } else { BG }) }
-        text(mut p,r(b.x+29.0,b.y,b.w-36.0,b.h),mix_fx_title(chain[k].kind),if chain[k].bypass { MUTED } else { WHITE },12.5,2)
+        text(mut p,r(b.x+29.0,b.y,b.w-36.0,b.h),stock_name(s,chain[k].kind),if chain[k].bypass { MUTED } else { WHITE },12.5,2)
         y += row
     }
     if chain.len() < 6u64 {
-        let b = r(a.x,y+1.0,rw,28.0)
+        let b = r(a.x,y+1.0,rw-72.0,28.0)
         let over = mix_target(p,mut h,b,MA_POP,0u64,MO_INSERT.to_u64() << 32)
         fill(mut p,b,if over { RULE } else { RAISED },5.0)
         mix_plus(mut p,b.x+15.0,b.y+14.0,if over { WHITE } else { DIM })
-        text(mut p,r(b.x+29.0,b.y,b.w-32.0,b.h),"Add effect",if over { WHITE } else { DIM },12.5,2)
+        text(mut p,r(b.x+27.0,b.y,b.w-30.0,b.h),"Add effect",if over { WHITE } else { DIM },12.0,2)
     }
+    let cw = if chain.len() == 6u64 { rw } else { 68.0 }
+    mix_chip(mut p,mut h,r(a.x+rw-cw,y+1.0,cw,28.0),"Chains",MA_POP,0u64,MO_CHAINS.to_u64() << 32,true,MINT)
+    y += 34.0
     if id != 0u64 {
-        let up: f32 = if wet { 31.0 } else { 0.0 }
-        let b = r(a.x,if stacked { y+(if chain.len() < 6u64 { 34.0 } else { 0.0 }) } else { a.y+a.h-29.0-up },rw,28.0)
+        let b = r(a.x,y,rw,28.0)
         mix_chip(mut p,mut h,b,if patch.fx_graph is .Some(g) { "FX Grid · ${g.name}" } else { "FX Grid" },MA_GRID,0u64,1u64,wet,LILAC)
         y = b.y+31.0
     }
@@ -539,10 +550,8 @@ fn mix_fx_detail(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, chain: Ve
     let k = s.mix.fx
     let e = chain[k].clone()
     let c = if e.bypass { MUTED } else { mix_fx_color(e.kind) }
-    let name = mix_fx_title(e.kind)
-    text(mut p,r(a.x,a.y,160.0,28.0),name,c,15.0,2)
-    let nw = mix_width(name,15.0)+16.0
-    if a.w > 600.0 { text(mut p,r(a.x+nw,a.y,a.w-nw-196.0,28.0),mix_fx_about(e.kind),DIM,12.0) }
+    let name = stock_name(s,e.kind)
+    let dev = stock_find(s,e.kind)
     let x = a.x+a.w
     x -= 28.0
     let ink = mix_icon(mut p,mut h,r(x,a.y,28.0,27.0),MA_FX_REMOVE,0u64,k)
@@ -561,10 +570,22 @@ fn mix_fx_detail(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, chain: Ve
             mix_line(mut p,b.x+14.0,b.y+13.5+d,b.x+18.0,b.y+13.5-d,tint,1.6)
         }
     }
+    let sw = minf(maxf(108.0,mix_width(name,13.0)+40.0),x-a.x-5.0)
+    mix_selector(mut p,mut h,r(a.x,a.y,sw,28.0),name,c,MO_INSERT,SHELF_SWAP)
+    let begin = a.x+sw+9.0
+    let header = stock_fx_header(a.w)
+    let mixbox = if header > 40.0 { r(a.x,a.y+33.0,a.w,28.0) } else { r(begin,a.y,x-begin-6.0,28.0) }
+    stock_wet(mut p,mut h,s,id,k,e,mixbox,c)
+    let body = r(a.x,a.y+header,a.w,a.h-header)
+    if s.mix.wet.show { stock_curve(mut p,mut h,s,id,k,e,body); return }
+    if dev < s.mix.devices.len() {
+        stock_fx(mut p,mut h,s,id,k,e,dev,body,c)
+        return
+    }
     let ctl = MixCtl { kind: MC_FX, track: id, index: k, field: MX_TONE }
     let shown = MixFx { kind: e.kind.clone(), amount: mix_value(s,MixCtl { field: MX_AMOUNT, ..ctl }), tone: mix_value(s,ctl), time: mix_value(s,MixCtl { field: MX_TIME, ..ctl }) }
     let wide = a.w > 380.0
-    let g = r(a.x,a.y+36.0,if wide { minf(a.w*0.4,420.0) } else { a.w },if wide { a.h-37.0 } else { maxf(44.0,a.h-122.0) })
+    let g = r(a.x,body.y,if wide { minf(a.w*0.4,420.0) } else { a.w },if wide { body.h-1.0 } else { maxf(44.0,body.h-86.0) })
     let over = mix_control(p,mut h,g,MA_PAD,ctl)
     fill(mut p,g,if over { 0x1a1a20 } else { BG },7.0)
     for n in 1u64..8u64 { fill(mut p,r(g.x+std.f32.round(g.w*n.to_f32()/8.0),g.y,1.0,g.h),0x23232a) }
@@ -574,19 +595,10 @@ fn mix_fx_detail(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, chain: Ve
     mix_art(mut p,shown,g,c)
     mix_dot(mut p,g.x+shown.tone*g.w,g.y+(1.0-shown.amount)*g.h,c,over && !s.mix.drag || s.mix.drag && s.mix.hit.act == MA_PAD)
     p.clip = keep
-    let dials: Vec<MixCtl> = [MixCtl { field: MX_AMOUNT, ..ctl },ctl,MixCtl { field: MX_TIME, ..ctl },MixCtl { field: MX_MIX, ..ctl }]
+    let dials: Vec<MixCtl> = [MixCtl { field: MX_AMOUNT, ..ctl },ctl,MixCtl { field: MX_TIME, ..ctl }]
     if wide {
         let dw = a.w-g.w-14.0
-        if dw < 280.0 {
-            // Two rows of two when four dials would crowd each other's labels.
-            let d = clamp(g.h*0.5-38.0,30.0,52.0)
-            let top: Vec<MixCtl> = [dials[0],dials[1]]
-            let low: Vec<MixCtl> = [dials[2],dials[3]]
-            mix_dials(mut p,mut h,s,top,g.x+g.w+14.0,g.y,dw,d,c)
-            mix_dials(mut p,mut h,s,low,g.x+g.w+14.0,g.y+g.h*0.5+1.0,dw,d,c)
-            return
-        }
-        let d = clamp(minf(dw/4.0*0.62,g.h-52.0),38.0,68.0)
+        let d = clamp(minf(dw/3.0*0.62,g.h-52.0),38.0,68.0)
         mix_dials(mut p,mut h,s,dials,g.x+g.w+14.0,g.y+(g.h-d-34.0)*0.5,dw,d,c)
     } else { mix_dials(mut p,mut h,s,dials,a.x,a.y+a.h-76.0,a.w,37.0,c) }
 }

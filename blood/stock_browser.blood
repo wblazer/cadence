@@ -1,0 +1,164 @@
+namespace cadence
+
+struct ShelfPlan {
+    rail: ui.Rect
+    list: ui.Rect
+    cols: u64
+    height: f32
+    limit: f32
+    rail_limit: f32
+    stacked: bool
+}
+
+fn shelf_body(s: Studio) -> ui.Rect {
+    let a = mix_pop_rect(s,r(0.0,0.0,s.width,s.height))
+    r(a.x+14.0,a.y+46.0,a.w-28.0,a.h-58.0)
+}
+
+fn shelf_plan(s: Studio, a: ui.Rect) -> ShelfPlan {
+    let stacked = a.w < 552.0
+    let top = a.y+(if stacked { 78.0 } else { 41.0 })
+    let height = a.h-(top-a.y)-28.0
+    let rw = if s.mix.shelf.groups.len() <= 1u64 || a.w < 418.0 { 0.0 } else { clamp(a.w*0.22,112.0,165.0) }
+    let pad = if rw > 0.0 { rw+10.0 } else { 0.0 }
+    let list = r(a.x+pad,top,a.w-pad,height)
+    let rail = r(a.x,top,rw,height)
+    let cols: u64 = if list.w >= 504.0 && s.mix.pop == MO_PRESETS { 2 } else { 1 }
+    let rows = (s.mix.shelf.matches.len()+cols-1)/cols
+    let row: f32 = if s.mix.pop == MO_SAVED { 38.0 } else { 45.0 }
+    ShelfPlan { rail, list, cols, height: row, stacked, limit: maxf(0.0,rows.to_f32()*row-height), rail_limit: maxf(0.0,s.mix.shelf.groups.len().to_f32()*30.0-height) }
+}
+
+fn shelf_scroll(mut s: Studio, e: Input) {
+    let plan = shelf_plan(s,shelf_body(s))
+    if inside(plan.rail,e.x,e.y) && plan.rail_limit > 0.0 { s.mix.shelf.start = clamp(s.mix.shelf.start+e.dy,0.0,plan.rail_limit) }
+    else { s.mix.offset = clamp(s.mix.offset+e.dy,0.0,plan.limit) }
+}
+
+fn shelf_key(mut s: Studio, e: Input) {
+    if s.mix.drag {
+        if e.key == ESC { mix_drop(mut s) }
+        return
+    }
+    if e.key == ESC {
+        if s.mix.query != "" { s.mix.query = ""; shelf_filter(mut s) } else { mix_close(mut s) }
+        return
+    }
+    if e.key == UP_KEY || e.key == DOWN_KEY || e.key == RIGHT || e.key == LEFT {
+        let n = s.mix.shelf.matches.len()
+        if n == 0u64 { return }
+        let q = shelf_plan(s,shelf_body(s))
+        let step = if e.key == RIGHT || e.key == LEFT { 1u64 } else { q.cols }
+        if e.key == RIGHT || e.key == DOWN_KEY { s.mix.row = if s.mix.row+step < n { s.mix.row+step } else { n-1 } }
+        else { s.mix.row = if s.mix.row >= step { s.mix.row-step } else { 0u64 } }
+        let y = (s.mix.row/q.cols).to_f32()*q.height
+        s.mix.offset = clamp(s.mix.offset,maxf(0.0,y+q.height-q.list.h),y)
+        return
+    }
+    if e.key == ENTER || e.key == 32u32 && e.shift {
+        if !e.repeat { shelf_pick(mut s,s.mix.row,e.key != ENTER) }
+        return
+    }
+    if e.ctrl && e.key == 122u32 { action(mut s,if e.shift { "redo" } else { "undo" }); return }
+    if e.key == BACK { s.mix.query = mix_shorten(s.mix.query) }
+    else if e.ch >= 32u32 && !e.ctrl && !e.alt && s.mix.query.len() < 80u64 { std.text.push_scalar(mut s.mix.query,e.ch) }
+    else { return }
+    shelf_filter(mut s)
+}
+
+fn shelf_thumb(mut p: Paint, a: ui.Rect, offset: f32, limit: f32) {
+    if limit <= 0.0 { return }
+    let tall = maxf(24.0,a.h*a.h/(a.h+limit))
+    fill(mut p,r(a.x+a.w-3.0,a.y+(a.h-tall)*offset/limit,3.0,tall),0x72727c,2.0)
+}
+
+fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let q = shelf_plan(s,a)
+    let pop = s.mix.pop
+    let fx = shelf_fx(pop)
+    let chain = pop == MO_CHAINS
+    let target = if s.mix.master { 0u64 } else { s.track }
+    let has = fx && mix_effects(s,target).len() > 0u64
+    let pages: Vec<u32> = if fx { [MO_INSERT,MO_CHAINS] } else { [MO_PRESETS,MO_SOURCE] }
+    if !fx && !s.mix.shelf.new_track { pages.push(MO_SAVED) }
+    let group = if q.stacked { a.w } else if fx { if chain && has { 354.0 } else { 180.0 } } else { 283.0 }
+    let choices = chain && has
+    let bar = r(a.x+a.w-group,if q.stacked { a.y+37.0 } else { a.y },group,31.0)
+    let sw = if q.stacked { a.w } else { a.w-group-10.0 }
+    mix_field_box(mut p,r(a.x,a.y,sw,31.0),s.mix.query,if chain { "Find a chain or processor" } else if fx { "Find an effect" } else { "Find a sound or style" })
+    let w = (bar.w+4.0)/(pages.len()+(if choices { 2u64 } else { 0u64 })).to_f32()
+    for i in 0u64..pages.len() {
+        let label = match pages[i] { 1 => "Presets", 2 => "Instruments", 8 => "Effects", 18 => "Chains", _ => "Saved" }
+        mix_chip(mut p,mut h,r(bar.x+i.to_f32()*w,bar.y,w-4.0,bar.h),label,MA_SHELF,0u64,pages[i].to_u64(),pop == pages[i],if fx { MINT } else { PEACH })
+    }
+    if choices {
+        for n in 0u64..2u64 {
+            mix_chip(mut p,mut h,r(bar.x+(2+n).to_f32()*w,bar.y,w-4.0,bar.h),if n == 0u64 { "Replace" } else { "Append" },MA_APPEND,0u64,n,s.mix.shelf.append == (n == 1u64),LILAC)
+        }
+    }
+    let keep = p.clip
+    if q.rail.w > 0.0 {
+        let offset = minf(q.rail_limit,s.mix.shelf.start)
+        p.clip = intersect(keep,q.rail)
+        for k in 0u64..s.mix.shelf.groups.len() {
+            let b = r(q.rail.x,q.rail.y+30.0*k.to_f32()-offset,q.rail.w-6.0,28.0)
+            if b.y+b.h < q.rail.y || b.y >= q.rail.y+q.rail.h { continue }
+            let lit = mix_target(p,mut h,b,MA_CATEGORY,0u64,k)
+            let on = k == s.mix.shelf.filter
+            let c = if fx { MINT } else { PEACH }
+            if lit || on { fill(mut p,b,if on { blend(PANEL,c,0.16) } else { RULE },5.0) }
+            text(mut p,r(b.x+9.0,b.y,b.w-16.0,b.h),s.mix.shelf.groups[k],if on { c } else if lit { WHITE } else { DIM },12.5,2)
+        }
+        shelf_thumb(mut p,q.rail,offset,q.rail_limit)
+        p.clip = keep
+    }
+    let list = q.list
+    let offset = minf(q.limit,s.mix.offset)
+    let cw = list.w/q.cols.to_f32()
+    let i = track_index(s)
+    let active = if i >= s.song.tracks.len() || fx || s.mix.shelf.new_track { "" } else if pop == MO_SOURCE { s.song.tracks[i].instrument.clone() } else { mix_voice_name(s,s.song.tracks[i],mix_patch(s.song.tracks[i])) }
+    let count = s.mix.shelf.matches.len()
+    let can_hear = pop != MO_SAVED && (if fx && s.mix.master { s.live.playing } else { i < s.song.tracks.len() })
+    p.clip = intersect(keep,list)
+    for n in 0u64..count {
+        let y = list.y+(n/q.cols).to_f32()*q.height-offset
+        if y+q.height < list.y || y >= list.y+list.h { continue }
+        let b = r(list.x+(n%q.cols).to_f32()*cw,y,cw-6.0,q.height-4.0)
+        let row = s.mix.shelf.rows[s.mix.shelf.matches[n]]
+        let on = active != "" && active == (if pop == MO_SOURCE { row.kind.clone() } else { row.name.clone() })
+        let lit = mix_target(p,mut h,b,MA_PICK,0u64,n)
+        let held = s.mix.drag && s.mix.hit.act == MA_LISTEN && s.mix.hit.n == n
+        let tint = row.tint
+        fill(mut p,b,if lit { RULE } else if held || on { blend(PANEL,tint,0.14) } else { PANEL },6.0)
+        if n == s.mix.row { outline(mut p,b,blend(PANEL,tint,0.65),6.0,1.4) }
+        let x = b.x+11.0
+        if can_hear {
+            let ear = r(b.x+5.0,b.y+5.0,32.0,b.h-10.0)
+            let near = mix_target(p,mut h,ear,MA_LISTEN,0u64,n)
+            fill(mut p,ear,blend(PANEL,tint,if held { 0.6 } else if near { 0.36 } else { 0.14 }),5.0)
+            mix_play(mut p,ear.x+15.5,ear.y+ear.h*0.5,if held { WHITE } else { tint })
+            x += 34.0
+        }
+        let room = b.x+b.w-x-10.0
+        let tag = if on { "Current" } else if pop == MO_SAVED { "Load" } else if fx && b.w >= 378.0 { row.group.clone() } else { "" }
+        let tw = if tag == "" { 0.0 } else { mix_width(tag,11.5)+10.0 }
+        text(mut p,r(x,if pop == MO_SAVED { b.y+7.0 } else { b.y+3.0 },room-tw,19.0),row.name,if on { tint } else { WHITE },13.0,2)
+        if tag != "" { text(mut p,r(x+room-tw,b.y+3.0,tw,19.0),tag,tint,11.5,2,2) }
+        if pop != MO_SAVED { text(mut p,r(x,b.y+21.0,room,16.0),row.detail,if held { WHITE } else { DIM },11.5) }
+    }
+    if count == 0u64 {
+        text(mut p,list,if pop == MO_SAVED && s.mix.patches.len() == 0u64 { "No saved sounds" } else { "No matches" },DIM,13.0,0,1)
+    }
+    shelf_thumb(mut p,list,offset,q.limit)
+    p.clip = keep
+    let foot = r(a.x,a.y+a.h-24.0,a.w,24.0)
+    if pop == MO_SAVED {
+        mix_chip(mut p,mut h,r(foot.x,foot.y,minf(196.0,a.w),foot.h),"Save current sound…",MA_POP,s.track,MO_SAVE.to_u64() << 32)
+        return
+    }
+    let cue = if can_hear { if a.w > 500.0 { "Hold ▶ or Shift+Space to audition" } else { "Hold ▶ to audition" } } else if fx && s.mix.master { "Play to audition" } else { "" }
+    let verb = if chain && has { if s.mix.shelf.append { "Append" } else { "Replace chain" } } else if fx && !chain && s.mix.shelf.swap { "Swap" } else if s.mix.shelf.new_track || fx { "Add" } else { "Load" }
+    let n = if a.w > 500.0 { "${count}   ·   " } else { "" }
+    text(mut p,r(foot.x+3.0,foot.y,foot.w-126.0,foot.h),"${n}${cue}",DIM,11.5)
+    text(mut p,r(foot.x+foot.w-136.0,foot.y,132.0,foot.h),"Enter  ·  ${verb}",if fx { MINT } else { PEACH },11.5,2,2)
+}

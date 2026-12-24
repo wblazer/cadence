@@ -1,0 +1,237 @@
+namespace cadence
+
+@derive(std.Json, Copy)
+pub struct StockPoint { beat: f64, value: f64 }
+
+pub struct StockWet {
+    show: bool = false
+    all: bool = false
+    points: Vec<StockPoint> = []
+    picked: u64 = 0
+    generation: u64 = 0
+    left: f32 = 0.0
+    span: f32 = 1.0
+    pending: Vec<str> = []
+    track: u64 = 0
+    slot: u64 = 0
+    until: u64 = 0
+}
+
+fn stock_has_curve(e: MixFx) -> bool { e.mix_curve != "" && e.mix_curve != "[]" && e.mix_curve != "null" }
+fn stock_points(e: MixFx) -> Vec<StockPoint> { if stock_has_curve(e) { std.json.decode<Vec<StockPoint>>(e.mix_curve) ?? [] } else { [] } }
+
+fn stock_sync_wet(mut s: Studio) {
+    if s.mix.wet.pending.len() == 0u64 { return }
+    let chain = mix_effects(s,s.mix.wet.track)
+    if s.mix.wet.slot < chain.len() {
+        let raw = chain[s.mix.wet.slot].mix_curve
+        for n in 0u64..s.mix.wet.pending.len() {
+            if raw != s.mix.wet.pending[n] { continue }
+            for i in 0u64..n+1 { let _ = s.mix.wet.pending.try_remove(0u64) }
+            s.mix.wet.generation = s.song.generation
+            return
+        }
+    }
+    s.mix.wet.pending.clear()
+}
+
+fn stock_edit_points(s: Studio, id: u64, slot: u64, e: MixFx) -> Vec<StockPoint> {
+    let n = s.mix.wet.pending.len()
+    if n > 0u64 && s.now <= s.mix.wet.until && id == s.mix.wet.track && slot == s.mix.wet.slot {
+        return std.json.decode<Vec<StockPoint>>(s.mix.wet.pending[n-1]) ?? []
+    }
+    stock_points(e)
+}
+
+fn stock_write_wet(mut s: Studio, id: u64, slot: u64, points: Vec<StockPoint>, label: str) {
+    if s.mix.wet.track != id || s.mix.wet.slot != slot || s.now > s.mix.wet.until { s.mix.wet.pending.clear() }
+    let raw = std.json.encode<Vec<StockPoint>>(points)
+    let before = s.outbox.len()
+    mix_edit(mut s,label,stock_insert(id,slot,"\"mix_curve\":${raw}"))
+    if s.outbox.len() == before { return }
+    s.mix.wet.pending.push(raw)
+    s.mix.wet.track = id
+    s.mix.wet.slot = slot
+    s.mix.wet.until = s.now+1500000000u64
+}
+
+fn stock_mix_at(points: Vec<StockPoint>, beat: f32, manual: f32) -> f32 {
+    if points.len() == 0u64 { return manual }
+    let t = beat.to_f64()
+    if t <= points[0].beat { return points[0].value.to_f32() }
+    for i in 1u64..points.len() {
+        let b = points[i]
+        if t <= b.beat {
+            let a = points[i-1]
+            return (a.value+(b.value-a.value)*(t-a.beat)/(b.beat-a.beat)).to_f32()
+        }
+    }
+    points[points.len()-1].value.to_f32()
+}
+
+fn stock_mix_value(s: Studio, id: u64, slot: u64, e: MixFx) -> f32 {
+    if s.mix.drag && s.mix.hit.act == MA_WET { return stock_mix_at(s.mix.wet.points,s.live.beat,e.mix) }
+    if stock_has_curve(e) { return stock_mix_at(stock_points(e),s.live.beat,e.mix) }
+    mix_value(s,MixCtl { kind: MC_FX, track: id, index: slot, field: MX_MIX })
+}
+
+fn stock_wet(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, e: MixFx, a: ui.Rect, c: u32) {
+    let w = minf(192.0,a.w-76.0)
+    let b = r(a.x+a.w-w-76.0,a.y,w,a.h)
+    let auto = stock_has_curve(e)
+    if auto {
+        let wet = stock_mix_value(s,id,slot,e)
+        let lit = mix_target(p,mut h,b,MA_CURVE)
+        fill(mut p,b,if lit { RULE } else { BG },5.0)
+        fill(mut p,r(b.x,b.y,b.w*wet,b.h),blend(BG,LILAC,0.24),5.0)
+        text(mut p,b,"Wet  ·  ${mix_percent(wet)}",LILAC,12.0,2,1)
+    } else { mix_bar(mut p,mut h,s,MixCtl { kind: MC_FX, track: id, index: slot, field: MX_MIX },b,c) }
+    mix_chip(mut p,mut h,r(b.x+b.w+4.0,b.y,72.0,a.h),if s.mix.wet.show { "Controls" } else if auto { "Wet auto" } else { "Curve" },MA_CURVE,0u64,0u64,s.mix.wet.show || auto,LILAC)
+}
+
+fn stock_span(s: Studio) -> (f32,f32) {
+    let length = maxf(1.0,s.song.length)
+    if s.mix.wet.all || s.sh.zoom <= 0.0 { return (0.0,length) }
+    let l = layout(s)
+    let left = clamp(s.sh.start,0.0,length-1.0)
+    (left,clamp((l.rows.w-INSET)/s.sh.zoom,1.0,length-left))
+}
+
+fn stock_curve(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, e: MixFx, a: ui.Rect) {
+    let dragging = s.mix.drag && s.mix.hit.act == MA_WET
+    let points = if dragging { s.mix.wet.points.clone() } else { stock_edit_points(s,id,slot,e) }
+    let (left,span) = if dragging { (s.mix.wet.left,s.mix.wet.span) } else { stock_span(s) }
+    let q = r(a.x+37.0,a.y+41.0,a.w-52.0,a.h-69.0)
+    let y = q.y+q.h
+    let right = q.x+q.w
+    let title = if dragging && s.mix.wet.picked < points.len() {
+        let pt = points[s.mix.wet.picked]
+        "${stamp(s.song,pt.beat.to_f32())}   ·   ${mix_percent(pt.value.to_f32())}"
+    } else { if a.w < 420.0 { "Wet  ·  ${points.len()}" } else { "Wet automation   ·   ${points.len()} points" } }
+    text(mut p,r(a.x+2.0,a.y,a.w-172.0,27.0),title,WHITE,12.5,2)
+    mix_chip(mut p,mut h,r(a.x+a.w-163.0,a.y,101.0,27.0),if s.mix.wet.all { "Whole song" } else { "Arrangement" },MA_SPAN,0u64,0u64,true,LILAC)
+    if points.len() > 0u64 { mix_chip(mut p,mut h,r(a.x+a.w-58.0,a.y,58.0,27.0),"Clear",MA_FLAT) }
+    fill(mut p,r(q.x-7.0,q.y-7.0,q.w+14.0,q.h+14.0),BG,6.0)
+    for i in 0u64..5u64 {
+        let top = q.y+q.h*i.to_f32()*0.25
+        fill(mut p,r(q.x,top,q.w,1.0),if i%2 == 0u64 { RULE } else { 0x292931 })
+        if i%2 == 0u64 { text(mut p,r(a.x,top-8.0,27.0,16.0),"${100-i*25}",DIM,10.5,0,2) }
+    }
+    let bar = bar_at(s.song,left)
+    let px: f32 = -100.0
+    while bar.start < left+span {
+        let x = q.x+(bar.start-left)/span*q.w
+        if x >= q.x && x-px > 21.0 {
+            fill(mut p,r(x,q.y,1.0,q.h),0x37373f)
+            text(mut p,r(x-17.0,y+9.0,34.0,18.0),"${bar.index+1}",DIM,10.5,0,1)
+            px = x
+        }
+        let next = next_bar(s.song,bar)
+        if next.start <= bar.start { break }
+        bar = next
+    }
+    let keep = p.clip
+    p.clip = intersect(keep,r(q.x-6.0,q.y-6.0,q.w+12.0,q.h+12.0))
+    let x0 = q.x
+    let y0 = y-stock_mix_at(points,left,e.mix)*q.h
+    let c = if points.len() > 0u64 { LILAC } else { MUTED }
+    for i in 0u64..points.len() {
+        let pt = points[i]
+        let x = q.x+(pt.beat.to_f32()-left)*q.w/span
+        if x < q.x { continue }
+        if x > right { break }
+        let top = y-pt.value.to_f32()*q.h
+        if x-x0 > 0.6 || (top-y0).abs() > 0.6 { line(mut p,x0,y0,x,top,c,2.0); x0 = x; y0 = top }
+    }
+    line(mut p,x0,y0,right,y-stock_mix_at(points,left+span,e.mix)*q.h,c,2.0)
+    let last: f32 = -100.0
+    for i in 0u64..points.len() {
+        let pt = points[i]
+        let x = q.x+(pt.beat.to_f32()-left)*q.w/span
+        let top = y-pt.value.to_f32()*q.h
+        if x < q.x || x > right { continue }
+        let on = if dragging { s.mix.wet.picked == i } else { (p.mx-x).abs() < 6.0 && (p.my-top).abs() < 7.0 }
+        if x-last > 8.0 || on { mix_dot(mut p,x,top,c,on); last = x }
+    }
+    let now = q.x+(s.live.beat-left)*q.w/span
+    if now >= q.x && now <= right { line(mut p,now,q.y-5.0,now,y+4.0,PEACH,1.5) }
+    let target = intersect(p.clip,q)
+    if target.w > 0.0 && target.h > 0.0 {
+        h.push(MixHit { act: MA_WET, a: p.clip, id, n: slot, size: q.h, top: q.y })
+    }
+    p.clip = keep
+}
+
+fn stock_wet_op(s: Studio) -> str {
+    stock_insert(s.mix.hit.id,s.mix.hit.n,"\"mix_curve\":${std.json.encode<Vec<StockPoint>>(s.mix.wet.points)}")
+}
+
+fn stock_press_wet(mut s: Studio, h: MixHit, e: Input) {
+    let chain = mix_effects(s,h.id)
+    if h.n >= chain.len() { return }
+    let (left,span) = stock_span(s)
+    let points = stock_edit_points(s,h.id,h.n,chain[h.n])
+    let beat = left+span*clamp((e.x-h.a.x-6.0)/(h.a.w-12.0),0.0,1.0)
+    let value = clamp(1.0-(e.y-h.top)/h.size,0.0,1.0)
+    let at = points.len()
+    let best: f32 = 96.0
+    for n in 0u64..points.len() {
+        let dx = (points[n].beat.to_f32()-beat)/span*(h.a.w-12.0)
+        let dy = (points[n].value.to_f32()-value)*h.size
+        if dx*dx+dy*dy < best { best = dx*dx+dy*dy; at = n }
+    }
+    if e.button == 1u32 {
+        if at < points.len() {
+            let _ = points.try_remove(at)
+            stock_write_wet(mut s,h.id,h.n,points,"Remove wet point")
+        }
+        return
+    }
+    let add = at == points.len()
+    if add {
+        let time = clamp(if e.shift { beat } else { snapped(s,beat,false) },0.0,s.song.length).to_f64()
+        at = 0
+        while at < points.len() && points[at].beat < time { at += 1 }
+        if at == points.len() || points[at].beat != time {
+            if points.len() >= 4096u64 { toast(mut s,"This curve has 4096 points"); return }
+            points.insert_copy(at,StockPoint { beat: time, value: value.to_f64() }) ?? ()
+        }
+    }
+    mix_drop(mut s)
+    s.mix.wet.points = move points
+    s.mix.wet.picked = at
+    s.mix.wet.generation = s.song.generation
+    s.mix.wet.left = left
+    s.mix.wet.span = span
+    s.mix.hit = h
+    s.mix.drag = true
+    s.mix.moved = false
+    s.mix.mute_preview = false
+    if add { stock_drag_wet(mut s,e) }
+}
+
+fn stock_drag_wet(mut s: Studio, e: Input) {
+    if s.song.generation != s.mix.wet.generation { mix_drop(mut s); return }
+    let i = s.mix.wet.picked
+    let h = s.mix.hit
+    let beat = s.mix.wet.left+s.mix.wet.span*clamp((e.x-h.a.x-6.0)/(h.a.w-12.0),0.0,1.0)
+    let time = clamp(if e.shift { beat } else { snapped(s,beat,false) },0.0,s.song.length).to_f64()
+    let v = clamp(1.0-(e.y-h.top)/h.size,0.0,1.0)
+    if (i == 0u64 || time > s.mix.wet.points[i-1].beat) && (i+1 == s.mix.wet.points.len() || time < s.mix.wet.points[i+1].beat) { s.mix.wet.points[i].beat = time }
+    s.mix.wet.points[i].value = v.to_f64()
+    s.mix.moved = true
+    if !s.mix.mute_preview && s.now > s.mix.sent+50000000u64 {
+        s.mix.sent = s.now
+        s.mix.previewed = true
+        send(mut s,"{\"action\":\"preview\",\"id\":${MIX_PREVIEW},\"edits\":[${stock_wet_op(s)}]}")
+    }
+}
+
+fn stock_commit_wet(mut s: Studio) {
+    if s.mix.moved && s.song.generation == s.mix.wet.generation {
+        let points = s.mix.wet.points.clone()
+        stock_write_wet(mut s,s.mix.hit.id,s.mix.hit.n,points,"Shape wet mix")
+        s.mix.previewed = false
+    }
+    mix_drop(mut s)
+}

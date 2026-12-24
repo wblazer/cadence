@@ -221,7 +221,7 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
                 let fc = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
                 fill(mut p,b,if lit { RULE } else { 0x1b1b21 },4.0)
                 circle(mut p,b.x+10.0,b.y+10.0,3.0,fc)
-                text(mut p,r(b.x+19.0,b.y,b.w-22.0,b.h),mix_fx_title(chain[k].kind),if chain[k].bypass { MUTED } else { 0xd4d3db },11.5)
+                text(mut p,r(b.x+19.0,b.y,b.w-22.0,b.h),stock_name(s,chain[k].kind),if chain[k].bypass { MUTED } else { 0xd4d3db },11.5)
             } else if k < chain.len() {
                 let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
                 fill(mut p,b,if lit { RULE } else { 0x1b1b21 },4.0)

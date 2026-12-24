@@ -1,0 +1,106 @@
+namespace cadence
+
+fn stock_percent(k: StockParam) -> bool { k.unit == "" && k.low == 0.0 && k.high == 1.0 && k.step < 1.0 }
+
+fn stock_select(mut s: Studio, c: MixCtl) {
+    let k = stock_spec(s,c)
+    if k.key == "" { return }
+    let at = mix_value(s,c)
+    s.mix.focus = c
+    if k.key == "external" && at < 0.5 {
+        let i = mix_find(s,c.track)
+        if i < s.song.tracks.len() && mix_route(s.song.tracks[i]).duck is .None { stock_key_source(mut s,c.track); return }
+    }
+    if stock_toggle(k) { mix_set(mut s,c,if at >= 0.5 { 0.0 } else { 1.0 }); return }
+    if k.choices.len() > 0u64 {
+        mix_open(mut s,MO_CHOICE,0u64)
+        s.mix.row = stock_real(k,at).to_u64()
+        stock_scroll_choices(mut s,s.mix.row.to_f32()*28.0-84.0)
+        return
+    }
+    let value = stock_real(k,at)*(if stock_percent(k) { 100.0 } else { 1.0 })
+    s.mix.entry = mix_fixed(value,if k.step >= 1.0 { 0 } else if k.unit == "Hz" && value >= 100.0 { 1 } else { 3 })
+    s.mix.typing = true
+    s.mix.fresh = true
+}
+
+fn stock_number(k: StockParam, text: str) -> Option<f32> {
+    let raw = std.text.lower(std.text.trim(text))
+    let kilo = k.unit == "Hz" && raw.ends_with("k")
+    let input = if kilo { std.text.strip_suffix(raw,"k") ?? "" } else { raw }
+    let scale = if kilo { 1000.0f64 } else if stock_percent(k) { 0.01f64 } else { 1.0f64 }
+    let value = (std.num.parse_f64(input) ?? 1.0e60f64)*scale
+    if value >= k.low.to_f64()-0.000001 && value <= k.high.to_f64()+0.000001 { return .Some(stock_snap(k,value.to_f32())) }
+    .None
+}
+
+fn stock_key(mut s: Studio, e: Input) -> bool {
+    let c = s.mix.focus
+    let digit = e.ch >= 48u32 && e.ch <= 57u32 || e.ch == 45u32 || e.ch == 46u32
+    if !s.mix.typing {
+        if e.key != ENTER && !digit { return false }
+        stock_select(mut s,c)
+        if !s.mix.typing || e.key == ENTER { return true }
+    }
+    if e.key == ESC { s.mix.typing = false; return true }
+    if e.key == ENTER {
+        let k = stock_spec(s,c)
+        if stock_number(k,s.mix.entry) is .Some(v) {
+            s.mix.typing = false
+            if !s.mix.fresh {
+                let op = stock_op_real(s,c,v)
+                if op != "" { mix_edit(mut s,"${stock_name(s,stock_kind(s,c))} · ${k.name}",op) }
+            }
+        } else { toast(mut s,"${k.name}  ·  ${stock_format(k,k.low)} to ${stock_format(k,k.high)}"); s.mix.fresh = true }
+        return true
+    }
+    if e.key == BACK || e.key == DELETE || digit || e.ch == 107u32 {
+        if s.mix.fresh { s.mix.entry = ""; s.mix.fresh = false }
+        if e.key == BACK || e.key == DELETE { s.mix.entry = mix_shorten(s.mix.entry) }
+        else if s.mix.entry.len() < 12u64 { std.text.push_scalar(mut s.mix.entry,e.ch) }
+    }
+    true
+}
+
+fn stock_choice_rect(s: Studio, w: ui.Rect) -> ui.Rect {
+    let k = stock_spec(s,s.mix.focus)
+    let height = minf(w.h-24.0,12.0+k.choices.len().to_f32()*28.0)
+    let width = minf(202.0,w.w-24.0)
+    r(clamp(s.mix.pop_x-width*0.5,12.0,w.w-width-12.0),clamp(s.mix.pop_y-height*0.5,12.0,w.h-height-12.0),width,height)
+}
+
+fn stock_scroll_choices(mut s: Studio, dy: f32) {
+    let k = stock_spec(s,s.mix.focus)
+    s.mix.offset = clamp(s.mix.offset+dy,0.0,maxf(0.0,k.choices.len().to_f32()*28.0-s.height+36.0))
+}
+
+fn stock_choices(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let keep = p.clip
+    p.clip = intersect(keep,r(a.x+5.0,a.y+6.0,a.w-10.0,a.h-12.0))
+    let k = stock_spec(s,s.mix.focus)
+    let now = stock_real(k,mix_value(s,s.mix.focus)).to_u64()
+    for i in 0u64..k.choices.len() {
+        let b = r(a.x+6.0,a.y+6.0+i.to_f32()*28.0-s.mix.offset,a.w-12.0,28.0)
+        let lit = mix_target(p,mut h,b,MA_CHOICE,0u64,i)
+        if lit || i == s.mix.row { fill(mut p,b,if lit { RULE } else { BG },5.0) }
+        text(mut p,r(b.x+10.0,b.y,b.w-34.0,b.h),k.choices[i],if i == now { MINT } else { WHITE },12.5,2)
+        if i == now { mix_check(mut p,b.x+b.w-15.0,b.y+14.0,MINT) }
+    }
+    p.clip = keep
+}
+
+fn stock_choose(mut s: Studio, index: u64) {
+    let c = s.mix.focus
+    let k = stock_spec(s,c)
+    if index < k.choices.len() { mix_set(mut s,c,stock_position(k,index.to_f32())) }
+    mix_close(mut s)
+}
+
+fn stock_choice_key(mut s: Studio, e: Input) {
+    if e.key == ESC { mix_close(mut s); return }
+    if e.key == ENTER { stock_choose(mut s,s.mix.row); return }
+    if e.key == UP_KEY && s.mix.row > 0u64 { s.mix.row -= 1 }
+    if e.key == DOWN_KEY && s.mix.row+1 < stock_spec(s,s.mix.focus).choices.len() { s.mix.row += 1 }
+    let y = s.mix.row.to_f32()*28.0
+    s.mix.offset = clamp(s.mix.offset,maxf(0.0,y+64.0-s.height),y)
+}

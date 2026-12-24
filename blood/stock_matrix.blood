@@ -1,0 +1,141 @@
+namespace cadence
+
+struct StockBand {
+    name: str
+    first: u64
+    count: u64
+    cols: u64 = 1
+    area: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
+}
+
+struct StockMatrix { bands: Vec<StockBand> = [], height: f32 = 0.0 }
+
+fn stock_plan(d: StockDevice, width: f32, room: f32) -> StockMatrix {
+    let bands: Vec<StockBand> = []
+    let capacity = maxf(1.0,std.f32.floor(width/126.0)).to_u64()
+    for i in 0u64..d.params.len() {
+        let group = d.params[i].group
+        let n = bands.len()
+        if n == 0u64 || bands[n-1].name != group { bands.push(StockBand { name: group.clone(), first: i, count: 1 }) }
+        else { bands[n-1].count += 1 }
+    }
+    let lines: u64 = 1
+    loop {
+        let total: u64 = 0
+        for n in 0u64..bands.len() {
+            let columns = (bands[n].count+lines-1)/lines
+            bands[n].cols = if columns > capacity { capacity } else { columns }
+            total += columns
+        }
+        if total <= capacity || lines >= 4u64 { break }
+        lines += 1
+    }
+    let y: f32 = 0.0
+    let start: u64 = 0
+    while start < bands.len() {
+        let end = start
+        let used: u64 = 0
+        let rows: u64 = 0
+        while end < bands.len() && used+bands[end].cols <= capacity {
+            let b = bands[end]
+            used += b.cols
+            let n = (b.count+b.cols-1)/b.cols
+            if n > rows { rows = n }
+            end += 1
+        }
+        let full = start == 0u64 && end == bands.len()
+        let tall = if full { clamp(room,32.0+rows.to_f32()*42.0,if rows == 1u64 { 208.0 } else { 32.0+rows.to_f32()*84.0 }) } else { 32.0+rows.to_f32()*47.0 }
+        let column = (width+8.0)/used.to_f32()
+        let x: f32 = 0.0
+        for n in start..end {
+            let w = column*bands[n].cols.to_f32()
+            bands[n].area = r(x,y,w-8.0,tall)
+            x += w
+        }
+        y += tall+8.0
+        start = end
+    }
+    StockMatrix { bands: move bands, height: maxf(0.0,y-8.0) }
+}
+
+fn stock_values(s: Studio, d: StockDevice, ctl: MixCtl, raw: str) -> Vec<f32> {
+    let doc = std.json.Doc.parse(if raw == "" { "{}" } else { raw }) ?? std.json.Doc.new()
+    let values: Vec<f32> = []
+    for i in 0u64..d.params.len() {
+        let c = MixCtl { field: i.to_u32(), ..ctl }
+        let k = d.params[i]
+        let v = if s.mix.hold && s.mix.ctl == c { stock_real(k,s.mix.now) }
+            else if s.mix.hold && s.mix.also == c { stock_real(k,s.mix.other) }
+            else if doc.is_empty() { k.home } else { stock_read(doc.root(),k) }
+        values.push(v)
+    }
+    values
+}
+
+fn stock_knob(mut p: Paint, x: f32, y: f32, radius: f32, at: f32, zero: f32, tint: u32, lit: bool) {
+    let theta = 2.3248f32+4.7752*at
+    let origin = 2.3248f32+4.7752*zero
+    circle(mut p,x,y,radius-3.5,if lit { 0x565661 } else { 0x41414b })
+    circle(mut p,x,y,radius-5.0,if lit { 0x42424b } else { 0x33333b })
+    mix_arc(mut p,x,y,radius-1.25,2.3248,7.1,0x4a4a54,2.55)
+    mix_arc(mut p,x,y,radius-1.25,minf(origin,theta),maxf(origin,theta),tint,2.55)
+    let dx = std.f32.cos(theta)
+    let dy = std.f32.sin(theta)
+    mix_line(mut p,x+radius*0.16*dx,y+radius*0.16*dy,x+(radius-5.7)*dx,y+(radius-5.7)*dy,WHITE,1.9)
+}
+
+fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl, k: StockParam, value: f32, tint: u32) {
+    let choice = k.choices.len() > 0u64 || stock_toggle(k)
+    let wide = a.h >= 90.0
+    let dial = if wide { clamp((a.h-44.0)*0.5,17.0,30.0) } else { clamp((a.h-8.0)*0.5,13.0,19.0) }
+    let cx = a.x+(if wide { a.w*0.5 } else { dial+7.0 })
+    let cy = a.y+(if wide { a.h*0.5-17.0 } else { a.h*0.5 })
+    let x = if wide { a.x+4.0 } else { cx+dial+7.0 }
+    let y = if wide { cy+dial+2.0 } else { cy-17.0 }
+    let w = a.x+a.w-x-4.0
+    let at = stock_position(k,value)
+    let focus = s.mix.focus == c && s.focus
+    let entry = focus && s.mix.typing
+    let key = k.key == "external" && c.track == 0u64
+    let over = !key && mix_control(p,mut h,a,MA_SCRUB,c,166.0,if choice { 1u64 } else { 0u64 })
+    let active = !s.mix.drag && over || mix_busy(s,c)
+    if active { fill(mut p,a,0x33333b,6.0) }
+    if focus { outline(mut p,a,blend(PANEL,tint,0.55),6.0) }
+    let align = if wide { 1u8 } else { 0u8 }
+    let box = r(x,y+16.0,w,18.0)
+    let pick = if !choice { mix_control(p,mut h,box,MA_SCRUB,c,166.0,1u64) } else { false }
+    let label = if entry { "${s.mix.entry}|" } else if key { "Internal" } else { stock_format(k,value) }
+    if key { circle(mut p,cx,cy,4.5,MUTED) }
+    else if choice {
+        if stock_toggle(k) {
+            fill(mut p,r(cx-12.0,cy-7.0,24.0,14.0),if at > 0.5 { blend(PANEL,tint,0.55) } else { BG },7.0)
+            circle(mut p,cx+(if at > 0.5 { 5.0 } else { -5.0 }),cy,4.5,if at > 0.5 { WHITE } else { DIM })
+        } else {
+            fill(mut p,r(cx-12.0,cy-12.0,24.0,24.0),if active { RULE } else { BG },6.0)
+            mix_chevron(mut p,cx,cy,tint)
+        }
+    } else { stock_knob(mut p,cx,cy,dial,at,if k.low < 0.0 { stock_position(k,0.0) } else { 0.0 },tint,active) }
+    if entry { fill(mut p,box,BG,4.0) }
+    text(mut p,r(x,y,w,16.0),k.name,if active { WHITE } else { DIM },if mix_width(k.name,11.8) > w { 11.0 } else { 11.8 },0,align)
+    text(mut p,box,label,if key { MUTED } else if choice || entry || pick || mix_busy(s,c) { tint } else { WHITE },if mix_width(label,12.5) > w { 11.5 } else { 12.5 },2,align)
+}
+
+fn stock_matrix(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, ctl: MixCtl, d: StockDevice, values: Vec<f32>, accent: u32) {
+    let plan = stock_plan(d,a.w,a.h)
+    for group in plan.bands {
+        let b = r(a.x+group.area.x,a.y+group.area.y,group.area.w,group.area.h)
+        if b.y+b.h < p.clip.y || b.y > p.clip.y+p.clip.h { continue }
+        let rows = (group.count+group.cols-1)/group.cols
+        let width = (b.w-8.0)/group.cols.to_f32()
+        let height = (b.h-32.0)/rows.to_f32()
+        fill(mut p,b,MIX_CARD,8.0)
+        text(mut p,r(b.x+11.0,b.y+5.0,b.w-20.0,21.0),if group.name == "" { d.category.clone() } else { group.name.clone() },accent,12.0,2)
+        for n in 0u64..group.count {
+            let i = group.first+n
+            let x = b.x+4.0+(n%group.cols).to_f32()*width
+            let y = b.y+27.0+(n/group.cols).to_f32()*height
+            let cell = r(x,y,width-1.0,height-2.0)
+            stock_cell(mut p,mut h,s,cell,MixCtl { field: i.to_u32(), ..ctl },d.params[i],values[i],accent)
+        }
+    }
+}

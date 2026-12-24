@@ -42,7 +42,7 @@ fn poly(mut p: Paint, x: f32, y: f32, k: f32, pts: [f32], c: u32, w: f32) {
 
 pub fn instrument_icon(name: str) -> u32 {
     if name == "keys" { I_KEYS }
-    else if name == "kit" { I_KIT }
+    else if mix_kit(name) { I_KIT }
     else if name == "bell" { I_BELL }
     else if name == "synth" { I_SQUARE }
     else if name == "sampler" { I_SAMPLE }

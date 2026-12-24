@@ -45,7 +45,7 @@ fn mix_side(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         fill(mut p,art,BG,7.0)
         let keep = p.clip
         p.clip = intersect(keep,art)
-        if patch.graph is .None && patch.instrument == "sampler" && mix_sample(t) is .Some(_) { mix_sampler(mut p,mut h,s,t,patch,art,accent) }
+        if patch.graph is .None && (patch.instrument == "sampler" || patch.instrument == "chop") && mix_sample(t) is .Some(_) { mix_sampler(mut p,mut h,s,t,patch,art,accent) }
         else {
             let ctl = mix_tc(t,MP_MORPH)
             let locked = mix_automated(s,ctl) && mix_automated(s,mix_tc(t,MP_TONE))
