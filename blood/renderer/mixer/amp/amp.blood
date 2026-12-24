@@ -1,0 +1,165 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct AmpChannel {
+    input: MixFilter = MixFilter {}
+    pick: MixFilter = MixFilter {}
+    cone: [MixFilter; 3] = [MixFilter {}; 3]
+    samples: [f32; 3] = [0.0; 3]
+    first: f32 = 0.0
+    first_root: f32 = 1.0
+    second: f32 = 0.0
+    second_root: f32 = 1.0
+    charge: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixAmp {
+    channels: [AmpChannel; 2] = [AmpChannel {}; 2]
+    cone: [MixCoeffs; 3] = [MixCoeffs {}; 3]
+    tight: f32 = 0.0
+    sag: f32 = 0.0
+    power: f32 = 0.0
+    coupling: f32 = 0.0
+    bias: f32 = 0.0
+    zero: f32 = 0.0
+    env: f32 = 0.0
+    factor: u64 = 4
+    step: f32 = 0.25
+}
+
+priv fn amp_clear(mut e: MixEffect) {
+    e.amp.env = 0.0
+    e.amp.channels = [AmpChannel { first_root: (1.0 + e.amp.bias * e.amp.bias).sqrt() }; 2]
+    mix_tone_reset(mut e.tone_stack)
+}
+
+priv fn amp_resume(mut next: MixEffect, old: MixEffect) {
+    next.amp.channels = old.amp.channels
+    next.amp.env = old.amp.env
+    for ch in 0..2 {
+        let x = old.amp.channels[ch].first + next.amp.bias
+        next.amp.channels[ch].first_root = (1.0 + x*x).sqrt()
+    }
+    for i in 0..next.tone_stack.active {
+        next.tone_stack.bands[i].state = old.tone_stack.bands[i].state
+    }
+}
+
+priv fn amp_peak(mut t: MixTone, hz: f32, db: f32, q: f32, sr: f32) needs { Math, MixMath } {
+    let a = mix_db(db * 0.5)
+    let k = 1.0 / (a * q)
+    let c = mix_filter_coeff(hz, k, sr)
+    t.bands[t.active] = MixBand { poles: c, dry: 1.0, band: k * (a*a - 1.0) }
+    t.active += 1
+}
+
+priv fn amp_stack(mut t: MixTone, p: std.json.DocNode, cab: u32, mic: f32, sr: f32) needs { Math, MixMath } {
+    let bass = cab == 2
+    let closed = cab == 1
+    let low = mix_param(p, "bass_db", 0.0, -12.0, 12.0)
+    let mid = mix_param(p, "mid_db", 0.0, -12.0, 12.0)
+    let treble = mix_param(p, "treble_db", 0.0, -12.0, 12.0)
+    t.active = 0
+    t.trim = 1.0
+    let cutoff: f32 = if bass { 33.0 } else if closed { 73.0 } else { 89.0 }
+    let hp = mix_filter_coeff(cutoff, if closed { 0.65 } else { 0.89 }, sr)
+    t.bands[0] = MixBand { poles: hp, dry: 1.0, band: -hp.k, low: -1.0 }
+    t.active = 1
+    amp_peak(mut t, if bass { 86.0 } else { 163.0 }, low, 0.58, sr)
+    amp_peak(mut t, if bass { 484.0 } else if closed { 710.0 } else { 620.0 }, mid - 1.8, 0.74, sr)
+    amp_peak(mut t, if bass { 2380.0 } else { 3240.0 }, treble - 2.8 * mic, 0.62, sr)
+    amp_peak(mut t, if bass { 151.0 } else if closed { 318.0 } else { 275.0 }, if bass { 1.1 } else { 1.9 }, 2.1, sr)
+    amp_peak(mut t, if bass { 342.0 } else if closed { 526.0 } else { 443.0 }, if bass { -2.9 } else { -4.4 }, 2.7, sr)
+    amp_peak(mut t, if bass { 1030.0 } else if closed { 1570.0 } else { 1870.0 }, if bass { 1.3 } else { 2.8 }, 1.65, sr)
+    amp_peak(mut t, if closed { 2410.0 } else { 2730.0 }, -2.1 - 2.4 * mic, 3.2, sr)
+    amp_peak(mut t, (if closed { 3820.0 } else { 4170.0 }) - 747.0 * mic, 4.3 - 5.3 * mic, 3.8, sr)
+}
+
+priv fn amp_init(mut e: MixEffect, p: std.json.DocNode, sr: f32) needs { Math, MixMath } {
+    let cab = mix_param(p, "cab", 0.0, 0.0, 2.0).round().to_u32()
+    let mic = 0.01 * mix_param(p, "mic_pct", 35.0, 0.0, 100.0)
+    let drive = mix_param(p, "drive_db", 10.0, -12.0, 42.0)
+    let tight = mix_param(p, "tight", 0.36, 0.0, 1.0)
+    let level = mix_param(p, "level_db", 0.0, -24.0, 12.0)
+    let bass = cab == 2
+    e.amp.tight = tight
+    e.amp.sag = mix_param(p, "sag", 0.36, 0.0, 1.0)
+    e.amp.bias = 0.145 + 0.17 * e.amp.sag
+    e.amp.zero = e.amp.bias / (1.0 + e.amp.bias * e.amp.bias).sqrt()
+    e.first = mix_filter_coeff(if bass { 87.0 } else { 165.0 }, 1.47, sr)
+    e.second = mix_filter_coeff((0.335 * sr).min(8950.0), 1.44, sr)
+    e.attack = mix_coeff(0.009, sr)
+    e.release = mix_coeff(0.105, sr)
+    e.gain = mix_db(drive)
+    let push = drive.max(0.0) / 42.0
+    e.amp.power = 1.02 + 2.3 * push * push
+    let gain = e.gain * e.amp.power
+    e.makeup = mix_db(level + 2.4) * (1.0 / (gain * gain) + 0.0196).sqrt()
+    e.amp.factor = if sr <= 50000.0 { 8 } else if sr <= 100000.0 { 4 } else { 2 }
+    e.amp.step = 1.0 / e.amp.factor.to_f32()
+    let rate = sr * e.amp.factor.to_f32()
+    e.amp.coupling = mix_coeff(1.0 / (std.f32.TAU * (19.0 + 37.0 * tight)), rate)
+    let roll: f32 = if bass { 5550.0 } else if cab == 1 { 5320.0 } else { 6430.0 }
+    let corner = (roll * (1.0 - 0.36 * mic)).min(0.215 * sr)
+    e.amp.cone[0] = mix_filter_coeff(corner, 1.931852, rate)
+    e.amp.cone[1] = mix_filter_coeff(corner, 1.414214, rate)
+    e.amp.cone[2] = mix_filter_coeff(corner, 0.517638, rate)
+    amp_stack(mut e.tone_stack, p, cab, mic, sr)
+}
+
+@inline
+priv fn amp_stage(mut h: AmpChannel, x: f32, bias: f32, zero: f32, power: f32, coupling: f32) -> f32 {
+    let z = x + bias
+    let root = (1.0 + z*z).sqrt()
+    let pre = (z + (h.first + bias)) / (root + h.first_root) - zero
+    h.first = x
+    h.first_root = root
+    h.charge = flush(lerp(h.charge, pre, coupling))
+    let w = power * (pre - h.charge)
+    let end = (1.0 + w*w).sqrt()
+    let y = (w + h.second) / (end + h.second_root)
+    h.second = w
+    h.second_root = end
+    y
+}
+
+priv fn amp_channel(mut h: AmpChannel, a: MixAmp, x: f32, drive: f32) -> f32 {
+    let prev = h.samples[0]
+    let start = h.samples[1]
+    let end = h.samples[2]
+    h.samples = [start, end, x]
+    let cubic = (x - prev + 3.0 * (start - end)) / 6.0
+    let slope = 0.5 * (end - prev) - cubic
+    let curve = 0.5 * (prev + end) - start
+    let result = 0.0f32
+    for i in 0..a.factor {
+        let u = a.step * (i + 1).to_f32()
+        let v = start + u * (slope + u * (curve + u * cubic))
+        let pre = amp_stage(mut h, v * drive, a.bias, a.zero, a.power, a.coupling)
+        let filtered = mix_filter(mut h.cone[0], pre, a.cone[0])[0]
+        let rolled = mix_filter(mut h.cone[1], filtered, a.cone[1])[0]
+        result = mix_filter(mut h.cone[2], rolled, a.cone[2])[0]
+    }
+    result
+}
+
+priv fn amp_play(mut e: MixEffect, input: [f32; 2]) -> [f32; 2] {
+    let x = input
+    for ch in 0..2 {
+        let raw = bounded(x[ch], -16.0, 16.0)
+        let bottom = mix_filter(mut e.amp.channels[ch].input, raw, e.first)
+        let lean = raw - e.amp.tight * (0.88 * bottom[0] + 0.67 * bottom[1])
+        x[ch] = mix_filter(mut e.amp.channels[ch].pick, lean, e.second)[0]
+    }
+    let peak = (mix_peak(x) * e.gain).min(1.6)
+    let k = if peak > e.amp.env { e.attack } else { e.release }
+    e.amp.env = flush(lerp(e.amp.env, peak, k))
+    let rail = 1.0 / (1.0 + e.amp.env * e.amp.sag * 0.51)
+    for ch in 0..2 {
+        x[ch] = amp_channel(mut e.amp.channels[ch], e.amp, x[ch], e.gain * rail) * (e.makeup * rail)
+    }
+    mix_eq(mut e.tone_stack, x)
+}

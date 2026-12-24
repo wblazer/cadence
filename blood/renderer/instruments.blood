@@ -3,6 +3,7 @@ namespace cadence_sound
 priv const ARC: u32 = 13
 priv const EMBER: u32 = 14
 priv const FELT: u32 = 15
+priv const COIL: u32 = 16
 
 @repr(C)
 @derive(Copy)
@@ -31,6 +32,7 @@ pub struct Instrument {
     ring: f32 = 0.0
     body: f32 = 0.0
     chorus: f32 = 0.0
+    coil: CoilPatch = CoilPatch {}
 }
 
 @repr(C)
@@ -66,6 +68,7 @@ pub struct InstrumentVoice {
     bridge: [DrumFilter; 4] = [DrumFilter {}; 4]
     knock: f32 = 0.0
     damper: f32 = 0.0
+    string: CoilString = CoilString {}
 }
 
 priv fn instrument_patch(mut t: Track, node: std.json.DocNode) needs { Math } {
@@ -106,6 +109,8 @@ priv fn instrument_patch(mut t: Track, node: std.json.DocNode) needs { Math } {
         a.punch = clamp(real(o, "knock", 0.24), 0.0, 1.0)
         a.grit = clamp(real(o, "grit", 0.25), 0.0, 1.0)
         a.root *= Math.exp2(clamp(real(o, "fine_ct", 0.0), -50.0, 50.0) / 1200.0)
+    } else if t.instrument == COIL {
+        a.coil = coil_patch(o)
     } else {
         a.material = clamp(real(o, "material", 0.0), 0.0, 4.0).round().to_u32()
         a.position = clamp(real(o, "strike", 0.14), 0.035, 0.48)
@@ -129,7 +134,9 @@ priv fn instrument_start(mut p: Player, t: Track, sr: f32, elapsed: f64) needs {
     p.a.step *= a.root
     p.sound.step = p.a.step.to_f64()
     p.sound.highpass = coeff(0.028, sr)
-    if t.instrument == FELT {
+    if t.instrument == COIL {
+        coil_start(mut p.sound, a, p.hit, p.a.step, sr, elapsed, p.live != 0)
+    } else if t.instrument == FELT {
         felt_start(mut p.sound, a, p.hit, p.a.step, sr, elapsed)
     } else {
         p.sound.rate = Dsp.exponential(-5.0 / (sr * a.sweep))
@@ -157,7 +164,9 @@ priv fn instrument_control(mut p: Player, a: Instrument, sr: f32) needs { Math, 
         p.sound.peak = m.resonance
         p.sound.lfo = m.lfo
     }
-    if p.a.kind == ARC {
+    if p.a.kind == COIL {
+        coil_control(mut p, a, sr)
+    } else if p.a.kind == ARC {
         let tracking = a.follow * ((p.hit.key.to_f32() - 60.0) / 12.0)
         if p.sound.travel != 0 {
             tracking += a.follow * Dsp.log1p(p.sound.step / p.a.step.to_f64() - 1.0).to_f32() * 1.442695
@@ -195,6 +204,7 @@ priv fn instrument_play(mut p: Player, a: Instrument, sr: f32) -> [f32; 2] needs
             arc_play(mut p.sound, a, p.a, p.target, mut p.voice, dt)
         },
         EMBER => ember_play(mut p.sound, a, p.target, mut p.voice, dt),
+        COIL => coil_play(mut p.sound, p.a, p.target, mut p.voice, dt),
         _ => felt_play(mut p.sound, a, p.target, mut p.voice, dt),
     }
     p.sound.fall = flush(p.sound.fall * p.sound.rate)
