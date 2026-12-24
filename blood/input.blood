@@ -1243,6 +1243,13 @@ fn tick(mut s: Studio, seconds: f32) {
     scan_tick(mut s)
     roll_tune_tick(mut s)
     let l = layout(s)
+    if s.sh.imported != 0u64 && s.song.generation >= s.sh.imported && s.live.generation >= s.sh.imported {
+        if s.song.generation == s.sh.imported && s.live.generation == s.sh.imported && s.track == s.live.track {
+            reveal_track(mut s,l)
+            s.sh.dirty = true
+        }
+        s.sh.imported = 0
+    }
     let d = s.sh.drag
     jam_tick(mut s)
     grid_tick(mut s)

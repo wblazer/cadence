@@ -147,6 +147,7 @@ pub const MA_CUT: u32 = 73
 pub const MA_SCAN: u32 = 74
 pub const MA_SCAN_STRIP: u32 = 75
 pub const MA_REPLACE_CHAIN: u32 = 76
+pub const MA_LANE: u32 = 77
 
 pub const MO_PRESETS: u32 = 1
 pub const MO_SOURCE: u32 = 2
@@ -847,9 +848,10 @@ fn mix_hint(s: Studio, h: MixHit) -> str {
         65 => "Switch to Chop · Eight equal slices from C2"
         66 => "Use a track to drive the detector · Shared with strip ducking"
         67 => "Click to add · Drag to move · Shift for free timing · Right-click removes a point"
-        68 => "Automate wet mix along the song"
-        69 => "Remove wet automation and return to the static mix"
+        68 => "Switch between controls and automation"
+        69 => "Clear this curve · Return to the static setting"
         70 => "Show the whole song or follow the arrangement view"
+        77 => "Open this automation lane"
         71 => "${eq_name(h.n)} · Drag for frequency${if h.n > 0u64 && h.n < 6u64 { " and gain" } else { "" }} · Shift for fine"
         72 => "Edit ${eq_name(h.n)}"
         73 => "Drag cut · Right-click to remove"
@@ -880,6 +882,8 @@ fn mix_pop_hint(pop: u32) -> str {
         15 => "Keep this sound for other songs"
         17 => "Record this track to audio · The original is kept, muted"
         21 => "Measure loudness, true peak and balance offline"
+        22 => "Recall a saved chain · Replaces inserts and their curves"
+        23 => "Save static inserts · No automation"
         _ => ""
     }
 }
@@ -895,6 +899,7 @@ fn mix_toggle(mut s: Studio, id: u64, solo: bool) {
 fn mix_key(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     if e.ctrl || e.alt { return false }
     if s.mix.drag && e.key == ESC { mix_drop(mut s); return true }
+    if s.tab == 2u32 && s.mix.page == 2u32 && s.mix.wet.show && e.key == ESC { s.mix.wet.show = false; return true }
     if stock_control(s.mix.focus) && !s.mix.drag {
         if s.tab != 2u32 || stock_op(s,s.mix.focus,0.0) == "" || s.mix.focus.kind == MC_VOICE && (s.mix.page != 0u32 || s.mix.common) || s.mix.focus.kind == MC_INSERT && (s.mix.page != 2u32 || s.mix.focus.index != s.mix.fx || s.mix.master != (s.mix.focus.track == 0u64)) {
             s.mix.focus = MixCtl {}
@@ -955,6 +960,7 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         12 => mix_toggle(mut s,h.id,true)
         13 => {
             if h.id != 0u64 && s.track != h.id { select(mut s,h.id,0u64) }
+            s.mix.wet.show = false
             s.mix.master = h.id == 0u64
             s.mix.page = 2
             s.mix.fx = h.n
@@ -964,8 +970,8 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         14 => mix_set(mut s,h.ctl,mix_reset(s,h.ctl))
         15 => { s.mix.seen = 0; s.mix.first = mix_first(s,a); s.mix.seen = s.track }
         16 => { s.mix.page = h.n.to_u32(); s.mix.scroll = 0.0; if h.n != 2u64 { s.mix.master = false } }
-        17 => { s.mix.master = h.n == 1u64; s.mix.fx = 0; s.mix.scroll = 0.0 }
-        18 => { s.mix.fx = h.n; s.mix.scroll = 0.0 }
+        17 => { s.mix.master = h.n == 1u64; s.mix.fx = 0; s.mix.scroll = 0.0; s.mix.wet.show = false }
+        18 => { s.mix.fx = h.n; s.mix.scroll = 0.0; s.mix.wet.show = false }
         19 => {
             if h.n < chain.len() { mix_edit(mut s,"Toggle ${stock_name(s,chain[h.n].kind)}",stock_insert(id,h.n,"\"bypass\":${!chain[h.n].bypass}")) }
         }
@@ -1019,9 +1025,20 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
             s.mix.scroll = 0.0
         }
         66 => stock_key_source(mut s,h.id)
-        68 => { s.mix.wet.show = !s.mix.wet.show; s.mix.scroll = 0.0 }
-        69 => mix_edit(mut s,"Clear wet curve",stock_insert(id,s.mix.fx,"\"mix_curve\":[]"))
+        68 => {
+            if s.mix.wet.show { s.mix.wet.show = false; s.mix.scroll = 0.0 }
+            else if s.mix.fx < chain.len() {
+                let effect = chain[s.mix.fx]
+                stock_lane_open(mut s,effect,0u64)
+                if !stock_has_curve(effect) { s.mix.wet.key = stock_motion(effect).key }
+            }
+        }
+        69 => if s.mix.fx < chain.len() {
+            let k = stock_lane(s,chain[s.mix.fx])
+            stock_write_wet(mut s,id,s.mix.fx,[],"Clear ${k.name} curve")
+        }
         70 => { s.mix.wet.all = !s.mix.wet.all }
+        77 => if s.mix.fx < chain.len() { stock_lane_open(mut s,chain[s.mix.fx],h.n) }
         72 => { s.mix.eq_band = h.n }
         74 => scan_start(mut s,h.n)
         75 => { s.mix.scan.strip = h.n == 1u64; s.mix.offset = 0.0 }

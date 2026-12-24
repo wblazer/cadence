@@ -253,6 +253,49 @@ test "master move and bypass are sparse and chain search includes device names" 
     assert s.outbox[2].contains("\"op\":\"chain\",\"name\":\"Tight\",\"append\":true")
 }
 
+test "rounded zero true peaks retain the separate master and strip overload flags" {
+    let s = stock_fixture()
+    for above in [true,false] {
+        s.mix.scan = StockScan { busy: true, generation: 17, track: 4 }
+        s.result = "{\"id\":660013,\"ok\":true,\"data\":{\"job\":7,\"revision\":17,\"analysis\":{\"duration_seconds\":1,\"true_peak_dbtp\":0,\"over_0_dbtp\":$above,\"tracks\":[{\"id\":4,\"true_peak_dbtp\":0,\"over_0_dbtp\":${!above}}]}}}"
+        let _ = mix_answer(mut s)
+        assert s.mix.scan.master.over_0_dbtp == above
+        assert s.mix.scan.channel.over_0_dbtp == !above
+        assert scan_value(s.mix.scan.master.true_peak_dbtp,2) == "0.00"
+        assert scan_value(s.mix.scan.channel.true_peak_dbtp,2) == "0.00"
+        for item in [s.mix.scan.master.clone(),s.mix.scan.channel.clone()] {
+            let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,650.0,430.0) }
+            scan_readout(mut p,s,p.clip,item)
+            let ink = if item.over_0_dbtp { RED } else { WHITE }
+            assert p.fb.runs[4].rgba[1] == ((ink >> 8) & 255).to_u8()
+        }
+    }
+}
+
+test "short editors expose the whole automation graph and a way back" {
+    let s = stock_fixture()
+    s.mix.master = true
+    s.mix.page = 2
+    s.mix.wet.show = true
+    for size in [(768.0f32,568.0f32),(320.0f32,360.0f32)] {
+        s.width = size.0
+        s.height = size.1
+        let a = layout(s).panel
+        assert stock_curve_focus(s,a)
+        let graph = false
+        let back = false
+        for h in mix_hits(s,a,Input { kind: MOVE }) {
+            if h.act == MA_CURVE { back = true }
+            if h.act == MA_WET {
+                assert h.a.y >= a.y && h.a.y+h.a.h <= a.y+a.h
+                assert h.a.h >= h.size && h.size >= 36.0
+                graph = true
+            }
+        }
+        assert graph && back
+    }
+}
+
 test "wet curves interpolate and quick edits keep points before the reply" {
     let s = stock_fixture()
     s.mix.master = true
@@ -268,6 +311,36 @@ test "wet curves interpolate and quick edits keep points before the reply" {
     }
     let pending = stock_edit_points(s,0u64,0u64,mix_effects(s,0u64)[0])
     assert pending.len() == 4u64 && pending[2].beat == 8.0 && pending[3].beat == 16.0
+}
+
+test "one named insert lane uses real units, separate wet points, exact endpoints and the enabled slope" {
+    let s = stock_fixture()
+    let hp = StockParam { key: "hp_hz", name: "Freq", gate: "hp_slope", low: 20.0, high: 2000.0, automation: "log", unit: "Hz" }
+    let slope = StockParam { key: "hp_slope", name: "Slope", high: 2.0 }
+    s.mix.devices.push(StockDevice { kind: "precision_eq", role: "effect", name: "Precision EQ", params: [hp,slope] })
+    s.mix.master = true
+    s.mix.wet.all = true
+    s.song.inserts = "[{\"kind\":\"precision_eq\",\"mix\":0.75,\"params\":{\"hp_hz\":100,\"hp_slope\":1},\"mix_curve\":[{\"beat\":0,\"value\":0.22}],\"param_curve\":{\"key\":\"hp_hz\",\"points\":[{\"beat\":0,\"value\":40},{\"beat\":8,\"value\":1000}]}}]"
+    let effect = mix_effects(s,0u64)[0]
+    stock_lane_open(mut s,effect,1u64)
+    let k = stock_lane(s,effect)
+    assert k.key == "hp_hz" && stock_lane_value(k,effect) == 100.0
+    assert stock_lane_block(s,effect,k) == "" && stock_lane_block(s,MixFx { kind: "precision_eq" },k) != ""
+    let points = stock_edit_points(s,0u64,0u64,effect)
+    assert points.len() == 2u64 && (stock_mix_at(points,4.0,100.0,true)-200.0).abs() < 0.001
+    assert stock_mix_at(points,10.0,100.0,true) == 1000.0
+    assert stock_op_real(s,MixCtl { kind: MC_INSERT, track: 0, device: 2, field: 0 },200.0) == ""
+    assert mix_op(s,MixCtl { kind: MC_FX, track: 0, field: MX_MIX },0.45) == ""
+    let h = MixHit { act: MA_WET, a: r(0.0,0.0,652.0,112.0), size: 100.0, top: 6.0 }
+    s.outbox.clear()
+    stock_press_wet(mut s,h,Input { kind: DOWN, x: 46.0, y: 56.0 })
+    stock_commit_wet(mut s)
+    assert s.outbox[0].contains("\"param_curve\":{\"key\":\"hp_hz\"") && !s.outbox[0].contains("\"params\"") && !s.outbox[0].contains("\"mix_curve\"")
+    let pending = stock_edit_points(s,0u64,0u64,effect)
+    assert pending.len() == 3u64 && (pending[1].value.to_f32()-200.0).abs() < 0.001
+    stock_lane_open(mut s,effect,0u64)
+    let wet = stock_edit_points(s,0u64,0u64,effect)
+    assert wet.len() == 1u64 && wet[0].value == 0.22
 }
 
 test "templates are separate from starter songs and local video enters import" {

@@ -88,6 +88,7 @@ pub struct Shell {
     pending_gen: u64 = 0
     acknowledged_gen: u64 = 0
     reveal: bool = false
+    imported: u64 = 0
     preview_ns: u64 = 0
     scroll_ns: u64 = 0
     guard: str = ""

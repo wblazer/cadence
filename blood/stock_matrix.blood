@@ -116,6 +116,16 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
     let y = if wide { cy+dial+2.0 } else { cy-17.0 }
     let w = a.x+a.w-x-4.0
     let at = stock_position(k,value)
+    if stock_bound(s,c,k) {
+        let lit = mix_target(p,mut h,a,MA_LANE,0u64,c.field.to_u64()+1)
+        fill(mut p,a,blend(PANEL,LILAC,if lit { 0.19 } else { 0.08 }),5.0)
+        stock_knob(mut p,cx,cy,dial,at,0.0,LILAC,lit)
+        let align = if wide { 1u8 } else { 0u8 }
+        let title = "${k.name} · Auto"
+        text(mut p,r(x,y,w,16.0),if mix_width(title,11.0) <= w { title } else { "Auto" },LILAC,11.0,2,align)
+        text(mut p,r(x,y+16.0,w,18.0),stock_format(k,value),WHITE,11.5,2,align)
+        return
+    }
     let key = k.key == "external" && c.track == 0u64
     let off = key || inactive != ""
     let focus = !off && s.mix.focus == c && s.focus

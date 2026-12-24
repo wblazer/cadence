@@ -30,6 +30,7 @@ fn mix_page_height(s: Studio, b: ui.Rect) -> f32 {
 }
 
 pub fn mix_sound_room(s: Studio, a: ui.Rect) -> f32 {
+    if stock_curve_focus(s,a) { return 0.0 }
     let b = mix_body(a)
     maxf(0.0,mix_page_height(s,b)-b.h)
 }
@@ -41,6 +42,7 @@ pub fn mix_voice_name(s: Studio, t: Track, p: MixPatch) -> str {
 
 fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     fill(mut p,a,PANEL)
+    if stock_curve_focus(s,a) { stock_curve_compact(mut p,mut h,s,a); return }
     let i = mix_find(s,s.track)
     let some = i < s.song.tracks.len()
     let master = s.mix.master && s.mix.page == 2u32
