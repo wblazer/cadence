@@ -19,6 +19,7 @@ priv extern service Audio {
     fn count() -> u64 = "cadence_device_count"
     fn song() -> u64 = "cadence_device_song"
     fn listen_mode() -> u32 = "cadence_device_listen_mode"
+    fn match_read(mut a: [f32], mut b: [f32]) -> u32 = "cadence_device_match_read"
     fn render(handle: u64, mut samples: [f32]) -> i32 = "cadence_device_render"
     fn preview(mut samples: [f32]) -> u64 = "cadence_device_preview"
     fn submit(samples: [f32]) -> i32 = "cadence_device_submit"
@@ -41,6 +42,7 @@ priv fn limit(x: f32) -> f32 {
 pub fn output_loop(frames: u64, rate: u32) -> i32 needs { Audio } {
     if frames < 1 || frames > 512 || rate < 8000 || rate > 192000 { return -1 }
     let monitor = Monitor {}
+    let pair = Passage {}
     let block: [f32; 1024] = [0.0; 1024]
     let audition: [f32; 1024] = [0.0; 1024]
     let commands: [Command; 258] = [Command {}; 258]
@@ -60,7 +62,17 @@ pub fn output_loop(frames: u64, rate: u32) -> i32 needs { Audio } {
             }
         }
         let _ = Audio.render(r, mut block[0..n])
+        let passage = Audio.match_read(mut block[0..n], mut audition[0..n])
+        if passage != 0 {
+            blend(mut pair, mut block[0..n], audition[0..n], passage)
+        }
+        if (passage != 0 && passage < 8) || (passage == 0 && pair.active) {
+            monitor.bass = 0.0
+            monitor.treble = 0.0
+        }
+        pair.active = passage != 0
         listen(mut monitor, mut block[0..n], rate, Audio.song(), Audio.listen_mode())
+        if passage != 0 { edges(mut block[0..n], passage) }
         let used = Audio.preview(mut audition[0..n])
         for i in 0..n {
             let extra = if i < used { audition[i] } else { 0.0 }
