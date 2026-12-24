@@ -1,0 +1,190 @@
+namespace host
+
+struct HostPassage {
+    scope: u64 = 0
+    clock: str = ""
+    start: f64 = 0.0
+    end: f64 = 0.0
+    frame: u64 = 0
+}
+
+struct HostPair {
+    pin: HostPassage = HostPassage {}
+    request: HostPassage = HostPassage {}
+    job: u64 = 0
+    pinning: bool = false
+    revision: u64 = 0
+    playing: bool = false
+    side: str = "b"
+    a: f64 = 0.0
+    b: f64 = 0.0
+    trim_a: f64 = 0.0
+    trim_b: f64 = 0.0
+    reference: Vec<u8> = []
+    current: Vec<u8> = []
+}
+
+fn host_match_status(h: Host) -> str {
+    let m = h.pair
+    let ready = m.revision != 0 && m.revision == h.generation
+    let state = "\"pinned\":${m.pin.scope != 0},\"ready\":$ready,\"pending\":${m.job != 0},\"job\":${m.job},\"playing\":${m.playing},\"side\":${j_quote(m.side)}"
+    let position = "\"start\":${agent_number(m.pin.start)},\"end\":${agent_number(m.pin.end)}"
+    let levels = "\"a_lufs\":${agent_number(m.a)},\"b_lufs\":${agent_number(m.b)},\"a_trim_db\":${agent_number(m.trim_a)},\"b_trim_db\":${agent_number(m.trim_b)}"
+    "{$state,$position,$levels}"
+}
+
+priv fn host_match_cancel(mut h: Host) needs { AgentIO } {
+    if h.pair.job != 0 && h.pair.job == h.agent.meter_id && h.agent.meter != 0 {
+        AgentIO.cancel(h.agent.meter)
+        agent_drop_meter(mut h.agent)
+    }
+    h.pair.job = 0
+    h.pair.request = HostPassage {}
+}
+
+priv fn host_match_busy(h: Host) -> bool {
+    h.playing || h.recording || h.previewing || h.device.phase != "" || h.device.hearing ||
+    !h.held.is_empty() || midi_busy(h) || h.now < h.hand_until || takes_busy(h) ||
+    h.imports.active || h.plugins.print.active
+}
+
+fn host_match_stop(mut h: Host) needs { DeviceIO } {
+    if h.pair.playing { DeviceIO.match_stop() }
+    h.pair.playing = false
+}
+
+fn host_match_changed(mut h: Host, replacing: bool) needs { DeviceIO, AgentIO } {
+    if h.pair.job != 0 { host_match_cancel(mut h) }
+    if h.pair.pin.scope == 0 { return }
+    host_match_stop(mut h)
+    if replacing { h.pair = HostPair {}; return }
+    h.pair.current = []
+    h.pair.revision = 0
+    h.pair.b = 0.0
+    h.pair.trim_a = 0.0
+    h.pair.trim_b = 0.0
+}
+
+fn host_match_tick(mut h: Host) needs { DeviceIO, AgentIO } {
+    if (h.pair.revision != 0 && h.pair.revision != h.generation) || (h.pair.job != 0 && h.agent.meter_revision != h.generation) {
+        host_match_changed(mut h,false)
+    }
+    if !h.pair.playing { return }
+    if host_match_busy(h) || h.device.state != "streaming" { host_match_stop(mut h); return }
+    let state = DeviceIO.match_status()
+    h.pair.playing = state != 0
+    if state != 0 { h.pair.side = if state == 1 { "a" } else { "b" } }
+}
+
+priv fn host_match_play(mut h: Host, side: str) -> Reply needs { DeviceIO } {
+    let code = if side == "a" { 1u32 } else { 2u32 }
+    let ok = if h.pair.playing { DeviceIO.match_switch(code) } else {
+        let a = h.pair.reference.view_of()
+        let b = h.pair.current.view_of()
+        DeviceIO.match_play(a[44..],b[44..],h.pair.trim_a,h.pair.trim_b,code)
+    }
+    if ok != 1 { return Reply { error: "Comparison unavailable · Check playback and output" } }
+    h.pair.playing = true
+    h.pair.side = side.clone()
+    Reply { data: host_match_status(h) }
+}
+
+priv fn host_match_scan(mut h: Host, pinning: bool) -> Reply needs { HostIO } {
+    let range = h.pair.pin.clone()
+    if pinning {
+        let frame = (model_seconds_at(h.clock,h.beat)*48000.0).round().to_u64()
+        let end = model_beat_at(h.clock,(frame+240000).to_f64()/48000.0)
+        range = HostPassage { scope: h.version.scope, clock: h.clock.clone(), start: h.beat, end, frame }
+    } else {
+        if range.scope == 0 { return Reply { error: "Pin a passage first" } }
+        if range.scope != h.version.scope || range.clock != h.clock { return Reply { error: "Timing changed · Pin the passage again" } }
+    }
+    if range.end > h.length || range.frame + 240000 > 28800000 {
+        return Reply { error: "Choose five seconds inside the song’s first ten minutes" }
+    }
+    let span = "\"range\":\"custom\",\"start\":${agent_number(range.start)},\"end\":${agent_number(range.end)}"
+    let result = agent_listen(mut h,"{\"background\":true,\"exact\":true,\"master_only\":true,\"audio\":true,\"stereo\":true,$span}")
+    if result.error != "" { return result }
+    h.pair.request = move range
+    h.pair.pinning = pinning
+    h.pair.job = j_u64(result.data,"job")
+    Reply { data: host_match_status(h) }
+}
+
+priv fn host_match_poll(mut h: Host, job: u64) -> Reply needs { HostIO } {
+    if job == 0 || job != h.pair.job || job != h.agent.meter_id { return Reply { error: "No such passage scan" } }
+    let result = agent_listen(mut h,"{\"job\":$job}")
+    if j_bool(result.data,"pending") { return Reply { data: host_match_status(h) } }
+    h.pair.job = 0
+    let range = h.pair.request.clone()
+    h.pair.request = HostPassage {}
+    if result.error != "" { return result }
+    if j_u64(result.data,"revision") != h.generation || range.scope != h.version.scope || range.clock != h.clock {
+        return Reply { error: "Song changed · Scan the passage again" }
+    }
+    let analysis = j_get(result.data,"analysis")
+    if !j_bool(analysis,"from_origin") || !j_bool(analysis,"master_only") || j_bool(analysis,"truncated") ||
+        j_u64(analysis,"sample_rate") != 48000 || j_u64(analysis,"frames") != 240000 || j_u64(analysis,"tail_frames") != 0 ||
+        j_u64(analysis,"start_frame") != range.frame || j_u64(analysis,"end_frame") != range.frame+240000 ||
+        j_f64(analysis,"start") != range.start || j_f64(analysis,"end") != range.end {
+        return Reply { error: "Could not align the full five seconds" }
+    }
+    let level = std.json.decode<f64>(j_get(analysis,"integrated_lufs")) ?? std.f64.INFINITY
+    if !level.is_finite() || j_bool(analysis,"silent") { return Reply { error: "Choose a passage with measurable audio" } }
+    let bytes = std.enc.base64_decode_vec(j_str(result.data,"wav_base64"),.Standard) ?? []
+    let preview = j_get(analysis,"preview")
+    if bytes.len() != 1440044 || j_u64(preview,"channels") != 2 || j_u64(preview,"bits_per_sample") != 24 || j_str(preview,"tap") != "master" {
+        return Reply { error: "Could not read the stereo master" }
+    }
+    if h.pair.pinning {
+        h.pair = HostPair { pin: move range, a: level, reference: move bytes }
+    } else {
+        h.pair.current = move bytes
+        h.pair.b = level
+        h.pair.trim_a = (level-h.pair.a).min(0.0)
+        h.pair.trim_b = (h.pair.a-level).min(0.0)
+        h.pair.revision = h.generation
+        h.pair.side = "b"
+    }
+    Reply { data: host_match_status(h) }
+}
+
+fn host_match(mut h: Host, request: str) -> Reply needs { HostIO } {
+    let step = j_str(request,"step")
+    let play = step == "play" || step == "switch"
+    for key in j_keys(request) {
+        if host_one_of(key,["action","step","generation","id"]) || (step == "poll" && key == "job") || (play && key == "side") { continue }
+        return Reply { error: "Unexpected passage option" }
+    }
+    host_match_tick(mut h)
+    if step == "status" { return Reply { data: host_match_status(h) } }
+    if step == "clear" || step == "stop" || step == "dismiss" {
+        if step == "clear" { host_match_changed(mut h,true) }
+        else {
+            if step == "dismiss" { host_match_cancel(mut h) }
+            host_match_stop(mut h)
+        }
+        return Reply { data: host_match_status(h) }
+    }
+    if j_u64(request,"generation") != h.generation { return Reply { error: "Song changed · Try again" } }
+    if step == "poll" { return host_match_poll(mut h,j_u64(request,"job")) }
+    if h.pair.job != 0 { return Reply { error: "A passage scan is still running" } }
+    if host_match_busy(h) { return Reply { error: "Stop playback and finish live edits first" } }
+    if step == "pin" || step == "prepare" {
+        if h.pair.playing { return Reply { error: "Stop the comparison first" } }
+        return host_match_scan(mut h,step=="pin")
+    }
+    if !play { return Reply { error: "Unknown passage action" } }
+    let side = j_str(request,"side")
+    if side != "a" && side != "b" { return Reply { error: "Choose A or B" } }
+    if h.pair.revision == 0 || h.pair.revision != h.generation || h.pair.pin.scope != h.version.scope {
+        return Reply { error: "Scan the current mix first" }
+    }
+    if h.device.state != "streaming" || (h.device.requested != 0 && h.device.requested != 48000) {
+        return Reply { error: "Comparison needs a 48 kHz audio output" }
+    }
+    if (step == "switch") != h.pair.playing {
+        return Reply { error: if step == "switch" { "Start the comparison first" } else { "Already comparing · Switch between A and B" } }
+    }
+    host_match_play(mut h,side)
+}

@@ -81,6 +81,7 @@ pub struct Host {
     storage: StorageState = StorageState {}
     agent: AgentState = AgentState {}
     device: DeviceState = DeviceState {}
+    pair: HostPair = HostPair {}
     imports: ImportsState = ImportsState {}
     midi: MidiState = MidiState {}
     takes: TakesState = TakesState {}

@@ -68,6 +68,7 @@ fn host_install(mut h: Host, project: str, path: str, replace_song: bool) -> Rep
         }
         host_report(mut h,loaded)
     }
+    host_match_changed(mut h,replace_song)
     h.index = move index
     h.length = h.index.length
     if h.beat > h.length {

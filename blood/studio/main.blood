@@ -110,6 +110,7 @@ priv fn host_loop(mut h: Host, headless: bool) needs { HostIO, StudioIO } {
         }
         agent_tick(mut h)
         storage_tick(mut h)
+        host_match_tick(mut h)
         host_feed(mut h)
         if !host_flush(mut wire,mut h) { break }
         let input = if wire.requests.len() == 0 && h.replies.len() < 32 { 1 } else { 0 }
@@ -174,6 +175,7 @@ priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
     if headless && server.error != "" { std.sys.Stdio.eprintln(server.error); return 1 }
     host_report(mut h,server)
     host_loop(mut h,headless)
+    host_match_changed(mut h,true)
     let flushed = midi_flush(mut h)
     if flushed.error != "" { std.sys.Stdio.eprintln(flushed.error) }
     takes_stop(mut h)

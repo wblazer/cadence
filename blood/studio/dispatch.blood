@@ -42,6 +42,12 @@ fn host_edit(mut h: Host, request: str, shift: bool) -> Reply needs { HostIO } {
 
 fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs { HostIO } {
     if op == "" { return Reply { error: "Expected a command" } }
+    if op == "listen" && !agent && h.pair.job != 0 && (j_bool(command,"background") || j_get(command,"job") != "") {
+        return Reply { error: "Finish the passage scan first" }
+    }
+    if h.pair.playing && (host_one_of(op,["play","pause","stop","seek","record","panic","note_on","preview","launch","takes"]) || (op == "listen" && !agent)) {
+        host_match_stop(mut h)
+    }
     if host_one_of(op,["propose","compare","keep","discard","cue"]) {
         return Reply { error: "Use edit with a label and the current revision. Undo reverses the change." }
     }
@@ -113,6 +119,8 @@ pub fn host_command(mut h: Host, command: str, agent: bool) -> Reply needs { Hos
 
 fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
     if action == "snapshot" { h.refresh = true; return Reply {} }
+    if action == "match" { return host_match(mut h,request) }
+    if h.pair.playing && host_one_of(action,["take","comp","audition","gesture","preview","record"]) { host_match_stop(mut h) }
     if takes_busy(h) && !host_one_of(action,["comp","wave","command","play","pause","stop"]) {
         let input = h.takes.axis.id != 0 && h.device.phase == "" && action == "device" && host_one_of(j_str(request,"do"),["input","channels","scan","audio_scan"])
         if !input { return Reply { error: "Finish editing takes first" } }
@@ -237,7 +245,7 @@ fn host_request(mut h: Host, request: str) needs { HostIO } {
     if result.error != "" {
         if stale { h.refresh = true }
         host_notice(mut h,id,false,stale,result.error)
-    } else if host_one_of(action,["command","wave","tool","plugin"]) {
+    } else if host_one_of(action,["command","wave","tool","plugin","match"]) {
         host_result(mut h,id,result)
     } else if id != 0 || result.message != "" {
         if h.refresh && (action == "save" || action == "save_as") { host_snapshot(mut h) }
