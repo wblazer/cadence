@@ -51,6 +51,8 @@ MCP: `{"name":"cadence_slice","arguments":{"clip":42,"pads":8,"if_revision":123}
 
 It selects a new strip with an empty clip, leaving the original in place. No notes, triggers, clip gain, fades or effects are printed into the sample. One Undo removes the new strip. Use available, unprocessed forward 1× audio, not a comp or a processed print. If there is no usable interior hit, nothing is committed; do not silently replace the request with evenly spaced slices.
 
+Choose 120 ms–120 s, at most 12 million frames, from a source of at most 24 million frames. Chop shares linked media. For embedded audio the patch copies the **whole** source, not just the trim. Both copies and any other embedded samples must fit the song’s 9.6 million frame limit.
+
 ## Correct one recorded line
 
 `ctl describe tune` explains pitch correction. `ctl describe cadence_stretch` gives field bounds. Use one isolated, original 1× recording with its media available. Print a comp first. This is an offline, same-duration render, not a live insert, note extraction or vocal separation.

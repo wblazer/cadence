@@ -28,6 +28,10 @@ priv fn host_slice_clip(mut h: Host, command: str) -> Reply needs { HostIO } fai
     imports_require(host_one_of(j_get(audio,"original"),["","null"]) && j_u64(audio,"print_end") == 0,"Slice the original recording, not a processed clip")?
     imports_require(storage_missing(h,h.project) == "[]","Relink missing audio before slicing")?
     let sample = imports_sample(h.project,audio)
+    let embedded = imports_embedded(sample)
+    if embedded > 0 {
+        imports_require(embedded <= imports_budget(h.project),"Chop would exceed 9.6 million embedded frames · Import a shorter source")?
+    }
     let rate = j_u64(sample,"sample_rate").to_f64()
     let start = j_f64(source,"start")
     let duration = model_seconds_at(h.clock,start+j_f64(source,"length"))-model_seconds_at(h.clock,start)

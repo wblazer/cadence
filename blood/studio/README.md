@@ -68,9 +68,23 @@ without any performances.
   bypass switches, not the instrument, automation, routing or media.
 - **Ctrl+P → Analyze mix** measures the master. Check the active strip
   separately for gain reduction. A loud strip can still feed a quiet master.
+- **Mixer → Monitor** changes live output only. Try **Mono** for the sum,
+  **Sides** for the difference or **Small** for band-limited mono. Return
+  to **Stereo** for the full mix. These checks don't affect exports,
+  analysis, recording or the saved song.
 - For pitch correction, select one isolated, unprocessed recording at
   normal speed and open **Tune**. Undo the edit or restore the original
   before another pass.
+- Select an original, forward 1× audio clip and choose **Slice to Chop**
+  (**Chop** in a narrow window). This finds up to eight pads from C4 on a
+  new track. Its clip is empty; the original still plays. Move the cuts in
+  **Sound**. One Undo removes the new track.
+
+Slice reads dry audio, not a comp, processed print, fades or effects.
+Choose 120 ms–120 s, at most 12 million frames, from a source of at most
+24 million frames. Linked media is shared. With embedded audio, the patch
+copies the entire source. Both copies and other embedded audio must fit
+within 9.6 million frames per song. Import a shorter file if needed.
 
 For local MP4, MOV and M4A audio, the binary kit uses FFmpeg 6+ at
 `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`. Nix supplies them. Import the
@@ -174,7 +188,10 @@ python3 -B blood/studio/check/chains.py "$exe"
 python3 -B blood/studio/check/trim.py "$exe"
 python3 -B blood/studio/check/movement.py "$exe"
 python3 -B blood/device/check/continuity.py "$exe"
+python3 -B blood/device/check/match.py "$exe"
 python3 -B blood/exports/check_mp3.py "$exe"
+python3 -B blood/exports/check_natural.py "$exe"
+python3 -B blood/imports/check_slice.py "$exe" "/path/to/Cadence-0.2.0-Studio-Sessions.zip" --large
 python3 -B blood/imports/check_stretch.py "$exe"
 python3 -B blood/imports/check_relink.py "$exe"
 python3 -B blood/storage/check/linked.py "$exe"
@@ -245,6 +262,12 @@ the RIFF header.
   compensated lookahead; an immediately preceding fully wet Soft Clip
   without wet automation joins that stage. Bypass, blend or automation
   changes this behavior. Check the printed peak, not just the ceiling.
+- **Natural** on stereo WAV, FLAC or MP3 retains the full range, including
+  written silence. It checks the entire Release tail, keeps through the
+  last frame at or above −96 dBFS on either channel plus up to 200 ms,
+  and drops the tail if no frame qualifies. The preview shows an upper
+  bound. If the export reports that the tail reached the limit, check
+  the ending. No extra fade or normalization is applied.
 - A stems ZIP contains the non-silent final mixer outputs, wet returns and
   a mastered reference. Bus members are not separate stems. Preview the
   size first. Each WAV must fit below 4 GiB.

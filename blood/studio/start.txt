@@ -17,6 +17,12 @@ For a new session, press Ctrl+P and choose Start from a template.
 Use Sound to change an instrument and Mixer to adjust levels and inserts.
 On a channel with a volume curve the fader trims the whole ride. Ctrl+P
 then Analyze mix checks loudness and true peak. Ctrl+Shift+Z redoes.
+Mixer → Monitor lets you check Mono, Sides or Small without changing
+the export. Select Stereo to return to the full mix.
+
+Select an original audio clip at normal speed and choose Slice to Chop
+(Chop in narrow windows). This makes up to eight pads from C4 on a new
+track with an empty clip. The original still plays. Undo removes the track.
 
 Use ./cadence-native ctl inspect to inspect the live document, and
 ./cadence-native mcp for the stdio agent bridge. Keep Example.score as a
@@ -36,7 +42,8 @@ not the song file. Save separate copies of milestones you want to keep.
 If recording was interrupted, check Imports for a partial WAV. Audio since
 the last checkpoint may be missing. Use Save As after restoring lost media.
 Keep a WAV or FLAC master. To share a smaller copy choose MP3 (320 kbps
-stereo at 44.1 or 48 kHz). Stems ZIP groups tracks routed into buses.
+stereo at 44.1 or 48 kHz). Natural keeps the selected range and trims
+quiet padding after the decay. Stems ZIP groups tracks routed into buses.
 MIDI carries the score and performance data, not recorded audio or sounds.
 
 The Blood editor starts the sibling Blood studio over a private socketpair.

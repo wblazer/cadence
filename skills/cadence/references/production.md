@@ -154,6 +154,8 @@ For a phone clip, use the same import with an MP4, M4A or MOV name. Cadence read
 {"name":"cadence_slice","arguments":{"clip":42,"pads":8,"if_revision":123}}
 ```
 
+Choose 120 ms–120 s (at most 12 million frames) from a source of at most 24 million frames. Linked media is shared. For embedded audio the patch copies the full source. Both copies and the song’s other embedded samples must fit within 9.6 million frames. If they don’t, import a shorter file; trimming the clip alone won’t free space.
+
 This direct command makes a new selected Chop strip and an empty clip at the same start. It leaves the original playing and adds no notes. It reads the underlying trimmed source, not the clip fades, gain or track effects. Undo once to remove the strip. If there’s no usable interior cut, it fails without substituting equal slices.
 
 `pads` is a maximum (2–8, default 8). Read `data.pads` for the actual count, starting at `data.root` 60 (C4), and `data.cuts` for the boundaries in percent **inside the trim**. `data.source_clip` is the original; `data.track` and `data.clip` are new. Read `mix {track:ID}` on that new strip before refining marks. Reinspect the revision after writes.
