@@ -1,5 +1,66 @@
 namespace cadence
 
+test "Slice to Chop sends only the selected clip and pad limit at the displayed revision" {
+    let s = roll_tape(1.0,false)
+    let v = roll_wave(s,roll_area())
+    for width in [320.0f32,392.0f32,432.0f32,480.0f32,592.0f32,640.0f32,768.0f32,1000.0f32] {
+        v.bar.w = width
+        let end = 0.0f32
+        let found = false
+        for b in roll_wave_buttons(s,v) {
+            assert b.a.x >= end
+            end = b.a.x+b.a.w
+            assert end <= width
+            if b.id == 100u32 {
+                assert b.label.contains("Chop")
+                found = true
+            }
+        }
+        assert found
+    }
+    s.outbox.clear()
+    roll_audio_press(mut s,v,100u32)
+    assert s.outbox[0] == "{\"generation\":9,\"action\":\"command\",\"id\":6510,\"command\":{\"op\":\"slice\",\"clip\":2,\"pads\":8}}"
+    let refusal: [u8] = "{\"kind\":\"notice\",\"generation\":9,\"id\":6510,\"ok\":false,\"text\":\"No clear transients\"}"
+    assert incoming(mut s,refusal) == RESULT
+    roll_slice_take(mut s)
+    assert s.tab == 0 && s.track == 1 && s.clip == 2 && s.sh.imported == 0u64 && s.error
+    let success: [u8] = "{\"kind\":\"result\",\"generation\":10,\"id\":6510,\"ok\":true,\"data\":{\"track\":20,\"clip\":21,\"pads\":3,\"root\":60}}"
+    assert incoming(mut s,success) == RESULT
+    roll_slice_take(mut s)
+    assert s.tab == 2 && s.sh.imported == 10u64 && s.mix.page == 0 && !s.mix.common
+}
+
+test "monitor selection follows the live output, with a Stereo reset even on compact tabs" {
+    let s = stock_fixture()
+    let panel = r(0.0,210.0,320.0,132.0)
+    s.width = 320.0
+    s.height = 360.0
+    s.tab = 1
+    s.outbox.clear()
+    assert !monitor_active(s)
+    mix_act(mut s,panel,MixHit { act: MA_MONITOR },false)
+    assert s.sh.menu.len() == 4u64 && s.sh.menu[0].label == "Stereo"
+    let l = layout(s)
+    act(mut s,l,s.sh.menu[2].id,s.sh.menu[2].arg,0.0,0.0)
+    assert s.sh.menu.len() == 0u64 && !monitor_active(s)
+    assert s.outbox[0] == "{\"action\":\"command\",\"id\":660016,\"command\":{\"op\":\"monitor\",\"mode\":\"sides\"}}"
+    let pulse: [u8] = "{\"kind\":\"pulse\",\"generation\":17,\"monitor\":\"sides\"}"
+    let _ = incoming(mut s,pulse)
+    assert monitor_active(s)
+    s.tab = 0
+    let live = layout(s)
+    assert live.status.h > 0.0
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    draw_status(mut p,s,live)
+    press(mut s,p,live,Input { kind: DOWN, x: s.width-60.0, y: s.height-12.0 })
+    assert s.outbox.len() == 2u64 && s.outbox[1].contains("\"op\":\"monitor\",\"mode\":\"stereo\"")
+    assert s.song.generation == 17u64 && monitor_active(s)
+    let reset: [u8] = "{\"kind\":\"pulse\",\"generation\":17,\"monitor\":\"stereo\"}"
+    let _ = incoming(mut s,reset)
+    assert !monitor_active(s)
+}
+
 test "Tune uses only correction settings, leaves timing pins alone and takes its own measured result" {
     let s = roll_tape(0.0,false)
     s.roll.unit = 1

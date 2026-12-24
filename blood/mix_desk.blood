@@ -275,17 +275,42 @@ fn mix_readout(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rec
     text(mut p,a,label,if auto || mix_trim(c) { LILAC } else { WHITE },if mix_trim(c) && a.w < 100.0 { 10.5 } else { 12.0 },2,1)
 }
 
+fn monitor_active(s: Studio) -> bool {
+    s.connected && (s.live.monitor == "mono" || s.live.monitor == "sides" || s.live.monitor == "small")
+}
+
+fn monitor_mode(n: u64) -> str {
+    match n { 1 => "mono", 2 => "sides", 3 => "small", _ => "stereo" }
+}
+
+fn monitor_set(mut s: Studio, n: u64) {
+    command(mut s,660016,"{\"op\":\"monitor\",\"mode\":\"${monitor_mode(n)}\"}")
+}
+
+fn monitor_menu(mut s: Studio) {
+    let hints = ["Full mix","(L + R) / 2","(L − R) / 2","Band-limited mono"]
+    let items: Vec<Item> = []
+    for i in 0u64..4u64 {
+        let mode = monitor_mode(i)
+        items.push(item(mix_title(mode),A_MONITOR,hints[i],i,0,if mode == s.live.monitor { PEACH } else { RULE }))
+    }
+    menu(mut s,s.mix.x-130.0,minf(s.mix.y,s.height-168.0),move items)
+}
+
 fn mix_master_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let _ = mix_target(p,mut h,a,MA_SELECT,0u64)
     fill(mut p,a,0x29292f)
     fill(mut p,r(a.x,a.y,a.w,2.0),MINT)
     fill(mut p,r(a.x,a.y,1.0,a.h),0x131317)
-    let short = a.h < 142.0
+    let short = a.h < 166.0
     text(mut p,r(a.x+if short { 4.0 } else { 10.0 },a.y+3.0,a.w-20.0,18.0),"Master",MINT,if short { 11.5 } else { 12.5 },2)
     let scan = if short { r(a.x+49.0,a.y+4.0,a.w-53.0,19.0) } else { r(a.x+10.0,a.y+22.0,a.w-20.0,22.0) }
     mix_chip(mut p,mut h,scan,if short { "Scan" } else if s.mix.scan.busy { "Scanning…" } else { "Analyze" },MA_POP,0u64,MO_SCAN.to_u64() << 32,s.mix.scan.busy,MINT)
+    let mode = if monitor_active(s) { mix_title(s.live.monitor) } else { "Monitor" }
+    let selector = r(a.x+10.0,a.y+if short { 25.0 } else { 48.0 },a.w-20.0,if short { 19.0 } else { 22.0 })
+    mix_chip(mut p,mut h,selector,"$mode ▾",MA_MONITOR,0u64,0u64,monitor_active(s),PEACH)
     let bottom = a.y+a.h-if short { 27.0 } else { 32.0 }
-    let top = a.y+if short { 26.0 } else { 46.0 }
+    let top = selector.y+selector.h+2.0
     let c = MixCtl { kind: MC_MASTER }
     mix_fader(mut p,mut h,s,c,r(a.x,top,a.w,maxf(38.0,bottom-22.0-top)),MINT,s.live.left,s.live.right,true)
     mix_readout(mut p,mut h,s,c,r(a.x+a.w*0.5-36.0,bottom-21.0,72.0,18.0),MINT)

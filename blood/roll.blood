@@ -610,7 +610,7 @@ pub fn roll_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     roll_settle(mut s)
     roll_file_ask(mut s)
     if e.kind == SYNC { roll_prune(mut s); return false }
-    if e.kind == RESULT { roll_file_take(mut s); roll_peaks_take(mut s); roll_tune_take(mut s); return false }
+    if e.kind == RESULT { roll_file_take(mut s); roll_peaks_take(mut s); roll_tune_take(mut s); roll_slice_take(mut s); return false }
     if e.kind == KEY_UP {
         s.roll.releases = true
         for i in 0u64..s.roll.held.len() {

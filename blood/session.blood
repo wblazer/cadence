@@ -126,6 +126,7 @@ pub struct Pulse {
     duck: f32 = 0.0
     take: Option<MicTake> = .None
     output: str = ""
+    monitor: str = "stereo"
     problem: Option<str> = .None
     task: str = ""
     percent: f32 = 0.0

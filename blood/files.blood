@@ -64,6 +64,7 @@ pub struct Files {
     range: u64 = 0
     rate: u64 = 1
     exact: bool = false
+    natural: bool = false
     playhead: bool = true
     sampler: bool = false
     lane: u64 = 0
@@ -109,6 +110,8 @@ pub struct Files {
 
 pub struct FilesBounce {
     ready: bool = false
+    pending_tail: bool = false
+    max_seconds: f64 = 0.0
     from: str = ""
     to: str = ""
     seconds: f64 = 0.0
@@ -314,6 +317,8 @@ pub fn files_beat(song: Song, typed: str) -> Option<f32> {
     .Some(v.to_f32())
 }
 
+fn files_master(format: u64) -> bool { format == 0 || format == 1 || format == 4 }
+
 fn files_export_options(s: Studio) -> Option<str> {
     let f = s.files
     let range = match f.range { 0 => "song", 1 => "loop", 2 => "selection", _ => "custom" }
@@ -327,7 +332,7 @@ fn files_export_options(s: Studio) -> Option<str> {
     }
     if f.format != 3 {
         let rate = match f.rate { 0 => "44100", 1 => "48000", _ => if f.format == 4 { "48000" } else { "96000" } }
-        let tail = if f.exact { "exact" } else { "release" }
+        let tail = if f.natural && files_master(f.format) { "natural" } else if f.exact { "exact" } else { "release" }
         out.push(",\"sample_rate\":$rate,\"tail\":\"$tail\"")
     }
     .Some(out)
@@ -553,6 +558,8 @@ fn files_result(mut s: Studio) {
         s.files.preview_error = files_str(b, "zip_issue")
         s.files.preview = FilesBounce {
             ready: true
+            pending_tail: files_flag(b,"pending_tail")
+            max_seconds: files_num(b,"max_duration_seconds")
             from: files_str(b, "start_position")
             to: files_str(b, "end_position")
             seconds: files_num(b, "duration_seconds")
@@ -603,13 +610,7 @@ fn files_result(mut s: Studio) {
     }
     if op == FILES_Q_IMPORT && s.files.missing.len() == 0u64 {
         s.sh.imported = files_whole(v,"generation")
-        if s.files.sampler {
-            s.mix.master = false
-            s.mix.common = false
-            s.mix.page = 0
-            s.mix.scroll = 0.0
-            tab_open(mut s,2u32)
-        }
+        if s.files.sampler { mix_open_voice(mut s) }
     }
     files_close(mut s)
 }
@@ -647,6 +648,7 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
     else if act == FILES_A_FORMAT {
         let name = s.files.fields[FILES_F_NAME].text.clone()
         s.files.format = arg
+        if !files_master(arg) { s.files.natural = false }
         if arg == 4 && s.files.rate > 1 { s.files.rate = 1 }
         if !name.trim().is_empty() { s.files.fields[FILES_F_NAME] = files_field(files_export_name(name.trim(),arg)) }
         files_changed_export(mut s)
@@ -662,7 +664,12 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
         s.files.rate = arg
         files_changed_export(mut s)
     }
-    else if act == FILES_A_TAIL { s.files.exact = arg == 1; files_changed_export(mut s) }
+    else if act == FILES_A_TAIL {
+        if arg == 2 && !files_master(s.files.format) { return }
+        s.files.natural = arg == 2
+        if !s.files.natural { s.files.exact = arg == 1 }
+        files_changed_export(mut s)
+    }
     else if act == FILES_A_BEAT { s.files.playhead = arg == 0 }
     else if act == FILES_A_SAMPLER { s.files.sampler = true; s.files.lane = 0; s.files.error = "" }
     else if act == FILES_A_LANE { s.files.sampler = false; s.files.lane = arg; s.files.error = "" }

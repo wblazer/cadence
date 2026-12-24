@@ -79,7 +79,9 @@ Prefer timed `preview` for single notes. `record` captures notes and MIDI expres
 
 **Export:** `export {range:"loop",format:"stems",preview:true,if_revision:123}` checks timing and size without writing. Read `data.bounce`; selection means clip bounds, not solo. To pin that window, use `range:"custom",start,end` (zero-based quarter beats, end excluded) with `if_revision`. Excerpts default to `tail:"exact"`; a full song adds release tails unless set to exact. MIDI has no audio tail. Verify the returned bounds and rendered revision.
 
-**Listening copy:** `cadence_export {format:"mp3",name:"Radio",sample_rate:48000,range:"song",tail:"release",if_revision:123}` prints the audible master as stereo 320 kb/s CBR. Use 44100 or 48000 Hz. Check `data.bounce.bitrate_kbps` and `data.rendered_revision`. Leave headroom: MP3 playback can peak higher. Keep WAV or FLAC for mastering.
+**Listening copy:** `cadence_export {format:"mp3",name:"Radio",sample_rate:48000,range:"song",tail:"natural",if_revision:123}` prints the audible master as stereo 320 kb/s CBR. Use 44100 or 48000 Hz. Check `data.bounce.bitrate_kbps` and `data.rendered_revision`. Leave headroom: MP3 playback can peak higher. Keep WAV or FLAC for mastering.
+
+**Natural ending:** Only WAV, FLAC and MP3 exports accept `tail:"natural"`. Keep the whole range and trim quiet release padding. Preview returns `pending_tail:true` and duration bounds. Report final `bounce.frames`, `duration_seconds` and `tail_limit_reached` from the completed export.
 
 **Large stems:** If `fits_zip` is false, use `zip_issue` to adjust. ZIP64 is automatic, but each WAV must fit under 4 GiB. Check `zip_upper_bytes`, `disk_available_bytes`, `render_seconds_at_1x` and `write_seconds_at_100_mib_s`. These are estimates. When `zip_budget_required`, use the exact `zip_upper_bytes` as `max_zip_bytes` if within budget. Never pass an unlimited cap.
 
