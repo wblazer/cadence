@@ -30,6 +30,7 @@ struct ScanReading {
     short_term_max_lufs: Option<f32> = .None
     momentary_max_lufs: Option<f32> = .None
     true_peak_dbtp: Option<f32> = .None
+    over_0_dbtp: bool = false
     peak_dbfs: Option<f32> = .None
     crest_db: Option<f32> = .None
     correlation: Option<f32> = .None
@@ -120,10 +121,10 @@ fn scan_value(v: Option<f32>, digits: u64 = 1) -> str {
     if v is .Some(db) { mix_fixed(if db.abs() < (if digits == 2u64 { 0.005 } else { 0.05 }) { 0.0 } else { db },digits) } else { "—" }
 }
 
-fn scan_stat(mut p: Paint, b: ui.Rect, label: str, v: Option<f32>, unit: str, color: u32) {
+fn scan_stat(mut p: Paint, b: ui.Rect, label: str, v: Option<f32>, unit: str, color: u32, digits: u64 = 1) {
     fill(mut p,b,BG,6.0)
     text(mut p,r(b.x+10.0,b.y+6.0,b.w-20.0,18.0),label,DIM,11.5,2)
-    let value = scan_value(v)
+    let value = scan_value(v,digits)
     let x = minf(b.w-42.0,tw(value,21.0)+17.0)
     text(mut p,r(b.x+9.0,b.y+25.0,x-9.0,28.0),value,color,if x < tw(value,21.0)+8.0 { 16.0 } else { 21.0 },2)
     text(mut p,r(b.x+x,b.y+33.0,b.w-x-4.0,19.0),unit,DIM,11.0,1)
@@ -165,7 +166,7 @@ fn scan_details(mut p: Paint, s: Studio, a: ui.Rect, t: ScanReading) {
     let col = if wide { a.w*0.5 } else { a.w }
     let corr = if t.id == 0u64 { t.stereo.correlation } else { t.correlation }
     let keys = ["Stereo correlation","Correlation below 120 Hz","Mono change · dB","Crest · dB","Sample peak · dBFS","Momentary max · LUFS"]
-    let values = [scan_value(corr,2),scan_value(t.bass_correlation,2),scan_value(t.mono_delta_db),scan_value(t.crest_db),scan_value(t.peak_dbfs),scan_value(t.momentary_max_lufs)]
+    let values = [scan_value(corr,2),scan_value(t.bass_correlation,2),scan_value(t.mono_delta_db),scan_value(t.crest_db),scan_value(t.peak_dbfs,2),scan_value(t.momentary_max_lufs)]
     for i in 0u64..6u64 {
         let x = if wide { (i/3).to_f32()*col } else { 0.0 }
         let y = (if wide { i%3 } else { i }).to_f32()*22.0
@@ -189,7 +190,7 @@ fn scan_readout(mut p: Paint, s: Studio, a: ui.Rect, t: ScanReading) {
     let cols = if wide { 3u64 } else { 2u64 }
     let w = (a.w+6.0)/cols.to_f32()
     scan_stat(mut p,r(a.x,a.y,w-6.0,60.0),"Integrated",t.integrated_lufs,"LUFS",MINT)
-    scan_stat(mut p,r(a.x+w,a.y,w-6.0,60.0),"True peak · 4× est.",t.true_peak_dbtp,"dBTP",if (t.true_peak_dbtp ?? -120.0) > 0.0 { RED } else { WHITE })
+    scan_stat(mut p,r(a.x+w,a.y,w-6.0,60.0),"True peak · 4× est.",t.true_peak_dbtp,"dBTP",if t.over_0_dbtp { RED } else { WHITE },2)
     if wide { scan_stat(mut p,r(a.x+w*2.0,a.y,w-6.0,60.0),"Short-term max",t.short_term_max_lufs,"LUFS",WHITE) }
     else { scan_line(mut p,r(a.x,a.y+63.0,a.w,22.0),"Short-term max · LUFS",scan_value(t.short_term_max_lufs)) }
     let y = if wide { a.y+69.0 } else { a.y+91.0 }

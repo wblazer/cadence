@@ -11,6 +11,8 @@ pub struct StockParam {
     scale: str = ""
     unit: str = ""
     group: str = ""
+    automation: str = ""
+    @std.Json(rename: "requires") gate: str = ""
     choices: Vec<str> = []
 }
 
@@ -148,6 +150,7 @@ fn stock_op(s: Studio, c: MixCtl, at: f32) -> str {
 fn stock_op_real(s: Studio, c: MixCtl, v: f32) -> str {
     let k = stock_spec(s,c)
     if k.key == "" || stock_kind(s,c) != s.mix.devices[c.device].kind { return "" }
+    if stock_bound(s,c,k) { return "" }
     let fields = "\"params\":{${quote(k.key)}:${num(v)}}"
     if c.kind == MC_INSERT { stock_insert(c.track,c.index,fields) } else { mix_patch_op(c.track,fields) }
 }

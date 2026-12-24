@@ -594,20 +594,15 @@ fn files_result(mut s: Studio) {
         s.files.op_id = files_query(mut s, "{\"op\":\"status\"}")
         return
     }
-    if op == FILES_Q_IMPORT && s.files.sampler {
-        let created = files_get(data,"created")
-        if files_get(created,"tracks") is .List { items } && items.len() > 0u64 {
-            if items.get(0) is .Number { value } {
-                s.track = std.num.parse_u64(value.text) ?? s.track
-                if track_index(s) < s.song.tracks.len() { reveal_track(mut s,layout(s)) }
-                else { s.sh.reveal = true }
-            }
+    if op == FILES_Q_IMPORT && s.files.missing.len() == 0u64 {
+        s.sh.imported = files_whole(v,"generation")
+        if s.files.sampler {
+            s.mix.master = false
+            s.mix.common = false
+            s.mix.page = 0
+            s.mix.scroll = 0.0
+            tab_open(mut s,2u32)
         }
-        s.mix.master = false
-        s.mix.common = false
-        s.mix.page = 0
-        s.mix.scroll = 0.0
-        tab_open(mut s,2u32)
     }
     files_close(mut s)
 }

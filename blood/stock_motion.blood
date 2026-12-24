@@ -1,0 +1,125 @@
+namespace cadence
+
+@derive(std.Json)
+struct StockMotion {
+    key: str = ""
+    @std.Json(raw: true) points: str = "[]"
+}
+
+fn stock_motion(e: MixFx) -> StockMotion {
+    if e.param_curve == "" { return StockMotion {} }
+    std.json.decode<StockMotion>(e.param_curve) ?? StockMotion {}
+}
+
+fn stock_bound(s: Studio, c: MixCtl, k: StockParam) -> bool {
+    if c.kind != MC_INSERT || k.automation == "" { return false }
+    let chain = mix_effects(s,c.track)
+    c.index < chain.len() && stock_motion(chain[c.index]).key == k.key
+}
+
+fn stock_lanes(s: Studio, e: MixFx) -> Vec<StockParam> {
+    let lanes: Vec<StockParam> = [StockParam { name: "Wet" }]
+    let index = stock_find(s,e.kind)
+    if index >= s.mix.devices.len() { return lanes }
+    for spec in s.mix.devices[index].params {
+        if spec.automation != "linear" && spec.automation != "log" { continue }
+        let k = spec.clone()
+        k.scale = k.automation.clone()
+        if k.key == "hp_hz" { k.name = "High pass" }
+        if k.key == "lp_hz" { k.name = "Low pass" }
+        lanes.push(move k)
+    }
+    lanes
+}
+
+fn stock_lane(s: Studio, e: MixFx) -> StockParam {
+    for k in stock_lanes(s,e) { if k.key == s.mix.wet.key { return k.clone() } }
+    StockParam { name: "Wet" }
+}
+
+fn stock_lane_value(k: StockParam, e: MixFx) -> f32 {
+    if k.key == "" { return e.mix }
+    let params = std.json.Doc.parse(e.params) ?? std.json.Doc.new()
+    if params.is_empty() { k.home } else { stock_read(params.root(),k) }
+}
+
+fn stock_lane_block(s: Studio, e: MixFx, k: StockParam) -> str {
+    if k.key == "" { return "" }
+    let active = stock_motion(e).key
+    if active != "" && active != k.key {
+        for lane in stock_lanes(s,e) { if lane.key == active { return "Clear ${lane.name} first" } }
+        return "One parameter curve per slot"
+    }
+    if k.gate != "" {
+        let index = stock_find(s,e.kind)
+        if index >= s.mix.devices.len() { return "Check the device" }
+        let d = s.mix.devices[index]
+        let gate = stock_index(d,k.gate)
+        if gate >= d.params.len() || stock_lane_value(d.params[gate],e) == 0.0 { return "Enable ${k.name} in Controls first" }
+    }
+    ""
+}
+
+fn stock_lane_text(k: StockParam, v: f32) -> str {
+    if k.key == "" { return mix_percent(v) }
+    stock_format(k,v)
+}
+
+fn stock_lane_raw(e: MixFx, key: str) -> str {
+    if key == "" { return if stock_has_curve(e) { e.mix_curve.clone() } else { "[]" } }
+    let named = stock_motion(e)
+    if named.key == key { named.points.clone() } else { "[]" }
+}
+
+fn stock_lane_wire(key: str, raw: str) -> str {
+    if key == "" { return "\"mix_curve\":$raw" }
+    "\"param_curve\":{\"key\":${quote(key)},\"points\":$raw}"
+}
+
+fn stock_lane_open(mut s: Studio, e: MixFx, pick: u64) {
+    s.mix.wet.show = true
+    s.mix.wet.key = ""
+    s.mix.focus = MixCtl {}
+    s.mix.typing = false
+    s.mix.scroll = 0.0
+    let dev = stock_find(s,e.kind)
+    if pick == 0u64 || dev >= s.mix.devices.len() { return }
+    let d = s.mix.devices[dev]
+    if pick <= d.params.len() && d.params[pick-1].automation != "" { s.mix.wet.key = d.params[pick-1].key.clone() }
+}
+
+fn stock_lane_tabs(mut p: Paint, mut h: Vec<MixHit>, s: Studio, e: MixFx, a: ui.Rect) {
+    let lanes = stock_lanes(s,e)
+    let d = s.mix.devices[stock_find(s,e.kind)]
+    let named = stock_motion(e).key
+    let width = minf(124.0,(a.w+4.0)/lanes.len().to_f32())
+    for i in 0u64..lanes.len() {
+        let lane = lanes[i]
+        let b = r(a.x+i.to_f32()*width,a.y,width-4.0,26.0)
+        let has = if i == 0u64 { stock_has_curve(e) } else { lane.key == named }
+        let pick = if i == 0u64 { 0u64 } else { stock_index(d,lane.key)+1 }
+        let on = s.mix.wet.key == lane.key
+        let label = if width < 74.0 && lane.key == "hp_hz" { "HP" } else if width < 74.0 && lane.key == "lp_hz" { "LP" } else { lane.name.clone() }
+        mix_chip(mut p,mut h,b,label,MA_LANE,0u64,pick,on,LILAC)
+        if has { fill(mut p,r(b.x+6.0,b.y+b.h-2.0,b.w-12.0,2.0),LILAC,1.0) }
+    }
+}
+
+fn stock_curve_focus(s: Studio, a: ui.Rect) -> bool {
+    if !s.mix.wet.show || s.mix.page != 2u32 { return false }
+    if a.w >= 546.0 && a.h >= 253.0+stock_fx_header(a.w-52.0-stock_rail_width(a.w-28.0)) { return false }
+    s.mix.fx < mix_effects(s,if s.mix.master { 0u64 } else { s.track }).len()
+}
+
+fn stock_curve_compact(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let id = if s.mix.master { 0u64 } else { s.track }
+    let e = mix_effects(s,id)[s.mix.fx]
+    let count = stock_lanes(s,e).len()
+    let bar = r(a.x+10.0,a.y+5.0,a.w-20.0,26.0)
+    mix_chip(mut p,mut h,r(bar.x,bar.y,84.0,bar.h),"‹ Controls",MA_CURVE)
+    let label = "${s.mix.fx+1} · ${stock_name(s,e.kind)}"
+    let tabs = if count > 1u64 { minf(bar.w-90.0,109.0*count.to_f32()) } else { 0.0 }
+    if bar.w-tabs > 170.0 { text(mut p,r(bar.x+96.0,bar.y,bar.w-102.0-tabs,bar.h),label,if e.bypass { MUTED } else { WHITE },12.5,2) }
+    if count > 1u64 { stock_lane_tabs(mut p,mut h,s,e,r(bar.x+bar.w-tabs,bar.y,tabs,bar.h)) }
+    stock_curve(mut p,mut h,s,id,s.mix.fx,e,r(bar.x,a.y+35.0,bar.w,a.h-37.0),true)
+}

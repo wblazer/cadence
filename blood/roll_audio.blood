@@ -321,7 +321,7 @@ fn roll_wave_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     x += 56.0
     out.push(RollButton { id: 94, a: r(x,y,46.0,26.0), label: "Split" })
     x += 50.0
-    if v.bar.w >= 480.0 { out.push(RollButton { id: 95, a: r(x,y,62.0,26.0), label: "Restore" }); x += 66.0 }
+    if v.bar.w >= 480.0 { out.push(RollButton { id: 95, a: r(x,y,62.0,26.0), label: "Reset" }); x += 66.0 }
     if ROLL_TAKES && v.bar.w >= 432.0 { out.push(RollButton { id: 98, a: r(x,y,54.0,26.0), label: "Takes" }); x += 58.0 }
     if roll_wave_hidden(v) && !s.roll.deck && v.bar.x+v.bar.w-x >= 98.0 {
         out.push(RollButton { id: 97, a: r(v.bar.x + v.bar.w - 98.0,y,90.0,26.0), label: "Whole file", on: s.roll.whole })
@@ -624,7 +624,7 @@ fn roll_audio_status(p: Paint, s: Studio, v: RollWave) -> str {
                 90 => "Play the sound backwards"
                 91 => "Drag to change speed and pitch together · Click for choices"
                 94 => "Split at the playhead"
-                95 => "Bring back the whole recording without edits"
+                95 => "Full clip · Reset trims, speed, gain, fades and reverse"
                 96 => "Fit bars without changing pitch, or change pitch alone"
                 97 => "Show the trimmed-away parts of the recording"
                 98 => "Loop takes, punch in and combine phrases"

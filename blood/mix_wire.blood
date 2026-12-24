@@ -31,6 +31,7 @@ pub struct MixFx {
     time: f32 = 0.5
     @std.Json(raw: true, omit_empty: true) params: str = ""
     @std.Json(raw: true, omit_empty: true) mix_curve: str = ""
+    @std.Json(raw: true, omit_empty: true) param_curve: str = ""
 }
 
 @derive(std.Json)
@@ -465,6 +466,7 @@ pub fn mix_op(s: Studio, c: MixCtl, v: f32) -> str {
     if c.kind == MC_FX {
         let chain = mix_effects(s,c.track)
         if c.index >= chain.len() { return "" }
+        if c.field == MX_MIX && stock_has_curve(chain[c.index]) { return "" }
         let key = match c.field { 0 => "mix", 1 => "amount", 2 => "tone", _ => "time" }
         return stock_insert(c.track,c.index,"\"${key}\":${num(value)}")
     }

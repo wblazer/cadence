@@ -144,11 +144,13 @@ fn eq_editor(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl,
         let k = d.params[freq]
         let size = q.w*std.f32.ln(k.high/k.low)/span
         let top = if cut { 1.0 } else { q.h*(d.params[gain].high-d.params[gain].low)/40.0 }
-        h.push(MixHit { a: intersect(target,p.clip), act: MA_EQ, ctl: MixCtl { field: freq.to_u32(), ..c }, n, id: gain, size, top })
+        let bound = cut && stock_motion(e).key == k.key
+        if bound { let _ = mix_target(p,mut h,target,MA_LANE,0u64,freq+1) }
+        else { h.push(MixHit { a: intersect(target,p.clip), act: MA_EQ, ctl: MixCtl { field: freq.to_u32(), ..c }, n, id: gain, size, top }) }
         let over = hot(p,target) && !s.mix.drag
         if active { mix_line(mut p,x,q.y,x,q.y+q.h,blend(BG,MINT,0.37),1.0) }
         circle(mut p,x,y,if active || over { 7.0 } else { 5.0 },if active || over { WHITE } else if cut && values[gain] == 0.0 { MUTED } else { MINT })
-        circle(mut p,x,y,if active || over { 5.5 } else { 3.4 },if active { MINT } else { BG })
+        circle(mut p,x,y,if active || over { 5.5 } else { 3.4 },if bound { LILAC } else if active { MINT } else { BG })
         if active {
             let row = (area.h-31.0)/3.0
             let col = (width-8.0)*0.5

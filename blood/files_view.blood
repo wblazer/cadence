@@ -105,7 +105,8 @@ pub fn files_list_rect(s: Studio, a: ui.Rect) -> ui.Rect {
 pub fn files_grid(s: Studio, list: ui.Rect) -> (u64, f32) {
     if s.files.mode == "agent" { return (1, 22.0) }
     if s.files.mode == "link_score" { return (1, 19.0) }
-    if s.files.dir == FILES_STUDIO || s.files.dir == FILES_TEMPLATES { return (if list.w > 440.0 { 2 } else { 1 }, 74.0) }
+    if s.files.dir == FILES_STUDIO { return (if list.w >= 590.0 { 2 } else { 1 }, 70.0) }
+    if s.files.dir == FILES_TEMPLATES { return (if list.w > 440.0 { 2 } else { 1 }, 74.0) }
     (1, 40.0)
 }
 
