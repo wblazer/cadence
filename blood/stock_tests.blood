@@ -1,5 +1,51 @@
 namespace cadence
 
+test "Analyze compares only on request, polls its own job and dismisses from a compact tab" {
+    let s = stock_fixture()
+    s.width = 320.0
+    s.height = 360.0
+    s.outbox.clear()
+    let pulse: [u8] = "{\"kind\":\"pulse\",\"generation\":17,\"track\":4,\"output\":\"streaming\",\"sample_rate\":48000,\"match\":{\"pinned\":true,\"start\":8,\"end\":16,\"a_lufs\":-16.5}}"
+    let _ = incoming(mut s,pulse)
+    mix_open(mut s,MO_SCAN,4)
+    compare_act(mut s,0)
+    assert s.outbox.len() == 1 && s.outbox[0].contains("\"step\":\"status\"")
+    s.result = "{\"kind\":\"result\",\"id\":${s.mix.compare.serial},\"generation\":17,\"ok\":true,\"data\":{\"pinned\":true,\"start\":8,\"end\":16,\"a_lufs\":-16.5}}"
+    let _ = mix_answer(mut s)
+    s.live.beat = 36.0
+    compare_act(mut s,2)
+    assert s.outbox[1].contains("\"step\":\"prepare\"") && !s.outbox[1].contains("start")
+    s.result = "{\"kind\":\"result\",\"id\":${s.mix.compare.serial},\"generation\":17,\"ok\":true,\"data\":{\"pending\":true,\"job\":49,\"pinned\":true}}"
+    let _ = mix_answer(mut s)
+    s.now += 250000000u64
+    compare_tick(mut s)
+    assert s.outbox[2].contains("\"step\":\"poll\",\"job\":49") && !s.mix.scan.busy
+    s.result = "{\"kind\":\"result\",\"id\":${s.mix.compare.serial},\"generation\":17,\"ok\":true,\"data\":{\"pinned\":true,\"ready\":true,\"a_lufs\":-16.5,\"b_lufs\":-12.5,\"b_trim_db\":-4.0}}"
+    let _ = mix_answer(mut s)
+    assert s.outbox.len() == 3
+    s.live.sample_rate = 44100
+    compare_act(mut s,3)
+    assert s.outbox.len() == 3 && compare_block(s,true).contains("48 kHz")
+    s.live.sample_rate = 48000
+    compare_act(mut s,3)
+    assert s.outbox[3].contains("\"step\":\"play\",\"side\":\"a\"")
+    s.result = "{\"kind\":\"result\",\"id\":${s.mix.compare.serial},\"generation\":17,\"ok\":true,\"data\":{\"pinned\":true,\"ready\":true,\"playing\":true,\"side\":\"a\"}}"
+    let _ = mix_answer(mut s)
+    let hits = mix_hits(s,roll_area(),Input { kind: MOVE })
+    let active = 0u64
+    for h in hits {
+        if h.act != MA_COMPARE { continue }
+        assert h.a.x >= 0.0 && h.a.y >= 0.0 && h.a.x+h.a.w <= s.width && h.a.y+h.a.h <= s.height
+        if h.n >= 3u64 && h.n <= 5u64 { active += 1 }
+    }
+    assert active == 3
+    compare_act(mut s,4)
+    assert s.outbox[4].contains("\"step\":\"switch\",\"side\":\"b\"")
+    let _ = mix_pop_key(mut s,Input { kind: KEY, ctrl: true, key: 49 })
+    assert s.outbox[5].contains("\"step\":\"dismiss\"") && s.tab == 0 && s.mix.pop == 0
+    for op in s.outbox { assert op.contains("\"action\":\"match\"") && !op.contains("audio") && !op.contains("edits") }
+}
+
 test "Slice to Chop sends only the selected clip and pad limit at the displayed revision" {
     let s = roll_tape(1.0,false)
     let v = roll_wave(s,roll_area())

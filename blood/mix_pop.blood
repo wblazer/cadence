@@ -26,6 +26,7 @@ fn mix_ask_files(mut s: Studio) {
 /// Take answers addressed to this panel and leave everything else alone.
 fn mix_answer(mut s: Studio) -> bool {
     let head = std.json.decode<Packet>(s.result) ?? Packet {}
+    if head.id == s.mix.compare.serial { compare_answer(mut s,head); return true }
     if head.id == MIX_SCAN { scan_answer(mut s,head); return true }
     if mix_rack_answer(mut s,head.id,head.ok) { mix_rack_sync(mut s); return true }
     if head.id == MIX_LIBRARY {
@@ -86,6 +87,7 @@ fn mix_answer(mut s: Studio) -> bool {
 fn mix_here(s: Studio) -> u64 { if s.mix.pop >= MO_ROUTE && s.mix.pop <= MO_GROUP { s.mix.strip } else { s.track } }
 
 pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
+    if s.mix.pop == MO_SCAN { compare_leave(mut s) }
     if s.mix.drag { mix_drop(mut s) }
     s.mix.back = if s.mix.pop == MO_ROUTE && pop > MO_ROUTE && pop <= MO_GROUP { MO_ROUTE } else if s.mix.pop == MO_SAVED && pop == MO_SAVE { MO_SAVED } else { 0u32 }
     if pop == MO_CHAIN_SAVE && (s.mix.pop == MO_CHAINS || s.mix.pop == MO_MY_CHAINS) { s.mix.back = MO_MY_CHAINS }
@@ -122,6 +124,7 @@ pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
 }
 
 pub fn mix_close(mut s: Studio) {
+    if s.mix.pop == MO_SCAN { compare_leave(mut s) }
     if s.mix.drag { mix_drop(mut s) }
     if s.mix.back != 0u32 && s.mix.pop != s.mix.back {
         s.mix.pop = s.mix.back
@@ -213,6 +216,11 @@ fn mix_pop_rect(s: Studio, w: ui.Rect) -> ui.Rect {
     let pop = s.mix.pop
     if pop == MO_CHOICE { return stock_choice_rect(s,w) }
     if pop == MO_SCAN {
+        if s.mix.compare.open {
+            let width = minf(544.0,w.w-20.0)
+            let height = minf(346.0,w.h-20.0)
+            return r(w.x+(w.w-width)*0.5,w.y+(w.h-height)*0.5,width,height)
+        }
         let width = minf(720.0,w.w-20.0)
         let height = minf(if width < 580.0 { 590.0 } else { 478.0 },w.h-20.0)
         return r(w.x+(w.w-width)*0.5,w.y+(w.h-height)*0.5,width,height)
@@ -264,14 +272,19 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
         mix_line(mut p,b.x+11.5,b.y+14.0,b.x+16.0,b.y+18.5,ink,1.7)
         x += 30.0
     }
-    text(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),if shelf_open(pop) { shelf_title(s) } else if pop == MO_KEY && s.mix.keying { "Detector key" } else { mix_pop_title(pop) },WHITE,14.0,2)
+    if pop == MO_SCAN {
+        let label = if s.mix.compare.open { "Compare · Master" } else if a.w < 410.0 { "Analyze" } else { mix_pop_title(pop) }
+        text(mut p,r(x,a.y+9.0,a.w-163.0,30.0),label,WHITE,14.0,2)
+        mix_chip(mut p,mut h,r(a.x+a.w-140.0,a.y+10.0,96.0,28.0),if s.mix.compare.open { "Measure" } else { "Compare" },MA_COMPARE,0u64,0u64,!s.mix.compare.open && s.live.pair is .Some(pair) && pair.pinned,MINT)
+    } else { text(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),if shelf_open(pop) { shelf_title(s) } else if pop == MO_KEY && s.mix.keying { "Detector key" } else { mix_pop_title(pop) },WHITE,14.0,2) }
     let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
     h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
     let over = hot(p,b)
     if over { fill(mut p,b,RULE,6.0) }
     mix_cross(mut p,b.x+14.0,b.y+14.0,if over { WHITE } else { DIM })
     let body = r(a.x+14.0,a.y+46.0,a.w-28.0,a.h-58.0)
-    if pop == MO_SCAN { scan_draw(mut p,mut h,s,body) }
+    if pop == MO_SCAN && s.mix.compare.open { compare_draw(mut p,mut h,s,body) }
+    else if pop == MO_SCAN { scan_draw(mut p,mut h,s,body) }
     else if shelf_open(pop) { shelf_draw(mut p,mut h,s,body) }
     else if pop == MO_ROUTE { mix_routing(mut p,mut h,s,body) }
     else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { mix_tracks(mut p,mut h,s,body) }
@@ -794,6 +807,10 @@ fn mix_pop_key(mut s: Studio, e: Input) -> bool {
     if s.mix.pop == MO_CHOICE { stock_choice_key(mut s,e); return true }
     if s.mix.pop == MO_SCAN {
         if e.key == ESC { mix_close(mut s) }
+        else if e.ctrl && e.key >= 49u32 && e.key <= 53u32 { tab_open(mut s,e.key-49u32) }
+        else if s.mix.compare.open {
+            if e.key == 32u32 && !e.repeat { compare_act(mut s,5u64) }
+        }
         else if e.key >= 49u32 && e.key <= 52u32 { scan_start(mut s,e.key.to_u64()-49u64) }
         else if e.key == UP_KEY || e.key == DOWN_KEY { scan_scroll(mut s,if e.key == UP_KEY { -45.0 } else { 45.0 }) }
         return true
