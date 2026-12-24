@@ -21,7 +21,7 @@ priv fn model_chain_cost(mut usage: ModelBudget, inserts: str) {
             usage.score += j_get(effect,"params").len()
             usage.fx += 3072
         }
-        let points = model_count(j_get(effect,"mix_curve"))
+        let points = model_count(j_get(effect,"mix_curve")) + model_count(j_get(j_get(effect,"param_curve"),"points"))
         usage.score += 16*points
         usage.fx += 12*points
         usage.fx += 512

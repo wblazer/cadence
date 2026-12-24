@@ -7,13 +7,14 @@ priv fn model_effect(input: str, fill: bool) -> str fails { ModelError } {
     let kind = j_str(input,"kind")
     if j_get(input,"bypass") != "" { model_bool(input,"bypass")? }
     if !model_in(kind,MODEL_FX) {
-        if fill { model_keys(input,"kind bypass mix params mix_curve")? }
+        if fill { model_keys(input,"kind bypass mix params mix_curve param_curve")? }
         if j_get(input,"mix") != "" { model_range(input,"mix",0.0,1.0)? }
         let params = model_params(kind,"effect","",j_get(input,"params"),fill)?
         if !fill { return input.clone() }
         let fx = "{\"kind\":${j_quote(kind)},\"bypass\":false,\"mix\":1.0,\"params\":$params}"
         let next = model_fields(fx,input,"bypass mix")
-        return j_set(next,"mix_curve",j_get(input,"mix_curve"))
+        next = j_set(next,"mix_curve",j_get(input,"mix_curve"))
+        return model_param_lane(next,input)?
     }
     if fill { model_keys(input,"kind bypass mix amount tone time mix_curve")? }
     for key in ["mix","amount","tone","time"] {

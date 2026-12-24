@@ -52,7 +52,7 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "plugin_rack" => "track plugins",
         "preset" => "track name",
         "inserts" => "track effects",
-        "insert" => "track index kind mix bypass params mix_curve amount tone time move_to remove",
+        "insert" => "track index kind mix bypass params mix_curve param_curve amount tone time move_to remove",
         "chain" => "track name append",
         "automate" => "track param points",
         "track" => "track name color muted solo gain trim_db pan reverb delay",

@@ -57,6 +57,11 @@ def device(row, kinds):
         check(number(p["min"]) and number(p["max"]) and p["min"] < p["max"], p)
         check(p.get("scale", "linear") in ("linear", "log"), p)
         check(p.get("scale") != "log" or p["min"] > 0, p)
+        if "automation" in p:
+            check(row["type"] == "effect" and p["automation"] == p.get("scale", "linear"), p)
+            check("choices" not in p and p.get("step") != 1, p)
+        if "requires" in p:
+            check("automation" in p and any(c["key"] == p["requires"] and c.get("choices") for c in row["params"]), p)
         if "step" in p:
             check(number(p["step"]) and p["step"] >= 0, p)
         if "group" in p:
