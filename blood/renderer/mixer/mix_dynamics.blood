@@ -1,0 +1,188 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct MixEnvelope {
+    control: f64 = 0.0
+    gain: f32 = 1.0
+    power: [f32; 2] = [0.0; 2]
+    held: f32 = 0.0
+    previous: f32 = 0.0
+    age: u64 = 0
+    sense: [MixFilter; 2] = [MixFilter {}; 2]
+    program: [MixFilter; 2] = [MixFilter {}; 2]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixDynamics {
+    env: MixEnvelope = MixEnvelope {}
+    poles: MixCoeffs = MixCoeffs {}
+    coefficient: f32 = 0.0
+    attack: f64 = 0.0
+    release: f64 = 0.0
+    integration: f32 = 0.0
+    hold: u64 = 0
+    input: f32 = 1.0
+    threshold: f32 = 1.0
+    onset: f32 = 1.0
+    slope: f32 = 0.0
+    knee: f32 = 0.0
+    depth: f32 = 0.0
+    makeup: f32 = 1.0
+    source: u8 = 0
+    listen: u8 = 0
+    mode: u8 = 0
+    rms: u8 = 0
+}
+
+priv fn mix_rate(ms: f32, sr: f32) -> f64 needs { MixMath } {
+    -MixMath.expm1(-1000.0 / (ms.to_f64() * sr.to_f64()))
+}
+
+priv fn mix_dynamics_init(mut d: MixDynamics, kind: u8, p: std.json.DocNode, sr: f32) needs { Math, MixMath } {
+    if kind == MIX_CLIP || kind == MIX_LIMIT {
+        d.input = mix_db(mix_param(p, "input_db", 0.0, -18.0, 24.0))
+        d.threshold = mix_db(mix_param(p, "ceiling_db", -1.0, -18.0, 0.0))
+        if kind == MIX_CLIP {
+            d.knee = mix_param(p, "softness", 40.0, 0.0, 100.0) * 0.01
+            d.makeup = mix_db(mix_param(p, "trim_db", 0.0, -18.0, 18.0))
+        } else {
+            d.hold = (sr * 0.004).ceil().to_u64()
+            d.release = mix_rate(mix_param(p, "release_ms", 90.0, 10.0, 1500.0), sr)
+        }
+        return
+    }
+    d.source = flag(mix_param(p, "external", 0.0, 0.0, 1.0) >= 0.5)
+    d.listen = flag(mix_param(p, "listen", 0.0, 0.0, 1.0) >= 0.5)
+    let bus = kind == MIX_BUS
+    if bus {
+        let cut = mix_param(p, "key_hz", 70.0, 0.0, 500.0)
+        if cut > 0.0 { d.poles = mix_poles(mix_warp(cut, sr), 1.41421356) }
+        d.makeup = mix_db(mix_param(p, "makeup_db", 0.0, -18.0, 18.0))
+        d.rms = flag(mix_param(p, "detector", 0.0, 0.0, 1.0) >= 0.5)
+        d.integration = mix_rate(6.0, sr).to_f32()
+    } else {
+        let hz = mix_param(p, "freq_hz", 6500.0, 25.0, 20000.0)
+        let q = mix_param(p, "q", 1.5, 0.2, 16.0)
+        let g = mix_warp(hz, sr)
+        d.mode = 1 + mix_param(p, "mode", 0.0, 0.0, 2.0).round().to_u8()
+        d.poles = mix_poles(g, 1.0 / q)
+        d.coefficient = g / (1.0 + g)
+    }
+    d.hold = (sr * (if bus { 0.006f32 } else { 0.002f32 })).ceil().to_u64()
+    d.attack = mix_rate(mix_param(p, "attack_ms", if bus { 20.0 } else { 1.0 }, 0.05, 200.0), sr)
+    d.release = mix_rate(mix_param(p, "release_ms", if bus { 150.0 } else { 70.0 }, 8.0, 2500.0), sr)
+    d.knee = mix_param(p, "knee_db", 6.0, 0.0, 24.0)
+    d.depth = mix_param(p, "range_db", if bus { 18.0 } else { 6.0 }, 0.0, 48.0)
+    d.slope = 1.0 - 1.0 / mix_param(p, "ratio", if bus { 2.0 } else { 4.0 }, 1.0, 30.0)
+    let db = mix_param(p, "threshold_db", if bus { -18.0 } else { -27.0 }, -72.0, 0.0)
+    d.threshold = mix_db(db)
+    d.onset = mix_db(db - d.knee * 0.5)
+}
+
+priv fn mix_dynamics_reset(mut d: MixDynamics) {
+    d.env = MixEnvelope {}
+}
+
+@inline
+priv fn mix_hold(mut h: MixEnvelope, value: f32, samples: u64) -> f32 {
+    if h.age == samples {
+        h.age = 0
+        h.previous = h.held
+        h.held = 0.0
+    }
+    h.age += 1
+    h.held = h.held.max(value)
+    h.held.max(h.previous)
+}
+
+priv fn mix_reduction(level: f32, onset: f32, threshold: f32, slope: f32, knee: f32, depth: f32) -> f32 needs { MixMath } {
+    if level <= onset || slope == 0.0 || depth == 0.0 { return 0.0 }
+    let excess = 8.685889638f32 * MixMath.log1p((level / threshold).to_f64() - 1.0).to_f32()
+    if excess < 0.5 * knee && knee > 0.0 {
+        let v = excess + 0.5 * knee
+        excess = v * v / (2.0 * knee)
+    }
+    (slope * excess).min(depth)
+}
+
+priv fn mix_compress(mut d: MixDynamics, x: [f32; 2], key: [f32; 2]) -> [f32; 2] needs { Math, MixMath } {
+    let detect = if d.source != 0 { key } else { x }
+    if d.poles.k != 0.0 {
+        for c in 0u64..2u64 {
+            let f = mix_filter(mut d.env.sense[c], detect[c], d.poles)
+            detect[c] = if d.mode == 0 { f[2] } else { d.poles.k * f[1] }
+        }
+    }
+    if d.listen != 0 { return detect }
+    let level = 0.0f32
+    if d.rms != 0 {
+        for c in 0u64..2u64 {
+            let v = detect[c]
+            d.env.power[c] = flush(lerp(d.env.power[c], v * v, d.integration))
+        }
+        level = d.env.power[0].max(d.env.power[1]).sqrt()
+    } else {
+        level = mix_hold(mut d.env, mix_peak(detect), d.hold)
+    }
+    let target = mix_reduction(level, d.onset, d.threshold, d.slope, d.knee, d.depth).to_f64()
+    let k = if target > d.env.control { d.attack } else { d.release }
+    d.env.control += k * (target - d.env.control)
+    if d.env.control < 1e-9 { d.env.control = 0.0 }
+    let gain = mix_db(-d.env.control.to_f32())
+    d.env.gain = gain
+    if d.mode == 0 || d.mode == 3 {
+        let scale = gain * d.makeup
+        return [scale * x[0], scale * x[1]]
+    }
+    let y = x
+    for c in 0u64..2u64 {
+        let band = 0.0f32
+        if d.mode == 1 {
+            band = if d.source == 0 { detect[c] } else { d.poles.k * mix_filter(mut d.env.program[c], x[c], d.poles)[1] }
+        } else {
+            let old = d.env.program[c].ic1
+            let low = old + d.coefficient * (x[c] - old)
+            d.env.program[c].ic1 = flush(2.0 * low - old)
+            band = x[c] - low
+        }
+        y[c] += (gain - 1.0) * band
+    }
+    y
+}
+
+priv fn mix_clip(d: MixDynamics, x: [f32; 2]) -> [f32; 2] {
+    let k = d.threshold * d.knee
+    let start = d.threshold - k
+    let y = x
+    for i in 0u64..2u64 {
+        let v = x[i] * d.input
+        let mag = v.abs()
+        if mag >= d.threshold + k {
+            mag = d.threshold
+        } else if mag > start {
+            let t = (mag - start) / (2.0 * k)
+            mag = start + k * t * (2.0 + t * t * (t - 2.0))
+        }
+        y[i] = (if v < 0.0 { -mag } else { mag }) * d.makeup
+    }
+    y
+}
+
+priv fn mix_limit_gain(mut d: MixDynamics, peak: f32, ceiling: f32) -> f32 {
+    let held = mix_hold(mut d.env, peak, d.hold)
+    let target = ((held - ceiling) / held.max(ceiling)).max(0.0).to_f64()
+    if target >= d.env.control { d.env.control = target }
+    else { d.env.control += (target - d.env.control) * d.release }
+    if d.env.control < 1e-10 { d.env.control = 0.0 }
+    d.env.gain = (1.0 - d.env.control).to_f32().min(ceiling / held.max(ceiling))
+    d.env.gain
+}
+
+priv fn mix_limit(mut d: MixDynamics, x: [f32; 2]) -> [f32; 2] {
+    let peak = mix_peak(x) * d.input
+    let ceiling = d.threshold
+    let g = mix_limit_gain(mut d, peak, ceiling) * d.input
+    [clamp(x[0] * g, -ceiling, ceiling), clamp(x[1] * g, -ceiling, ceiling)]
+}

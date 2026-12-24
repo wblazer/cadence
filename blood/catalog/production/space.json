@@ -1,0 +1,118 @@
+{
+  "devices": [
+    {
+      "type": "effect", "kind": "atrium", "name": "Atrium", "category": "Reverb",
+      "about": "Stereo room, plate, hall or slow bloom. Early fades from tail to reflections. Duck clears space for the dry phrase.",
+      "params": [
+        {"group":"Space","key":"mode","name":"Space","min":0,"max":3,"default":1,"unit":"","step":1,"choices":["Room","Plate","Hall","Bloom"]},
+        {"group":"Space","key":"predelay_ms","name":"Pre-delay","min":0,"max":200,"default":24,"unit":"ms"},
+        {"group":"Space","key":"decay_s","name":"Decay","min":0.18,"max":12,"default":1.8,"unit":"s","scale":"log"},
+        {"group":"Space","key":"size","name":"Size","min":0,"max":1,"default":0.55,"unit":""},
+        {"group":"Shape","key":"early","name":"Early","min":0,"max":1,"default":0.24,"unit":""},
+        {"group":"Shape","key":"diffusion","name":"Diffusion","min":0,"max":1,"default":0.78,"unit":""},
+        {"group":"Shape","key":"low_cut_hz","name":"Low cut","min":20,"max":1200,"default":160,"unit":"Hz","scale":"log"},
+        {"group":"Shape","key":"damping_hz","name":"Damping","min":600,"max":20000,"default":7400,"unit":"Hz","scale":"log"},
+        {"group":"Movement","key":"motion","name":"Motion","min":0,"max":1,"default":0.32,"unit":""},
+        {"group":"Movement","key":"width","name":"Width","min":0,"max":1.5,"default":1,"unit":""},
+        {"group":"Movement","key":"duck","name":"Duck","min":0,"max":1,"default":0,"unit":""}
+      ]
+    },
+    {
+      "type": "effect", "kind": "relay", "name": "Relay", "category": "Delay",
+      "about": "Dual taps or a mono throw that bounces left to right. Sync uses note values, Free uses milliseconds. Each side tops out at 2 s. Duck fades repeats under the source.",
+      "params": [
+        {"group":"Timing","key":"mode","name":"Mode","min":0,"max":1,"default":1,"unit":"","step":1,"choices":["Dual","Ping Pong"]},
+        {"group":"Timing","key":"clock","name":"Clock","min":0,"max":1,"default":0,"unit":"","step":1,"choices":["Sync","Free"]},
+        {"group":"Timing","key":"left","name":"Left","min":0,"max":8,"default":5,"unit":"","step":1,"choices":["1/32","1/16T","1/16","1/8T","1/8","1/8.","1/4","1/4.","1/2"]},
+        {"group":"Timing","key":"right","name":"Right","min":0,"max":8,"default":4,"unit":"","step":1,"choices":["1/32","1/16T","1/16","1/8T","1/8","1/8.","1/4","1/4.","1/2"]},
+        {"group":"Timing","key":"left_ms","name":"Free L","min":5,"max":2000,"default":96,"unit":"ms","scale":"log"},
+        {"group":"Timing","key":"right_ms","name":"Free R","min":5,"max":2000,"default":122,"unit":"ms","scale":"log"},
+        {"group":"Repeats","key":"feedback","name":"Feedback","min":0,"max":0.9,"default":0.42,"unit":""},
+        {"group":"Repeats","key":"low_cut_hz","name":"Low cut","min":20,"max":1600,"default":175,"unit":"Hz","scale":"log"},
+        {"group":"Repeats","key":"high_cut_hz","name":"High cut","min":500,"max":20000,"default":5400,"unit":"Hz","scale":"log"},
+        {"group":"Repeats","key":"drive_db","name":"Drive","min":0,"max":30,"default":3,"unit":"dB"},
+        {"group":"Repeats","key":"drift","name":"Drift","min":0,"max":1,"default":0,"unit":""},
+        {"group":"Return","key":"duck","name":"Duck","min":0,"max":1,"default":0.25,"unit":""},
+        {"group":"Return","key":"release_ms","name":"Release","min":30,"max":1200,"default":180,"unit":"ms","scale":"log"},
+        {"group":"Return","key":"width","name":"Width","min":0,"max":1.5,"default":1,"unit":""}
+      ]
+    },
+    {
+      "type": "effect", "kind": "silk", "name": "Silk", "category": "Modulation",
+      "about": "Six moving voices. Spread offsets left and right sweeps. Keep Mix low for a centered lead or raise it for ensemble motion.",
+      "params": [
+        {"group":"Ensemble","key":"rate_hz","name":"Rate","min":0.03,"max":4,"default":0.36,"unit":"Hz","scale":"log"},
+        {"group":"Ensemble","key":"depth_ms","name":"Depth","min":0,"max":8,"default":1.6,"unit":"ms"},
+        {"group":"Ensemble","key":"spread","name":"Spread","min":0,"max":1,"default":0.78,"unit":""},
+        {"group":"Ensemble","key":"width","name":"Width","min":0,"max":1.5,"default":1,"unit":""},
+        {"group":"Ensemble","key":"low_cut_hz","name":"Low cut","min":20,"max":1200,"default":140,"unit":"Hz","scale":"log"}
+      ]
+    },
+    {
+      "type": "effect", "kind": "oxide", "name": "Oxide", "category": "Color",
+      "about": "Two-band saturation. Focus splits the bands. Turn Weight up to push lows or down to roughen the top. Bias adds even harmonics.",
+      "params": [
+        {"group":"Color","key":"drive_db","name":"Drive","min":0,"max":36,"default":13,"unit":"dB"},
+        {"group":"Color","key":"bias","name":"Bias","min":0,"max":1,"default":0.25,"unit":""},
+        {"group":"Color","key":"focus_hz","name":"Focus","min":60,"max":6000,"default":420,"unit":"Hz","scale":"log"},
+        {"group":"Color","key":"weight","name":"Weight","min":0,"max":1,"default":0.56,"unit":""},
+        {"group":"Color","key":"output_db","name":"Output","min":-24,"max":12,"default":0,"unit":"dB"}
+      ]
+    }
+  ],
+  "presets": [],
+  "chains": [
+    {"name":"Velvet Plate","category":"Vocals","effects":[
+      {"kind":"atrium","mix":0.21,"params":{"mode":1,"predelay_ms":52,"decay_s":1.82,"early":0.1,"damping_hz":8300,"low_cut_hz":230,"motion":0.32,"duck":0.44}}
+    ]},
+    {"name":"Close Slap","category":"Vocals","effects":[
+      {"kind":"relay","mix":0.18,"params":{"mode":0,"clock":1,"left_ms":87,"right_ms":111,"feedback":0.09,"high_cut_hz":4100,"low_cut_hz":250,"drive_db":8,"drift":0.1,"duck":0.16,"width":0.77}}
+    ]},
+    {"name":"Last Word","category":"Vocals","effects":[
+      {"kind":"relay","mix":0.32,"params":{"left":5,"right":4,"feedback":0.5,"low_cut_hz":280,"high_cut_hz":5800,"duck":0.83,"release_ms":96,"width":0.8}},
+      {"kind":"atrium","mix":0.12,"params":{"mode":1,"predelay_ms":33,"decay_s":1.35,"low_cut_hz":260,"early":0.12,"duck":0.3}}
+    ]},
+    {"name":"Cinder Room","category":"Drums","effects":[
+      {"kind":"oxide","mix":0.62,"params":{"drive_db":18,"weight":0.28,"bias":0.48,"focus_hz":280,"output_db":-1.6}},
+      {"kind":"atrium","mix":0.17,"params":{"mode":0,"predelay_ms":6,"decay_s":0.46,"size":0.36,"early":0.6,"motion":0,"low_cut_hz":185,"damping_hz":5900,"width":0.88}}
+    ]},
+    {"name":"Snare Chrome","category":"Drums","effects":[
+      {"kind":"atrium","mix":0.27,"params":{"mode":1,"predelay_ms":16,"decay_s":0.83,"size":0.44,"early":0.18,"diffusion":0.95,"low_cut_hz":350,"damping_hz":11500,"motion":0.1}}
+    ]},
+    {"name":"Bass Filament","category":"Bass","effects":[
+      {"kind":"oxide","mix":0.74,"params":{"drive_db":23,"weight":0.18,"bias":0.54,"focus_hz":165,"output_db":-2.3}}
+    ]},
+    {"name":"Broken Tweed","category":"Guitar","effects":[
+      {"kind":"oxide","mix":0.88,"params":{"drive_db":27,"weight":0.42,"bias":0.8,"focus_hz":780,"output_db":-1}},
+      {"kind":"atrium","mix":0.16,"params":{"mode":0,"predelay_ms":10,"decay_s":0.75,"early":0.55,"size":0.37,"low_cut_hz":175,"damping_hz":4850,"width":0.7,"motion":0.04}}
+    ]},
+    {"name":"Wide Double","category":"Guitar","effects":[
+      {"kind":"silk","mix":0.29,"params":{"rate_hz":0.22,"depth_ms":1.18,"spread":0.84,"width":1.32,"low_cut_hz":190}}
+    ]},
+    {"name":"Reed Ensemble","category":"Keys","effects":[
+      {"kind":"silk","mix":0.38,"params":{"rate_hz":0.61,"depth_ms":2.05,"spread":0.65,"width":1.15,"low_cut_hz":125}}
+    ]},
+    {"name":"Tidal Glass","category":"Synth","effects":[
+      {"kind":"silk","mix":0.28,"params":{"rate_hz":0.17,"depth_ms":3.7,"spread":0.92,"low_cut_hz":190}},
+      {"kind":"atrium","mix":0.39,"params":{"mode":3,"predelay_ms":42,"decay_s":5.9,"size":0.86,"early":0.06,"low_cut_hz":245,"damping_hz":5800,"motion":0.62,"width":1.14,"duck":0.18}}
+    ]},
+    {"name":"Dotted Motor","category":"Synth","effects":[
+      {"kind":"relay","mix":0.29,"params":{"mode":0,"left":5,"right":3,"feedback":0.39,"low_cut_hz":220,"high_cut_hz":7500,"drive_db":1,"duck":0.21,"release_ms":110}}
+    ]},
+    {"name":"Brick Return","category":"Returns","effects":[
+      {"kind":"atrium","mix":1,"params":{"mode":0,"predelay_ms":3,"decay_s":0.62,"size":0.49,"early":0.48,"motion":0.03,"damping_hz":4500,"low_cut_hz":125,"width":0.92}}
+    ]},
+    {"name":"Vocal Plate Return","category":"Returns","effects":[
+      {"kind":"atrium","mix":1,"params":{"mode":1,"predelay_ms":41,"decay_s":2.15,"early":0.14,"diffusion":0.9,"low_cut_hz":260,"damping_hz":8900,"motion":0.29,"duck":0.38}}
+    ]},
+    {"name":"Concert Return","category":"Returns","effects":[
+      {"kind":"atrium","mix":1,"params":{"mode":2,"predelay_ms":28,"decay_s":2.85,"size":0.78,"early":0.35,"diffusion":0.74,"low_cut_hz":110,"damping_hz":6200,"motion":0.17,"width":1.08}}
+    ]},
+    {"name":"Afterglow Return","category":"Returns","effects":[
+      {"kind":"atrium","mix":1,"params":{"mode":3,"predelay_ms":60,"decay_s":7.4,"size":0.93,"early":0.02,"diffusion":0.91,"low_cut_hz":260,"damping_hz":4300,"motion":0.75,"width":1.15,"duck":0.32}}
+    ]},
+    {"name":"Dub Return","category":"Returns","effects":[
+      {"kind":"relay","mix":1,"params":{"mode":1,"left":5,"right":5,"feedback":0.73,"low_cut_hz":250,"high_cut_hz":3100,"drive_db":16,"drift":0.44,"duck":0.17,"release_ms":240,"width":0.86}}
+    ]}
+  ]
+}

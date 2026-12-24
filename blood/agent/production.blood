@@ -1,0 +1,129 @@
+namespace host
+
+fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
+    if key == "track" && host_one_of(op,["insert","inserts","chain"]) { return "{\"type\":[\"integer\",\"null\"],\"minimum\":1,\"description\":\"Track ID; omit or null for Master\"}" }
+    let unit = "{\"type\":\"number\",\"minimum\":0,\"maximum\":1}"
+    let params = "{\"type\":\"object\",\"additionalProperties\":{\"type\":\"number\"},\"description\":\"Device-specific keys in real units. Read production by kind. Choices use zero-based numeric indices.\"}"
+    if op == "insert" || op == "inserts" {
+        let curve = "{\"type\":\"array\",\"maxItems\":4096,\"description\":\"Absolute wet fraction, ascending song beats. [] clears the curve.\",\"items\":{\"type\":\"object\",\"required\":[\"beat\",\"value\"],\"additionalProperties\":false,\"properties\":{\"beat\":{\"type\":\"number\",\"minimum\":0},\"value\":$unit}}}"
+        if key == "mix_curve" { return curve }
+        if host_one_of(key,["mix","amount","tone","time"]) { return unit }
+        if key == "index" || key == "move_to" { return "{\"type\":\"integer\",\"minimum\":0,\"maximum\":5}" }
+        if key == "params" { return params }
+        if key == "effects" {
+            return "{\"type\":\"array\",\"maxItems\":6,\"items\":{\"type\":\"object\",\"required\":[\"kind\"],\"additionalProperties\":false,\"properties\":{\"kind\":{\"type\":\"string\"},\"mix\":$unit,\"bypass\":{\"type\":\"boolean\"},\"params\":$params,\"mix_curve\":$curve,\"amount\":$unit,\"tone\":$unit,\"time\":$unit}}}"
+        }
+    }
+    if op == "patch" && key == "patch" {
+        let seconds = "{\"type\":\"number\",\"minimum\":0,\"maximum\":12,\"description\":\"Seconds\"}"
+        return "{\"type\":\"object\",\"properties\":{\"instrument\":{\"type\":\"string\"},\"params\":$params,\"tone\":$unit,\"resonance\":$unit,\"motion\":$unit,\"morph\":$unit,\"width\":$unit,\"attack\":{\"type\":\"number\",\"minimum\":0,\"maximum\":10,\"description\":\"Seconds\"},\"decay\":$seconds,\"sustain\":$unit,\"release\":$seconds,\"sample_source\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"For sampler or chop: audio source ID from this track, not clip ID. Omit for an embedded sample.\"},\"sample_start\":$unit,\"sample_end\":$unit}}"
+    }
+    if op == "automate" && key == "param" { return "{\"enum\":[\"gain\",\"pan\",\"tone\",\"resonance\",\"morph\",\"motion\",\"width\",\"reverb\",\"delay\"]}" }
+    if op == "duck" && key == "sidechain" {
+        return "{\"type\":\"object\",\"required\":[\"source\"],\"properties\":{\"source\":{\"type\":\"integer\",\"minimum\":1},\"pre\":{\"type\":\"boolean\",\"default\":true},\"threshold_db\":{\"type\":\"number\",\"minimum\":-72,\"maximum\":0,\"default\":-30},\"ratio\":{\"type\":\"number\",\"minimum\":1,\"maximum\":40,\"default\":6},\"depth_db\":{\"type\":\"number\",\"minimum\":0,\"maximum\":48,\"default\":9},\"attack_ms\":{\"type\":\"number\",\"minimum\":0.1,\"maximum\":200,\"default\":3},\"release_ms\":{\"type\":\"number\",\"minimum\":5,\"maximum\":3000,\"default\":160}}}"
+    }
+    if op == "send" && key == "db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12}" }
+    if op == "track" || op == "master" {
+        if key == "gain" { return "{\"type\":\"number\",\"minimum\":0,\"maximum\":2,\"description\":\"Linear amplitude\"}" }
+        if key == "pan" { return "{\"type\":\"number\",\"minimum\":-1,\"maximum\":1}" }
+        if key == "reverb" || key == "delay" { return unit }
+    }
+    fallback.clone()
+}
+
+priv fn agent_slot_summary(slots: str) -> str {
+    let out: Vec<str> = []
+    for slot in j_items(slots) {
+        let row = agent_pick(slot,"kind bypass mix")
+        row = j_set(row,"index","${out.len()}")
+        let points = j_items(j_get(slot,"mix_curve")).len()
+        if points > 0 { row = j_set(row,"wet_points","$points") }
+        out.push(move row)
+    }
+    j_array(out)
+}
+
+fn agent_mix(h: Host, cmd: str) -> Reply {
+    let id = j_u64(cmd,"track")
+    let offset = j_u64(cmd,"offset")
+    let size = agent_limit(cmd,16)
+    let rows: Vec<str> = []
+    let tracks = j_items(j_get(h.project,"tracks"))
+    let page: Vec<str> = []
+    if id == 0 { page = agent_page(tracks,offset,size) } else {
+        if offset != 0 || j_get(cmd,"limit") != "" { return Reply { error: "Choose a track or page, not both" } }
+        let t = j_find(j_get(h.project,"tracks"),id)
+        if t == "" { return Reply { error: "No such track" } }
+        page.push(move t)
+    }
+    for t in page {
+        let patch = j_get(t,"patch")
+        let row = agent_pick(t,"id name gain pan muted solo reverb delay routing print_source sample_source")
+        row = j_set(row,"instrument",j_get(patch,"instrument"))
+        let lanes: Vec<str> = []
+        for a in j_items(j_get(t,"automation")) { lanes.push(j_get(a,"param")) }
+        row = j_set(row,"automated",j_array(lanes))
+        let plugins: Vec<str> = []
+        for p in j_items(j_get(t,"plugins")) { plugins.push(agent_pick(p,"name kind bypass")) }
+        if !plugins.is_empty() { row = j_set(row,"plugins",j_array(plugins)) }
+        if id != 0 {
+            row = j_set(row,"patch",j_get(agent_read_track(h,t,agent_media(h)),"patch"))
+            row = j_set(row,"inserts",agent_get(t,"inserts","[]"))
+        } else {
+            row = j_set(row,"slots",agent_slot_summary(j_get(t,"inserts")))
+        }
+        rows.push(move row)
+    }
+    let next = if id != 0 { "null" } else { agent_next(tracks.len(),offset,size) }
+    let master = j_get(h.project,"master")
+    let inserts = agent_get(h.project,"inserts","[]")
+    Reply { data: "{\"master\":$master,\"inserts\":$inserts,\"tracks\":${j_array(rows)},\"total\":${tracks.len()},\"next_offset\":$next}" }
+}
+
+priv fn agent_sound_summary(group: str, source: str) -> str {
+    if group == "songs" { return j_set(source,"type",if j_bool(source,"template") { "\"template\"" } else { "\"song\"" }) }
+    if group == "presets" { return j_set(source,"type","\"preset\"") }
+    if group == "devices" { return agent_pick(source,"type name kind category about") }
+    let kinds: Vec<str> = []
+    for fx in j_items(j_get(source,"effects")) { kinds.push(j_get(fx,"kind")) }
+    let row = j_set(agent_pick(source,"name category about"),"type","\"chain\"")
+    j_set(row,"kinds",j_array(kinds))
+}
+
+fn agent_sounds(mut h: Host, cmd: str) -> Reply needs { StorageOS, std.sys.Env } {
+    let library = host_library(mut h)
+    if library.error != "" { return library }
+    let filter = j_str(cmd,"type")
+    let name = std.text.lower(j_str(cmd,"name").trim())
+    let words = std.text.split_whitespace(std.text.lower(j_str(cmd,"query")))
+    if words.len() > 12 { return Reply { error: "Search with up to twelve words" } }
+    let offset = j_u64(cmd,"offset")
+    let size = agent_limit(cmd,16)
+    let matches: Vec<str> = []
+    let total = 0u64
+    for group in ["presets","chains","devices","songs"] {
+        for source in j_items(j_get(library.data,group)) {
+            if name != "" && name != std.text.lower(j_str(source,"name")) { continue }
+            let row = agent_sound_summary(group,source)
+            if filter != "" && filter != j_str(row,"type") { continue }
+            if !words.is_empty() {
+                let text = std.text.lower("${j_str(row,"name")} ${j_str(row,"category")} ${j_str(row,"about")} ${j_str(row,"instrument")} ${j_str(row,"kind")} ${j_get(row,"kinds")}")
+                let keep = true
+                for word in words { if !text.contains(word) { keep = false; break } }
+                if !keep { continue }
+            }
+            total += 1
+            if total <= offset || matches.len() >= size { continue }
+            if name != "" {
+                if group == "presets" {
+                    let patch = model_preset(j_str(row,"name"))
+                    if patch != "" { row = j_set(row,"patch",patch) }
+                }
+                if group == "chains" { row = j_set(row,"effects",j_get(source,"effects")) }
+                if group == "devices" { row = source.clone() }
+            }
+            matches.push(move row)
+        }
+    }
+    Reply { data: "{\"matches\":${j_array(matches)},\"total\":$total,\"next_offset\":${agent_next(total,offset,size)}}" }
+}

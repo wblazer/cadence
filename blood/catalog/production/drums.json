@@ -1,0 +1,83 @@
+{
+  "devices": [
+    {
+      "type": "instrument", "kind": "alloy", "name": "Alloy", "category": "Drums",
+      "about": "One-shot kit. Tone brightens the hit, Resonance rings out the shell, Morph moves from electronic to skin, Motion varies each strike, Width spreads the kit. Hats 42/44/46 choke on the same track. Pad levels mute at −60 dB.",
+      "common": ["tone","resonance","morph","motion","width","lfo_rate"],
+      "params": [
+        {"group":"Kick","key":"kick_hz","name":"Pitch","min":32,"max":100,"default":50,"unit":"Hz"},
+        {"group":"Kick","key":"kick_ms","name":"Decay","min":120,"max":2100,"default":590,"unit":"ms","scale":"log"},
+        {"group":"Kick","key":"drop","name":"Drop","min":0,"max":1,"default":0.56,"unit":""},
+        {"group":"Kick","key":"knock","name":"Knock","min":0,"max":1,"default":0.62,"unit":""},
+        {"group":"Snare & clap","key":"snare_hz","name":"Pitch","min":105,"max":330,"default":185,"unit":"Hz"},
+        {"group":"Snare & clap","key":"snare_ms","name":"Decay","min":85,"max":1100,"default":410,"unit":"ms","scale":"log"},
+        {"group":"Snare & clap","key":"wire","name":"Wires","min":0,"max":1,"default":0.58,"unit":""},
+        {"group":"Snare & clap","key":"clap_ms","name":"Flam","min":4,"max":60,"default":24,"unit":"ms"},
+        {"group":"Brass","key":"hat_ms","name":"Closed","min":35,"max":480,"default":130,"unit":"ms","scale":"log"},
+        {"group":"Brass","key":"open_ms","name":"Open","min":130,"max":2400,"default":710,"unit":"ms","scale":"log"},
+        {"group":"Brass","key":"metal","name":"Metal","min":0,"max":1,"default":0.48,"unit":""},
+        {"group":"Finish","key":"tune","name":"Tune","min":-12,"max":12,"default":0,"unit":"st"},
+        {"group":"Finish","key":"tail","name":"Tails","min":0.35,"max":2,"default":1,"unit":"×"},
+        {"group":"Finish","key":"snap","name":"Snap","min":0,"max":1,"default":0.6,"unit":""},
+        {"group":"Finish","key":"drive","name":"Dirt","min":0,"max":1,"default":0,"unit":""},
+        {"group":"Finish","key":"room","name":"Room","min":0,"max":1,"default":0.17,"unit":""},
+        {"group":"Balance","key":"kick_db","name":"Kick","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"snare_db","name":"Snare / rim","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"clap_db","name":"Clap","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"hat_db","name":"Hats","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"cymbal_db","name":"Cymbals","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"tom_db","name":"Toms","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"perc_db","name":"Percussion","min":-60,"max":6,"default":0,"unit":"dB"},
+        {"group":"Balance","key":"level_db","name":"Kit level","min":-24,"max":12,"default":0,"unit":"dB"}
+      ]
+    },
+    {
+      "type": "instrument", "kind": "chop", "name": "Chop", "category": "Sampler",
+      "about": "Use a sampler source. Pads play equal slices from Root; Layers select by velocity; Variants vary by hit. Fixed ignores pitch. Morph shapes attack, Tone and Resonance filter. Gate follows ADSR. Choke at 0 lets tails overlap.",
+      "common": ["tone","resonance","morph","motion","width","lfo_rate","attack","decay","sustain","release"],
+      "params": [
+        {"group":"Source","key":"map","name":"Map","min":0,"max":5,"default":0,"unit":"","step":1,"choices":["Keys","Pads","Layers","Variants","One pad","Fixed"]},
+        {"group":"Source","key":"root","name":"Root","min":0,"max":127,"default":60,"unit":"","step":1},
+        {"group":"Source","key":"slices","name":"Slices","min":1,"max":64,"default":8,"unit":"","step":1},
+        {"group":"Source","key":"reverse","name":"Direction","min":0,"max":1,"default":0,"unit":"","step":1,"choices":["Forward","Reverse"]},
+        {"group":"Source","key":"shot","name":"Trigger","min":0,"max":1,"default":1,"unit":"","step":1,"choices":["Gate","One shot"]},
+        {"group":"Envelope","key":"fade_in_ms","name":"Fade in","min":0,"max":300,"default":0.5,"unit":"ms"},
+        {"group":"Envelope","key":"fade_out_ms","name":"Fade out","min":0,"max":1000,"default":4,"unit":"ms"},
+        {"group":"Envelope","key":"choke_ms","name":"Choke","min":0,"max":120,"default":0,"unit":"ms"},
+        {"group":"Envelope","key":"jitter_ms","name":"Start jitter","min":0,"max":100,"default":0,"unit":"ms"},
+        {"group":"Color","key":"tune","name":"Tune","min":-24,"max":24,"default":0,"unit":"st"},
+        {"group":"Color","key":"bend_st","name":"Bend","min":-24,"max":24,"default":0,"unit":"st"},
+        {"group":"Color","key":"bend_ms","name":"Return","min":1,"max":400,"default":22,"unit":"ms","scale":"log"},
+        {"group":"Color","key":"drive","name":"Dirt","min":0,"max":1,"default":0,"unit":""},
+        {"group":"Color","key":"level_db","name":"Level","min":-24,"max":12,"default":0,"unit":"dB"}
+      ]
+    }
+  ],
+  "presets": [
+    {"name":"Redline Club","category":"Drums","patch":{
+      "instrument":"alloy","tone":0.68,"resonance":0.11,"morph":0.09,"motion":0.13,"width":0.48,
+      "params":{"kick_hz":52,"kick_ms":730,"drop":0.83,"knock":0.95,"snare_hz":171,"snare_ms":380,"wire":0.72,"clap_ms":29,"hat_ms":115,"open_ms":825,"metal":0.36,"snap":0.87,"drive":0.24,"room":0.08,"snare_db":-1.2,"clap_db":1.8,"hat_db":-1,"level_db":-0.6}
+    }},
+    {"name":"Skip Garage","category":"Drums","patch":{
+      "instrument":"alloy","tone":0.73,"resonance":0.32,"morph":0.42,"motion":0.54,"width":0.68,
+      "params":{"kick_hz":61,"kick_ms":439,"drop":0.64,"knock":0.81,"snare_hz":235,"snare_ms":241,"wire":0.42,"clap_ms":17,"hat_ms":116,"open_ms":430,"metal":0.67,"snap":0.8,"drive":0.1,"room":0.15,"clap_db":1,"perc_db":1.1}
+    }},
+    {"name":"Needle Trap","category":"Drums","patch":{
+      "instrument":"alloy","tone":0.8,"resonance":0.15,"morph":0.04,"motion":0.18,"width":0.29,
+      "params":{"kick_hz":48,"kick_ms":364,"drop":0.96,"knock":0.95,"snare_hz":259,"snare_ms":194,"wire":0.89,"clap_ms":11,"hat_ms":69,"open_ms":520,"metal":0.14,"snap":0.96,"drive":0.16,"room":0.025,"clap_db":0.8,"hat_db":-1.4}
+    }},
+    {"name":"Tape Break","category":"Drums","patch":{
+      "instrument":"alloy","tone":0.49,"resonance":0.47,"morph":0.7,"motion":0.46,"width":0.33,
+      "params":{"kick_hz":67,"kick_ms":375,"drop":0.41,"knock":0.68,"snare_hz":195,"snare_ms":282,"wire":0.75,"clap_ms":20,"hat_ms":160,"open_ms":614,"metal":0.66,"snap":0.69,"drive":0.51,"room":0.24,"hat_db":-2.2,"perc_db":-1.7,"level_db":-1.6}
+    }},
+    {"name":"Backroom Maple","category":"Drums","patch":{
+      "instrument":"alloy","tone":0.59,"resonance":0.46,"morph":0.92,"motion":0.84,"width":0.86,
+      "params":{"kick_hz":76,"kick_ms":476,"drop":0.27,"knock":0.28,"snare_hz":173,"snare_ms":547,"wire":0.52,"clap_ms":36,"hat_ms":214,"open_ms":1215,"metal":0.79,"snap":0.58,"drive":0.055,"room":0.46,"cymbal_db":0.9,"tom_db":1.3}
+    }},
+    {"name":"Felt Porch","category":"Drums","patch":{
+      "instrument":"alloy","tone":0.34,"resonance":0.28,"morph":0.81,"motion":0.91,"width":0.66,
+      "params":{"kick_hz":71,"kick_ms":372,"drop":0.13,"knock":0.09,"snare_hz":151,"snare_ms":595,"wire":0.96,"clap_ms":41,"hat_ms":184,"open_ms":970,"metal":0.19,"snap":0.16,"room":0.39,"kick_db":-1.2,"clap_db":-2.5,"hat_db":1.6,"cymbal_db":1.8,"perc_db":1.2}
+    }}
+  ],
+  "chains": []
+}

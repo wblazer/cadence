@@ -1,0 +1,185 @@
+namespace host
+
+priv struct AgentWeight {
+    shelf1: f64 = 0.0
+    shelf2: f64 = 0.0
+    hp1: f64 = 0.0
+    hp2: f64 = 0.0
+}
+
+priv fn agent_weighted(mut s: AgentWeight, x: f64) -> f64 {
+    let y = 1.53512485958697*x+s.shelf1
+    s.shelf1 = -2.69169618940638*x+1.69065929318241*y+s.shelf2
+    s.shelf2 = 1.19839281085285*x-0.73248077421585*y
+    let z = y+s.hp1
+    s.hp1 = -2.0*y+1.99004745483398*z+s.hp2
+    s.hp2 = y-0.99007225036621*z
+    z*z
+}
+
+priv fn agent_round(x: f64) -> str {
+    agent_number((x*100.0).round()/100.0)
+}
+
+priv fn agent_lufs(power: f64) -> str {
+    if power <= 0.0 { "null" } else { agent_round(-0.691+10.0*power.log10()) }
+}
+
+priv fn agent_loudness(blocks: Vec<f64>, from: u64) -> str {
+    let momentary = 0.0f64
+    let short = 0.0f64
+    let loud_at = "null"
+    let absolute = 1.1724653045822983e-7f64
+    let gated: Vec<f64> = []
+    let power = 0.0f64
+    for i in 0u64..blocks.len() {
+        if i >= 3 {
+            let m = (blocks[i]+blocks[i-1]+blocks[i-2]+blocks[i-3])/19200.0
+            if m > momentary {
+                momentary = m
+                loud_at = "${from+(i-3)*4800}"
+            }
+            if m >= absolute { gated.push(m); power += m }
+        }
+        if i >= 29 {
+            let sum = 0.0f64
+            for j in 0u64..30u64 { sum += blocks[i-j] }
+            short = short.max(sum/144000.0)
+        }
+    }
+    let threshold = if gated.is_empty() { absolute } else { (power*0.1/gated.len().to_f64()).max(absolute) }
+    let used = 0u64
+    power = 0.0
+    for m in gated { if m >= threshold { power += m; used += 1 } }
+    let integrated = if used > 0 { agent_lufs(power/used.to_f64()) } else { "null" }
+    "\"integrated_lufs\":$integrated,\"gated_blocks\":$used,\"momentary_max_lufs\":${agent_lufs(momentary)},\"momentary_start_frame\":$loud_at,\"short_term_max_lufs\":${agent_lufs(short)}"
+}
+
+priv struct AgentInterpolator {
+    quarter: [f64; 32] = [0.0; 32]
+    half: [f64; 32] = [0.0; 32]
+}
+
+priv fn agent_kernel(offset: f64) -> [f64; 32] {
+    let taps: [f64; 32] = [0.0; 32]
+    let sum = 0.0f64
+    for i in 0u64..32u64 {
+        let t = (i.to_f64()-15.0-offset)*3.141592653589793
+        taps[i] = t.sin()/t*(0.42+0.5*(t/16.0).cos()+0.08*(t/8.0).cos())
+        sum += taps[i]
+    }
+    for i in 0u64..32u64 { taps[i] = taps[i]/sum }
+    taps
+}
+
+priv struct AgentPeak {
+    samples: [f64; 64] = [0.0; 64]
+    cursor: u64 = 0
+    peak: f64 = 0.0
+}
+
+priv fn agent_oversample(mut p: AgentPeak, taps: AgentInterpolator, x: f64) {
+    p.samples[p.cursor] = x
+    p.samples[p.cursor+32] = x
+    p.cursor = (p.cursor+1)&31
+    let a = 0.0f64
+    let b = 0.0f64
+    let c = 0.0f64
+    for k in 0u64..16u64 {
+        let head = p.samples[p.cursor+k]
+        let tail = p.samples[p.cursor+31-k]
+        a += taps.quarter[k]*head+taps.quarter[31-k]*tail
+        b += taps.half[k]*(head+tail)
+        c += taps.quarter[31-k]*head+taps.quarter[k]*tail
+    }
+    p.peak = p.peak.max(x.abs()).max(a.abs()).max(b.abs()).max(c.abs())
+}
+
+@derive(Copy)
+priv struct AgentImage {
+    l: f64 = 0.0
+    r: f64 = 0.0
+    cross: f64 = 0.0
+}
+
+priv fn agent_image(mut m: AgentImage, left: f64, right: f64) {
+    m.l += left*left
+    m.r += right*right
+    m.cross += left*right
+}
+
+priv fn agent_correlation(m: AgentImage) -> str {
+    let denom = (m.l*m.r).sqrt()
+    if denom <= 1e-15 { "null" } else { agent_number(((m.cross/denom).min(1.0).max(-1.0)*1000.0).round()/1000.0) }
+}
+
+priv fn agent_mono(m: AgentImage) -> str {
+    let power = m.l+m.r
+    if power <= 1e-15 { return "null" }
+    agent_round(10.0*((0.5+m.cross/power).min(1.0).max(1e-12)).log10())
+}
+
+priv fn agent_crest(peak: f32, power: f64, count: u64) -> str {
+    if power <= 1e-15 { return "null" }
+    agent_round(20.0*(peak.to_f64()/(power/(2.0*count.to_f64())).sqrt()).log10())
+}
+
+priv struct AgentAnalysis {
+    weight_l: AgentWeight = AgentWeight {}
+    weight_r: AgentWeight = AgentWeight {}
+    peak_l: AgentPeak = AgentPeak {}
+    peak_r: AgentPeak = AgentPeak {}
+    taps: AgentInterpolator
+    blocks: Vec<f64> = []
+    power: f64 = 0.0
+    bass: AgentImage = AgentImage {}
+    left: [AgentBand; 6]
+    right: [AgentBand; 6]
+    spectrum: [f64; 7] = [0.0; 7]
+}
+
+priv fn agent_analysis() -> AgentAnalysis {
+    let filters = [agent_filter(60.0),agent_filter(120.0),agent_filter(250.0),agent_filter(1000.0),agent_filter(4000.0),agent_filter(10000.0)]
+    let taps = AgentInterpolator { quarter: agent_kernel(0.25), half: agent_kernel(0.5) }
+    AgentAnalysis { taps, left: filters, right: filters }
+}
+
+priv fn agent_analyse_frame(mut m: AgentAnalysis, frame: u64, left: f32, right: f32) {
+    let l = left.to_f64()
+    let r = right.to_f64()
+    agent_oversample(mut m.peak_l,m.taps,l)
+    agent_oversample(mut m.peak_r,m.taps,r)
+    m.power += agent_weighted(mut m.weight_l,l)+agent_weighted(mut m.weight_r,r)
+    if (frame+1)%4800 == 0 { m.blocks.push(m.power); m.power = 0.0 }
+    for i in 0u64..6u64 {
+        let (lp,_) = agent_split(mut m.left[i],left)
+        let (rp,_) = agent_split(mut m.right[i],right)
+        let a = lp.to_f64()
+        let b = rp.to_f64()
+        if i == 1 { agent_image(mut m.bass,a,b) }
+        m.spectrum[i] += a*a+b*b
+    }
+    m.spectrum[6] += l*l+r*r
+}
+
+priv fn agent_metrics(mut m: AgentAnalysis, image: AgentImage, peak: f32, from: u64, count: u64) -> str {
+    for _ in 0u64..16u64 {
+        agent_oversample(mut m.peak_l,m.taps,0.0)
+        agent_oversample(mut m.peak_r,m.taps,0.0)
+    }
+    let tp = m.peak_l.peak.max(m.peak_r.peak)
+    let true_peak = if tp > 0.0 { agent_round(20.0*tp.log10()) } else { "null" }
+    let pct: Vec<str> = []
+    let total = m.spectrum[6]
+    let prior = 0.0f64
+    for i in 0u64..7u64 {
+        let cumulative = m.spectrum[i].min(total).max(prior)
+        pct.push(if total <= 1e-15 { "null" } else { agent_round((cumulative-prior)*100.0/total) })
+        prior = cumulative
+    }
+    let spectrum = "{\"split_hz\":[60,120,250,1000,4000,10000],\"power_pct\":${j_array(pct)}}"
+    let result = agent_loudness(m.blocks,from)
+    result.push(",\"true_peak_dbtp\":$true_peak,\"over_0_dbtp\":${tp > 1.0},\"crest_db\":${agent_crest(peak,total,count)},\"mono_delta_db\":${agent_mono(image)}")
+    result.push(",\"bass_correlation\":${agent_correlation(m.bass)},\"bass_mono_delta_db\":${agent_mono(m.bass)},\"spectrum\":$spectrum")
+    result
+}

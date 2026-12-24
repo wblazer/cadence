@@ -480,7 +480,20 @@ def ideas(mcp, revision):
 
 def catalog(mcp):
     library = mcp.call("library")["data"]
-    assert [len(library[k]) for k in ["songs", "presets", "graphs", "fx_graphs"]] == [6, 64, 7, 4]
+    bank = mcp.call("production")["data"]
+    songs = [row for row in library["songs"] if not row.get("template")]
+    presets = {row["name"]: row["patch"]["instrument"] for row in bank["presets"]}
+    classic = [row for row in library["presets"] if row["name"] not in presets]
+    assert [len(songs), len(classic), len(library["graphs"]), len(library["fx_graphs"])] == [6, 64, 7, 4]
+    assert len(library["presets"]) == 64 + len(bank["presets"])
+    assert {p["name"]: p["instrument"] for p in library["presets"] if p["name"] in presets} == presets
+    assert library["devices"] == bank["devices"] and library["chains"] == bank["chains"]
+    templates = [row for row in library["songs"] if row.get("template")]
+    assert mcp.call("sounds", type="template")["data"]["total"] == len(templates)
+    assert mcp.call("sounds", type="song")["data"]["total"] == 6
+    assert mcp.call("sounds", type="chain")["data"]["total"] == len(bank["chains"])
+    for row in bank["devices"]:
+        assert mcp.call("production", kind=row["kind"])["data"]["devices"] == [row]
     assert "pcm_f32le" not in json.dumps(library)
     mcp.call("save", if_revision=mcp.call("inspect")["revision"], name="Before")
     rev = ideas(mcp, mcp.call("inspect")["revision"])

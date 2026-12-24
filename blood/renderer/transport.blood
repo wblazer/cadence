@@ -10,6 +10,7 @@ pub struct Session {
     looping: u8 = 0
     after_loop: u8 = 0
     playing: u8 = 0
+    draining: u64 = 0
     metronome: u8 = 0
     snap: u8 = 1
     master: f32 = 0.85
@@ -133,6 +134,16 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
             }
         }
     }
+    if t.external == 0 && (t.instrument == 11 || t.instrument == 12) {
+        for i in 0..s.active {
+            if voices[i].hit.track != hit.track { continue }
+            let ms = beat_choke(t, voices[i].hit.key, hit.key)
+            if ms > 0.0 {
+                voices[i].voice.released = 1
+                voices[i].target.choke = voices[i].target.choke.max(1000.0 / (ms * s.sr))
+            }
+        }
+    }
     let slot = s.active
     if slot < s.capacity { s.active += 1 } else {
         slot = 0
@@ -150,13 +161,18 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
     s.quiet = 0
 }
 
-priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player], beat: f64) needs { Math, Dsp } {
+priv fn note_cursor(notes: [Note], events: u64, beat: f64) -> u64 {
     let lo = 0u64
-    let hi = s.events
+    let hi = events
     while lo < hi {
         let mid = (lo + hi) / 2
         if notes[mid].start < beat { lo = mid + 1 } else { hi = mid }
     }
+    lo
+}
+
+priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player], beat: f64) needs { Math, Dsp } {
+    let lo = note_cursor(notes, s.events, beat)
     s.cursor = lo
     s.next_region = 0
     s.ringing = 0
@@ -168,7 +184,8 @@ priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [No
         lo -= 1
         let e = notes[lo]
         if e.last_off <= beat { break }
-        if e.off <= beat || (tracks[e.track].external == 0 && tracks[e.track].instrument == 9) { continue }
+        let t = tracks[e.track]
+        if e.off <= beat || (t.external == 0 && (t.instrument == 9 || t.instrument == 11)) { continue }
         let elapsed = if tempi.len() == 1 { (beat - e.start) * 60.0 / tempi[0].bpm } else { to_seconds(tempi, beat) - to_seconds(tempi, e.start) }
         strike(mut s, tracks, lanes, mut voices, e, elapsed, false)
     }

@@ -36,6 +36,7 @@ pub struct MixStrip {
     delay: f32 = 0.0
     reverb: f32 = 0.0
     key: f32 = 0.0
+    sidechain: [f32; 2] = [0.0; 2]
     threshold: f32 = 0.0
     exponent: f32 = 0.0
     floor: f32 = 0.0

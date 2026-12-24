@@ -1,0 +1,163 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct MixDetector {
+    left: [f32; 64] = [0.0; 64]
+    right: [f32; 64] = [0.0; 64]
+    head: u64 = 0
+    index: u64 = 0
+    written: u64 = 0
+    phase: u64 = 0
+    sum: [f64; 2] = [0.0; 2]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixSafety {
+    base: u64 = 0
+    span: u64 = 0
+    quarter: [f32; 32] = [0.0; 32]
+    half: [f32; 32] = [0.0; 32]
+    detector: MixDetector = MixDetector {}
+}
+
+priv fn mix_safety_size(root: std.json.DocNode, tracks: u64, sr: f32) -> u64 {
+    let protect = false
+    if root.get("inserts") is .Some(rack) {
+        let it = rack.elems()
+        while it.next(rack) is .Some(e) {
+            protect = mix_kind(e) == MIX_LIMIT && mix_flag(e, "bypass", false) == 0 &&
+                mix_number(e, "mix", 1.0) == 1.0 && count(e, "mix_curve") == 0
+        }
+    }
+    if !protect { return 0 }
+    (sr * 0.003).ceil().to_u64() * (tracks * 3 + 9)
+}
+
+priv fn mix_polyphase(offset: f32) -> [f32; 32] needs { Math } {
+    let taps = [0.0f32; 32]
+    let sum = 0.0f32
+    for i in 0u64..32u64 {
+        let x = std.f32.PI * (i.to_f32() - 15.0 - offset)
+        let window = 0.42 + 0.5 * Math.cos(x / 16.0) + 0.08 * Math.cos(x / 8.0)
+        taps[i] = window * Math.sin(x) / x
+        sum += taps[i]
+    }
+    for i in 0u64..32u64 { taps[i] /= sum }
+    taps
+}
+
+priv fn mix_safety_prepare(mut state: MixState, root: std.json.DocNode, tracks: u64, offset: u64, size: u64) -> bool needs { Math } {
+    let needed = mix_safety_size(root, tracks, state.sr)
+    if offset + needed != size { return false }
+    if needed == 0 { return true }
+    state.latency = (state.sr * 0.003).ceil().to_u64()
+    state.safety.base = offset
+    state.safety.span = (state.latency - 16) / 2
+    state.safety.quarter = mix_polyphase(0.25)
+    state.safety.half = mix_polyphase(0.5)
+    true
+}
+
+priv fn mix_safety_reset(mut safety: MixSafety) {
+    safety.detector = MixDetector {}
+}
+
+@inline
+priv fn mix_vertex(a: f32, b: f32, c: f32) -> f32 {
+    if b.abs() <= a.abs() || b.abs() < c.abs() { return b.abs() }
+    let d = a - c
+    (b + 0.125 * d * d / (2.0 * b - a - c)).abs()
+}
+
+priv fn mix_reconstructed(mut s: MixSafety, x: [f32; 2]) -> f32 {
+    let pos = s.detector.head
+    s.detector.left[pos] = x[0]
+    s.detector.left[pos + 32] = x[0]
+    s.detector.right[pos] = x[1]
+    s.detector.right[pos + 32] = x[1]
+    let head = (pos + 1) & 31
+    s.detector.head = head
+    let l = [0.0f32; 3]
+    let r = [0.0f32; 3]
+    for i in 0u64..16u64 {
+        let a = s.quarter[i]
+        let b = s.quarter[31 - i]
+        let c = s.half[i]
+        let x0 = s.detector.left[head + i]
+        let x1 = s.detector.left[head + 31 - i]
+        let y0 = s.detector.right[head + i]
+        let y1 = s.detector.right[head + 31 - i]
+        l[0] += a * x0 + b * x1
+        l[1] += c * (x0 + x1)
+        l[2] += b * x0 + a * x1
+        r[0] += a * y0 + b * y1
+        r[1] += c * (y0 + y1)
+        r[2] += b * y0 + a * y1
+    }
+    let ll = s.detector.left[head + 15]
+    let lr = s.detector.left[head + 16]
+    let rl = s.detector.right[head + 15]
+    let rr = s.detector.right[head + 16]
+    let peak = ll.abs().max(rl.abs())
+    peak = peak.max(mix_vertex(ll, l[0], l[1])).max(mix_vertex(rl, r[0], r[1]))
+    peak = peak.max(mix_vertex(l[0], l[1], l[2])).max(mix_vertex(r[0], r[1], r[2]))
+    peak.max(mix_vertex(l[1], l[2], lr)).max(mix_vertex(r[1], r[2], rr))
+}
+
+priv fn mix_attack(mut s: MixSafety, mut mem: [f32], gain: f32) -> f32 {
+    let phase = s.detector.phase
+    let span = s.span
+    let inv = 1.0 / span.to_f64()
+    let reduction = 1.0 - gain
+    for i in 0u64..2u64 {
+        let pos = s.base + phase + i * span
+        let previous = if s.detector.written < span { 0.0f32 } else { mem[pos] }
+        mem[pos] = reduction
+        s.detector.sum[i] += reduction.to_f64() - previous.to_f64()
+        reduction = (s.detector.sum[i] * inv).to_f32()
+    }
+    s.detector.phase = if phase + 1 == span { 0u64 } else { phase + 1 }
+    clamp(1.0 - reduction, 0.0, 1.0)
+}
+
+@inline
+priv fn mix_exchange(mut mem: [f32], index: u64, value: f32, filled: bool, initial: f32) -> f32 {
+    let prior = if filled { mem[index] } else { initial }
+    mem[index] = value
+    prior
+}
+
+priv fn mix_protect(mut state: MixState, mut d: MixDynamics, mut mem: [f32], mut strips: [MixStrip], mut lanes: [MixLane], x: [f32; 2], beat: f64) -> [f32; 2] {
+    let n = state.latency
+    let index = state.safety.detector.index
+    let width = 8 + 3 * strips.len()
+    let base = state.safety.base + n
+    let pos = base + index * width
+    let filled = state.safety.detector.written == n
+    let driven = [x[0] * d.input, x[1] * d.input]
+    let peak = mix_reconstructed(mut state.safety, driven)
+    let ceiling = d.threshold
+    let target = mix_limit_gain(mut d, peak, ceiling * 0.98287886)
+    let gain = mix_attack(mut state.safety, mut mem, target)
+    d.env.gain = gain
+    let delayed = [0.0f32; 2]
+    for i in 0u64..2u64 { delayed[i] = mix_exchange(mut mem, pos + i, driven[i], filled, 0.0) }
+    state.guard_input = mix_peak(delayed)
+    for i in 0u64..4u64 { state.returns[i] = mix_exchange(mut mem, pos + 2 + i, state.returns[i], filled, 0.0) }
+    for i in 0..strips.len() {
+        let slot = pos + 8 + i * 3
+        lanes[i].last[0] = mix_exchange(mut mem, slot, lanes[i].last[0], filled, 0.0)
+        lanes[i].last[1] = mix_exchange(mut mem, slot + 1, lanes[i].last[1], filled, 0.0)
+        strips[i].duck_gain = mix_exchange(mut mem, slot + 2, strips[i].duck_gain, filled, 1.0)
+    }
+    mix_store_beat(mut mem, pos + 6, beat)
+    let next = if index + 1 == n { 0u64 } else { index + 1 }
+    state.safety.detector.index = next
+    if !filled { state.safety.detector.written += 1 }
+    let cursor = if state.safety.detector.written == n { next } else { 0u64 }
+    state.audible = mix_load_beat(mem, base + cursor * width + 6)
+    state.clock_ready = 1
+    [clamp(delayed[0] * gain, -ceiling, ceiling), clamp(delayed[1] * gain, -ceiling, ceiling)]
+}

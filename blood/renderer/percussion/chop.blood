@@ -1,0 +1,79 @@
+namespace cadence_sound
+
+priv fn chop_start(mut p: Player, source: MediaSource, b: BeatPatch, sr: f32, elapsed: f64) needs { Math, Dsp } {
+    p.a.head = MediaHead {}
+    p.a.done = 1
+    if source.missing != 0 || source.frames == 0 { return }
+    let index = p.hit.key - b.root.to_i32()
+    let count = if b.mapping >= 1 && b.mapping <= 3 { b.slices.to_u64() } else { 1u64 }
+    let rng = std.num.max(1u32, p.hit.seed ^ 0xb3e17ad1u32)
+    let variant = (random_sample(mut rng) + 1.0) * 0.5
+    let pad = 0u64
+    match b.mapping {
+        1 => {
+            if index < 0 || index >= count.to_i32() { return }
+            pad = index.to_u64()
+        },
+        2 => { pad = std.num.min((p.hit.velocity * count.to_f32()).to_u64(), count - 1) },
+        3 => { pad = std.num.min((variant * count.to_f32()).to_u64(), count - 1) },
+        4 => { if index != 0 { return } },
+        _ => {},
+    }
+    let lo = pad * source.frames / count
+    let hi = (pad + 1) * source.frames / count
+    if hi <= lo { return }
+    let length = hi - lo
+    let rate = source.rate / sr.to_f64()
+    let base = if b.mapping == 0 { Dsp.exp2(index.to_f64() / 12.0) } else { 1.0 }
+    let ratio = base * b.tuning.to_f64() * rate
+    let jitter = (random_sample(mut rng) + 1.0) * 0.0005 * b.jitter
+    let skip = (jitter.to_f64() * source.rate).min(0.5 * length.to_f64())
+    let tau = b.bend_ms * 0.001
+    let change = Math.exp2(b.bend / 12.0) - 1.0
+    let bend = Dsp.exponential(-elapsed.to_f32() / tau)
+    let age = elapsed + (tau * change * (1.0 - bend)).to_f64()
+    let position = skip + age.max(0.0) * sr.to_f64() * ratio
+    if position >= length.to_f64() { return }
+    let back = b.reverse != 0
+    p.a.head = MediaHead {
+        file: source.file, extent: source.extent, lo: source.start + lo, length: length,
+        ratio: if back { -ratio } else { ratio },
+        position: if back { (length.to_f64() - 1.0 - position).max(0.0) } else { position },
+    }
+    p.beats.attack = 1.0 / (0.001 * sr * b.fade_in).max(1.0)
+    p.beats.distance = (0.001 * sr * b.fade_out).max(1.0)
+    p.beats.gain = b.level * 0.68
+    p.beats.strength = change
+    p.beats.amp[0] = bend
+    p.beats.rate[0] = Dsp.exponential(-1.0 / (tau * sr))
+    p.beats.amp[1] = Dsp.exponential(-elapsed.to_f32() / 0.014)
+    p.beats.rate[1] = Dsp.exponential(-1.0 / (0.014 * sr))
+    p.a.done = 0
+}
+
+priv fn chop_play(mut p: Player, b: BeatPatch, pcm: [f32], pages: [Page]) -> [f32; 2] {
+    let h = p.a.head
+    let d = p.beats
+    let stride = h.ratio * (p.voice.pitch * (1.0 + d.strength * d.amp[0])).to_f64()
+    let remaining = if stride < 0.0 { 1.0 + h.position } else { h.length.to_f64() - h.position }
+    let fade = (remaining / stride.abs()).to_f32() / d.distance
+    let start = (p.tick.to_f32() + 1.0) * d.attack
+    let env = if b.shot != 0 { 1.0 } else { p.voice.env }
+    let accent = 1.0 + (p.target.morph - 0.3) * 1.8 * d.amp[1]
+    let pair = if h.file == 0 { interpolate(pcm, h.lo, h.length, h.position, stride.abs(), 1.0) }
+        else { page_sound(pages, h.file, h.lo, h.length, h.position, stride.abs(), 1.0, false) }
+    let next = h.position + stride
+    if next < 0.0 || next >= h.length.to_f64() {
+        p.a.head.position = h.length.to_f64()
+        p.a.done = 1
+    } else { p.a.head.position = next }
+    p.beats.amp[0] = flush(d.amp[0] * d.rate[0])
+    p.beats.amp[1] = flush(d.amp[1] * d.rate[1])
+    let gain = d.gain * start.min(fade).min(1.0) * env
+    let out = voice_filter(mut p.a, pair, accent)
+    for i in 0..2 {
+        let x = out[i]
+        out[i] = gain * lerp(x, sat(x * (1.0 + 6.0 * b.drive)), b.drive)
+    }
+    out
+}

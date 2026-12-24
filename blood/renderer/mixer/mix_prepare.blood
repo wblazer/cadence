@@ -18,6 +18,12 @@ pub struct MixState {
     envelope: f32 = 0.0
     guard_input: f32 = 0.0
     returns: [f32; 4] = [0.0; 4]
+    tail: f64 = 0.0
+    latency: u64 = 0
+    preroll: u64 = 0
+    clock_ready: u8 = 0
+    audible: f64 = 0.0
+    safety: MixSafety = MixSafety {}
 }
 
 priv fn mix_kind(node: std.json.DocNode) -> u8 {
@@ -36,7 +42,13 @@ priv fn mix_kind(node: std.json.DocNode) -> u8 {
                 "pump" => MIX_PUMP,
                 "auto_pan" => MIX_PAN,
                 "phaser" => MIX_PHASER,
-                _ => 0,
+                "precision_eq" => MIX_EQ,
+                "stereo_field" => MIX_FIELD,
+                "bus_comp" => MIX_BUS,
+                "dynamic_eq" => MIX_DYNAMIC,
+                "soft_clip" => MIX_CLIP,
+                "peak_limit" => MIX_LIMIT,
+                _ => space_kind(s),
             }
         }
     }
@@ -44,6 +56,7 @@ priv fn mix_kind(node: std.json.DocNode) -> u8 {
 }
 
 priv fn mix_defaults(kind: u8) -> [f32; 4] {
+    if kind >= MIX_EQ { return [1.0, 0.0, 0.0, 0.0] }
     match kind {
         MIX_BELL => [1.0, 0.5666667, 0.6666667, 0.4],
         MIX_CUT => [1.0, 0.25, 0.2857143, 1.0],
@@ -65,7 +78,9 @@ priv fn mix_rack_size(node: std.json.DocNode, sr: f32) -> u64 {
     let size = 0u64
     if node.get("inserts") is .Some(rack) {
         let list = rack.elems()
-        while list.next(rack) is .Some(e) { size += mix_effect_size(mix_kind(e), sr) }
+        while list.next(rack) is .Some(e) {
+            size += mix_effect_size(mix_kind(e), sr) + 3 * count(e, "mix_curve")
+        }
     }
     size
 }
@@ -76,11 +91,12 @@ fn mix_storage(root: std.json.DocNode, sr: f32) -> u64 {
     if root.get("tracks") is .Some(tracks) {
         let it = tracks.elems()
         while it.next(tracks) is .Some(track) { size += mix_rack_size(track, sr) }
+        size += mix_safety_size(root, tracks.len(), sr)
     }
     size
 }
 
-priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect], mut count: u64, mut offset: u64) -> bool needs { Math, MixMath } {
+priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect], mut count: u64, mut offset: u64, mut mem: [f32], mut tail: f64) -> bool needs { Math, MixMath } {
     if node.get("inserts") is .Some(rack) {
         if !rack.is_array() || rack.len() > 6 { return false }
         let list = rack.elems()
@@ -97,13 +113,26 @@ priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect],
             if bypass > 1 { return false }
             if bypass == 1 { p[0] = 0.0 }
             offset = mix_init(mut effects[count], kind, p, sr, offset)
+            if !mix_curve_prepare(mut effects[count].curve, e, mut mem, mut offset, bypass) { return false }
+            if kind >= MIX_SPATIAL {
+                if !space_init(mut effects[count], e, sr) { return false }
+                if bypass == 0 && (kind == SPACE_RELAY || kind == SPACE_ATRIUM) { tail = 14.0 }
+            } else if kind >= MIX_EQ {
+                if e.get("params") is .Some(params) { if !params.is_object() { return false } }
+                let params = e.get("params") ?? e
+                if kind == MIX_EQ || kind == MIX_FIELD {
+                    mix_tone_init(mut effects[count].tone_stack, kind, params, sr)
+                } else {
+                    mix_dynamics_init(mut effects[count].dynamics, kind, params, sr)
+                }
+            }
             count += 1
         }
     }
     true
 }
 
-fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mem_len: u64) -> bool needs { Math, MixMath } {
+fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32]) -> bool needs { Math, MixMath } {
     if !(sr >= 8000.0 && sr <= 768000.0) { return false }
     let tracks = match root.get("tracks") { .Some(t) => t, .None => { return false } }
     if !tracks.is_array() || tracks.len() != strips.len() { return false }
@@ -131,13 +160,14 @@ fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips:
         if strips[i].muted > 1 || strips[i].upstream > 1 { return false }
         solo = solo || strips[i].upstream != 0
         strips[i].begin = count
-        if !mix_load_rack(track, sr, mut effects, mut count, mut offset) { return false }
+        if !mix_load_rack(track, sr, mut effects, mut count, mut offset, mut mem, mut state.tail) { return false }
         strips[i].end = count
         i += 1
     }
     state.master_begin = count
-    if !mix_load_rack(root, sr, mut effects, mut count, mut offset) { return false }
-    if count != effects.len() || offset > mem_len { return false }
+    if !mix_load_rack(root, sr, mut effects, mut count, mut offset, mut mem, mut state.tail) { return false }
+    if count != effects.len() || offset > mem.len() { return false }
+    if !mix_safety_prepare(mut state, root, strips.len(), offset, mem.len()) { return false }
     if !mix_connections(tracks, mut strips, mut wires, sr) { return false }
     if !mix_rank(mut strips, mut wires, solo) { return false }
     mix_reset(mut state, mut strips, mut effects)
@@ -148,12 +178,16 @@ fn mix_reset(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffec
     state.dc = [0.0; 2]
     state.envelope = 0.0
     state.guard_input = 0.0
+    state.preroll = state.latency
+    state.clock_ready = 0
+    if state.latency > 0 { mix_safety_reset(mut state.safety) }
     mix_clear(mut state.echo)
     mix_clear(mut state.space)
     for i in 0..effects.len() { mix_clear(mut effects[i]) }
     for i in 0..strips.len() {
         strips[i].routed = [0.0; 2]
         strips[i].key = 0.0
+        strips[i].sidechain = [0.0; 2]
         strips[i].envelope = 1.0
         strips[i].duck_gain = 1.0
     }

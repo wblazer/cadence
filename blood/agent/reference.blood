@@ -10,6 +10,10 @@ fn agent_cadenza() -> Reply {
 }
 
 fn agent_command_examples(op: str) -> str {
+    if op == "listen" { return "[{\"op\":\"listen\",\"start\":32,\"beats\":16,\"exact\":true},{\"op\":\"listen\",\"master_only\":true}]" }
+    if op == "sounds" { return "[{\"op\":\"sounds\",\"query\":\"bass\",\"type\":\"preset\"},{\"op\":\"sounds\",\"type\":\"template\"},{\"op\":\"sounds\",\"type\":\"chain\"}]" }
+    if op == "production" { return "[{\"op\":\"production\",\"kind\":\"bus_comp\"}]" }
+    if op == "mix" { return "[{\"op\":\"mix\"},{\"op\":\"mix\",\"track\":1}]" }
     if op == "edit" { return "[{\"op\":\"edit\",\"label\":\"Lower reply\",\"edits\":[{\"op\":\"transpose\",\"clip\":2,\"semitones\":-12}]}]" }
     if op == "versions" { return "[{\"op\":\"versions\",\"offset\":0,\"limit\":32}]" }
     if op == "checkpoint" { return "[{\"op\":\"checkpoint\",\"name\":\"Before breakdown\"}]" }
@@ -72,6 +76,8 @@ fn agent_example(op: str) -> str {
         "preset" => "{\"track\":1,\"name\":\"Linen Tines\"}",
         "plugin_rack" => "{\"track\":1,\"plugins\":[]}",
         "inserts" => "{\"track\":1,\"effects\":[{\"kind\":\"tape\",\"mix\":0.4}]}",
+        "insert" => "{\"track\":1,\"index\":0,\"mix\":0.75,\"bypass\":false}",
+        "chain" => "{\"track\":1,\"name\":\"<exact chain name from sounds>\",\"append\":true}",
         "automate" => "{\"track\":1,\"param\":\"tone\",\"points\":[{\"beat\":0,\"value\":0.25},{\"beat\":8,\"value\":0.72}]}",
         "add_clip" => "{\"track\":1,\"start\":16,\"length\":4,\"notes\":[{\"pitch\":67,\"start\":0.5,\"length\":0.7}]}",
         "remove_clip" | "reverse" => "{\"clip\":2}",
@@ -134,7 +140,7 @@ fn agent_effects() -> Reply {
         }
         processors.push("{\"defaults\":$defaults,\"controls\":${std.json.encode(controls.split("|"))}}")
     }
-    Reply { data: "{\"description\":\"Use inserts to replace the chain (up to six). Omit track for Master. Mix runs from dry (0) to wet (1). Controls are amount (a), tone (t), time (u) in order, range 0–1. Pump follows the beat, not a sidechain.\",\"processors\":${j_array(processors)}}" }
+    Reply { data: "{\"description\":\"Classic inserts. For production devices use sounds and production kind=ID. Use inserts to replace the chain (up to six), insert for a slot. Omit track for Master. Mix runs from dry (0) to wet (1). Controls are amount (a), tone (t), time (u) in order, range 0–1. Pump follows the beat, not a sidechain.\",\"processors\":${j_array(processors)}}" }
 }
 
 priv fn agent_unit_fields(kind: str) -> str {

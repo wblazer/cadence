@@ -1,0 +1,92 @@
+namespace cadence_sound
+
+priv fn silk_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid: bool) needs { MixMath } {
+    let rate = space_param(node, "rate_hz", 0.36, 0.03, 4.0, mut valid)
+    let depth = space_param(node, "depth_ms", 1.6, 0.0, 8.0, mut valid)
+    let spread = space_param(node, "spread", 0.78, 0.0, 1.0, mut valid)
+    let low = space_param(node, "low_cut_hz", 140.0, 20.0, 1200.0, mut valid)
+    e.first = mix_filter_coeff(low, 1.41421356, sr)
+    e.fx.motion = depth * 0.001 * sr
+    e.fx.spread = spread
+    let delays: [f32; 3] = [0.0105, 0.0167, 0.0231]
+    let rates: [f32; 3] = [1.0, 0.719, 1.367]
+    for i in 0u64..3u64 {
+        e.fx.lengths[i] = delays[i] * sr
+        e.fx.step[i] = (rate * rates[i] / sr).to_f64()
+    }
+}
+
+@inline
+priv fn silk_tap(line: MixLine, mem: [f32], lag: f32) -> f32 {
+    let n = lag.to_u64()
+    let f = lag - n.to_f32()
+    let a = mix_tap(line, mem, n - 1)
+    let b = mix_tap(line, mem, n)
+    let c = mix_tap(line, mem, n + 1)
+    let d = mix_tap(line, mem, n + 2)
+    let u = c - b
+    let v = 0.5 * (c - a)
+    let w = 0.5 * (d - b)
+    b + f * (v + f * (3.0 * u - 2.0 * v - w + f * (v + w - 2.0 * u)))
+}
+
+priv fn silk(mut e: MixEffect, mut mem: [f32], x: [f32; 2]) -> [f32; 2] {
+    let wet = [0.0f32; 2]
+    for i in 0u64..3u64 {
+        let phase = e.fx.phase[i].to_f32()
+        let offset = e.fx.spread * (0.5 - 0.081 * i.to_f32())
+        let l = e.fx.lengths[i] + e.fx.motion * sine(phase)
+        let r = e.fx.lengths[i] + e.fx.motion * sine(phase + offset)
+        wet[0] += 0.59 * silk_tap(e.lines[0], mem, l)
+        wet[1] += 0.59 * silk_tap(e.lines[1], mem, r)
+        e.fx.phase[i] = (e.fx.phase[i] + e.fx.step[i]).fract()
+    }
+    for i in 0u64..2u64 {
+        let hp = mix_filter(mut e.h.filters[i], x[i], e.first)[2]
+        mix_write(mut e.lines[i], mut mem, hp)
+    }
+    wet
+}
+
+priv fn oxide_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid: bool) needs { MixMath } {
+    let drive = space_param(node, "drive_db", 13.0, 0.0, 36.0, mut valid)
+    let weight = space_param(node, "weight", 0.56, 0.0, 1.0, mut valid)
+    let bias = space_param(node, "bias", 0.25, 0.0, 1.0, mut valid) * 0.65
+    let focus = space_param(node, "focus_hz", 420.0, 60.0, 6000.0, mut valid)
+    let output = space_param(node, "output_db", 0.0, -24.0, 12.0, mut valid)
+    let g = MixMath.tan(std.f32.PI * (focus / sr).min(0.45))
+    e.low = g / (1.0 + g)
+    e.fx.bias = bias
+    let norm = (1.0 + bias * bias).sqrt()
+    e.fx.offset = bias / norm
+    e.fx.slope_trim = norm * norm * norm
+    let push = MixMath.pow(10.0, drive * 0.05) - 1.0
+    e.fx.color[0] = push * (0.12 + weight * 1.76)
+    e.fx.color[1] = push * (1.88 - weight * 1.76)
+    e.makeup = (1.0 + 0.018 * drive) * MixMath.pow(10.0, output * 0.05)
+    e.attack = mix_coeff(1.0 / (std.f32.TAU * 11.0), sr)
+}
+
+priv fn oxide(mut e: MixEffect, x: [f32; 2]) -> [f32; 2] {
+    let result = [0.0f32; 2]
+    for c in 0u64..2u64 {
+        let lp = lerp(e.h.low[c], x[c], e.low)
+        e.h.low[c] = flush(2.0 * lp - e.h.low[c])
+        let bands = [lp, x[c] - lp]
+        let residual = 0.0f32
+        for i in 0u64..2u64 {
+            let gain = e.fx.color[i]
+            if gain < 0.001 { continue }
+            let at = 2 * c + i
+            let a = bands[i] * gain + e.fx.bias
+            let b = e.h.stages[at] * gain + e.fx.bias
+            let shape = (a + b) / ((1.0 + a * a).sqrt() + (1.0 + b * b).sqrt())
+            let sat_mid = e.fx.slope_trim * (shape - e.fx.offset) / gain
+            residual += sat_mid - 0.5 * (e.h.stages[at] + bands[i])
+            e.h.stages[at] = bands[i]
+        }
+        e.h.dc[c] = flush(lerp(e.h.dc[c], residual, e.attack))
+        result[c] = (x[c] + (residual - e.h.dc[c])) * e.makeup
+    }
+    result
+}
