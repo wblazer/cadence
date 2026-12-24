@@ -1,0 +1,64 @@
+namespace host
+
+fn host_slice(mut h: Host, command: str) -> Reply needs { HostIO } {
+    try { host_slice_clip(mut h,command)? } catch {
+        ImportProblem { message } => Reply { error: message },
+    }
+}
+
+priv fn host_slice_clip(mut h: Host, command: str) -> Reply needs { HostIO } fails { ImportProblem } {
+    let pending = host_pending(h)
+    imports_require(pending == "",pending)?
+    imports_require(!h.plugins.print.active,"Finish or cancel the track print first")?
+    imports_require(!h.imports.active,"Finish or cancel the stretch first")?
+    for key in j_keys(command) {
+        imports_require(host_one_of(key,["op","clip","pads"]),"Slice takes only a clip ID and a pad count")?
+    }
+    let pads = if j_get(command,"pads") == "" { 8u64 } else { j_u64(command,"pads") }
+    imports_require(pads >= 2 && pads <= 8,"Choose 2 to 8 pads")?
+    let id = j_u64(command,"clip")
+    let (row,_) = host_index_clip(h.index,id)
+    imports_require(id != 0 && row < h.index.tracks.len(),"Choose an audio clip to slice")?
+    let tracks = j_items(j_get(h.project,"tracks"))
+    let source = j_find(j_get(tracks[row],"clips"),id)
+    let audio = j_get(source,"audio")
+    imports_require(j_u64(audio,"source") != 0,"Choose an audio clip to slice")?
+    imports_require(host_one_of(j_get(source,"takes"),["","null"]),"Slice a single recording, not a comp")?
+    imports_require(!j_bool(audio,"reverse") && j_f64(audio,"speed") == 1.0,"Slice needs forward audio at 1× speed")?
+    imports_require(host_one_of(j_get(audio,"original"),["","null"]) && j_u64(audio,"print_end") == 0,"Slice the original recording, not a processed clip")?
+    imports_require(storage_missing(h,h.project) == "[]","Relink missing audio before slicing")?
+    let sample = imports_sample(h.project,audio)
+    let rate = j_u64(sample,"sample_rate").to_f64()
+    let start = j_f64(source,"start")
+    let duration = model_seconds_at(h.clock,start+j_f64(source,"length"))-model_seconds_at(h.clock,start)
+    let offset = j_f64(audio,"offset")
+    let first = (offset*rate).round().to_u64()
+    let last = ((offset+duration)*rate).round().to_u64()
+    let cache = if h.storage.root == "" { "" } else { "${h.storage.root}/media" }
+    let map = imports_slice(sample,h.storage.media,cache,first,last,pads)?
+    let count = map.cuts.len()+1
+    imports_require(count >= 2 && count <= pads,"No clear cuts in this clip")?
+    let params = "{\"map\":1,\"root\":60,\"slices\":$count}"
+    for i in 0u64..map.cuts.len() {
+        params = j_set(params,"cut_${i+1}",imports_num(map.cuts[i]))
+    }
+    let track = h.next_id
+    let clip = track+1
+    let title = "Chop · ${imports_title(j_str(source,"name"),"Audio")}"
+    let part = "{\"id\":$clip,\"name\":${j_quote(title)},\"start\":${j_get(source,"start")},\"length\":${j_get(source,"length")},\"muted\":false,\"notes\":[]}"
+    let strip = imports_track(track,title,tracks.len(),"sampler",part,sample)
+    let patch = j_set(j_set(j_get(strip,"patch"),"instrument","\"chop\""),"params",params)
+    let lo = imports_num(map.start)
+    let hi = imports_num(map.end)
+    patch = j_set(j_set(patch,"sample_start",lo),"sample_end",hi)
+    tracks.push(j_set(strip,"patch",patch))
+    let next = j_set(h.project,"tracks",j_array(tracks))
+    let reply = host_commit(mut h,next,"Slice to Chop")
+    if reply.error != "" { return reply }
+    let created = "{\"tracks\":[$track],\"clips\":[$clip],\"notes\":[]}"
+    host_focus(mut h,created)
+    let receipt = "{\"track\":$track,\"clip\":$clip,\"source_clip\":$id,\"pads\":$count,\"root\":60,\"cuts\":${std.json.encode(map.cuts)},\"sample_start\":$lo,\"sample_end\":$hi,\"created\":$created}"
+    for key in j_keys(receipt) { reply.data = j_set(reply.data,key,j_get(receipt,key)) }
+    reply.message = "Chop · $count pads from C4"
+    reply
+}
