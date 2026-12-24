@@ -128,6 +128,21 @@ def discovery(mcp):
     assert export["format"]["default"] == "wav"
     assert mcp.call("describe", operation="export")["examples"][0]["format"] == "mp3"
     assert export["max_zip_bytes"] == {"type": "integer", "minimum": 0}
+    tool = tools["cadence_slice"]
+    schema = tool["inputSchema"]
+    assert not tool["annotations"]["readOnlyHint"] and not schema["additionalProperties"]
+    assert set(schema["required"]) == {"if_revision", "clip"}
+    assert set(schema["properties"]) == {"if_revision", "clip", "pads"}
+    pads = schema["properties"]["pads"]
+    assert (pads["type"], pads["minimum"], pads["maximum"], pads["default"]) == ("integer", 2, 8, 8)
+    assert schema["properties"]["clip"] == {"type": "integer", "minimum": 1}
+    assert ctl("describe", "slice") == mcp.call("describe", operation="cadence_slice")
+    assert "if_revision" in mcp.call("slice", False, clip=1)["error"]
+    for invalid in (0, 1, 9, -2, 2.5, "6", None, True):
+        assert "pads" in mcp.call("slice", False, clip=1, pads=invalid, if_revision=1)["error"]
+    for field in ("path", "name", "track", "media", "pcm"):
+        assert field in mcp.call("slice", False, clip=1, if_revision=1, **{field: "bad"})["error"]
+    assert "Launch Cadence" in mcp.call("slice", False, clip=1, pads=2, if_revision=1)["error"]
     for name in ("print_track", "cancel_print", "return_to_source", "print_plugins"):
         assert "if_revision" in tools[f"cadence_{name}"]["inputSchema"]["required"]
     assert not any(key in name for name in tools if name != "cadence_install_extension" for key in ("trust", "approve", "install", "forget"))
@@ -721,6 +736,54 @@ def fader_trim(mcp, track):
     print("Fader: gain and wet fallbacks inaudible under curves; −6 dB trim measured and reversed in one Undo.")
 
 
+def slice_to_chop(mcp, kit):
+    source = Path(env["CADENCE_HOME"], "imports", "Kit.wav")
+    source.write_bytes(sp.check_output([EXE, "ctl", "listen", "start=0", "beats=8", f"track={kit}",
+                                        "preview_strip=true", "stereo=true", "exact=true", "--wav"], env=env))
+    loaded = mcp.call("import", name=source.name, beat=4, if_revision=mcp.call("inspect")["revision"])
+    clip, = loaded["data"]["created"]["clips"]
+    revision = loaded["revision"]
+    original = mcp.call("clip", clip=clip)["data"]
+    selection = mcp.call("inspect")["data"]["selection"]
+    before = mcp.call("project")
+    assert "Stale" in mcp.call("slice", False, clip=clip, if_revision=revision-1)["error"]
+    mcp.call("slice", False, clip=before["data"]["tracks"][0]["clips"][0]["id"], if_revision=revision)
+    assert mcp.call("project") == before and mcp.call("inspect")["data"]["selection"] == selection
+    sliced = mcp.call("slice", clip=clip, if_revision=revision)
+    data = sliced["data"]
+    track, part = data["track"], data["clip"]
+    assert data["created"] == dict(tracks=[track], clips=[part], notes=[])
+    assert data["committed"] and data["undo"]["author"] == "agent" and data["source_clip"] == clip
+    assert data["root"] == 60 and 2 <= data["pads"] <= 8 and len(data["cuts"]) == data["pads"]-1
+    assert all(a < b for a, b in zip([0]+data["cuts"], data["cuts"]+[100]))
+    selected = mcp.call("inspect")["data"]["selection"]
+    assert (selected["track"], selected["clip"]) == (track, part)
+    empty = mcp.call("clip", clip=part)["data"]
+    assert not empty["notes"] and not empty.get("performance") and empty["start"] == original["start"]
+    assert mcp.call("clip", clip=clip)["data"] == original
+    patch = mcp.call("mix", track=track)["data"]["tracks"][0]["patch"]
+    assert patch["instrument"] == "chop" and patch["sample"]["frame_count"] == original["media"]["frame_count"]
+    assert patch["sample_start"] == data["sample_start"] and patch["sample_end"] == data["sample_end"]
+    params = patch["params"]
+    assert (params["map"], params["root"], params["slices"]) == (1, 60, data["pads"])
+    assert [params[f"cut_{i}"] for i in range(1, data["pads"])] == data["cuts"]
+    assert "pcm_f32le" not in json.dumps([patch, data])
+    after = mcp.call("project")["data"]
+    assert after["tracks"][:-1] == before["data"]["tracks"]
+    undone = mcp.call("undo", if_revision=sliced["revision"])
+    assert mcp.call("project")["data"] == before["data"]
+    redone = mcp.call("redo", if_revision=undone["revision"])
+    assert mcp.call("project")["data"] == after
+    saved = mcp.call("save", name="Chop pads", if_revision=redone["revision"])
+    fresh = mcp.call("new", if_revision=saved["revision"])
+    opened = mcp.call("open", name="Chop pads", if_revision=fresh["revision"])
+    assert mcp.call("project")["data"] == after
+    limited = ctl("slice", f"clip={clip}", "pads=2", "--if-revision", str(opened["revision"]))
+    assert limited["data"]["pads"] == 2
+    mcp.call("undo", if_revision=limited["revision"])
+    print(f"Chop: {data['pads']} pads from existing kit; empty clip, dry source, Undo/Redo, save/reopen, CLI cap.")
+
+
 def production(mcp):
     bank = stock(mcp)
     devices = {d["kind"]: d for d in bank["devices"]}
@@ -811,6 +874,7 @@ def production(mcp):
     assert mcp.call("project")["data"] == after
     reduction(mcp, kit, tracks["Heel bass"])
     tune(mcp, tracks["Call sign"])
+    slice_to_chop(mcp, kit)
     print("Stock controls: sparse edits, atomic rejection, single Undo, branches, save and reopen; unchanged clips.")
     print(f"Stereo preview = exact export ({len(wav)} bytes); strip, sections and master-only scan verified.")
 

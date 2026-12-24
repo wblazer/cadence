@@ -37,6 +37,18 @@ The studio validates the whole batch and applies it at once. Check `ok`, the ret
 - Use managed names, not paths. Preview stems with `format=stems preview=true` and a current revision. Check `bounce.fits_zip`, available space and the exact `zip_upper_bytes` before using that value as `max_zip_bytes`. MIDI exports score data. WAV (default), FLAC and MP3 export the mix. Replacing an existing managed file needs `overwrite:true` and a fresh revision.
 - For a listening copy: `"$studio" ctl export --if-revision "$revision" format=mp3 name=Radio sample_rate=48000 range=song tail=release`. Add `preview=true` first to check timing without writing. Stereo 320 kb/s CBR only, at 44100 or 48000 Hz. Check `data.bounce.bitrate_kbps`, `frames` and `data.rendered_revision`. The encoder does not normalize the mix; lossy playback can peak higher. Keep a lossless master.
 
+## Slice an audio clip to Chop
+
+Import an ordinary audio clip, not `sampler:true`, or inspect an existing one. Use its **clip ID** and current revision, never a file path, track or source ID.
+
+```sh
+"$studio" ctl slice clip="$clip" pads=8 --if-revision "$revision"
+```
+
+MCP: `{"name":"cadence_slice","arguments":{"clip":42,"pads":8,"if_revision":123}}`. This is a command, not an `edit` item or a background job. `pads` is a maximum of 2–8 (default 8). Read `data.source_clip`, new `data.track` and `data.clip`, actual `data.pads`, `data.root` (60/C4), and ascending `data.cuts` percentages within the trim. `data.sample_start` and `data.sample_end` are whole-source fractions. Check `mix track=ID` for the new Chop patch.
+
+It selects a new strip with an empty clip, leaving the original in place. No notes, triggers, clip gain, fades or effects are printed into the sample. One Undo removes the new strip. Use available, unprocessed forward 1× audio, not a comp or a processed print. If there is no usable interior hit, nothing is committed; do not silently replace the request with evenly spaced slices.
+
 ## Correct one recorded line
 
 `ctl describe tune` explains pitch correction. `ctl describe cadence_stretch` gives field bounds. Use one isolated, original 1× recording with its media available. Print a comp first. This is an offline, same-duration render, not a live insert, note extraction or vocal separation.
