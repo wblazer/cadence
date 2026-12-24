@@ -44,6 +44,7 @@ struct CadenceRenderer {
     cadence_sound_MixState mix;
     float *alignment;
     float *delay;
+    float *curves;
     float *pcm;
     uintptr_t reader;
 #define FIELD(type, name, n) cadence_sound_##type *name;
@@ -58,7 +59,7 @@ extern uint32_t cadence_audio_block(
     const cadence_sound_Point *, size_t, const cadence_sound_Gesture *, size_t,
     cadence_sound_Player *, size_t, cadence_sound_MixState *, size_t,
     cadence_sound_MixStrip *, size_t, cadence_sound_MixEffect *, size_t,
-    cadence_sound_MixWire *, size_t, float *, size_t, cadence_sound_GridInsert *, size_t,
+    cadence_sound_MixWire *, size_t, float *, size_t, const float *, size_t, cadence_sound_GridInsert *, size_t,
     cadence_sound_Region *, size_t, const cadence_sound_Take *, size_t,
     const cadence_sound_Pick *, size_t, const float *, size_t,
     cadence_sound_Page *, size_t, cadence_sound_PluginRack *, size_t, float *, size_t,
@@ -73,6 +74,7 @@ void cadence_renderer_free(CadenceRenderer *r) {
     ARRAY_FIELDS(RELEASE)
 #undef RELEASE
     free(r->delay);
+    free(r->curves);
     free(r->pcm);
     free(r);
 }
@@ -82,7 +84,8 @@ void cadence_renderer_free(CadenceRenderer *r) {
     (r)->notes, (r)->layout.notes, (r)->tempi, (r)->layout.tempos, (r)->meters, (r)->layout.meters, \
     (r)->points, (r)->layout.points, (r)->gestures, (r)->layout.gestures, (r)->voices, (r)->layout.voices, \
     &(r)->mix, 1, (r)->strips, (r)->layout.tracks, (r)->effects, (r)->layout.effects, \
-    (r)->wires, (r)->layout.wires, (r)->delay, (r)->layout.delay, (r)->grid, (r)->layout.tracks, \
+    (r)->wires, (r)->layout.wires, (r)->delay, (r)->layout.delay, (r)->curves, (r)->layout.curves, \
+    (r)->grid, (r)->layout.tracks, \
     (r)->regions, (r)->layout.regions, (r)->takes, (r)->layout.takes, (r)->picks, (r)->layout.picks, \
     (r)->pcm, (r)->layout.samples, (r)->pages, (r)->layout.pages, \
     (r)->racks, (r)->layout.racks, (r)->alignment, (r)->layout.alignment
@@ -117,6 +120,7 @@ CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t l
     ARRAY_FIELDS(ALLOCATE)
     ALLOCATE(float, alignment, alignment)
     ALLOCATE(float, delay, delay)
+    ALLOCATE(float, curves, curves)
     ALLOCATE(float, pcm, samples)
 #undef ALLOCATE
     if (r->layout.pages) {
