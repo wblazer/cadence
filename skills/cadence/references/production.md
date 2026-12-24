@@ -83,7 +83,13 @@ Example wet ride, assuming slot 0 is the desired effect:
 {"op":"insert","track":9,"index":0,"mix_curve":[{"beat":0,"value":0.04},{"beat":7.5,"value":0.04},{"beat":8,"value":0.24},{"beat":10,"value":0.04}]}
 ```
 
-The curve replaces the previous curve, interpolates linearly and holds its endpoints. Use `mix_curve:[]` to return to static `mix`. `bypass:true` wins. For track gain, pan and other standard lanes use `automate`; this replaces the **whole lane**, so read the full `track` first. Gains are linear, not dB; a relative change of Δ dB multiplies gain by `10^(Δ/20)`.
+The curve replaces the previous curve, interpolates linearly and holds its endpoints. In `mix`, check `slots[].wet_source` on the track or Master. `bypass` forces dry. Otherwise `mix_curve` overrides the stored `mix`; editing that number alone won’t change the sound. `mix_curve:[]` restores static `mix` by **removing** the curve. Never clear automation just to change a fallback. For gain, pan and other standard lanes, `automate` replaces the **whole lane**, so read the full `cadence_track` first.
+
+### Lower the ride without flattening it
+
+Read `mix {track:9}`. If `gain_automated` is true, the lane sets absolute linear gain. The typed `gain` is a fallback, even outside the drawn points. To lower the entire performance by 3 dB when `trim_db` already reads −2, use one named `edit` with `{"op":"track","track":9,"trim_db":-5}`. This sets the **total** trim, not a further −5 dB. Check the same strip over the same beats using `listen` before and after.
+
+Trim applies after either the gain ride or the static fader, including on buses. Omitted on disk or set to 0 dB means unity. Range −90…+12 dB; −90 is exact silence on the post-fader path, not a mute switch. Pre-fader sends and pre keys still receive signal. `trim_db` is not a Master field. `preview_trim_db` only attenuates an attached preview.
 
 ### Raise the repeats, then bring them back
 

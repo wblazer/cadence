@@ -25,7 +25,7 @@ priv fn agent_edit_fields(op: str) -> str {
         "output" => "!track:u target:u",
         "send" => "!track:u !target:u db:n pre:b",
         "duck" => "!track:u sidechain:obj",
-        "track" => "!track:u name:s color:u muted:b solo:b gain:n pan:n reverb:n delay:n",
+        "track" => "!track:u name:s color:u muted:b solo:b gain:n trim_db:n pan:n reverb:n delay:n",
         "patch" => "!track:u !patch:obj",
         "preset" => "!track:u !name:s",
         "plugin_rack" => "!track:u !plugins:rack",
@@ -65,12 +65,12 @@ fn agent_describe_edit(op: str, exact: bool) -> Reply {
         "note" => "Change one note by stable note and clip ID. Supply only fields that should change.",
         "patch" => "Update only supplied fields. Read mix track=ID first. For new instruments patch.params merges device controls by key; see production kind=ID for ranges. Changing instrument resets device params and clears the old voice graph.",
         "preset" => "Replace a track's sound by exact factory preset name from sounds. Follow with a sparse patch in the same edit to adapt it. Check the track for existing layers or instruments first.",
-        "insert" => "Read mix first. Omit track for Master. Append with kind and NO index. Otherwise use index (zero-based) and sparse controls, move_to (final index) OR remove:true. Move/remove separately in the same batch. Use production kind=ID for params. mix_curve replaces absolute wet automation in song beats (linear, holds endpoints, [] restores mix); bypass wins.",
+        "insert" => "Read mix first. Omit track for Master. Append with kind and NO index. Otherwise use index (zero-based) and sparse controls, move_to (final index) OR remove:true. Move/remove separately in the same batch. Use production kind=ID for params. A nonempty mix_curve overrides static mix (absolute song beats, linear, holds endpoints). [] restores mix; bypass wins. Check slots[].wet_source.",
         "inserts" => "REPLACE all inserts in order, [] clears. Omit track for Master. Use insert to tweak, move, append or remove without rewriting other slots. Use production for new kinds, describe effects for classic ones.",
         "chain" => "Replace inserts by exact factory chain name from sounds; append:true adds instead (six slots total). Omit track for Master. Leaves routing, strip and voice unchanged. Use insert afterwards to personalize by slot.",
         "automate" => "Replace an entire lane in project beats, [] clears. Gain 0–2 linear, pan -1–1, others 0–1. For inserts use mix_curve for wet and param_curve for one supported control per slot.",
         "master" => "Master fader, linear amplitude (1 = unity), not dB. Check master inserts and overloaded frames using mix and listen.",
-        "track" => "Change mix or track label. Gain is linear (1 = unity); pan -1 left, 1 right; reverb and delay are shared sends. Omit fields to preserve them. Check automated lanes in mix first.",
+        "track" => "Change a track or bus. Gain is linear (1 = unity) but a gain lane overrides it. Read gain_automated and trim_db in mix. Set trim_db to a post-fader offset (−90 silence, 0 unity, +12 max) without rewriting automation, pre sends or pre keys. Pan -1 left, 1 right. Omit fields to preserve them.",
         "add_bus" => "Group tracks by ID. For a parallel return use return_fx with an effect kind instead of rerouting dry signals. Supply id from inspect.next_id to address that bus later in the same batch.",
         "output" => "Route track to a bus target. Omit target for Master.",
         "send" => "Send track to a bus target at db. Send pre-fader with pre:true. Omit db to remove the send.",
@@ -96,6 +96,10 @@ fn agent_check_edits(raw: str) -> str {
         if !valid.contains(op) { return "edits[$i]: Unknown edit $op; use describe for supported edits" }
         let problem = agent_check_fields(edits[i],agent_edit_fields(op),op)
         if !problem.is_empty() { return "edits[$i]: $problem" }
+        if op == "track" && j_get(edits[i],"trim_db") != "" {
+            let trim = j_f64(edits[i],"trim_db")
+            if !(trim >= -90.0 && trim <= 12.0) { return "edits[$i]: trim_db must be between -90 and 12" }
+        }
     }
     ""
 }

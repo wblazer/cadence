@@ -13,11 +13,13 @@ fn agent_meter_guide() -> Reply {
 fn agent_mixing_guide() -> Reply {
     let guide = "Start with mix and listen. Look up sounds by role, e.g. type:chain, query:vocal. Read exact settings using sounds name, then production kind for control keys and units. Use numeric params; choices count from zero. Classic devices use describe effects. Never assume an empty rack. Slot indices count from zero and change after moves.\n"
     guide.push("Apply one labelled edit with if_revision. preset replaces a voice; follow it with patch to personalize. chain replaces inserts (append:true adds). insert with kind appends, with index tweaks a slot. Omit track for master. Wet automation is absolute: clear mix_curve with [] to restore static mix. External keying uses duck source with depth_db:0 to avoid extra broadband attenuation. Preserve existing routing unless deliberately changing it.\n")
+    guide.push("Check gain_automated. The gain lane replaces static gain; use track.trim_db to offset either without redrawing the ride. Set the total trim, not an increment. Pre sends and pre keys stay unchanged. Read slots[].wet_source: bypass wins over mix_curve, which overrides static mix. A committed fallback change may sound identical.\n")
     guide.push("Substitute live IDs, indices and catalog choices. Check rack capacity before appending; the move example needs two slots. Check the new revision and re-measure. One undo returns to the parent. To try another path, edit there and use versions and restore to revisit a branch.")
     let examples = j_array([
         "{\"label\":\"Key bass from kick\",\"edits\":[{\"op\":\"duck\",\"track\":3,\"sidechain\":{\"source\":1,\"depth_db\":0,\"pre\":true}},{\"op\":\"insert\",\"track\":3,\"kind\":\"bus_comp\",\"params\":{\"external\":1,\"ratio\":2,\"range_db\":3}}]}",
         "{\"label\":\"Bring in the room\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"kind\":\"reverb\",\"mix_curve\":[{\"beat\":0,\"value\":0.04},{\"beat\":8,\"value\":0.2}]}]}",
         "{\"label\":\"Answer the phrase\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"kind\":\"relay\",\"mix\":0.15,\"params\":{\"feedback\":0.18},\"param_curve\":{\"key\":\"feedback\",\"points\":[{\"beat\":0,\"value\":0.18},{\"beat\":7,\"value\":0.18},{\"beat\":8,\"value\":0.48},{\"beat\":9,\"value\":0.18}]}}]}",
+        "{\"label\":\"Lower the ride\",\"edits\":[{\"op\":\"track\",\"track\":1,\"trim_db\":-6}]}",
         "{\"label\":\"Swap slots and bypass the second\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"index\":1,\"move_to\":0},{\"op\":\"insert\",\"track\":1,\"index\":1,\"bypass\":true}]}"
     ])
     Reply { data: "{\"guide\":${j_quote(guide)},\"examples\":$examples}" }
@@ -96,7 +98,7 @@ fn agent_example(op: str) -> str {
         "output" => "{\"track\":1,\"target\":5}",
         "send" => "{\"track\":1,\"target\":5,\"db\":-16,\"pre\":false}",
         "duck" => "{\"track\":3,\"sidechain\":{\"source\":1,\"depth_db\":6}}",
-        "track" => "{\"track\":1,\"pan\":-0.15,\"gain\":0.64}",
+        "track" => "{\"track\":1,\"trim_db\":-6}",
         "patch" => "{\"track\":1,\"patch\":{\"tone\":0.6,\"attack\":0.025}}",
         "preset" => "{\"track\":1,\"name\":\"Linen Tines\"}",
         "plugin_rack" => "{\"track\":1,\"plugins\":[]}",

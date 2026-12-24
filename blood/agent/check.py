@@ -133,6 +133,12 @@ def discovery(mcp):
     mcp.rpc("tools/call", {"name": "cadence_approve_plugin"}, error=-32602)
     assert mcp.call("describe") == ctl("describe")
     assert mcp.call("describe", operation="track")["kind"] == "edit"
+    trim = ctl("describe", "track")["schema"]["properties"]["trim_db"]
+    assert (trim["minimum"], trim["maximum"]) == (-90, 12)
+    assert "trim_db" not in ctl("describe", "master")["schema"]["properties"]
+    for invalid in [-90.001, 12.001, "3", None, True]:
+        edit = dict(op="track", track=1, trim_db=invalid)
+        assert "trim_db" in mcp.call("edit", False, if_revision=1, edits=[edit])["error"]
     assert mcp.call("describe", operation="cadence_track")["kind"] == "command"
     index = mcp.call("describe")
     for op in index["edits"]:
@@ -592,6 +598,45 @@ def motion(mcp, track):
     print("Movement: descriptors, atomic refusal, two lanes on move, static fallback, audible release and exact Undo.")
 
 
+def fader_trim(mcp, track):
+    def apply(label, *edits):
+        return mcp.call("edit", if_revision=mcp.call("inspect")["revision"], label=label, edits=edits)
+
+    def tap():
+        return sp.check_output([EXE, "ctl", "listen", f"track={track}", "start=0", "beats=4",
+                                "stereo=true", "preview_strip=true", "--wav"], env=env)
+
+    points = [dict(beat=0, value=.7), dict(beat=4, value=.3)]
+    gain = dict(op="automate", track=track, param="gain", points=points)
+    wet = dict(op="insert", track=track, index=0, mix_curve=points)
+    dry = mcp.call("project")["data"]
+    apply("Ride", gain, wet)
+    original = tap()
+    apply("Change fallbacks", dict(op="track", track=track, gain=0), dict(op="insert", track=track, index=0, mix=0))
+    assert tap() == original
+    fallbacks = mcp.call("project")["data"]
+    result = apply("Lower the ride", dict(op="track", track=track, trim_db=-6))
+    assert result["data"]["undo"]["label"] == "Lower the ride"
+    focused = mcp.call("mix", track=track)["data"]["tracks"][0]
+    for strip in [focused, mcp.call("inspect", track=track)["data"]]:
+        assert strip["trim_db"] == -6 and strip["gain_automated"] and strip["gain"] == 0
+        assert strip["slots"][0]["wet_source"] == "mix_curve" and strip["slots"][0]["mix"] == 0
+        assert strip["inserts"][0]["mix_curve"] == points
+    assert gain["points"] == next(a["points"] for a in mcp.call("track", track=track)["data"]["automation"]
+                                  if a["param"] == "gain")
+    lowered = tap()
+    assert lowered != original
+    def peak(wav):
+        return max(abs(int.from_bytes(wav[i:i+3], "little", signed=True)) for i in range(44, len(wav), 3))
+    assert abs(peak(lowered) - peak(original)*10**(-6/20)) < 2
+    back = mcp.call("undo", if_revision=result["revision"])
+    assert mcp.call("project")["data"] == fallbacks and tap() == original
+    back = mcp.call("undo", if_revision=back["revision"])
+    mcp.call("undo", if_revision=back["revision"])
+    assert mcp.call("project")["data"] == dry
+    print("Fader: gain and wet fallbacks inaudible under curves; −6 dB trim measured and reversed in one Undo.")
+
+
 def production(mcp):
     bank = stock(mcp)
     devices = {d["kind"]: d for d in bank["devices"]}
@@ -605,6 +650,8 @@ def production(mcp):
     rev = mcp.call("song", name="Apricot Radio", if_revision=revision)["revision"]
     before = mcp.call("project")["data"]
     tracks = {t["name"]: t["id"] for t in before["tracks"]}
+    fader_trim(mcp, tracks["Call sign"])
+    rev = mcp.call("inspect")["revision"]
     kit, vox = tracks["Kick & snap"], tracks["Vox chops"]
     my_chains(mcp, vox, kit)
     rev = mcp.call("inspect")["revision"]

@@ -19,7 +19,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("describe", "operation:s", "Offline reference. Pass an edit name, cadence_<command>, meters, mixing, graph, graph.<unit>, effects or recipes for explanations and examples.", true),
         agent_spec("status", "", "Current song, transport, IDs and selection, including up to 16 clips per track plus the selected clip.", true),
         agent_spec("tracks", "offset:u limit:limit", "Page channels, IDs, routing and levels. Continue from next_offset, pinning if_revision.", true),
-        agent_spec("mix", "track:positive_id offset:u limit:limit", "Master gain and raw master inserts plus paged strips, routes, automated lanes and slot summaries. Supply one track ID for its full insert list and patch controls without notes. Read before replacing or reordering a chain.", true),
+        agent_spec("mix", "track:positive_id offset:u limit:limit", "Master and paged strips with routes, automation and insert slots. Read gain_automated and trim_db before changing a fader; slots[].wet_source identifies a wet curve or bypass overriding mix. Supply one track ID for full inserts and patch controls without notes or PCM.", true),
         agent_spec("project", "", "Full readable document without sample data. Prefer inspect for large projects.", true),
         agent_spec("track", "!track:u", "Sound recipe, clips, automation, routing and mix for a track ID.", true),
         agent_spec("clip", "!clip:u offset:u limit:limit", "Clip by ID, notes, expression and audio metadata. Omit pagination for the whole clip.", true),

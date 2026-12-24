@@ -161,7 +161,7 @@ priv fn agent_read_clip(h: Host, track: u64, clip: str, cmd: str) -> Reply {
 }
 
 priv fn agent_track_row(track: str, clips: u64) -> str {
-    let out = agent_pick(track,"id name muted solo gain pan")
+    let out = agent_fader(agent_pick(track,"id name muted solo gain pan"),track)
     out = j_set(out,"instrument",j_get(j_get(track,"patch"),"instrument"))
     j_set(out,"clip_count","$clips")
 }
@@ -228,7 +228,8 @@ fn agent_inspect(h: Host, command: str, op: str) -> Reply {
     if op == "track" {
         let track = j_find(tracks,j_u64(command,"track"))
         if track.is_empty() { return Reply { error: "No such track" } }
-        return Reply { data: agent_read_track(h,track,agent_media(h)) }
+        let row = agent_fader(agent_read_track(h,track,agent_media(h)),track)
+        return Reply { data: j_set(row,"slots",agent_slot_summary(j_get(track,"inserts"))) }
     }
     if op == "clip" {
         for t in j_items(tracks) {
