@@ -85,6 +85,7 @@ priv fn mix_rack_size(node: std.json.DocNode, sr: f32, mut curves: u64) -> u64 {
         while list.next(rack) is .Some(e) {
             size += mix_effect_size(mix_kind(e), sr)
             curves += 3 * count(e, "mix_curve")
+            if e.get("param_curve") is .Some(lane) { curves += 3 * count(lane, "points") }
         }
     }
     size
@@ -101,7 +102,7 @@ fn mix_storage(root: std.json.DocNode, sr: f32, mut curves: u64) -> u64 {
     size
 }
 
-priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect], mut count: u64, mut offset: u64, mut curves: [f32], mut pos: u64, mut tail: f64) -> bool needs { Math, MixMath } {
+priv fn mix_load_rack(node: std.json.DocNode, sr: f32, length: f64, mut effects: [MixEffect], mut count: u64, mut offset: u64, mut curves: [f32], mut pos: u64, mut tail: f64) -> bool needs { Math, MixMath } {
     if node.get("inserts") is .Some(rack) {
         if !rack.is_array() || rack.len() > 6 { return false }
         let list = rack.elems()
@@ -118,7 +119,10 @@ priv fn mix_load_rack(node: std.json.DocNode, sr: f32, mut effects: [MixEffect],
             if bypass > 1 { return false }
             if bypass == 1 { p[0] = 0.0 }
             offset = mix_init(mut effects[count], kind, p, sr, offset)
-            if !mix_curve_prepare(mut effects[count].curve, e, mut curves, mut pos, bypass) { return false }
+            if e.get("mix_curve") is .Some(wet) {
+                if !mix_curve_prepare(mut effects[count].curve, wet, 16384.0, 0.0, 1.0, mut curves, mut pos, bypass) { return false }
+            }
+            if !mix_motion_prepare(mut effects[count], e, length, mut curves, mut pos, bypass) { return false }
             if kind >= MIX_SPATIAL {
                 if !space_init(mut effects[count], e, sr) { return false }
                 if bypass == 0 && (kind == SPACE_RELAY || kind == SPACE_ATRIUM) { tail = 14.0 }
@@ -151,6 +155,7 @@ fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips:
     offset = mix_init(mut state.space, MIX_SPACE, [1.0, 0.83, 0.61, 0.74], sr, offset)
     let count = 0u64
     let pos = 0u64
+    let length = number(root, "length", 64.0)
     let solo = false
     let i = 0u64
     let it = tracks.elems()
@@ -166,12 +171,12 @@ fn mix_prepare(root: std.json.DocNode, sr: f32, mut state: MixState, mut strips:
         if strips[i].muted > 1 || strips[i].upstream > 1 { return false }
         solo = solo || strips[i].upstream != 0
         strips[i].begin = count
-        if !mix_load_rack(track, sr, mut effects, mut count, mut offset, mut curves, mut pos, mut state.tail) { return false }
+        if !mix_load_rack(track, sr, length, mut effects, mut count, mut offset, mut curves, mut pos, mut state.tail) { return false }
         strips[i].end = count
         i += 1
     }
     state.master_begin = count
-    if !mix_load_rack(root, sr, mut effects, mut count, mut offset, mut curves, mut pos, mut state.tail) { return false }
+    if !mix_load_rack(root, sr, length, mut effects, mut count, mut offset, mut curves, mut pos, mut state.tail) { return false }
     if count != effects.len() || offset > mem.len() || pos != curves.len() { return false }
     if !mix_safety_prepare(mut state, root, strips.len(), offset, mem.len()) { return false }
     if !mix_connections(tracks, mut strips, mut wires, sr) { return false }

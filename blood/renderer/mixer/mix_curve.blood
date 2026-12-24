@@ -19,27 +19,25 @@ priv fn mix_load_beat(mem: [f32], i: u64) -> f64 {
     std.f64.from_bits((mem[i + 1].to_bits().to_u64() << 32) | mem[i].to_bits().to_u64())
 }
 
-priv fn mix_curve_prepare(mut curve: MixCurve, e: std.json.DocNode, mut mem: [f32], mut pos: u64, bypass: u8) -> bool {
-    if e.get("mix_curve") is .Some(points) {
-        if !points.is_array() || points.len() > 4096 || pos + 3 * points.len() > mem.len() { return false }
-        let it = points.elems()
-        let previous = -1.0f64
-        curve.base = pos
-        while it.next(points) is .Some(pt) {
-            let at = number(pt, "beat", -1.0)
-            let wet = number(pt, "value", -1.0)
-            if !(at >= 0.0 && at > previous && at <= 16384.0 && wet >= 0.0 && wet <= 1.0) { return false }
-            mix_store_beat(mut mem, pos, at)
-            mem[pos + 2] = wet.to_f32()
-            pos += 3
-            previous = at
-        }
-        if bypass == 0 { curve.count = points.len() }
+priv fn mix_curve_prepare(mut curve: MixCurve, points: std.json.DocNode, length: f64, lo: f64, hi: f64, mut mem: [f32], mut pos: u64, bypass: u8) -> bool {
+    if !points.is_array() || points.len() > 4096 || pos + 3 * points.len() > mem.len() { return false }
+    let it = points.elems()
+    let previous = -1.0f64
+    curve.base = pos
+    while it.next(points) is .Some(pt) {
+        let at = number(pt, "beat", -1.0)
+        let value = number(pt, "value", -1.0)
+        if !(at >= 0.0 && at > previous && at <= length && value >= lo && value <= hi) { return false }
+        mix_store_beat(mut mem, pos, at)
+        mem[pos + 2] = value.to_f32()
+        pos += 3
+        previous = at
     }
+    if bypass == 0 { curve.count = points.len() }
     true
 }
 
-priv fn mix_curve_wet(mut curve: MixCurve, mem: [f32], beat: f64) -> f32 {
+priv fn mix_curve_value(mut curve: MixCurve, mem: [f32], beat: f64, logarithmic: bool) -> f32 needs { MixMath } {
     let i = curve.cursor
     let last = curve.count - 1
     let pos = curve.base + i * 3
@@ -57,5 +55,46 @@ priv fn mix_curve_wet(mut curve: MixCurve, mem: [f32], beat: f64) -> f32 {
     let a = mix_load_beat(mem, pos)
     if curve.cursor == last || beat <= a { return mem[pos + 2] }
     let t = (beat - a) / (mix_load_beat(mem, pos + 3) - a)
+    if logarithmic { return mem[pos + 2] * MixMath.pow(mem[pos + 5] / mem[pos + 2], t.to_f32()) }
     lerp(mem[pos + 2], mem[pos + 5], t.to_f32())
+}
+
+priv fn mix_motion_prepare(mut e: MixEffect, node: std.json.DocNode, length: f64, mut mem: [f32], mut pos: u64, bypass: u8) -> bool {
+    let Option.Some(lane) = node.get("param_curve") else { return true }
+    if !lane.is_object() { return false }
+    let Option.Some(field) = lane.get("key") else { return false }
+    let Option.Some(key) = field.as_str() else { return false }
+    let Option.Some(points) = lane.get("points") else { return false }
+    let lo = 0.0f64
+    let hi = 0.0f64
+    if e.kind == MIX_FIELD && key == "width_pct" { hi = 200.0 }
+    else if e.kind == SPACE_RELAY && key == "feedback" { hi = 0.9 }
+    else if e.kind == MIX_EQ && (key == "hp_hz" || key == "lp_hz") {
+        let hp = key == "hp_hz"
+        lo = if hp { 20.0f64 } else { 500.0f64 }
+        hi = if hp { 2000.0f64 } else { 22000.0f64 }
+        if points.len() > 0 {
+            let Option.Some(params) = node.get("params") else { return false }
+            let slope = number(params, if hp { "hp_slope" } else { "lp_slope" }, 0.0)
+            if slope != 1.0 && slope != 2.0 { return false }
+            e.motion_stages = slope.to_u8()
+            e.motion_hp = hp
+        }
+    } else { return false }
+    mix_curve_prepare(mut e.motion, points, length, lo, hi, mut mem, mut pos, bypass)
+}
+
+priv fn mix_apply_motion(mut e: MixEffect, curves: [f32], beat: f64, sr: f32) needs { MixMath } {
+    let v = mix_curve_value(mut e.motion, curves, beat, e.kind == MIX_EQ)
+    if e.kind == MIX_FIELD { e.tone_stack.width = v * 0.01 }
+    else if e.kind == SPACE_RELAY { e.fx.feedback = v }
+    else if v != e.motion_hz {
+        let n = e.motion_stages.to_u64()
+        let start = if e.motion_hp { 0u64 } else { e.tone_stack.active - n }
+        let g = mix_warp(v, sr)
+        for i in start..start + n {
+            e.tone_stack.bands[i].poles = mix_poles(g, e.tone_stack.bands[i].poles.k)
+        }
+        e.motion_hz = v
+    }
 }
