@@ -36,6 +36,31 @@ Check `ok`, `data.committed`, label and new `revision`. Repeat steps 2 and 4. Di
 
 **Back out:** verify `history` still shows this edit at the top. `undo {if_revision:…}` reverses the batch. Edit from there for another branch. `versions` lists IDs; `restore {version:…,if_revision:…}` visits either branch. Use `versions.return_version` to get back. The revision is the concurrency guard, **not** the version to recall. On stale or missing replies, read the actual state and history first; never retry blindly.
 
+## Correct one recorded line
+
+Use **Tune** for a single unaccompanied vocal or instrument, not a full mix, stacked harmonies or a chord. It corrects the existing performance offline at the same duration. It doesn’t extract a voice, add notes or run while recording.
+
+1. Read `inspect {clip:42}` with the real clip ID. Verify the source, start, length and track. Use original, online audio at 1×. Print a comp in Takes first. If `audio.original` exists, check the history before undoing or restoring anything. Save a return version for comparison.
+2. Check an exposed phrase and a phrase against the backing. Use `listen` over the same beats each time. For the isolated channel use `track:ID,audio:true,stereo:true,preview_strip:true`; it includes the strip processing, not just that clip.
+3. Replace the IDs and revision. For a gentle first pass:
+
+```json
+{"name":"cadence_stretch","arguments":{"clip":42,"mode":"tune","amount":0.6,"retune_ms":85,"vibrato":0.9,"if_revision":123}}
+```
+
+4. Follow the returned job in plain `inspect` → `data.stretch`, without changing selection or editing. `cancel_stretch {job,if_revision}` stops your running job. `failed` or `cancelled` does not apply a Tune edit. If there wasn’t enough confident pitch, check the source and range; don’t force a mixed or unpitched take through.
+5. `ready` is already committed. Check `voiced_seconds` (detected pitched time, not a quality score), revision, clip length and history. Listen for jumps at note changes, lost slides, doubled consonants or broken breaths. Compare at equal listening level. No matching job or unexpected revision? Read the clip and history again before acting.
+6. For a different pass, Undo if the Tune is still the latest edit. Or `stretch {clip:42,restore:true,if_revision:…}` restores only the original audio window. That is different from `restore {version,…}` for the entire project. Don’t stack corrections. Ordinary stretching after Tune uses the corrected material.
+
+| Tune setting | Use |
+| --- | --- |
+| `amount` | 0.01–1, default 0.75. Sets how far to move the pitch, not a dry/wet crossfade. |
+| `retune_ms`, `vibrato` | 0–250 ms (default 55); 0–1 movement retained (default 0.8). For a deliberately hard lock use amount 1, retune 0 ms and vibrato 0. |
+| `scale`, `root` | `chromatic` by default. Use `major` or `minor` (natural) only if the material fits. Root is 0=C to 11=B, e.g. `root:9,scale:"minor"` for A minor. Chromatic ignores root. |
+| `voice_range` | `wide` 65–1000 Hz by default, `low` 65–350 Hz, `high` 140–1000 Hz. Choose a range that covers the notes, not the performer’s label. |
+
+Tune settings are flat fields used only with `mode:"tune"`. Leave out `bars`, `beats`, `seconds`, `anchors`, `semitones` and `restore`, even when zero or false. Use `semitones` without Tune for an intentional constant shift.
+
 ## Find and shape a sound
 
 | Need | Read or change |
