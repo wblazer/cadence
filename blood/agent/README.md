@@ -36,6 +36,18 @@ The studio validates the whole batch and applies it at once. Check `ok`, the ret
 - Use `plugins` for trusted shelf IDs, ranges and rack health. An unavailable device can be retained, explicitly bypassed or cleared, never implicitly authorized. Track `print_track` and `stretch` by job ID in `inspect.print` and `inspect.stretch`. A ready job has already applied its edit. `return_to_source` unmutes the source and mutes the print.
 - Use managed names, not paths. Preview stems with `format=stems preview=true` and a current revision. Check `bounce.fits_zip`, available space and the exact `zip_upper_bytes` before using that value as `max_zip_bytes`. MIDI exports score data. WAV and FLAC export the mix. Replacing an existing managed file needs `overwrite:true` and a fresh revision.
 
+## Correct one recorded line
+
+`ctl describe tune` explains pitch correction. `ctl describe cadence_stretch` gives field bounds. Use one isolated, original 1× recording with its media available. Print a comp first. This is an offline, same-duration render, not a live insert, note extraction or vocal separation.
+
+```sh
+"$studio" ctl inspect clip="$clip"
+"$studio" ctl stretch clip="$clip" mode=tune amount=0.6 retune_ms=85 vibrato=0.9 --if-revision "$revision"
+"$studio" ctl inspect
+```
+
+Poll `data.stretch` for the returned job with plain `inspect`, not `inspect clip=…`. Leave the selection alone. `ready` includes `voiced_seconds` and has committed one edit. `failed` (including insufficient confident pitch) or `cancelled` has not. To stop your running job, use `ctl cancel_stretch job=ID --if-revision N`. Refresh the revision before every write. Undo the Tune or use `ctl stretch clip=ID restore=true --if-revision N` to recover the original before another pass. See [the Tune workflow](../../skills/cadence/references/production.md#correct-one-recorded-line) for scale, range and comparison.
+
 ## Produce and measure
 
 `ctl sounds type=song` finds originals, `type=template` empty setups and `type=mix` produced versions. A mix’s `origin` names the original. Open by exact name with `song` after saving current work.
