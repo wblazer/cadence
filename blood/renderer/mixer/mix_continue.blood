@@ -31,6 +31,8 @@ priv fn mix_continue_slot(mut next: MixEffect, old: MixEffect) -> bool {
         if next.dynamics.mode != old.dynamics.mode || next.dynamics.source != old.dynamics.source ||
             next.dynamics.rms != old.dynamics.rms { return false }
         next.dynamics.env = old.dynamics.env
+    } else if next.kind == MIX_AMP {
+        amp_resume(mut next, old)
     } else if next.kind == SPACE_RELAY {
         next.fx.travel = old.fx.travel
         next.fx.previous = old.fx.previous
