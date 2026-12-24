@@ -46,6 +46,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
         return Reply { error: "Use edit with a label and the current revision. Undo reverses the change." }
     }
     if op == "versions" { return host_versions(h,command) }
+    if op == "monitor" { return device_monitor(mut h,command) }
     if op == "takes" || op == "launcher" { return takes_command(mut h,command,agent) }
     if takes_busy(h) {
         if host_one_of(op,["play","pause","stop"]) { return takes_transport(mut h,op) }
