@@ -16,6 +16,16 @@ Work in the open song. A request to change the music means change it now. Group 
 
 `inspect` means `cadence_inspect`; clients may add a prefix. Pass fields only, no `op` wrapper. `cadence_describe {}` indexes this build. Try `{"operation":"clip"}` for an edit. Substitute `cadence_clip` for the read command, `graph.osc` for sockets or `recipes` for examples.
 
+## Produce a mix
+
+Start with the sound, not a loudness target. Follow [Production: a reversible session](references/production.md) for routing, samples, keying, automation, style examples and a translation check.
+
+1. `mix {}` pages the desk. `mix {track:ID}` shows that patch, sample metadata and complete insert objects plus master inserts. Check mute/solo, active automation, existing sends and keys. A master processor affects **every** path.
+2. `sounds {query:"bass",type:"chain"}` finds starting points. `sounds {name:"Exact Name"}` returns settings. Read `production {kind:"bus_comp"}` for real control keys, units, choices and ranges. Use the returned names, not guessed examples. `type:"template"` finds empty starters, not songs to mix. Opening either replaces the document.
+3. Measure a representative passage using `listen {start,beats,exact:true}`. Add `track:ID` for that strip’s details **in context** or `master_only:true,section_beats:16` for section contrast. Use `describe meters` to interpret the data. The result is the audible mix over those bounds, not a solo of selected clips.
+4. One named `edit`: `preset` then sparse `patch`, or `chain` then `insert`. `insert` appends with `kind` and no index, or updates an existing zero-based `index`. Use `move_to`, `remove:true` or `bypass` rather than rewriting a rack. Without `track`, insert and chain edits target Master. A mix curve overrides the static wet control.
+5. Re-read the strip and remeasure the same start, end and tail, pinned to the returned revision. Compare at matched level. For up to six seconds of the stereo render, use `listen {start,beats,exact:true,audio:true,stereo:true}`; audio without `stereo` is a mono preview. Never say you listened if you only read the meters.
+
 ## Make a single edit
 
 For example, to transpose the selected clip and pan its track, substitute live IDs and the current revision in `cadence_edit`:

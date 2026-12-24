@@ -241,6 +241,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             return
         }
         let running = s.playing != 0
+        if s.stream.control == 0 { mix[0].clock_input = s.beat }
         let wrap_now = running && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
         if running && s.playing == 0 && mix[0].latency != 0 && s.isolated == 0 {
             s.draining = mix[0].latency + s.plugins.delay + 1
@@ -324,6 +325,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             let t = tempi[s.tempo]
             let bpm = t.bpm + (s.beat - t.beat) * t.slope * 60.0
             plugins_frame(mut s, mut racks, mut alignment, mut lanes, mut click, mut mix_beat, bpm)
+            mix[0].clock_input = mix_beat
         }
         if s.isolated != 0 {
             let dry = lanes[s.isolated - 1].input
@@ -355,9 +357,16 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
         render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, mut grid, mut regions, takes, picks, pcm, mut pages, mut racks, mut alignment, mut out)
     } else {
         if mix[0].latency != 0 && session[0].isolated == 0 {
+            if session[0].draining != 0 && (cmd == 1 || cmd == 2 || cmd == 4) {
+                session[0].playing = 1
+                if cmd == 2 { return 1 }
+            }
             if cmd == 2 && session[0].playing == 0 {
                 mix[0].preroll = mix[0].latency
                 session[0].draining = 0
+            }
+            if (cmd == 1 || cmd == 3 || cmd == 4) && session[0].offline == 0 && mix[0].preroll == 0 {
+                session[0].tick -= std.num.min(session[0].tick, mix[0].latency)
             }
             if (cmd == 3 || cmd == 4) && (session[0].playing != 0 || session[0].draining != 0) {
                 let at = session[0].audible_beat

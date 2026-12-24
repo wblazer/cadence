@@ -36,13 +36,42 @@ The studio validates the whole batch and applies it at once. Check `ok`, the ret
 - Use `plugins` for trusted shelf IDs, ranges and rack health. An unavailable device can be retained, explicitly bypassed or cleared, never implicitly authorized. Track `print_track` and `stretch` by job ID in `inspect.print` and `inspect.stretch`. A ready job has already applied its edit. `return_to_source` unmutes the source and mutes the print.
 - Use managed names, not paths. Preview stems with `format=stems preview=true` and a current revision. Check `bounce.fits_zip`, available space and the exact `zip_upper_bytes` before using that value as `max_zip_bytes`. MIDI exports score data. WAV and FLAC export the mix. Replacing an existing managed file needs `overwrite:true` and a fresh revision.
 
+## Produce and measure
+
+See [the production guide](../../skills/cadence/references/production.md) for a complete kick/bass example, sample slicing, external keys and genre-specific techniques. `ctl describe mixing` and `ctl describe meters` work without a running studio.
+
+```sh
+"$studio" ctl mix --pretty
+"$studio" ctl mix track="$track" --if-revision "$revision"
+"$studio" ctl sounds query=sidechain type=chain
+"$studio" ctl sounds type=template
+"$studio" ctl sounds name="Velvet Plate"
+"$studio" ctl production kind=atrium
+"$studio" ctl listen range=selection exact=true track="$track"
+"$studio" ctl listen start=0 beats=8 exact=true stereo=true --wav > excerpt.wav
+"$studio" ctl listen master_only=true section_beats=16
+"$studio" ctl listen master_only=true tail=release
+```
+
+`mix` lists master settings, post-routing destinations, active automation lanes and zero-based slots. `mix track=ID` adds full insert objects and sound settings without PCM or notes. `sounds` matches all search words across factory names, category, device and description. `sounds name=…` returns one exact match's settings. Chains marked `requires_duck_source` need a routed key; Master cannot supply one. `production` with no filter returns the complete embedded bank, which can be large. Use its descriptors, not guesses about normalized values. `ctl describe insert`, `chain`, `patch`, `duck` and `automate` explain edits.
+
+**Listen reads the committed session, not the speakers.** It runs another instance of the stereo renderer offline at 48 kHz, including the master rack and safety path. The mono preview is not the measurement stream. No device capture, automatic playback, automatic level changes or grade. `start` and `beats` are in project beats. Instead, `range=loop|selection|song` takes current bounds; `range=custom` takes `start` and exclusive `end` like export. Selection does not solo. Pin `if_revision`, keep both frame bounds, and check `truncated` and `from_origin`.
+
+- Default: eight beats from the selected clip start (or zero), up to 12 seconds measured with at most 12 seconds of pre-roll. `exact=true` renders from beat zero to include prior tails and dynamics. `track=ID` measures the mix normally and returns a detailed post-fader tap for that strip instead of the full strip list. Buses may contain their children.
+- `master_only=true` defaults to the whole song with exact pre-roll. It skips per-strip and guard-input taps (`tracks:[]`, pre-limiter and overload values null). Exact scans must finish within ten minutes from origin. `exact=false` allows bounded pre-roll for later sections, not a reference bounce. `section_beats=N` splits the measured span into up to 64 parts; compare with individual cuts, not an arithmetic mean of LUFS. `tail=release` needs master-only exact mode without preview or sections. Like export, `end_frame` excludes the release and `frames` includes `tail_frames`. **Listen** defaults to exact tail; a full **export** defaults to release.
+- `audio=true` (CLI `--wav`) caps the scan at six seconds and adds a faded 24 kHz mono PCM16 WAV. Add `stereo=true` for an unfaded 48 kHz stereo PCM24 excerpt on the same grid as a WAV export. In MCP the WAV is a separate audio content block. Audio goes to the connected client; request it only when appropriate.
+- `integrated_lufs` uses two-stage stereo K weighting, complete 400 ms blocks at 100 ms intervals and absolute −70 LUFS / relative −10 LU gates. `momentary_max_lufs` and `short_term_max_lufs` use complete 400 ms and 3 s windows. No window, no reading. `true_peak_dbtp` estimates peaks with a normalized 32-tap Blackman-windowed sinc at 4×. The measured range is zero-extended at the edges; meters with reflected edges or different filters may disagree, especially on hard cuts. Not a compliance certificate.
+- `crest_db` compares sample peak to stereo RMS. `overload_frames` counts frames above unity at the **input** to the final safety guard; `clipped_samples` counts output channel samples at or above full scale. A floating-point strip above unity need not have clipped. `peak_frame` is absolute. `mono_delta_db` compares the power of `(L+R)/2` with average channel power (floor −120 dB). Correlation is normalized cross power; no reading if either channel has no energy. `spectrum.power_pct` estimates seven broad bands from cumulative second-order Butterworth low-pass energy, not FFT bins. Bass readings use a 120 Hz low-pass. Filters start fresh at the measured edge. Very short windows and silence are poor spectral references.
+
 ## Boundaries
 
 - `agent_main` handles `ctl` and MCP stdio. Each live call opens one private Unix connection and writes one newline-delimited JSON request: `{"if_revision":123,"command":{"op":"status"}}`. The envelope is `{"Ok":{"ok":true,"revision":123,"data":{},"error":null}}` or `{"Err":"request error"}`. An `Ok` envelope may carry `ok:false` with a live revision. If delivery is uncertain, inspect state and history before doing anything else.
 - The endpoint must be absolute and inside an owned private directory (0700). Default: `$XDG_RUNTIME_DIR/cadence-<uid>/studio.sock`, falling back to `/tmp/cadence-<uid>/studio.sock`. `unix.c` handles file descriptors, ownership, peer credentials, locking, polling, stdio and time. There is no TCP listener. A local socket is not an authorization boundary between processes with the same UID.
-- `render.c` adapts the renderer ABI, copies requests and starts/joins at most two isolated Listen workers plus one Melody job. The host prepares a separate offline handle per request. Analysis, metering, preview PCM and WAV encoding run in Blood. No worker sees mutable editor state. Listen receipts retain the captured revision even if the musician continues editing. Cancellation drops the reply; an already-running render finishes and releases its handle. Cancellation cannot roll back a write already committed.
-- Requests are bounded to 1 MiB, socket replies to 8 MiB. Up to eight requests may be outstanding. Listen uses at most 12 seconds of pre-roll and measures at most 12 seconds (6 for an audio preview). Preview is a separate 24 kHz mono PCM16 WAV content block, not a full-quality export. The edit API cannot approve plug-in binaries.
+- `render.c` adapts the renderer ABI, copies requests and starts/joins at most two isolated Listen workers plus one Melody job. The host prepares a separate offline handle per request. Analysis, metering, preview PCM and WAV encoding run in Blood. No worker sees mutable editor state. Listen receipts retain the captured revision even if the musician continues editing. MCP cancellation drops the reply; a disconnected Listen worker can exit early between render blocks. Cancellation cannot roll back a write already committed.
+- Requests are bounded to 1 MiB, socket replies to 8 MiB. Up to eight requests may be outstanding. The edit API cannot approve plug-in binaries.
 
 ## Integration check
+
+For the production bank, run `CADENCE_CATALOG="$PWD/blood/catalog/assets" python3 -B blood/agent/check.py /absolute/path/to/cadence-studio --production`. This uses the existing Apricot Radio performance, checks descriptor parity, stale and invalid writes, sparse edits, branch recovery, save/reopen, strip/section metering and byte-exact stereo preview vs export.
 
 From an integrated source tree, run `python3 blood/agent/check.py /absolute/path/to/cadence-studio`. This starts a silent private studio, not a user's session. Set `CADENCE_CATALOG` to the absolute `blood/catalog/assets` directory to include library and Sketch checks. Pass three more positional arguments to include the editor protocol, official SDK, linked score and comp checks: a copy of `Low Tide.cadence`, an isolated Node prefix containing `@modelcontextprotocol/sdk`, and `Salt Glass.cadence`. The editor check uses the studio control fixture with file/null ALSA. Node and Python are test clients, not runtime dependencies of the agent.

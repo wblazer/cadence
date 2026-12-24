@@ -17,6 +17,12 @@ Select a clip and open **Agent** (Ctrl+Shift+A). Cadence has no built-in model. 
 
 For a model-free adapter check, substitute `opencode mcp list` for `opencode` in step 2. Even the wrong socket can show **connected**. To check the actual song, use the read-only test command from the Agent panel.
 
+## Mix without rewriting the part
+
+Try **Apricot Radio**. Ask: “Keep the notes and takes. Give the kick a shorter tail and let the bass move out of its way on hits. Compare the first eight beats before and after. Do it in one edit called Kick pocket. Leave the transport and files alone.”
+
+**Ctrl+Z** steps back. **Ctrl+5** opens History; make a different edit after Undo and both paths remain available while retained. See [Production](references/production.md) for precise settings, sidechain and sampling examples, and how to check what changed.
+
 ## Persistent OpenCode setup (optional)
 
 The OpenCode object uses `mcp.servers.studio` for this window. It differs from the `mcpServers` format used by other clients. Use the absolute executable in the copied object, not an unrelated command named `cadence`.

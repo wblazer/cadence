@@ -22,6 +22,7 @@ pub struct MixState {
     latency: u64 = 0
     preroll: u64 = 0
     clock_ready: u8 = 0
+    clock_input: f64 = 0.0
     audible: f64 = 0.0
     safety: MixSafety = MixSafety {}
 }

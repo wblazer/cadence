@@ -87,7 +87,7 @@
       "kind": "soft_clip",
       "name": "Soft Clip",
       "category": "Mastering",
-      "about": "Round drum peaks before limiting. Softness widens the knee, down to hard clipping at zero. Trim follows the ceiling.",
+      "about": "Softness rounds the knee. Trim follows clipping. For 4× oversampling, end the master with Soft Clip → Peak Limit, both fully wet and unautomated.",
       "params": [
         {"key": "input_db", "name": "Input", "min": -18, "max": 24, "default": 0, "unit": "dB", "group": "Shape"},
         {"key": "ceiling_db", "name": "Ceiling", "min": -18, "max": 0, "default": -1, "unit": "dB", "group": "Shape"},
@@ -100,7 +100,7 @@
       "kind": "peak_limit",
       "name": "Peak Limit",
       "category": "Mastering",
-      "about": "Last on master, fully wet without automation: post-fader 3 ms lookahead with 4× peak detection. Else sample limiting. Dry blend can overshoot.",
+      "about": "Last on master, fully wet without automation: post-fader lookahead and 4× peak detection. Otherwise sample limiting. Dry blend can overshoot.",
       "params": [
         {"key": "input_db", "name": "Input", "min": -18, "max": 24, "default": 0, "unit": "dB", "group": "Limit"},
         {"key": "ceiling_db", "name": "Ceiling", "min": -18, "max": 0, "default": -1, "unit": "dB", "group": "Limit"},

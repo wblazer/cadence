@@ -154,11 +154,18 @@ fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffec
     }
     let end = effects.len()
     if state.latency != 0 { end -= 1 }
+    if state.safety.extra != 0 { end -= 1 }
     main = mix_rack(mut effects, mut mem, state.master_begin, end, main, [0.0; 2], beat, sr, glide)
     state.gain = if snap { master } else { lerp(state.gain, master, smooth) }
-    for c in 0u64..2u64 { main[c] = (main[c] + click) * state.gain }
+    if state.safety.extra != 0 {
+        main = mix_oversample(mut state.safety.clipper, state.safety.upsample, effects[end].dynamics, main, click, state.gain)
+        end += 1
+    } else {
+        for c in 0u64..2u64 { main[c] = (main[c] + click) * state.gain }
+    }
     if state.latency != 0 {
-        return mix_protect(mut state, mut effects[end].dynamics, mut mem, mut strips, mut lanes, main, beat)
+        let stamp = state.clock_input
+        return mix_protect(mut state, mut effects[end].dynamics, mut mem, mut strips, mut lanes, main, stamp)
     }
     mix_guard(mut state, main)
 }

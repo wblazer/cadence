@@ -478,7 +478,7 @@ def ideas(mcp, revision):
     return rev
 
 
-def catalog(mcp):
+def stock(mcp):
     library = mcp.call("library")["data"]
     bank = mcp.call("production")["data"]
     songs = [row for row in library["songs"] if not row.get("template")]
@@ -495,6 +495,83 @@ def catalog(mcp):
     for row in bank["devices"]:
         assert mcp.call("production", kind=row["kind"])["data"]["devices"] == [row]
     assert "pcm_f32le" not in json.dumps(library)
+    return bank
+
+
+def production(mcp):
+    bank = stock(mcp)
+    devices = {d["kind"]: d for d in bank["devices"]}
+    assert {"chop", "alloy", "bus_comp", "peak_limit", "atrium"} <= devices.keys()
+    preset = next(p for p in bank["presets"] if p["patch"]["instrument"] == "alloy")
+    chain = next(c for c in bank["chains"] if len(c["effects"]) == 1 and c["effects"][0]["kind"] == "atrium")
+    assert mcp.call("sounds", name=chain["name"])["data"]["matches"][0]["effects"] == chain["effects"]
+    assert mcp.call("sounds", name=preset["name"])["data"]["matches"][0]["patch"]["instrument"] == "alloy"
+    assert mcp.call("sounds", type="preset", query="alloy")["data"]["total"] > 0
+    revision = mcp.call("inspect")["revision"]
+    rev = mcp.call("song", name="Apricot Radio", if_revision=revision)["revision"]
+    before = mcp.call("project")["data"]
+    tracks = {t["name"]: t["id"] for t in before["tracks"]}
+    kit, vox = tracks["Kick & snap"], tracks["Vox chops"]
+    sample = mcp.call("mix", track=vox)["data"]["tracks"][0]["patch"]["sample"]
+    assert sample["frame_count"] > 0 and "pcm_f32le" not in sample
+    curve = [{"beat": 0, "value": 0.08}, {"beat": 6, "value": 0.24}]
+    label = "Dry drums, rising plate"
+    edits = [
+        dict(op="preset", track=kit, name=preset["name"]),
+        dict(op="patch", track=kit, patch=dict(params=dict(kick_hz=54))),
+        dict(op="patch", track=vox, patch=dict(instrument="chop", params=dict(map=0, shot=0))),
+        dict(op="chain", track=vox, name=chain["name"]),
+        dict(op="insert", track=vox, index=0, params=dict(predelay_ms=39), mix_curve=curve),
+        dict(op="insert", track=vox, kind="bus_comp", mix=0.5),
+        dict(op="insert", track=vox, index=0, move_to=1),
+        dict(op="insert", track=vox, index=0, bypass=True),
+        dict(op="insert", track=None, kind="peak_limit", params=dict(ceiling_db=-1.5)),
+    ]
+    bad = dict(op="insert", track=vox, index=1, params=dict(bogus=1))
+    mcp.call("edit", False, if_revision=rev, label=label, edits=edits + [bad])
+    assert mcp.call("project")["data"] == before
+    applied = mcp.call("edit", if_revision=rev, label=label, edits=edits)
+    assert applied["data"]["committed"] and applied["data"]["undo"]["label"] == label
+    assert "Stale" in mcp.call("edit", False, if_revision=rev, label=label, edits=edits)["error"]
+    current = applied["revision"]
+    after = mcp.call("project", if_revision=current)["data"]
+    assert [t["clips"] for t in after["tracks"]] == [t["clips"] for t in before["tracks"]]
+    strip = ctl("mix", f"track={vox}", "--if-revision", str(current))["data"]["tracks"][0]
+    assert strip["patch"]["sample"] == sample and strip["patch"]["instrument"] == "chop"
+    bypass, plate = strip["inserts"]
+    assert bypass["bypass"] and plate["mix_curve"] == curve and plate["params"]["predelay_ms"] == 39
+    assert mcp.call("mix", track=kit)["data"]["tracks"][0]["patch"]["params"]["kick_hz"] == 54
+    window = dict(start=0, beats=8, exact=True, if_revision=current)
+    scan = mcp.call("listen", track=vox, section_beats=4, **window)["data"]["analysis"]
+    source, = scan["tracks"]
+    assert source["id"] == vox and source["integrated_lufs"] is not None and len(scan["sections"]) == 2
+    assert scan["sections"][0]["end_frame"] == scan["sections"][1]["start_frame"]
+    assert scan["from_origin"] and scan["true_peak_dbtp"] >= scan["peak_dbfs"] - .06
+    assert abs(sum(scan["spectrum"]["power_pct"]) - 100) <= .04
+    master = mcp.call("listen", master_only=True, **window)["data"]["analysis"]
+    for key in ["spectrum", "integrated_lufs", "true_peak_dbtp", "stereo", "crest_db", "mono_delta_db"]:
+        assert scan[key] == master[key], key
+    audio = mcp.rpc("tools/call", dict(name="cadence_listen", arguments=dict(window, audio=True, stereo=True)))
+    wav = base64.b64decode(audio["content"][1]["data"], validate=True)
+    exported = mcp.call("export", name="Stereo proof", range="custom", start=0, end=8,
+                        tail="exact", format="wav", sample_rate=48000, if_revision=current)
+    assert wav == Path(exported["data"]["path"]).read_bytes()
+    mcp.call("save", name="Studio proof", if_revision=current)
+    back = mcp.call("undo", if_revision=current)
+    assert mcp.call("project")["data"] == before
+    sibling = mcp.call("edit", label="No plate", if_revision=back["revision"],
+                       edits=[dict(op="track", track=vox, reverb=0)])
+    chosen = mcp.call("restore", version=applied["data"]["version"], if_revision=sibling["revision"])
+    assert mcp.call("project")["data"] == after
+    fresh = mcp.call("new", if_revision=chosen["revision"])
+    mcp.call("open", name="Studio proof", if_revision=fresh["revision"])
+    assert mcp.call("project")["data"] == after
+    print("Stock controls: sparse edits, atomic rejection, single Undo, branches, save and reopen; unchanged clips.")
+    print(f"Stereo preview = exact export ({len(wav)} bytes); strip, sections and master-only scan verified.")
+
+
+def catalog(mcp):
+    stock(mcp)
     mcp.call("save", if_revision=mcp.call("inspect")["revision"], name="Before")
     rev = ideas(mcp, mcp.call("inspect")["revision"])
     song = mcp.call("song", name="Moth Atlas", if_revision=rev)
@@ -1053,6 +1130,9 @@ with tempfile.TemporaryDirectory(prefix="cadence-agent-") as root:
                     stream.sendall(b'{"command":{"op":"keep","op":"status"}}\n')
                     assert "Err" in json.loads(stream.recv(4096))
                 wire_guards(mcp)
+                if sys.argv[2:] == ["--production"]:
+                    production(mcp)
+                    sys.exit(0)
                 live(mcp)
                 listen(mcp)
                 studio_tools(mcp)

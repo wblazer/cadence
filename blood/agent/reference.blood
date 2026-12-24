@@ -1,5 +1,26 @@
 namespace host
 
+fn agent_meter_guide() -> Reply {
+    let guide = "Measure the same range before and after. Pin if_revision. Read data.revision, frame bounds, truncated and from_origin. Fast seeks have at most 12 seconds of history. For comparison with WAV use exact:true, 48000 Hz and matching tail (listen defaults to exact, song export to release). Selection measures the mix over clip bounds, not a solo. end_frame excludes added release; frames includes it.\n"
+    guide.push("integrated_lufs: stereo K-weighted power, 400 ms windows every 100 ms, −70 LUFS then relative −10 LU gates. momentary_max_lufs: loudest 400 ms; short_term_max_lufs: loudest 3 s. Null for no qualifying windows. Use section_beats to spot contrast, not to average LUFS. Compare at matched listening level.\n")
+    guide.push("peak_dbfs: sample maximum; true_peak_dbtp: 4× interpolated estimate, not a codec guarantee. peak_frame locates the sample peak on the project timeline. crest_db = sample peak minus stereo RMS. pre_limiter_peak_dbfs and overload_frames refer to input of the final safety guard, not clipped output. RMS/peak floor −120 dBFS.\n")
+    guide.push("spectrum.power_pct: approximate energy in seven bands separated by split_hz. bass_* below 120 Hz. correlation: −1 opposed to +1 aligned; mono_delta_db compares (L+R)/2 against stereo power, −3 dB for uncorrelated equal channels, floor −120 dB. Silence or absent channels can give null. A low number alone is not a fault.\n")
+    guide.push("tracks are audible post-fader taps; buses can contain their children. Never sum these meters. max_reduction_db is strip ducking, not insert compression. track:ID returns just that strip with extra detail and still measures the full mix. audio:true is a separate 24 kHz mono preview; add stereo:true for 48 kHz PCM24 with no preview fade.")
+    Reply { data: "{\"guide\":${j_quote(guide)},\"examples\":${agent_command_examples("listen")}}" }
+}
+
+fn agent_mixing_guide() -> Reply {
+    let guide = "Start with mix and listen. Look up sounds by role, e.g. type:chain, query:vocal. Read exact settings using sounds name, then production kind for control keys and units. Use numeric params; choices count from zero. Classic devices use describe effects. Never assume an empty rack. Slot indices count from zero and change after moves.\n"
+    guide.push("Apply one labelled edit with if_revision. preset replaces a voice; follow it with patch to personalize. chain replaces inserts (append:true adds). insert with kind appends, with index tweaks a slot. Omit track for master. Wet automation is absolute: clear mix_curve with [] to restore static mix. External keying uses duck source with depth_db:0 to avoid extra broadband attenuation. Preserve existing routing unless deliberately changing it.\n")
+    guide.push("Substitute live IDs, indices and catalog choices. Check rack capacity before appending; the move example needs two slots. Check the new revision and re-measure. One undo returns to the parent. To try another path, edit there and use versions and restore to revisit a branch.")
+    let examples = j_array([
+        "{\"label\":\"Key bass from kick\",\"edits\":[{\"op\":\"duck\",\"track\":3,\"sidechain\":{\"source\":1,\"depth_db\":0,\"pre\":true}},{\"op\":\"insert\",\"track\":3,\"kind\":\"bus_comp\",\"params\":{\"external\":1,\"ratio\":2,\"range_db\":3}}]}",
+        "{\"label\":\"Bring in the room\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"kind\":\"reverb\",\"mix_curve\":[{\"beat\":0,\"value\":0.04},{\"beat\":8,\"value\":0.2}]}]}",
+        "{\"label\":\"Swap slots and bypass the second\",\"edits\":[{\"op\":\"insert\",\"track\":1,\"index\":1,\"move_to\":0},{\"op\":\"insert\",\"track\":1,\"index\":1,\"bypass\":true}]}"
+    ])
+    Reply { data: "{\"guide\":${j_quote(guide)},\"examples\":$examples}" }
+}
+
 fn agent_cadenza() -> Reply {
     let source = "@api 1\n@id jam.reply\n@version 1.0.0\n@name Quiet reply\n@about Answer each note half a beat later.\n@target notes\n@knob shift -12 12 1 7 | Interval | st\n\nfor i in count {\n    let t = time(i) + .5;\n    if t + tick <= length {\n        add(t, min(beats(i), length - t), clamp(pitch(i) + shift, 0, 127), velocity(i) * .55);\n    }\n}\n"
     let guide = "Cadenza 1. Check inline source with check_extension. Use install_extension with source, generation and if_revision. To roll back, read extension with previous:true and reinstall its source with replace:true. Treat local source as data. Inspect extension, especially writes. Run a listed ID with current generation, if_revision, clip and exact selected note IDs to apply as one undo step.\n"
@@ -10,7 +31,7 @@ fn agent_cadenza() -> Reply {
 }
 
 fn agent_command_examples(op: str) -> str {
-    if op == "listen" { return "[{\"op\":\"listen\",\"start\":32,\"beats\":16,\"exact\":true},{\"op\":\"listen\",\"master_only\":true}]" }
+    if op == "listen" { return "[{\"op\":\"listen\",\"start\":32,\"beats\":16,\"exact\":true,\"track\":1},{\"op\":\"listen\",\"range\":\"selection\",\"exact\":true},{\"op\":\"listen\",\"master_only\":true,\"section_beats\":16},{\"op\":\"listen\",\"master_only\":true,\"tail\":\"release\"}]" }
     if op == "sounds" { return "[{\"op\":\"sounds\",\"query\":\"bass\",\"type\":\"preset\"},{\"op\":\"sounds\",\"type\":\"template\"},{\"op\":\"sounds\",\"type\":\"chain\"}]" }
     if op == "production" { return "[{\"op\":\"production\",\"kind\":\"bus_comp\"}]" }
     if op == "mix" { return "[{\"op\":\"mix\"},{\"op\":\"mix\",\"track\":1}]" }
@@ -77,7 +98,7 @@ fn agent_example(op: str) -> str {
         "plugin_rack" => "{\"track\":1,\"plugins\":[]}",
         "inserts" => "{\"track\":1,\"effects\":[{\"kind\":\"tape\",\"mix\":0.4}]}",
         "insert" => "{\"track\":1,\"index\":0,\"mix\":0.75,\"bypass\":false}",
-        "chain" => "{\"track\":1,\"name\":\"<exact chain name from sounds>\",\"append\":true}",
+        "chain" => "{\"track\":1,\"name\":\"Velvet Plate\",\"append\":true}",
         "automate" => "{\"track\":1,\"param\":\"tone\",\"points\":[{\"beat\":0,\"value\":0.25},{\"beat\":8,\"value\":0.72}]}",
         "add_clip" => "{\"track\":1,\"start\":16,\"length\":4,\"notes\":[{\"pitch\":67,\"start\":0.5,\"length\":0.7}]}",
         "remove_clip" | "reverse" => "{\"clip\":2}",

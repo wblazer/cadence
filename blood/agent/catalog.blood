@@ -16,7 +16,7 @@ priv fn agent_spec(name: str, fields: str, help: str, read: bool) -> AgentSpec {
 fn agent_catalog() -> Vec<AgentSpec> {
     [
         agent_spec("inspect", "track:u clip:u offset:u limit:limit", "Start here: revision, selection, transport and undo. Pass one track for its sound and clip index, or one clip for paged note rows. Default 48 rows. Use next_offset and performance_next_offset independently.", true),
-        agent_spec("describe", "operation:s", "Offline command and edit index. Pass an edit name, cadence_<command>, graph, graph.<unit>, effects or recipes for examples and fields.", true),
+        agent_spec("describe", "operation:s", "Offline reference. Pass an edit name, cadence_<command>, meters, mixing, graph, graph.<unit>, effects or recipes for explanations and examples.", true),
         agent_spec("status", "", "Current song, transport, IDs and selection, including up to 16 clips per track plus the selected clip.", true),
         agent_spec("tracks", "offset:u limit:limit", "Page channels, IDs, routing and levels. Continue from next_offset, pinning if_revision.", true),
         agent_spec("mix", "track:positive_id offset:u limit:limit", "Master gain and raw master inserts plus paged strips, routes, automated lanes and slot summaries. Supply one track ID for its full insert list and patch controls without notes. Read before replacing or reordering a chain.", true),
@@ -28,7 +28,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("checkpoint", "!name:s", "Name the current version without editing the song.", false),
         agent_spec("restore", "!version:u", "Move to any version without deleting other branches. To go back, restore the return_version from versions.", false),
         agent_spec("history", "", "Newest undo entries first; verify author and label before undoing.", true),
-        agent_spec("listen", "start:n beats:n audio:b exact:b master_only:b", "Measure 48 kHz stereo mix, LUFS, 4× peak, mono, spectrum and post-fader strips. Defaults: selected clip start, 8 beats, up to 12 s measured and 12 s pre-roll. exact:true renders from origin like WAV tail:exact. master_only:true skips strip/guard taps and defaults to whole song, exact, up to 600 s. Check truncated. audio:true adds a separate mono WAV preview (6 s).", true),
+        agent_spec("listen", "start:n beats:n range:range end:n tail:tail audio:b stereo:b exact:b master_only:b track:positive_id section_beats:duration", "Analyze 48 kHz stereo mix, LUFS, 4× peak, mono, spectrum and post-fader strips. track details one strip; never solos. Use start + beats or range like export. Defaults: selected clip start, 8 beats, 12 s cap, 12 s pre-roll. exact:true renders from origin. master_only:true skips strip/guard taps, defaults to whole song, exact, 600 s cap. Check truncated. audio:true adds a 6 s mono preview; add stereo:true for PCM24 stereo. Describe meters for interpretation.", true),
         agent_spec("files", "", "List managed projects, imports and recovery slots. Use names, never paths.", true),
         agent_spec("sounds", "query:s type:sound_type name:s offset:u limit:limit", "Find factory presets, chains, devices, empty templates or songs. Search words in name, category, device and description; type filters results. Exact name returns settings. Use preset or chain inside edit; song opens a new document.", true),
         agent_spec("production", "kind:s", "Full built-in production bank. Filter by exact device kind from sounds for parameter keys, units, min, max, defaults, choices, presets and chains. Set numeric params via patch or insert. For classic effects use describe effects.", true),
@@ -48,10 +48,10 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("song", "!name:s", "Open a built-in song or empty template by exact catalog name into a detached document. Replaces the current song: save dirty work first.", false),
         agent_spec("open", "!name:s", "Open a managed project by name.", false),
         agent_spec("save", "name:s overwrite:b", "Save the committed project by managed name. Set overwrite:true to replace an existing file.", false),
-        agent_spec("save_patch", "!name:s !track:u overwrite:b", "Save a track sound under a managed name. Set overwrite:true to replace an existing patch.", false),
-        agent_spec("recall_patch", "!name:s !track:u", "Apply a saved sound as one undo step.", false),
+        agent_spec("save_patch", "!name:s !track:u overwrite:b", "Save a track sound including inserts, reverb and delay under a managed name. Set overwrite:true to replace an existing patch.", false),
+        agent_spec("recall_patch", "!name:s !track:u", "Replace a track sound, inserts, reverb and delay from files.patches in one undo step. Check sidechain routing separately.", false),
         agent_spec("recover", "!slot:u", "Open a recovery slot.", false),
-        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Import managed audio or MIDI by cadence_files.imports name, not path. Set sampler:true for a playable source; read mix track=ID then patch instrument:chop for slicing. Use alongside:[names] for stems as one undo. With missing_media relink matching originals only.", false),
+        agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Import by cadence_files.imports name, not path. Audio, MIDI or MP4/MOV/M4A first mono/stereo AAC, ALAC or PCM stream. sampler:true makes a playable source; read mix track=ID then patch instrument:chop for slicing. alongside:[names] aligns stems. With missing_media relink matching originals only.", false),
         agent_spec("stretch", "clip:positive_id bars:positive_id beats:duration seconds:duration semitones:shift mode:stretch_mode anchors:pins restore:b", "Render and update the selected audio clip without playing. Choose bars or beats to follow tempo, seconds for fixed time, or semitones alone. Use restore:true alone for the original window. Check inspect.stretch for job state, then read the committed revision.", false),
         agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running stretch by job ID from inspect.stretch.", false),
         agent_spec("export", "name:s format:export_format sample_rate:u range:range start:n end:n tail:tail preview:b overwrite:b max_zip_bytes:u", "Export WAV, FLAC, stems ZIP or MIDI to managed Exports. Selection means clip bounds, not solo. MIDI carries notes, performance and conductor, not sounds or tails. For stems use preview:true, check bounce.fits_zip and set max_zip_bytes from zip_upper_bytes within your available space.", false),
@@ -186,10 +186,12 @@ fn agent_describe(operation: str, schema: bool) -> Reply {
             return Reply { data: "{\"type\":\"object\",\"required\":[\"command\"],\"properties\":{\"if_revision\":{\"type\":\"integer\",\"minimum\":0},\"command\":{\"oneOf\":$list}},\"additionalProperties\":false}" }
         }
         let edits = std.json.encode<Vec<str>>(agent_edit_names())
-        return Reply { data: "{\"workflow\":${j_quote(AGENT_WELCOME)},\"shortcuts\":[\"inspect\",\"describe\"],\"commands\":$list,\"edits\":$edits,\"reference\":\"Use cadence_<command> for commands, edit names for batch fields, graph or graph.<kind> for Grid, effects for insert controls, recipes for examples.\"}" }
+        return Reply { data: "{\"workflow\":${j_quote(AGENT_WELCOME)},\"shortcuts\":[\"inspect\",\"describe\"],\"commands\":$list,\"edits\":$edits,\"reference\":\"Use cadence_<command> for commands, edit names for batch fields, mixing and meters for production, graph or graph.<kind> for Grid, effects for classic insert controls, recipes for examples.\"}" }
     }
     if operation == "graph" || operation.starts_with("graph.") { return agent_graph(operation,schema) }
     if !schema && operation == "effects" { return agent_effects() }
+    if !schema && operation == "meters" { return agent_meter_guide() }
+    if !schema && operation == "mixing" { return agent_mixing_guide() }
     if !schema && operation == "recipes" { return agent_recipes() }
     if !schema && operation == "cadenza" { return agent_cadenza() }
     if agent_edit_names().contains(operation) { return agent_describe_edit(operation, schema) }
