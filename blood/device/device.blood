@@ -5,6 +5,7 @@ pub extern service DeviceIO {
     fn cache(path: [u8]) -> i32 = "cadence_device_cache"
     fn load(project: [u8], media: [u8], hz: u32, frames: u32, name: [u8], mode: i32) -> i32 = "cadence_device_load"
     fn control(op: i32, value: f64, track: u64, key: u8) = "cadence_device_control"
+    fn monitor(mode: u32) = "cadence_device_monitor"
     fn expression(track: u64, bend: i32, modulation: u8, expression: u8, brightness: u8, pressure: u8) = "cadence_device_expression"
     fn tracks() -> u64 = "cadence_device_tracks"
     fn snapshot(mut info: [f64], mut meters: [f32]) = "cadence_device_snapshot"
@@ -25,6 +26,7 @@ pub struct DeviceState {
     profile: str = "normal"
     requested: u32 = 0
     state: str = "released"
+    monitor: str = "stereo"
     problem: str = ""
     xruns: u64 = 0
     left: f32 = 0.0
@@ -66,6 +68,7 @@ priv fn dev_connect(mut h: Host, d: DeviceState, mute: bool) -> Reply needs { De
     let rc = dev_load(h,d,if mute { 2 } else { 1 })
     if rc < 0 { return dev_error() }
     h.device = d.clone()
+    h.device.monitor = "stereo"
     h.device.state = if mute { "released" } else if rc == 0 { "unavailable" } else { "streaming" }
     h.device.problem = if rc == 0 { dev_text(0) } else { "" }
     Reply { message: h.device.problem.clone() }
@@ -85,7 +88,22 @@ pub fn device_load(mut h: Host) -> Reply needs { DeviceIO } {
 
 pub fn device_replace(mut h: Host) -> Reply needs { DeviceIO } {
     if dev_load(h,h.device,-1) < 0 { return dev_error() }
+    h.device.monitor = "stereo"
     Reply {}
+}
+
+pub fn device_monitor(mut h: Host, command: str) -> Reply needs { DeviceIO } {
+    for key in j_keys(command) {
+        if key != "op" && key != "mode" { return Reply { error: "Monitor takes only a mode" } }
+    }
+    let mode = j_str(command,"mode")
+    let code = match mode {
+        "stereo" => 0u32, "mono" => 1u32, "sides" => 2u32, "small" => 3u32,
+        _ => return Reply { error: "Choose Stereo, Mono, Sides or Small" },
+    }
+    DeviceIO.monitor(code)
+    h.device.monitor = mode.clone()
+    Reply { data: "{\"monitor\":${j_quote(mode)},\"output\":${j_quote(h.device.state)}}" }
 }
 
 pub fn device_play(playing: bool) needs { DeviceIO } { DeviceIO.control(0,if playing { 1.0 } else { 0.0 },0,0) }
@@ -143,7 +161,7 @@ priv fn dev_optional(value: str) -> str { if value == "" { "null" } else { j_quo
 pub fn device_status(h: Host) -> str {
     let d = h.device
     let hz = if d.requested == 0 { "null" } else { "${d.requested}" }
-    let output = "{\"state\":${j_quote(d.state)},\"selected\":${dev_optional(d.output)},\"requested_hz\":${hz},\"profile\":${j_quote(d.profile)}}"
+    let output = "{\"state\":${j_quote(d.state)},\"selected\":${dev_optional(d.output)},\"requested_hz\":${hz},\"profile\":${j_quote(d.profile)},\"monitor\":${j_quote(d.monitor)}}"
     let input = "{\"selected\":${dev_optional(d.input)},\"channels\":${d.channels}}"
     "{\"kind\":\"devices\",\"silent\":${h.silent},\"outputs\":${std.json.encode<Vec<str>>(d.outputs)},\"inputs\":${std.json.encode<Vec<str>>(d.inputs)},\"audio\":{\"output\":${output},\"input\":${input}},\"problem\":${dev_optional(d.problem)}}"
 }
@@ -155,7 +173,7 @@ pub fn device_pulse(h: Host) -> str {
     }
     let name = if d.state != "streaming" { "" } else if d.output == "" { "default" } else { d.output }
     let problem = if d.interrupted { "Input interrupted; stop to review partial audio" } else { d.problem.clone() }
-    let audio = "\"device\":${j_quote(name)},\"output\":${j_quote(d.state)},\"problem\":${j_quote(problem)},\"sample_rate\":${dev_rate(d)},\"xruns\":${d.xruns},\"silent\":${h.silent},\"busy\":0"
+    let audio = "\"device\":${j_quote(name)},\"output\":${j_quote(d.state)},\"monitor\":${j_quote(d.monitor)},\"problem\":${j_quote(problem)},\"sample_rate\":${dev_rate(d)},\"xruns\":${d.xruns},\"silent\":${h.silent},\"busy\":0"
     "${audio},\"take\":${take},\"left\":${std.json.encode<f32>(d.left)},\"right\":${std.json.encode<f32>(d.right)},\"peaks\":${std.json.encode<Vec<f32>>(d.peaks)},\"stereo\":${std.json.encode<Vec<f32>>(d.stereo)}"
 }
 

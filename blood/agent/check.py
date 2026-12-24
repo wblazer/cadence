@@ -77,6 +77,17 @@ def discovery(mcp):
     mcp.send("notifications/initialized", notify=True)
     tools = {t["name"]: t for t in mcp.rpc("tools/list")["tools"]}
     assert tools["cadence_inspect"]["annotations"]["readOnlyHint"]
+    monitor = tools["cadence_monitor"]
+    assert not monitor["annotations"]["readOnlyHint"]
+    schema = monitor["inputSchema"]
+    assert schema["required"] == ["mode"] and not schema["additionalProperties"]
+    assert set(schema["properties"]) == {"mode", "if_revision"}
+    assert schema["properties"]["mode"]["enum"] == ["stereo", "mono", "sides", "small"]
+    assert not ctl("describe", "monitor")["requires_revision"]
+    for invalid in (None, "Mono", "left", 1, True):
+        assert "mode" in mcp.call("monitor", False, mode=invalid)["error"]
+    assert "mode" in mcp.call("monitor", False)["error"]
+    assert "play" in mcp.call("monitor", False, mode="mono", play=True)["error"]
     for name in ("propose", "compare", "variation", "cue", "keep", "discard"):
         assert f"cadence_{name}" not in tools
         assert "removed" in mcp.call(name, False)["error"]
@@ -651,6 +662,30 @@ def stock(mcp):
     return bank
 
 
+def monitoring(mcp, revision):
+    before = mcp.call("project")
+    history = mcp.call("history")
+    initial = mcp.call("inspect")["data"]["transport"]
+    assert initial["monitor"] == "stereo" and not initial["playing"]
+    opts = dict(range="custom", start=0, end=2, if_revision=revision)
+    scan = mcp.call("listen", exact=True, **opts)["data"]["analysis"]
+    reference = mcp.call("export", name="Monitor Stereo", format="wav", **opts)["data"]["path"]
+    assert "Stale" in mcp.call("monitor", False, mode="mono", if_revision=revision-1)["error"]
+    assert mcp.call("status")["data"]["transport"]["monitor"] == "stereo"
+    for mode in ("mono", "sides", "small"):
+        result = mcp.call("monitor", mode=mode)
+        assert result["revision"] == revision and result["data"] == {"monitor": mode, "output": initial["output"]}
+        live = ctl("inspect")["data"]["transport"]
+        assert live["monitor"] == live["audio_io"]["output"]["monitor"] == mode and not live["playing"]
+    assert mcp.call("listen", exact=True, **opts)["data"]["analysis"] == scan
+    filtered = mcp.call("export", name="Monitor Small", format="wav", **opts)["data"]["path"]
+    assert Path(reference).read_bytes() == Path(filtered).read_bytes()
+    assert mcp.call("project") == before and mcp.call("history") == history
+    reset = ctl("monitor", "mode=stereo", "--if-revision", str(revision))
+    assert reset["revision"] == revision and reset["data"]["monitor"] == "stereo"
+    print("Monitor: live modes and reset, no playback, revision/history stable; same Listen scan and WAV.")
+
+
 def motion(mcp, track):
     schema = ctl("describe", "insert")["schema"]["properties"]["param_curve"]
     assert schema == ctl("describe", "inserts")["schema"]["properties"]["effects"]["items"]["properties"]["param_curve"]
@@ -796,6 +831,7 @@ def production(mcp):
     revision = mcp.call("inspect")["revision"]
     rev = mcp.call("song", name="Apricot Radio", if_revision=revision)["revision"]
     before = mcp.call("project")["data"]
+    monitoring(mcp, rev)
     tracks = {t["name"]: t["id"] for t in before["tracks"]}
     fader_trim(mcp, tracks["Call sign"])
     rev = mcp.call("inspect")["revision"]

@@ -17,6 +17,8 @@ pub struct Command {
 priv extern service Audio {
     fn begin(mut commands: [Command]) -> u64 = "cadence_device_begin"
     fn count() -> u64 = "cadence_device_count"
+    fn song() -> u64 = "cadence_device_song"
+    fn listen_mode() -> u32 = "cadence_device_listen_mode"
     fn render(handle: u64, mut samples: [f32]) -> i32 = "cadence_device_render"
     fn preview(mut samples: [f32]) -> u64 = "cadence_device_preview"
     fn submit(samples: [f32]) -> i32 = "cadence_device_submit"
@@ -36,8 +38,9 @@ priv fn limit(x: f32) -> f32 {
 }
 
 @export("cadence_device_output_loop")
-pub fn output_loop(frames: u64) -> i32 needs { Audio } {
-    if frames < 1 || frames > 512 { return -1 }
+pub fn output_loop(frames: u64, rate: u32) -> i32 needs { Audio } {
+    if frames < 1 || frames > 512 || rate < 8000 || rate > 192000 { return -1 }
+    let monitor = Monitor {}
     let block: [f32; 1024] = [0.0; 1024]
     let audition: [f32; 1024] = [0.0; 1024]
     let commands: [Command; 258] = [Command {}; 258]
@@ -57,6 +60,7 @@ pub fn output_loop(frames: u64) -> i32 needs { Audio } {
             }
         }
         let _ = Audio.render(r, mut block[0..n])
+        listen(mut monitor, mut block[0..n], rate, Audio.song(), Audio.listen_mode())
         let used = Audio.preview(mut audition[0..n])
         for i in 0..n {
             let extra = if i < used { audition[i] } else { 0.0 }

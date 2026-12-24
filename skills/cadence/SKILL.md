@@ -26,6 +26,8 @@ Start with the sound, not a loudness target. Follow [Production: a reversible se
 4. One named `edit`: `preset` then sparse `patch`, or `chain` then `insert`. `insert` appends with `kind` and no index, or updates an existing zero-based `index`. Use `move_to`, `remove:true` or `bypass` rather than rewriting a rack. Without `track`, insert and chain edits target Master. A mix curve overrides the static wet control.
 5. Re-read the strip and remeasure the same start, end and tail, pinned to the returned revision. Compare at matched level. For up to six seconds of the stereo render, use `listen {start,beats,exact:true,audio:true,stereo:true}`; audio without `stereo` is a mono preview. Never say you listened if you only read the meters.
 
+**Live monitor:** Only when asked, use `cadence_monitor {mode:"mono"}` for the shared output. `stereo` resets; `sides` isolates the difference; `small` checks band-limited mono. Check `inspect` → `transport.monitor` and output state. No playback start, project edit, measurement or print change. Never switch speakers or start playback as part of a check without a specific request.
+
 For personal racks use `files.chains`, `save_chain` and `recall_chain` outside a batch. Recall replaces stock inserts and their curves with static settings in one Undo step. It does not bring the source track’s routing or keys.
 
 ## Make a single edit

@@ -63,6 +63,7 @@ fn agent_command_examples(op: str) -> str {
     if op == "recall_chain" { return "[{\"op\":\"recall_chain\",\"track\":3,\"name\":\"Air.cadence-chain\"},{\"op\":\"recall_chain\",\"name\":\"Master rack\"}]" }
     if op == "production" { return "[{\"op\":\"production\",\"kind\":\"bus_comp\"}]" }
     if op == "mix" { return "[{\"op\":\"mix\"},{\"op\":\"mix\",\"track\":1}]" }
+    if op == "monitor" { return "[{\"op\":\"monitor\",\"mode\":\"mono\"},{\"op\":\"monitor\",\"mode\":\"stereo\"}]" }
     if op == "edit" { return "[{\"op\":\"edit\",\"label\":\"Lower reply\",\"edits\":[{\"op\":\"transpose\",\"clip\":2,\"semitones\":-12}]}]" }
     if op == "versions" { return "[{\"op\":\"versions\",\"offset\":0,\"limit\":32}]" }
     if op == "checkpoint" { return "[{\"op\":\"checkpoint\",\"name\":\"Before breakdown\"}]" }

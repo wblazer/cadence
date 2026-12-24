@@ -172,6 +172,10 @@ For **uneven hits**, use `cut_1` through `cut_7` where listed by `production`. T
 
 ## Check the print
 
+**Live checks are separate.** When the musician requests a monitor change, read `inspect` → `transport.monitor` first. Use `cadence_monitor {mode:"mono"}` for (L+R)/2 to check for disappearing bass. `sides` sends (L−R)/2 to both channels so you can check which effects vanish in mono. `small` narrows the mono bandwidth to check a buried voice or harsh hats; it does not model a particular speaker. `stereo` restores normal monitoring. Use the requested mode only, without starting playback or choosing devices.
+
+This is session-only, not an edit. It accepts an optional `if_revision`, does not increment the revision and resets to stereo when replacing the song or reconnecting output. Verify `data.monitor` and `data.output`; a silent output makes no sound. `listen` and exports always use the mix, not the monitor filter.
+
 | Question | Measurement |
 | --- | --- |
 | Does the chorus lift? | `listen {master_only:true,section_beats:16}` returns up to 64 consecutive sections. Pick the span using `conductor`, not an assumed meter. Compare integrated and momentary loudness, crest and bass power, then listen to the transition. Don’t average LUFS values. |
