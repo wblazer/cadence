@@ -1,0 +1,37 @@
+[
+  {
+    "name": "Apricot Radio - Pool Light",
+    "origin": "Apricot Radio",
+    "file": "produced-pool-light.cadence",
+    "category": "Pop house",
+    "about": "Start at bar 25. The bass steps back for the kick and the chopped vowel echoes into the break."
+  },
+  {
+    "name": "Switchyard - Downshift",
+    "origin": "Switchyard",
+    "file": "produced-downshift.cadence",
+    "category": "Drum and bass",
+    "about": "The breaks fall into half-time at bar 17. Follow the horn delay and the handoff between basses."
+  },
+  {
+    "name": "Six Forty-Six - Night Bus",
+    "origin": "Six Forty-Six",
+    "file": "produced-night-bus.cadence",
+    "category": "Soul",
+    "about": "Electric piano and a short snare plate. The drums pull back at bar 25 and lean in again two bars later."
+  },
+  {
+    "name": "Porch Swing - Open Window",
+    "origin": "Porch Swing",
+    "file": "produced-open-window.cadence",
+    "category": "Acoustic",
+    "about": "Nylon and piano share a small room. The strings recede as the flute returns at bar 13."
+  },
+  {
+    "name": "Moth Atlas - Afterimage",
+    "origin": "Moth Atlas",
+    "file": "produced-afterimage.cadence",
+    "category": "Ambient",
+    "about": "A close music box against a long hall. Open the Vowels reverb curve to move the choir back."
+  }
+]
