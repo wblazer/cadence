@@ -68,6 +68,13 @@ without any performances.
   bypass switches, not the instrument, automation, routing or media.
 - **Ctrl+P → Analyze mix** measures the master. Check the active strip
   separately for gain reduction. A loud strip can still feed a quiet master.
+- To hear a change at matched loudness, stop at the start of a passage.
+  Choose **Analyze → Compare → Pin A**. Once A is ready, close the panel,
+  make the edit and return to **Compare → Prepare B**. Both sides use the
+  same five seconds even if you moved the playhead. Choose **Play A** or
+  **Play B**, then switch sides. Only the louder side is turned down.
+  Playback needs an idle 48 kHz output. **Stop** or close the panel to end
+  playback. **Clear** drops the pair.
 - **Mixer → Monitor** changes live output only. Try **Mono** for the sum,
   **Sides** for the difference or **Small** for band-limited mono. Return
   to **Stereo** for the full mix. These checks don't affect exports,
@@ -85,6 +92,12 @@ Choose 120 ms–120 s, at most 12 million frames, from a source of at most
 24 million frames. Linked media is shared. With embedded audio, the patch
 copies the entire source. Both copies and other embedded audio must fit
 within 9.6 million frames per song. Import a shorter file if needed.
+
+Compare renders from the start of the song and holds one pair in memory.
+Choose five seconds of measurable audio within the song’s first ten
+minutes. Edits and Undo keep A but require a new B. Repin after changing
+the tempo map. Switching songs clears the pair. Comparing does not alter
+the transport, history, master or export.
 
 For local MP4, MOV and M4A audio, the binary kit uses FFmpeg 6+ at
 `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`. Nix supplies them. Import the

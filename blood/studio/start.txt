@@ -19,6 +19,9 @@ On a channel with a volume curve the fader trims the whole ride. Ctrl+P
 then Analyze mix checks loudness and true peak. Ctrl+Shift+Z redoes.
 Mixer → Monitor lets you check Mono, Sides or Small without changing
 the export. Select Stereo to return to the full mix.
+To compare a change, stop and choose Analyze → Compare → Pin A. Close
+the panel once ready, edit, then return to Prepare B. On a 48 kHz output,
+play either side and switch between the same five seconds at matched level.
 
 Select an original audio clip at normal speed and choose Slice to Chop
 (Chop in narrow windows). This makes up to eight pads from C4 on a new
