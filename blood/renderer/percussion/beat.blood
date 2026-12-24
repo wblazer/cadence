@@ -20,12 +20,13 @@ pub struct BeatPatch {
     snap: f32 = 0.60
     room: f32 = 0.17
     tail: f32 = 1.0
-    levels: [f32; 7] = [1.0; 7]
+    pads: [f32; 7] = [1.0; 7]
     root: u8 = 60
     slices: u8 = 8
     mapping: u8 = 0
     reverse: u8 = 0
     shot: u8 = 1
+    cuts: u8 = 0
     choke_ms: f32 = 0.0
     fade_in: f32 = 0.5
     fade_out: f32 = 4.0
@@ -38,6 +39,7 @@ pub struct BeatPatch {
 @derive(Copy)
 pub struct BeatVoice {
     pad: u32 = 0
+    key: i32 = 0
     rng: u32 = 1
     amp: [f32; 6] = [1.0; 6]
     rate: [f32; 6] = [0.0; 6]
@@ -59,6 +61,8 @@ pub struct BeatVoice {
     noise: f32 = 0.0
     tilt: f32 = 0.0
     roll: f32 = 0.0
+    grain: f32 = 0.0
+    grain_rate: f32 = 0.0
 }
 
 priv fn beat_gain(n: std.json.DocNode, key: str) -> f32 needs { Math } {
@@ -88,7 +92,7 @@ priv fn beat_patch(mut t: Track, node: std.json.DocNode) -> bool needs { Math } 
         b.snap = bounded(real(n, "snap", b.snap), 0.0, 1.0)
         b.room = bounded(real(n, "room", b.room), 0.0, 1.0)
         b.tail = bounded(real(n, "tail", b.tail), 0.35, 2.0)
-        b.levels = [
+        b.pads = [
             beat_gain(n, "kick_db"), beat_gain(n, "snare_db"), beat_gain(n, "clap_db"),
             beat_gain(n, "hat_db"), beat_gain(n, "cymbal_db"), beat_gain(n, "tom_db"),
             beat_gain(n, "perc_db"),
@@ -105,6 +109,7 @@ priv fn beat_patch(mut t: Track, node: std.json.DocNode) -> bool needs { Math } 
         b.jitter = bounded(real(n, "jitter_ms", 0.0), 0.0, 100.0)
         b.bend = bounded(real(n, "bend_st", 0.0), -24.0, 24.0)
         b.bend_ms = bounded(real(n, "bend_ms", b.bend_ms), 1.0, 400.0)
+        if b.mapping >= 1 && b.mapping <= 3 { chop_cuts(mut b, n) }
     }
     t.beats = b
     true
@@ -139,8 +144,10 @@ priv fn beat_start(mut p: Player, t: Track, lane: MixLane, sr: f32, elapsed: f64
 priv fn beat_play(mut p: Player, t: Track, sr: f32, pcm: [f32], pages: [Page]) -> [f32; 2] needs { Math, Dsp } {
     if p.a.done != 0 { return [0.0; 2] }
     if t.instrument == 12 { return chop_play(mut p, t.beats, pcm, pages) }
-    let frame = alloy_play(mut p.beats, t.beats, p.target, p.voice.pitch, p.tick.to_f32() / sr)
+    let time = p.tick.to_f32() / sr
+    let frame = alloy_play(mut p.beats, t.beats, p.target, p.voice.pitch, time)
     let a = p.beats.amp
-    p.a.done = flag(a[0].max(a[1]).max(a[3]).max(a[5]) < 0.0002)
+    let clapping = p.beats.pad == 3 && time < p.beats.distance + 0.023
+    p.a.done = flag(!clapping && a[0].max(a[1]).max(a[3]).max(a[5]) < 0.0002)
     frame
 }

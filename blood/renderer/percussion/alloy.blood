@@ -25,9 +25,19 @@ priv fn alloy_times(pad: u32, key: i32, b: BeatPatch) -> [f32; 6] {
             let length = if key == 46 { b.open_ms } else if key == 44 { b.hat_ms * 0.63 } else { b.hat_ms }
             [length, length * 0.46, 18.0, 39.0, 5.0, length.max(256.0)]
         },
-        7 => [if key == 55 { 1280.0 } else { 2790.0 }, 865.0, 37.0, 130.0, 18.0, 1620.0],
-        8 => [2180.0, 532.0, 41.0, 170.0, 12.0, 1240.0],
-        9 => [if key == 54 { 405.0 } else { 161.0 }, 42.0, 14.0, 90.0, 32.0, 271.0],
+        7 => match key {
+            52 => [1710.0, 480.0, 32.0, 225.0, 25.0, 1180.0],
+            55 => [1280.0, 690.0, 24.0, 115.0, 14.0, 920.0],
+            _ => [2790.0, 865.0, 37.0, 130.0, 18.0, 1620.0],
+        },
+        8 => if key == 53 { [1590.0, 981.0, 39.0, 340.0, 11.0, 860.0] }
+            else { [2180.0, 532.0, 41.0, 170.0, 12.0, 1240.0] },
+        9 => match key {
+            54 => [405.0, 157.0, 14.0, 90.0, 19.0, 271.0],
+            69 => [224.0, 67.0, 27.0, 90.0, 66.0, 260.0],
+            82 => [108.0, 38.0, 11.0, 53.0, 16.0, 179.0],
+            _ => [161.0, 42.0, 14.0, 90.0, 32.0, 271.0],
+        },
         10 => [if key == 81 { 2130.0 } else if key == 80 { 112.0 } else { 498.0 }, 220.0, 31.0, 95.0, 8.0, 574.0],
         11 => [if key == 62 { 110.0 } else { 413.0 }, 108.0, 22.0, 100.0, 15.0, 394.0],
         _ => [204.0, 73.0, 16.0, 60.0, 8.0, 329.0],
@@ -42,7 +52,7 @@ priv fn alloy_pitch(kind: u32, key: i32, b: BeatPatch) -> f32 needs { Math } {
         6 => if key == 46 { 4070.0 } else if key == 44 { 5980.0 } else { 4740.0 },
         7 => if key == 55 { 2710.0 } else if key == 57 { 1580.0 } else if key == 52 { 1290.0 } else { 2010.0 },
         8 => if key == 53 { 1340.0 } else if key == 59 { 945.0 } else { 1110.0 },
-        9 => if key == 54 { 2970.0 } else { 5650.0 },
+        9 => match key { 54 => 2970.0, 69 => 2410.0, 82 => 7390.0, _ => 5650.0 },
         10 => if key == 56 { 542.0 } else { 2370.0 },
         11 => match key { 60 => 386.0, 61 => 291.0, 62 | 63 => 245.0, 64 => 176.0, _ => 328.0 },
         _ => clamp(note_hz(key), 147.0, 1530.0),
@@ -63,10 +73,10 @@ priv fn alloy_start(mut d: BeatVoice, b: BeatPatch, hit: Note, lane: MixLane, sr
     let tight = pad == 1
     let seed = if motion == 0.0 { seed_for((key + 1).to_u64()) } else { rng }
     d = BeatVoice {
-        pad: pad, rng: std.num.max(1u32, seed), scatter: position,
+        pad: pad, key: key, rng: std.num.max(1u32, seed), scatter: position,
         strength: if key == 35 { 0.56 } else if key == 44 { 0.64 } else if key == 40 { 1.18 } else { 1.0 },
-        noise: Dsp.sqrt(sr / 48000.0), gain: b.level * b.levels[alloy_bank(pad)],
-        roll: coeff(0.000115, sr), tilt: lane.tone,
+        noise: Dsp.sqrt(sr / 48000.0), gain: b.level * b.pads[alloy_bank(pad)],
+        roll: coeff(0.000115, sr), tilt: lane.tone, grain_rate: coeff(0.00043, sr),
     }
     let hit_time = if tight { 0.18 } else if pad == 7 || key == 44 { 1.7 } else { 0.29 }
     d.attack = 1000.0 / (hit_time * (1.35 - 0.49 * v + 0.41 * angle) * (1.0 + human * (1.0 - v)))
@@ -87,7 +97,11 @@ priv fn alloy_start(mut d: BeatVoice, b: BeatPatch, hit: Note, lane: MixLane, sr
     if b.room == 0.0 { d.amp[5] = 0.0 }
     let detune = if tight { 0.002 * human } else { 0.012 + 0.036 * human }
     let pitch = alloy_pitch(pad, key, b) * b.tuning * (1.0 + detune * position)
-    let bright = (0.72 + lane.tone * 0.49 + angle * 0.092) * (0.72 + v * 0.33)
+    let finish: f32 = match key {
+        52 => 0.74, 53 => 0.86, 55 => 1.12, 57 | 59 => 0.79,
+        54 => 0.84, 69 => 0.57, 82 => 1.14, _ => 1.0,
+    }
+    let bright = (0.72 + lane.tone * 0.49 + angle * 0.092) * (0.72 + v * 0.33) * finish
     let ceiling = (if pad == 2 || tight { 11400.0 } else { 14800.0 }) * bright
     let cutoff = coefficients(ceiling.min(sr * 0.399), 1.4142, sr)
     for i in 0..2 { d.noise_lp[i].coeffs = cutoff }
@@ -231,8 +245,15 @@ priv fn alloy_brass(mut d: BeatVoice, b: BeatPatch, m: Target, bend: f32, t: f32
         return [0.231 * d.strength * sat(hat_body), 0.052 * sat(spread)]
     }
     if d.pad == 9 {
-        let sweep = (1.0 - d.amp[4]) * (0.89 + 0.18 * sine(t * (109.0 + 14.0 * d.scatter)))
+        d.grain = flush(lerp(d.grain, other, d.grain_rate))
+        let swarm = clamp(0.88 + d.grain * (if d.key == 69 { 6.8 } else { 4.2 }), 0.14, 1.73)
+        let sweep = (1.0 - d.amp[4]) * swarm
         let beads = (swish * body + 0.41 * wash) * (1.74 + b.snap * v)
+        if d.key == 54 {
+            let jingles = alloy_sine(mut d, 0, bend) + 0.71 * alloy_sine(mut d, 2, bend)
+            let edge = (0.37 + b.metal) * (0.55 * jingles * bright + wash)
+            return [0.234 * sat(0.65 * sweep * beads + edge + stick), 0.094 * sat(spread)]
+        }
         return [0.234 * sat(sweep * beads), 0.058 * sat(spread * sweep)]
     }
     let ride = d.pad == 8
@@ -240,7 +261,12 @@ priv fn alloy_brass(mut d: BeatVoice, b: BeatPatch, m: Target, bend: f32, t: f32
     let edge = alloy_sine(mut d, 1, bend) + 0.74 * alloy_sine(mut d, 3, bend)
     let ping = (0.21 + 0.72 * m.resonance + 0.31 * b.metal) * (tip * bright + 0.49 * edge * d.amp[3])
     let crash = (swish * (body + bright) + wash) * (1.0 - d.amp[4])
-    let cymbal = if ride { ping + 0.54 * crash + stick } else { 0.24 * ping + crash + stick }
+    let cymbal = if d.key == 53 {
+        1.45 * ping + 0.20 * crash + stick
+    } else if d.key == 52 {
+        let flutter = 1.0 + 0.30 * sine(t * (41.0 + d.scatter * 6.0))
+        0.77 * ping + crash * flutter + stick
+    } else if ride { ping + 0.54 * crash + stick } else { 0.24 * ping + crash + stick }
     [0.21 * sat(cymbal), (if ride { 0.061 } else { 0.093 }) * sat(spread)]
 }
 

@@ -15,7 +15,7 @@ Start with **Redline Club** for a long, centered kick, **Skip Garage** for a hig
 | 42, 44, 46 | Closed, pedal, open hat | Hats |
 | 49, 52, 55, 57 | Crash, china, splash, dark crash | Cymbals |
 | 51, 53, 59 | Ride, bell, darker ride | Cymbals |
-| 54, 69, 70, 82 | Tambourine and shakers | Percussion |
+| 54, 69, 70, 82 | Tambourine, cabasa, maracas, egg shaker | Percussion |
 | 56, 80, 81 | Cowbell, muted and open triangle | Percussion |
 | 60–65, others | Hand drums, tuned blocks | Percussion |
 
@@ -32,6 +32,8 @@ Import a WAV as a sampler first, then switch the same track to Chop. Trim the so
 ```
 
 Keys plays the whole trim chromatically around Root. Pads divides the trim into equal slices, one per key ascending from Root. Layers uses equal velocity zones, softest first. Variants chooses a slice by event seed. One pad responds only to Root. Fixed plays the whole trim at the same pitch on every key. All use one source. Direction reverses the selected slice, not the pad order.
+
+For uneven samples, set Custom cuts as percentages of the trimmed source. Any cut inside the trim replaces the equal subdivision in Pads, Layers or Variants. For example, `cut_1: 18` and `cut_2: 67.5` make three slices (0–18%, 18–67.5%, 67.5–100%). Cuts play in time order; duplicates and endpoints are ignored. Set them to 0 to return to equal slices.
 
 Choke above zero fades the preceding voices on this track. One shot ignores key release; Gate follows the ordinary ADSR. Fade in/out are independent safety ramps. Start jitter offsets the start into the slice by up to the selected amount, capped at half the slice. Tune changes playback speed. Bend sets the initial pitch offset and Return its decay time. Morph adjusts the initial attack; Tone and Resonance control the low-pass filter, Motion its modulation. Extend the project to accommodate long tails before export.
 

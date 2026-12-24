@@ -1,5 +1,31 @@
 namespace cadence_sound
 
+priv fn chop_cuts(mut b: BeatPatch, n: std.json.DocNode) {
+    let used = 0u64
+    for key in ["cut_1", "cut_2", "cut_3", "cut_4", "cut_5", "cut_6", "cut_7"] {
+        let mark = real(n, key, 0.0)
+        if !mark.is_finite() || mark <= 0.0 || mark >= 100.0 { continue }
+        let i = 0u64
+        while i < used && b.pads[i] < mark { i += 1 }
+        if i < used && b.pads[i] == mark { continue }
+        let j = used
+        while j > i { b.pads[j] = b.pads[j - 1]; j -= 1 }
+        b.pads[i] = mark
+        used += 1
+    }
+    if used > 0 {
+        b.cuts = used.to_u8()
+        b.slices = b.cuts + 1
+    }
+}
+
+priv fn chop_boundary(b: BeatPatch, i: u64, count: u64, frames: u64) -> u64 {
+    if i == 0 { return 0 }
+    if i == count { return frames }
+    if b.cuts == 0 { return i * frames / count }
+    (b.pads[i - 1].to_f64() * frames.to_f64() / 100.0).round().to_u64()
+}
+
 priv fn chop_start(mut p: Player, source: MediaSource, b: BeatPatch, sr: f32, elapsed: f64) needs { Math, Dsp } {
     p.a.head = MediaHead {}
     p.a.done = 1
@@ -19,8 +45,8 @@ priv fn chop_start(mut p: Player, source: MediaSource, b: BeatPatch, sr: f32, el
         4 => { if index != 0 { return } },
         _ => {},
     }
-    let lo = pad * source.frames / count
-    let hi = (pad + 1) * source.frames / count
+    let lo = chop_boundary(b, pad, count, source.frames)
+    let hi = chop_boundary(b, pad + 1, count, source.frames)
     if hi <= lo { return }
     let length = hi - lo
     let rate = source.rate / sr.to_f64()
@@ -55,8 +81,8 @@ priv fn chop_play(mut p: Player, b: BeatPatch, pcm: [f32], pages: [Page]) -> [f3
     let h = p.a.head
     let d = p.beats
     let stride = h.ratio * (p.voice.pitch * (1.0 + d.strength * d.amp[0])).to_f64()
-    let remaining = if stride < 0.0 { 1.0 + h.position } else { h.length.to_f64() - h.position }
-    let fade = (remaining / stride.abs()).to_f32() / d.distance
+    let remaining = if stride < 0.0 { 1.0 + h.position / -stride } else { (h.length.to_f64() - h.position) / stride }
+    let fade = remaining.to_f32() / d.distance
     let start = (p.tick.to_f32() + 1.0) * d.attack
     let env = if b.shot != 0 { 1.0 } else { p.voice.env }
     let accent = 1.0 + (p.target.morph - 0.3) * 1.8 * d.amp[1]
