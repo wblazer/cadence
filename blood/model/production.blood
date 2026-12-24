@@ -7,6 +7,8 @@ priv struct StockControl {
     max: f64
     default: f64
     step: f64 = 0.0
+    automation: str = ""
+    @std.Json(rename: "requires") gate: str = ""
 }
 
 @derive(std.Json)
@@ -119,7 +121,8 @@ priv fn model_insert_edit(body: str, edit: str, op: str) -> str fails { ModelErr
         }
         let effect = rack[index].clone()
         let kind = j_str(effect,"kind")
-        let changed = false
+        let changed = j_get(edit,"param_curve") != ""
+        if changed { effect = model_param_lane(effect,edit)? }
         for key in ["mix","bypass","mix_curve","amount","tone","time","params"] {
             let raw = j_get(edit,key)
             if raw == "" { continue }
@@ -155,6 +158,41 @@ priv fn model_unkey(body: str) -> str {
     if changed { j_set(body,"inserts",j_array(slots)) } else { body.clone() }
 }
 
+priv fn model_curve_control(kind: str, key: str) -> StockControl fails { ModelError } {
+    let device = std.json.decode<StockDevice>(stock_device(kind)) catch {
+        std.json.Bad { .. } => { fail ModelError { reason: "No parameter automation on $kind" } },
+    }
+    for p in device.params {
+        if p.key == key && p.automation != "" { return p.clone() }
+    }
+    fail ModelError { reason: "Cannot automate $kind.$key" }
+}
+
+priv fn model_param_lane(effect: str, edit: str) -> str fails { ModelError } {
+    let lane = j_get(edit,"param_curve")
+    if lane == "" { return effect.clone() }
+    model_keys(lane,"key points")?
+    let points = j_get(lane,"points")
+    model_assert(points.starts_with("["),"Expected parameter points")?
+    if model_count(points) == 0 {
+        let _ = model_curve_control(j_str(effect,"kind"),j_str(lane,"key"))?
+        return j_set(effect,"param_curve","")
+    }
+    j_set(effect,"param_curve",lane)
+}
+
+priv fn model_insert_points(raw: str, length: f64, lo: f64, hi: f64) fails { ModelError } {
+    model_assert(raw.starts_with("["),"Expected insert points")?
+    let prev = -1.0f64
+    for p in model_items(raw,4096)? {
+        model_keys(p,"beat value")?
+        let beat = model_number(p,"beat")?
+        model_assert(beat > prev && beat >= 0.0 && beat <= length,"Insert points must be ordered, unique and within the song")?
+        model_range(p,"value",lo,hi)?
+        prev = beat
+    }
+}
+
 priv fn model_mix_curves(body: str, length: f64, master: bool) fails { ModelError } {
     let rack = j_get(body,"inserts")
     if rack == "[]" { return }
@@ -163,14 +201,17 @@ priv fn model_mix_curves(body: str, length: f64, master: bool) fails { ModelErro
             model_assert(!master,"Master has no external key. Put this chain on a track or bus.")?
             model_assert(j_bool(effect,"bypass") || model_some(j_get(body,"routing"),"duck"),"Choose a sidechain source first. Set duck depth to 0 dB for a key only.")?
         }
-        if j_get(effect,"mix_curve") == "" { continue }
-        let prev = -1.0f64
-        for p in model_list(effect,"mix_curve")? {
-            model_keys(p,"beat value")?
-            let beat = model_number(p,"beat")?
-            model_assert(beat > prev && beat >= 0.0 && beat <= length,"Insert points must be ordered, unique and within the song")?
-            model_range(p,"value",0.0,1.0)?
-            prev = beat
+        let wet = j_get(effect,"mix_curve")
+        if wet != "" { model_insert_points(wet,length,0.0,1.0)? }
+        let lane = j_get(effect,"param_curve")
+        if lane != "" {
+            model_keys(lane,"key points")?
+            let control = model_curve_control(j_str(effect,"kind"),j_str(lane,"key"))?
+            let points = j_get(lane,"points")
+            model_insert_points(points,length,control.min,control.max)?
+            if control.gate != "" && model_count(points) > 0 {
+                model_assert(j_f64(j_get(effect,"params"),control.gate) > 0.0,"Enable ${control.gate} to automate ${control.key}")?
+            }
         }
     }
 }

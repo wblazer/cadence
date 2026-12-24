@@ -9,7 +9,7 @@
       "params": [
         {"key": "channel", "name": "Channel", "min": 0, "max": 2, "default": 0, "unit": "", "step": 1, "choices": ["Stereo", "Mid", "Side"], "group": "Input"},
         {"key": "hp_slope", "name": "Slope", "min": 0, "max": 2, "default": 0, "unit": "", "step": 1, "choices": ["Off", "12 dB/oct", "24 dB/oct"], "group": "Low cut"},
-        {"key": "hp_hz", "name": "Freq", "min": 20, "max": 2000, "default": 80, "unit": "Hz", "scale": "log", "group": "Low cut"},
+        {"key": "hp_hz", "name": "Freq", "min": 20, "max": 2000, "default": 80, "unit": "Hz", "scale": "log", "group": "Low cut", "automation": "log", "requires": "hp_slope"},
         {"key": "low_hz", "name": "Freq", "min": 30, "max": 1000, "default": 120, "unit": "Hz", "scale": "log", "group": "Low shelf"},
         {"key": "low_db", "name": "Gain", "min": -15, "max": 15, "default": 0, "unit": "dB", "group": "Low shelf"},
         {"key": "bell1_hz", "name": "Freq", "min": 20, "max": 22000, "default": 250, "unit": "Hz", "scale": "log", "group": "Bell 1"},
@@ -24,7 +24,7 @@
         {"key": "high_hz", "name": "Freq", "min": 1000, "max": 22000, "default": 10000, "unit": "Hz", "scale": "log", "group": "High shelf"},
         {"key": "high_db", "name": "Gain", "min": -15, "max": 15, "default": 0, "unit": "dB", "group": "High shelf"},
         {"key": "lp_slope", "name": "Slope", "min": 0, "max": 2, "default": 0, "unit": "", "step": 1, "choices": ["Off", "12 dB/oct", "24 dB/oct"], "group": "High cut"},
-        {"key": "lp_hz", "name": "Freq", "min": 500, "max": 22000, "default": 16000, "unit": "Hz", "scale": "log", "group": "High cut"},
+        {"key": "lp_hz", "name": "Freq", "min": 500, "max": 22000, "default": 16000, "unit": "Hz", "scale": "log", "group": "High cut", "automation": "log", "requires": "lp_slope"},
         {"key": "trim_db", "name": "Trim", "min": -18, "max": 18, "default": 0, "unit": "dB", "group": "Output"}
       ]
     },
@@ -75,7 +75,7 @@
       "category": "Stereo",
       "about": "Width scales the sides without changing the mono sum. Mono bass rolls off the sides below the crossover.",
       "params": [
-        {"key": "width_pct", "name": "Width", "min": 0, "max": 200, "default": 100, "unit": "%", "group": "Image"},
+        {"key": "width_pct", "name": "Width", "min": 0, "max": 200, "default": 100, "unit": "%", "group": "Image", "automation": "linear"},
         {"key": "bass_mono", "name": "Mono bass", "min": 0, "max": 1, "default": 0, "unit": "", "step": 1, "choices": ["Off", "On"], "group": "Image"},
         {"key": "mono_hz", "name": "Crossover", "min": 30, "max": 500, "default": 110, "unit": "Hz", "scale": "log", "group": "Image"},
         {"key": "mode", "name": "Monitor", "min": 0, "max": 3, "default": 0, "unit": "", "step": 1, "choices": ["Stereo", "Mono", "Sides", "Swap"], "group": "Output"},

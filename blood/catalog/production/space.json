@@ -30,7 +30,7 @@
         {"group":"Timing","key":"right","name":"Right","min":0,"max":8,"default":4,"unit":"","step":1,"choices":["1/32","1/16T","1/16","1/8T","1/8","1/8.","1/4","1/4.","1/2"]},
         {"group":"Timing","key":"left_ms","name":"Free L","min":5,"max":2000,"default":96,"unit":"ms","scale":"log"},
         {"group":"Timing","key":"right_ms","name":"Free R","min":5,"max":2000,"default":122,"unit":"ms","scale":"log"},
-        {"group":"Repeats","key":"feedback","name":"Feedback","min":0,"max":0.9,"default":0.42,"unit":""},
+        {"group":"Repeats","key":"feedback","name":"Feedback","min":0,"max":0.9,"default":0.42,"unit":"","automation":"linear"},
         {"group":"Repeats","key":"low_cut_hz","name":"Low cut","min":20,"max":1600,"default":175,"unit":"Hz","scale":"log"},
         {"group":"Repeats","key":"high_cut_hz","name":"High cut","min":500,"max":20000,"default":5400,"unit":"Hz","scale":"log"},
         {"group":"Repeats","key":"drive_db","name":"Drive","min":0,"max":30,"default":3,"unit":"dB"},
