@@ -137,6 +137,7 @@ fn host_select(mut h: Host, command: str, group: bool) -> Reply {
     let clip = h.clip
     let target = ask.track ?? 0u64
     let part = ask.clip ?? 0u64
+    let direct = h.by_agent && (ask.panel is .Some)
     let panel = ask.panel ?? h.panel.clone()
     if panel != "notes" && panel != "sound" && panel != "mix" && panel != "automation" && panel != "history" && panel != "grid" {
         return Reply { error: "Unknown panel" }
@@ -180,6 +181,7 @@ fn host_select(mut h: Host, command: str, group: bool) -> Reply {
     h.clip = clip
     h.panel = move panel
     h.grid_fx = ask.grid_fx ?? h.grid_fx
+    if direct { h.panel_serial += 1 }
     imports_selected(mut h)
     Reply { data: host_selection(h) }
 }

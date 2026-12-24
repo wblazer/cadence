@@ -76,6 +76,17 @@ def exercise(exe, root, path):
         original = json.loads(path.read_text())
         drums = next(t["id"] for t in original["tracks"] if t["patch"]["instrument"] == "kit")
         target = next(t["id"] for t in original["tracks"] if t["patch"]["instrument"] == "lead")
+        client.call("select", track=drums, panel="sound")
+        sound = desk.wait(lambda m: m["kind"] == "pulse" and m["panel"] == "sound")
+        client.call("select", track=target)
+        track = desk.wait(lambda m: m["kind"] == "pulse" and m["track"] == target)
+        assert sound["panel_serial"] > 0 and sound["panel_serial"] == track["panel_serial"]
+        client.call("select", panel="grid", grid_fx=True)
+        grid = desk.wait(lambda m: m["kind"] == "pulse" and m["panel"] == "grid")
+        assert grid["grid_fx"] and grid["panel_serial"] == sound["panel_serial"] + 1
+        assert grid["view_serial"] == sound["view_serial"] and grid["generation"] == rev
+        client.call("select", panel="mix", track=drums)
+        print("Agent panels directed independently of track changes, viewport and edit revision")
         sound = next(p["name"] for p in catalog["presets"] if p["patch"]["instrument"] == "alloy")
         plate = next(c["name"] for c in catalog["chains"] if c["effects"][0]["kind"] == "atrium")
         edits = [dict(op="preset", track=drums, name=sound),

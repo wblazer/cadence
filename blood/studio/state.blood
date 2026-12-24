@@ -104,6 +104,7 @@ pub struct Host {
     partial: bool = false
     index: HostIndex = HostIndex {}
     grid_fx: bool = false
+    panel_serial: u64 = 0
     directed: u64 = 0
     viewport: str = "{\"start\":0,\"beats\":16,\"track_offset\":0,\"follow\":false,\"grid\":0.25,\"record_snap\":false,\"param\":\"gain\",\"octave\":4}"
     held: Vec<HostHeld> = []
