@@ -63,7 +63,7 @@ pub struct InstrumentVoice {
     ratio: [f32; 12] = [1.0; 12]
     gain: [f32; 12] = [0.0; 12]
     loss: [f32; 12] = [1.0; 12]
-    bridge: [DrumFilter; 2] = [DrumFilter {}; 2]
+    bridge: [DrumFilter; 4] = [DrumFilter {}; 4]
     knock: f32 = 0.0
     damper: f32 = 0.0
 }
