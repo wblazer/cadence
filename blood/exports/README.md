@@ -5,8 +5,8 @@ absolute destination and overwrite permission. The caller gates revision, missin
 media, plug-in trust and access to the destination. Never pass agent-provided
 paths. Preview uses `target=""`, does not open a renderer or touch the filesystem,
 and uses the same pure `device_plan` timing calculation as the WAV path.
-The RIFF size guard belongs to `device_bounce`, not MIDI, FLAC or MP3. Stem preview
-separately reports the larger float WAV size and its own per-member limit.
+The RIFF size guard applies to WAV only (`device_bounce` for Exact and Release,
+`exports_run` for Natural). Stem preview reports its own float WAV member limit.
 
 Stage these files alongside `device`, `model` and `studio`, add `ExportsIO` to
 `HostIO` and allow `cadence_exports_*`. `exports.c` only bridges Linux file
@@ -34,6 +34,24 @@ file and verifying that it decodes at the requested rate, channel count, CBR
 mode and planned frame count. Failure aborts publication; no fallback encoder.
 `bounce.frames` excludes codec delay and padding. A player ignoring gapless
 metadata may play extra samples; packet duration is not the decoded duration.
+
+For a finished stereo delivery choose `tail:"natural"` on WAV, FLAC or MP3.
+The entire requested range is kept, including authored silence. The normal
+Release render runs once, including its final fade. Only post-end audio is
+buffered (at most 14 seconds plus rounding, about 20.5 MiB at 192 kHz).
+Keep through the last stereo frame at or above −96 dBFS on either side
+(133 signed PCM24 counts) plus 200 ms, capped at the normal release limit.
+If nothing qualifies, keep no extra frames. This removes only a suffix;
+quiet gaps before a later return are preserved. WAV and FLAC retain the
+Release PCM prefix, MP3 uses that same input duration. No additional fade.
+
+Natural preview returns `pending_tail:true`, `min_frames`, `max_frames`,
+`max_tail_frames`, `min_duration_seconds` and `max_duration_seconds` instead
+of final counts. Disk, RIFF and file-size checks use the upper bound. The
+completed `bounce` has `pending_tail:false`, `frames`, `duration_seconds`,
+`tail_frames`, `trimmed_frames` versus Release and `tail_limit_reached` if
+the threshold was still reached in the last 200 ms. Other tails are unchanged:
+use `exact` to cut at the range boundary or `release` to keep the full window.
 
 MIDI is a type-1 SMF at 960 ticks per quarter. The conductor track includes
 standard tempo and time-signature messages plus the native CadenceTime map.
@@ -64,6 +82,7 @@ With the integrated host and the existing Studio Sessions, run:
 ```
 python3 blood/exports/check.py /path/to/cadence-studio "/path/to/Low Tide.cadence"
 python3 blood/exports/check_mp3.py /path/to/cadence-studio
+python3 blood/exports/check_natural.py /path/to/cadence-studio
 ```
 
 This exercises the real editor protocol, isolated virtual ALSA, a temporary

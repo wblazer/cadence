@@ -56,7 +56,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("import", "!name:s track:u beat:n sampler:b alongside:names", "Import by cadence_files.imports name, not path. Audio, MIDI or MP4/MOV/M4A first mono/stereo AAC, ALAC or PCM stream. sampler:true makes a playable source; read mix track=ID then patch instrument:chop for slicing. alongside:[names] aligns stems. With missing_media relink matching originals only.", false),
         agent_spec("stretch", "clip:positive_id bars:positive_id beats:duration seconds:duration semitones:shift mode:stretch_mode anchors:pins restore:b amount:tune_amount retune_ms:tune_time vibrato:tune_vibrato root:tune_root scale:tune_scale voice_range:tune_range", "Process an audio clip offline. Set mode:tune for same-duration pitch correction of one isolated original line at 1×. Omit timing, semitones and restore for Tune. Otherwise choose bars/beats to follow tempo, seconds for fixed time, or semitones alone. Use restore:true alone to recover the original. Track inspect.stretch by job ID. Ready is already applied as one Undo. Describe tune for details.", false),
         agent_spec("cancel_stretch", "!job:positive_id", "Cancel your running Tune or Stretch by job ID from inspect.stretch. Does not undo a completed edit.", false),
-        agent_spec("export", "name:s format:export_format sample_rate:u range:range start:n end:n tail:tail preview:b overwrite:b max_zip_bytes:u", "Export WAV, FLAC, MP3, stems ZIP or MIDI to managed Exports. MP3 is stereo 320 kb/s CBR at 44100 or 48000 Hz only. Selection means clip bounds, not solo. MIDI carries notes, performance and conductor, not sounds or tails. For stems use preview:true, check bounce.fits_zip and set max_zip_bytes from zip_upper_bytes within your available space.", false),
+        agent_spec("export", "name:s format:export_format sample_rate:u range:range start:n end:n tail:export_tail preview:b overwrite:b max_zip_bytes:u", "Export WAV, FLAC, MP3, stems ZIP or MIDI to managed Exports. MP3 is stereo 320 kb/s CBR at 44100 or 48000 Hz only. Natural stereo tails keep the range and trim quiet release padding. Preview gives bounds; read final bounce.frames. Selection means clip bounds, not solo. MIDI carries notes, performance and conductor, not sounds or tails. For stems use preview:true, check bounce.fits_zip and set max_zip_bytes from zip_upper_bytes within your available space.", false),
         agent_spec("phrases", "phrase:u clip:u start:n beats:n clips:ids", "Read linked repeats and exceptions in the current version. Pass phrase for each repeat's note IDs in shared order (0 = missing). Or pass clip with optional clip-relative start and beats to find repeats before linking.", true),
         agent_spec("phrase", "!action:obj", "Link or unlink repeats in local history. Copy, pitch or carry in one undo step. Use pitch for a new shared pitch, carry to extend an existing edit. Read repeats, kept and lines for exceptions. See describe phrase for actions.", false),
         agent_spec("takes", "!clip:u offset:u limit:limit", "Page the heard audio clip's take lanes and comp picks, not an editor draft. Use a comp edit to change takes. No microphone access.", true),
@@ -111,6 +111,7 @@ priv fn agent_schema_field(kind: str) -> str {
     if kind == "range" { return "{\"type\":\"string\",\"enum\":[\"song\",\"selection\",\"custom\",\"loop\"]}" }
     if kind == "sound_type" { return "{\"type\":\"string\",\"enum\":[\"instrument\",\"effect\",\"preset\",\"chain\",\"template\",\"song\",\"mix\"]}" }
     if kind == "tail" { return "{\"type\":\"string\",\"enum\":[\"release\",\"exact\"]}" }
+    if kind == "export_tail" { return "{\"type\":\"string\",\"enum\":[\"release\",\"exact\",\"natural\"],\"description\":\"Natural only for WAV, FLAC and MP3. Keeps the range plus decay through the last frame at or above −96 dBFS and up to 200 ms more. Preview returns min_frames and max_frames, not a final count.\"}" }
     if kind == "edits" {
         let names = std.json.encode<Vec<str>>(agent_edit_names())
         return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":1024,\"items\":{\"type\":\"object\",\"required\":[\"op\"],\"properties\":{\"op\":{\"type\":\"string\",\"enum\":$names}}},\"description\":\"Use cadence_describe with an edit name for fields.\"}"
@@ -245,6 +246,7 @@ fn agent_type_ok(raw: str, kind: str) -> bool {
         return true
     }
     if kind == "positive_id" { return (std.num.parse_u64(raw) ?? 0u64) > 0 }
+    if kind == "export_tail" { return agent_type_ok(raw,"tail") || (std.json.decode<str>(raw) ?? "") == "natural" }
     if kind == "duration" || kind == "shift" {
         let value = std.num.parse_f64(raw) ?? std.f64.INFINITY
         return if kind == "duration" { std.f64.is_finite(value) && value > 0.0 } else { value.abs() <= 24.0 }

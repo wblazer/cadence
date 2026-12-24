@@ -134,7 +134,7 @@ priv fn agent_permission(h: Host, op: str) -> str {
 priv fn agent_export_receipt(h: Host, data: str) -> str needs { StorageOS } {
     let plan = j_get(data,"bounce")
     if plan == "" { return data.clone() }
-    if j_str(plan,"format") == "wav" {
+    if j_str(plan,"format") == "wav" && !j_bool(plan,"pending_tail") {
         let pcm = j_u64(plan,"frames")*6
         plan = j_set(plan,"pcm_bytes","$pcm")
         plan = j_set(plan,"fits_wav","${pcm+128 <= 4294967295}")
