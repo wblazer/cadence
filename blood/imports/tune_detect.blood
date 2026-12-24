@@ -1,0 +1,127 @@
+namespace host
+
+priv fn tune_channel(data: [f32], step: u64) -> u64 {
+    let l = 0.0f32
+    let r = 0.0f32
+    for i in 0u64..data.len/(2*step) {
+        let k = i*2*step
+        l += data[k]*data[k]
+        r += data[k+1]*data[k+1]
+    }
+    if l >= r { 0u64 } else { 1u64 }
+}
+
+priv fn tune_filter(data: [f32], step: u64) -> Vec<f32> {
+    let channel = tune_channel(data,step)
+    let count = data.len/(step*2)
+    let samples = Vec.filled<f32>(count,0.0)
+    let sum = 0.0f32
+    for i in 0u64..count {
+        let next = 0.0f32
+        for j in 0u64..step { next += data[(i*step+j)*2+channel] }
+        samples[i] = next/step.to_f32()
+        sum += samples[i]
+    }
+    let mean = sum/count.to_f32()
+    let prev = samples[0]
+    for i in 0u64..count {
+        let value = samples[i]
+        let next = samples[imports_min(i+1,count-1)]
+        samples[i] = (prev+2.0*value+next)*0.25-mean
+        prev = value
+    }
+    samples
+}
+
+priv fn tune_periodicity(samples: [f32], center: u64, width: u64, lag: u64) -> f64 {
+    let start = center-(width+lag)/2
+    let dot = 0.0f32
+    let power = 0.0f32
+    for i in start..start+width {
+        let a = samples[i]
+        let b = samples[i+lag]
+        dot += a*b
+        power += a*a+b*b
+    }
+    (2.0*dot/power.max(1e-18)).to_f64()
+}
+
+priv fn tune_peak(values: [f64], i: u64) -> (f64,f64) {
+    let a = values[i-1]
+    let b = values[i]
+    let c = values[i+1]
+    if b < a || b <= c { return (0.0,0.0) }
+    let x = 0.5*(c-a)/(2.0*b-a-c).max(1e-9)
+    (i.to_f64()+x,b+0.25*(c-a)*x)
+}
+
+priv fn tune_center(samples: [f32], at: u64, half: u64, period: f64) -> bool {
+    let lag = period.floor().to_u64()
+    let mix = (period-lag.to_f64()).to_f32()
+    let start = at-half-lag/2
+    let power = 0.0f32
+    let dot = 0.0f32
+    for i in start..start+half*2 {
+        let a = samples[i]
+        let b = samples[i+lag]+mix*(samples[i+lag+1]-samples[i+lag])
+        dot += a*b
+        power += a*a+b*b
+    }
+    2.0*dot > 0.65*power
+}
+
+fn tune_detect(data: [f32], at: u64, rate: u64, settings: TuneSettings) -> TunePoint {
+    if at < rate/80 || at+rate/80 > data.len/2 { return TunePoint {} }
+    let silent = 0u64
+    let guard = rate/160
+    for i in at-guard..at+guard {
+        if data[2*i] == 0.0 && data[2*i+1] == 0.0 {
+            silent += 1
+            if silent >= 2 && silent*10000 >= rate { return TunePoint {} }
+        } else { silent = 0 }
+    }
+    let step = rate/8000
+    let sr = rate.to_f64()/step.to_f64()
+    let samples = tune_filter(data,step)
+    let center = samples.len()/2
+    let half = (sr*0.003).round().to_u64()
+    let energy = 0.0f32
+    for i in at/step-half..at/step+half { energy += samples[i]*samples[i] }
+    if energy < half.to_f32()*5e-7 { return TunePoint {} }
+    let limit = (sr/54.0).ceil().to_u64()
+    let width = samples.len()-limit-2
+    let curve = Vec.filled<f64>(limit+1,0.0)
+    let best = 0.0f64
+    for lag in 1u64..limit+1 {
+        curve[lag] = tune_periodicity(samples.view_of(),center,width,lag)
+        if lag >= 4 {
+            let (_,score) = tune_peak(curve.view_of(),lag-1)
+            best = best.max(score)
+        }
+    }
+    if best < 0.8 { return TunePoint {} }
+    for lag in 3u64..limit {
+        let (period,score) = tune_peak(curve.view_of(),lag)
+        if score < (best-0.055).max(0.8) { continue }
+        let sum = period
+        let weights = 1.0
+        for n in 2u64..7 {
+            let target = n.to_f64()*period
+            let i = target.round().to_u64()
+            if i+1 >= limit { break }
+            for k in i-1..i+2 {
+                let (p,q) = tune_peak(curve.view_of(),k)
+                if q >= score-0.08 && (p-target).abs() < 1.2 {
+                    sum += p
+                    weights += n.to_f64()
+                    break
+                }
+            }
+        }
+        let hz = sr*weights/sum
+        if hz < settings.low || hz > settings.high { return TunePoint {} }
+        if !tune_center(samples.view_of(),at/step,half,sum/weights) { return TunePoint {} }
+        return TunePoint { hz, note: 69.0+12.0*(hz/440.0).ln()/2.0f64.ln() }
+    }
+    TunePoint {}
+}

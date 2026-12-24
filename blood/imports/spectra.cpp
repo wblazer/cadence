@@ -42,3 +42,15 @@ extern "C" int32_t cadence_imports_process(uint64_t handle, const float *src, si
 extern "C" void cadence_imports_release(uint64_t handle) noexcept {
     delete reinterpret_cast<Processor *>(handle);
 }
+
+extern "C" int32_t cadence_imports_tune(uint64_t handle, float semitones, float fundamental) noexcept {
+    try {
+        auto *p = reinterpret_cast<Processor *>(handle);
+        p->setTransposeSemitones(semitones);
+        p->setFormantBase(fundamental);
+        p->setFormantFactor(1, true);
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}

@@ -1,0 +1,165 @@
+namespace host
+
+pub extern service TuneIO {
+    fn pitch(handle: u64, semitones: f32, fundamental: f32) -> i32 = "cadence_imports_tune"
+}
+
+@derive(Copy)
+struct TuneSettings {
+    low: f64 = 65.0
+    high: f64 = 1000.0
+    amount: f64 = 0.75
+    vibrato: f64 = 0.8
+    retune: f64 = 55.0
+    root: u64 = 0
+    mask: u64 = 4095
+}
+
+fn tune_settings(ask: ImportStretch) -> TuneSettings fails { ImportProblem } {
+    imports_require(ask.amount >= 0.01 && ask.amount <= 1.0,"Choose a Tune amount from 1 to 100%")?
+    imports_require(ask.retune_ms >= 0.0 && ask.retune_ms <= 250.0,"Choose 0–250 ms for retune speed")?
+    imports_require(ask.vibrato >= 0.0 && ask.vibrato <= 1.0,"Keep 0 to 100% of vibrato")?
+    imports_require(ask.root <= 11,"Use a root from 0 (C) to 11 (B)")?
+    imports_require(ask.scale == "chromatic" || ask.scale == "major" || ask.scale == "minor","Choose chromatic, major or minor")?
+    imports_require(ask.voice_range == "low" || ask.voice_range == "high" || ask.voice_range == "wide","Choose a low, high or wide range")?
+    TuneSettings {
+        low: if ask.voice_range == "high" { 140.0 } else { 65.0 },
+        high: if ask.voice_range == "low" { 350.0 } else { 1000.0 },
+        amount: ask.amount, vibrato: ask.vibrato, retune: ask.retune_ms, root: ask.root,
+        mask: if ask.scale == "major" { 0xab5u64 } else if ask.scale == "minor" { 0x5adu64 } else { 0xfffu64 },
+    }
+}
+
+@derive(Copy)
+struct TunePoint {
+    note: f64 = 0.0
+    hz: f64 = 0.0
+    shift: f64 = 0.0
+    wet: f64 = 0.0
+}
+
+struct TuneState {
+    hop: u64 = 0
+    points: Vec<TunePoint> = []
+    cursor: u64 = 0
+    voiced: u64 = 0
+    ready: bool = false
+    goal: f64 = 0.0
+    shift: f64 = 0.0
+}
+
+fn tune_percent(r: ImportRender, rendered: u64) -> u64 {
+    imports_min(40,r.tuning.points.len()*r.tuning.hop*40/r.target.frames)+rendered*60/100
+}
+
+fn tune_voiced(r: ImportRender) -> f64 {
+    (r.tuning.voiced*r.tuning.hop).to_f64()/r.target.rate.to_f64()
+}
+
+priv fn tune_target(note: f64, previous: f64, settings: TuneSettings) -> f64 {
+    let n = note.floor().to_u64()
+    let best = previous
+    let dist = (note-previous).abs()-0.14
+    for i in n-1..n+3 {
+        let degree = (i+12-settings.root)%12
+        if (settings.mask & (1u64 << degree)) == 0 { continue }
+        let delta = (note-i.to_f64()).abs()
+        if delta < dist { best = i.to_f64(); dist = delta }
+    }
+    best
+}
+
+priv fn tune_follow(mut state: TuneState, settings: TuneSettings, rate: u64) {
+    let i = state.cursor
+    state.cursor += 1
+    let note = state.points[i].note
+    if note == 0.0 {
+        state.goal = 0.0
+        state.shift = 0.0
+        return
+    }
+    let left = i
+    let right = i
+    while left > 0 && left+39 > i && state.points[left-1].note != 0.0 { left -= 1 }
+    while right+1 < state.points.len() && right < i+39 && state.points[right+1].note != 0.0 { right += 1 }
+    if right-left < 9 { return }
+    let edge = imports_min(i-left,right-i)
+    let radius = 29.0+(10.0-edge.to_f64()).max(0.0)
+    let total = note
+    let weights = 1.0
+    for j in left..right+1 {
+        if j == i { continue }
+        let pitch = state.points[j].note
+        let delta = (pitch-note).abs()
+        let distance = (j.to_f64()-i.to_f64()).abs()/radius
+        let weight = (1.0-distance*distance).max(0.0)*(4.5-2.5*delta).max(0.0).min(1.0)
+        total += weight*pitch
+        weights += weight
+    }
+    let center = total/weights
+    let goal = tune_target(center,state.goal,settings)
+    let correct = goal-note+settings.vibrato*(note-center)
+    let dt = 1000.0*state.hop.to_f64()/rate.to_f64()
+    let alpha = if settings.retune == 0.0 { 1.0 } else { -(-dt/settings.retune).expm1() }
+    state.shift += alpha*(correct*settings.amount-state.shift)
+    state.goal = goal
+    state.points[i].shift = state.shift
+    state.points[i].wet = ((edge.to_f64()-1.0)/3.0).max(0.0).min(1.0)
+    state.voiced += 1
+}
+
+fn tune_scan(mut r: ImportRender, settings: TuneSettings) needs { ImportsIO } fails { ImportProblem } {
+    let rate = r.target.rate
+    let at = r.tuning.points.len()*r.tuning.hop
+    if at < r.length {
+        let radius = rate/40
+        let first = at-imports_min(at,radius)
+        let n = imports_min(at+radius,r.length)-first
+        let data = imports_read(r.source,first,n)?
+        let point = tune_detect(data.view_of(),at-first,rate,settings)
+        r.tuning.points.push(point)
+        return
+    }
+    for _ in 0..64 {
+        if r.tuning.cursor == r.tuning.points.len() {
+            imports_require(tune_voiced(r) >= 0.045,"No clear single pitch in this range. Try Wide or use an isolated take.")?
+            r.tuning.ready = true
+            return
+        }
+        tune_follow(mut r.tuning,settings,rate)
+    }
+}
+
+fn tune_pitch(r: ImportRender) needs { TuneIO } fails { ImportProblem } {
+    let i = imports_min((r.cursor-imports_min(r.cursor,r.ahead))/r.tuning.hop,r.tuning.points.len()-1)
+    let point = r.tuning.points[i]
+    imports_require(TuneIO.pitch(r.processor,point.shift.to_f32(),(point.hz/r.target.rate.to_f64()).to_f32()) == 1,"Cannot apply pitch correction")?
+}
+
+fn tune_blend(r: ImportRender, mut output: [f32]) needs { ImportsIO } fails { ImportProblem } {
+    let first = r.target.count
+    let count = imports_min(output.len/2,r.length-imports_min(first,r.length))
+    let dry = imports_read(r.source,first,count)?
+    for j in 0u64..count {
+        let at = first+j
+        let i = at/r.tuning.hop
+        let phase = (at%r.tuning.hop).to_f64()/r.tuning.hop.to_f64()
+        let a = r.tuning.points[i].wet
+        let b = if i+1 < r.tuning.points.len() { r.tuning.points[i+1].wet } else { 0.0 }
+        let wet = a+phase*(b-a)
+        let gain = (wet*wet*(3.0-2.0*wet)).to_f32()
+        let k = 2*j
+        if gain == 0.0 {
+            output[k] = dry[k]
+            output[k+1] = dry[k+1]
+        } else {
+            if r.relation == 0 { output[k+1] = output[k]*r.ratio }
+            else if r.relation == 1 { output[k] = output[k+1]*r.ratio }
+            if gain < 1.0 {
+                output[k] = dry[k]*(1.0-gain)+output[k]*gain
+                output[k+1] = dry[k+1]*(1.0-gain)+output[k+1]*gain
+            }
+        }
+    }
+    for k in count*2..output.len { output[k] = 0.0 }
+}
