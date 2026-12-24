@@ -24,6 +24,7 @@ fn mix_ask_files(mut s: Studio) {
 /// Take answers addressed to this panel and leave everything else alone.
 fn mix_answer(mut s: Studio) -> bool {
     let head = std.json.decode<Packet>(s.result) ?? Packet {}
+    if head.id == MIX_SCAN { scan_answer(mut s,head); return true }
     if mix_rack_answer(mut s,head.id,head.ok) { mix_rack_sync(mut s); return true }
     if head.id == MIX_LIBRARY {
         if head.ok {
@@ -115,7 +116,7 @@ pub fn mix_close(mut s: Studio) {
 fn mix_choices(s: Studio, pop: u32) -> Vec<str> {
     let i = mix_find(s,s.track)
     let list = mix_list(pop)
-    if (pop == MO_SOURCE || pop == MO_LAYER) && i < s.song.tracks.len() { if mix_sample(s.song.tracks[i]) is .Some(_) { list.push("sampler") } }
+    if pop == MO_LAYER && i < s.song.tracks.len() { if mix_sample(s.song.tracks[i]) is .Some(_) { list.push("sampler") } }
     list
 }
 
@@ -149,6 +150,7 @@ fn mix_pop_title(pop: u32) -> str {
         14 => "Group through a new bus"
         15 => "Save sound"
         17 => "Print to audio"
+        21 => "Mix analysis · Offline"
         _ => "Channel"
     }
 }
@@ -185,14 +187,18 @@ fn mix_eligible(s: Studio) -> Vec<u64> {
 fn mix_pop_rect(s: Studio, w: ui.Rect) -> ui.Rect {
     let pop = s.mix.pop
     if pop == MO_CHOICE { return stock_choice_rect(s,w) }
+    if pop == MO_SCAN {
+        let width = minf(720.0,w.w-20.0)
+        let height = minf(if width < 580.0 { 590.0 } else { 478.0 },w.h-20.0)
+        return r(w.x+(w.w-width)*0.5,w.y+(w.h-height)*0.5,width,height)
+    }
     let (pw,ph) = if shelf_open(pop) { (minf(842.0,w.w-24.0),minf(580.0,w.h-24.0)) }
         else if pop == MO_ROUTE { (minf(580.0,w.w-32.0),minf(mix_route_height(s),w.h-24.0)) }
-        else if pop == MO_RETURN { (minf(460.0,w.w-32.0),minf(272.0,w.h-24.0)) }
         else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { (minf(460.0,w.w-32.0),minf(460.0,w.h-24.0)) }
         else if pop == MO_CHANNEL { (300.0f32,253.0f32) }
         else if pop == MO_SAVE { (340.0f32,132.0f32) }
         else if pop == MO_PRINT { (minf(400.0,w.w-20.0),226.0f32) }
-        else { (230.0f32,mix_choices(s,pop).len().to_f32()*33.0+46.0+(if pop == MO_SOURCE { 37.0 } else { 0.0 })) }
+        else { (230.0f32,mix_choices(s,pop).len().to_f32()*33.0+46.0) }
     if shelf_open(pop) { return r(std.f32.round(w.x+(w.w-pw)*0.5),std.f32.round(w.y+(w.h-ph)*0.5),pw,ph) }
     // Anchored beside the control that opened it, and always whole.
     let below = s.mix.pop_y+16.0
@@ -232,16 +238,16 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
         mix_line(mut p,b.x+11.5,b.y+14.0,b.x+16.0,b.y+18.5,ink,1.7)
         x += 30.0
     }
-    text(mut p,r(x,a.y+9.0,a.w-60.0,30.0),if shelf_open(pop) { shelf_title(s) } else { mix_pop_title(pop) },WHITE,14.0,2)
+    text(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),if shelf_open(pop) { shelf_title(s) } else if pop == MO_KEY && s.mix.keying { "Detector key" } else { mix_pop_title(pop) },WHITE,14.0,2)
     let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
     h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
     let over = hot(p,b)
     if over { fill(mut p,b,RULE,6.0) }
     mix_cross(mut p,b.x+14.0,b.y+14.0,if over { WHITE } else { DIM })
     let body = r(a.x+14.0,a.y+46.0,a.w-28.0,a.h-58.0)
-    if shelf_open(pop) { shelf_draw(mut p,mut h,s,body) }
+    if pop == MO_SCAN { scan_draw(mut p,mut h,s,body) }
+    else if shelf_open(pop) { shelf_draw(mut p,mut h,s,body) }
     else if pop == MO_ROUTE { mix_routing(mut p,mut h,s,body) }
-    else if pop == MO_RETURN { mix_returns(mut p,mut h,body) }
     else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { mix_tracks(mut p,mut h,s,body) }
     else if pop == MO_CHANNEL { mix_channel(mut p,mut h,s,body) }
     else if pop == MO_PRINT { mix_print(mut p,mut h,s,body) }
@@ -262,7 +268,6 @@ fn mix_menu(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let list = mix_choices(s,pop)
     let arg = s.mix.arg
     let current = match pop {
-        2 => if patch.graph is .Some(_) { "" } else { patch.instrument.clone() }
         3 => patch.layer ?? "off"
         4 => patch.wave_a.clone()
         5 => patch.wave_b.clone()
@@ -270,10 +275,6 @@ fn mix_menu(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         _ => if arg < patch.mods.len() { patch.mods[arg].target.clone() } else { "" }
     }
     let y = a.y
-    if pop == MO_SOURCE {
-        mix_chip(mut p,mut h,r(a.x,y,a.w,31.0),"Browse sounds…",MA_POP,0u64,MO_PRESETS.to_u64() << 32,true,c)
-        y += 37.0
-    }
     for n in 0u64..list.len() {
         let b = r(a.x,y,a.w,31.0)
         let over = mix_target(p,mut h,b,MA_PICK,0u64,n)
@@ -408,29 +409,6 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
         mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,30.0),"Duck from…",MA_POP,0u64,MO_KEY.to_u64() << 32,true,LILAC)
     }
     p.clip = keep
-}
-
-fn mix_return_kind(i: u64) -> (str, str) {
-    match i {
-        0 => ("reverb","Add space around the dry track")
-        1 => ("delay","Echoes in time with the song")
-        2 => ("compressor","Blend in parallel compression")
-        3 => ("chorus","Widen a voice or keys")
-        _ => ("drive","Mix in some grit")
-    }
-}
-
-fn mix_returns(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect) {
-    for i in 0u64..5u64 {
-        let (kind,about) = mix_return_kind(i)
-        let b = r(a.x,a.y+i.to_f32()*38.0,a.w,34.0)
-        let over = mix_target(p,mut h,b,MA_PICK,0u64,i)
-        fill(mut p,b,if over { RULE } else { PANEL },6.0)
-        text(mut p,r(b.x+13.0,b.y,110.0,b.h),mix_fx_title(kind),MINT,13.0,2)
-        text(mut p,r(b.x+124.0,b.y,b.w-160.0,b.h),about,DIM,12.0)
-        mix_plus(mut p,b.x+b.w-18.0,b.y+17.0,if over { WHITE } else { DIM })
-    }
-    text(mut p,r(a.x+2.0,a.y+193.0,a.w,18.0),"Fully wet, fed by a −12 dB post-fader send.",MUTED,12.0)
 }
 
 fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
@@ -680,14 +658,6 @@ fn mix_pick(mut s: Studio, h: MixHit) {
         mix_close(mut s)
         return
     }
-    if pop == MO_RETURN {
-        let (kind,_) = mix_return_kind(h.n)
-        mix_edit(mut s,"Add FX return","{\"op\":\"add_bus\",\"name\":${quote("${mix_fx_title(kind)} ${s.song.tracks.len()+1}")},\"tracks\":[${mix_here(s)}],\"return_fx\":${quote(kind)}}")
-        let keep = s.mix.strip
-        select(mut s,keep,0u64)
-        mix_close(mut s)
-        return
-    }
     if pop == MO_GROUP {
         mix_flip(mut s.mix.members,h.id)
         return
@@ -695,11 +665,7 @@ fn mix_pick(mut s: Studio, h: MixHit) {
     let list = mix_choices(s,pop)
     if h.n >= list.len() { return }
     let choice = list[h.n].clone()
-    if pop == MO_SOURCE {
-        let clear = if mix_patch(s.song.tracks[i]).graph is .Some(_) { ",\"clear_graph\":true" } else { "" }
-        mix_edit(mut s,"Change source",mix_patch_op(mix_here(s),"\"instrument\":${quote(choice)}${clear}"))
-        mix_note(mut s,choice)
-    } else if pop == MO_LAYER {
+    if pop == MO_LAYER {
         mix_edit(mut s,if choice == "off" { "Remove layer" } else { "Layer voice" },mix_patch_op(mix_here(s),if choice == "off" { "\"clear_layer\":true" } else { "\"layer\":${quote(choice)}" }))
     } else if pop == MO_WAVE_A || pop == MO_WAVE_B {
         mix_edit(mut s,"Oscillator shape",mix_patch_op(mix_here(s),"\"${if pop == MO_WAVE_A { "wave_a" } else { "wave_b" }}\":${quote(choice)}"))
@@ -783,6 +749,12 @@ fn mix_row(mut s: Studio, forward: bool) {
 fn mix_pop_key(mut s: Studio, e: Input) -> bool {
     if shelf_open(s.mix.pop) { shelf_key(mut s,e); return true }
     if s.mix.pop == MO_CHOICE { stock_choice_key(mut s,e); return true }
+    if s.mix.pop == MO_SCAN {
+        if e.key == ESC { mix_close(mut s) }
+        else if e.key >= 49u32 && e.key <= 52u32 { scan_start(mut s,e.key.to_u64()-49u64) }
+        else if e.key == UP_KEY || e.key == DOWN_KEY { scan_scroll(mut s,if e.key == UP_KEY { -45.0 } else { 45.0 }) }
+        return true
+    }
     let named = s.mix.pop == MO_GROUP || s.mix.pop == MO_CHANNEL || s.mix.pop == MO_SAVE
     let search = s.mix.pop == MO_OUTPUT || s.mix.pop == MO_SEND || s.mix.pop == MO_KEY
     if e.key == ESC {

@@ -1,0 +1,253 @@
+namespace cadence
+
+const MIX_SCAN: u64 = 660013
+
+@derive(std.Json)
+struct ScanSpectrum { power_pct: Vec<Option<f32>> = [] }
+
+@derive(std.Json)
+struct ScanStereo { correlation: Option<f32> = .None }
+
+@derive(std.Json)
+struct ScanReduction {
+    index: u64
+    kind: str
+    scope: str = ""
+    peak_reduction_db: Option<f32> = .None
+}
+
+@derive(std.Json)
+struct ScanReading {
+    id: u64 = 0
+    name: str = ""
+    start: f32 = 0.0
+    end: f32 = 0.0
+    duration_seconds: f32 = 0.0
+    truncated: bool = false
+    master_only: bool = false
+    tail_frames: u64 = 0
+    integrated_lufs: Option<f32> = .None
+    short_term_max_lufs: Option<f32> = .None
+    momentary_max_lufs: Option<f32> = .None
+    true_peak_dbtp: Option<f32> = .None
+    peak_dbfs: Option<f32> = .None
+    crest_db: Option<f32> = .None
+    correlation: Option<f32> = .None
+    bass_correlation: Option<f32> = .None
+    mono_delta_db: Option<f32> = .None
+    max_reduction_db: Option<f32> = .None
+    insert_gr: Vec<ScanReduction> = []
+    spectrum: ScanSpectrum = ScanSpectrum {}
+    stereo: ScanStereo = ScanStereo {}
+    @std.Json(raw: true) tracks: str = "[]"
+}
+
+@derive(std.Json)
+struct ScanResult {
+    pending: bool = false
+    job: u64 = 0
+    revision: u64 = 0
+    analysis: ScanReading = ScanReading {}
+}
+
+@derive(std.Json)
+struct ScanReply { data: ScanResult = ScanResult {} }
+
+pub struct StockScan {
+    busy: bool = false
+    job: u64 = 0
+    poll: u64 = 0
+    generation: u64 = 0
+    track: u64 = 0
+    mode: u64 = 0
+    strip: bool = false
+    problem: str = ""
+    master: ScanReading = ScanReading {}
+    channel: ScanReading = ScanReading {}
+}
+
+fn scan_start(mut s: Studio, mode: u64) {
+    if s.mix.scan.busy || !s.connected { return }
+    let track = if mode == 3u64 || mix_find(s,s.track) >= s.song.tracks.len() { 0u64 } else { s.track }
+    let range = match mode {
+        1 => "\"range\":\"selection\""
+        2 => "\"range\":\"loop\""
+        3 => "\"range\":\"song\",\"master_only\":true,\"tail\":\"release\""
+        _ => "\"start\":${num(s.live.beat)},\"beats\":16"
+    }
+    let strip = if track == 0u64 { "" } else { ",\"track\":${track}" }
+    let focus = s.mix.scan.strip && track != 0u64
+    s.mix.scan = StockScan { busy: true, mode, generation: s.song.generation, track, strip: focus }
+    s.mix.offset = 0.0
+    send(mut s,"{\"action\":\"command\",\"id\":${MIX_SCAN},\"command\":{\"op\":\"listen\",\"background\":true,\"exact\":true,${range}${strip}}}")
+}
+
+fn scan_tick(mut s: Studio) {
+    if !s.mix.scan.busy { return }
+    if !s.connected {
+        s.mix.scan = StockScan { problem: "Offline" }
+        return
+    }
+    if s.mix.scan.poll == 0u64 || s.now < s.mix.scan.poll { return }
+    s.mix.scan.poll = 0
+    send(mut s,"{\"action\":\"command\",\"id\":${MIX_SCAN},\"command\":{\"op\":\"listen\",\"job\":${s.mix.scan.job}}}")
+}
+
+fn scan_answer(mut s: Studio, head: Packet) {
+    if !s.mix.scan.busy { return }
+    let body = std.json.decode<ScanReply>(s.result) ?? ScanReply {}
+    let result = move body.data
+    if !head.ok || result.job == 0u64 || s.mix.scan.job != 0u64 && s.mix.scan.job != result.job {
+        s.mix.scan = StockScan { problem: if head.text != "" { head.text.clone() } else { "Could not read this scan" } }
+        return
+    }
+    if result.pending {
+        s.mix.scan.job = result.job
+        s.mix.scan.poll = s.now+300000000u64
+        return
+    }
+    s.mix.scan.busy = false
+    if result.revision != s.mix.scan.generation || result.revision != s.song.generation || result.analysis.duration_seconds <= 0.0 {
+        s.mix.scan = StockScan { problem: "Mix changed · Scan again" }
+        return
+    }
+    let strips = std.json.decode<Vec<ScanReading>>(result.analysis.tracks) ?? []
+    for t in strips { if t.id == s.mix.scan.track { s.mix.scan.channel = t.clone() } }
+    s.mix.scan.master = move result.analysis
+}
+
+fn scan_value(v: Option<f32>, digits: u64 = 1) -> str {
+    if v is .Some(db) { mix_fixed(if db.abs() < (if digits == 2u64 { 0.005 } else { 0.05 }) { 0.0 } else { db },digits) } else { "—" }
+}
+
+fn scan_stat(mut p: Paint, b: ui.Rect, label: str, v: Option<f32>, unit: str, color: u32) {
+    fill(mut p,b,BG,6.0)
+    text(mut p,r(b.x+10.0,b.y+6.0,b.w-20.0,18.0),label,DIM,11.5,2)
+    let value = scan_value(v)
+    let x = minf(b.w-42.0,tw(value,21.0)+17.0)
+    text(mut p,r(b.x+9.0,b.y+25.0,x-9.0,28.0),value,color,if x < tw(value,21.0)+8.0 { 16.0 } else { 21.0 },2)
+    text(mut p,r(b.x+x,b.y+33.0,b.w-x-4.0,19.0),unit,DIM,11.0,1)
+}
+
+fn scan_bands(mut p: Paint, a: ui.Rect, spectrum: ScanSpectrum) {
+    let tiny = a.w < 455.0
+    let names = if tiny { ["<60","60","120","250","1k","4k","10k"] } else { ["<60","60–120","120–250","250–1k","1–4k","4–10k",">10k"] }
+    let w = a.w/7.0
+    let peak = 1.0f32
+    for v in spectrum.power_pct { peak = maxf(peak,v ?? 0.0) }
+    let color = blend(BG,MINT,0.19)
+    text(mut p,r(a.x+2.0,a.y,a.w-4.0,21.0),if tiny { "Energy · % per band (start Hz)" } else { "Energy · % by frequency band (Hz)" },DIM,11.5,2)
+    let height = a.h-61.0
+    for i in 0u64..7u64 {
+        let x = a.x+i.to_f32()*w
+        let level: Option<f32> = .None
+        if i < spectrum.power_pct.len() { level = spectrum.power_pct[i] }
+        let y = a.y+39.0+height*(1.0-(level ?? 0.0)/peak)
+        let bottom = a.y+39.0+height
+        fill(mut p,r(x+3.0,a.y+39.0,w-6.0,height),BG,3.0)
+        if y < bottom {
+            fill(mut p,r(x+3.0,y,w-6.0,bottom-y),color,3.0)
+            fill(mut p,r(x+3.0,y,w-6.0,2.0),MINT,1.0)
+        }
+        text(mut p,r(x,y-19.0,w,18.0),scan_value(level,if tiny { 0u64 } else { 1u64 }),WHITE,11.5,2,1)
+        text(mut p,r(x,bottom+2.0,w,19.0),names[i],DIM,11.5,0,1)
+    }
+}
+
+fn scan_line(mut p: Paint, a: ui.Rect, key: str, value: str, color: u32 = WHITE) {
+    let w = tw(value,12.0)+10.0
+    text(mut p,r(a.x+5.0,a.y,a.w-w-10.0,a.h),key,DIM,11.5,1)
+    text(mut p,r(a.x+a.w-w-6.0,a.y,w,a.h),value,color,12.0,2,2)
+}
+
+fn scan_details(mut p: Paint, s: Studio, a: ui.Rect, t: ScanReading) {
+    let wide = a.w >= 541.0
+    let col = if wide { a.w*0.5 } else { a.w }
+    let corr = if t.id == 0u64 { t.stereo.correlation } else { t.correlation }
+    let keys = ["Stereo correlation","Correlation below 120 Hz","Mono change · dB","Crest · dB","Sample peak · dBFS","Momentary max · LUFS"]
+    let values = [scan_value(corr,2),scan_value(t.bass_correlation,2),scan_value(t.mono_delta_db),scan_value(t.crest_db),scan_value(t.peak_dbfs),scan_value(t.momentary_max_lufs)]
+    for i in 0u64..6u64 {
+        let x = if wide { (i/3).to_f32()*col } else { 0.0 }
+        let y = (if wide { i%3 } else { i }).to_f32()*22.0
+        scan_line(mut p,r(a.x+x,a.y+y,if wide && i < 3u64 { col-17.0 } else { col },22.0),keys[i],values[i])
+    }
+    let y = a.y+(if wide { 72.0 } else { 138.0 })
+    for item in t.insert_gr {
+        if item.peak_reduction_db is .Some(db) {
+            let label = if item.scope == "band" { "Band GR" } else if item.scope == "high" { "High GR" } else { "Peak GR" }
+            scan_line(mut p,r(a.x,y,a.w,22.0),"${item.index+1} · ${stock_name(s,item.kind)} · $label","${mix_fixed(db,1)} dB",LILAC)
+            y += 22.0
+        }
+    }
+    if t.max_reduction_db is .Some(db) {
+        scan_line(mut p,r(a.x,y,a.w,22.0),"Routing · Duck","${mix_fixed(db,1)} dB",LILAC)
+    }
+}
+
+fn scan_readout(mut p: Paint, s: Studio, a: ui.Rect, t: ScanReading) {
+    let wide = a.w >= 541.0
+    let cols = if wide { 3u64 } else { 2u64 }
+    let w = (a.w+6.0)/cols.to_f32()
+    scan_stat(mut p,r(a.x,a.y,w-6.0,60.0),"Integrated",t.integrated_lufs,"LUFS",MINT)
+    scan_stat(mut p,r(a.x+w,a.y,w-6.0,60.0),"True peak · 4× est.",t.true_peak_dbtp,"dBTP",if (t.true_peak_dbtp ?? -120.0) > 0.0 { RED } else { WHITE })
+    if wide { scan_stat(mut p,r(a.x+w*2.0,a.y,w-6.0,60.0),"Short-term max",t.short_term_max_lufs,"LUFS",WHITE) }
+    else { scan_line(mut p,r(a.x,a.y+63.0,a.w,22.0),"Short-term max · LUFS",scan_value(t.short_term_max_lufs)) }
+    let y = if wide { a.y+69.0 } else { a.y+91.0 }
+    scan_bands(mut p,r(a.x,y,a.w,132.0),t.spectrum)
+    scan_details(mut p,s,r(a.x,y+140.0,a.w,a.h),t)
+}
+
+fn scan_height(t: ScanReading, width: f32) -> f32 {
+    let rows = if t.max_reduction_db is .Some(_) { 1u64 } else { 0u64 }
+    for item in t.insert_gr { if item.peak_reduction_db is .Some(_) { rows += 1 } }
+    (if width >= 541.0 { 281.0 } else { 369.0 })+rows.to_f32()*22.0
+}
+
+fn scan_scroll(mut s: Studio, delta: f32) {
+    let a = shelf_body(s)
+    let scan = s.mix.scan
+    let t = if scan.strip && scan.channel.id != 0u64 { scan.channel } else { scan.master }
+    let room = a.h-(if a.w < 420.0 { 100.0 } else { 73.0 })
+    s.mix.offset = clamp(s.mix.offset+delta,0.0,maxf(0.0,scan_height(t,a.w)-room))
+}
+
+fn scan_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
+    let scan = s.mix.scan
+    let compact = a.w < 420.0
+    let modes = if compact { ["Cursor","Clip","Loop","Song"] } else { ["Playhead","Selection","Loop","Whole song"] }
+    let w = (a.w+4.0)*0.25
+    let ready = !scan.busy && scan.master.duration_seconds > 0.0 && s.connected && scan.generation == s.song.generation
+    for i in 0u64..4u64 {
+        mix_chip(mut p,mut h,r(a.x+i.to_f32()*w,a.y,w-4.0,30.0),modes[i],MA_SCAN,0u64,i,(scan.busy || ready) && scan.mode == i,MINT)
+    }
+    if !ready {
+        let message = if scan.busy { "Measuring…" } else if scan.problem != "" { scan.problem.clone() } else if scan.generation != 0u64 { "Mix changed · Scan again" } else { "Choose a range to measure" }
+        let y = a.y+a.h*0.46
+        text(mut p,r(a.x,y,a.w,23.0),message,WHITE,if compact { 12.0 } else { 15.0 },2,1)
+        if !scan.busy { text(mut p,r(a.x,y+26.0,a.w,20.0),if compact { "12 s per range · Whole song on master" } else { "Up to 12 s with track detail · Whole song on master only" },DIM,11.5,0,1) }
+        return
+    }
+    let m = scan.master
+    let focused = scan.strip && scan.channel.id != 0u64
+    let strip = if focused { scan.channel } else { scan.master }
+    let y = a.y+39.0
+    let tw = if compact { 74.0 } else { 98.0 }
+    mix_chip(mut p,mut h,r(a.x,y,tw,26.0),"Master",MA_SCAN_STRIP,0u64,0u64,!focused,MINT)
+    if scan.channel.id != 0u64 {
+        let width = if compact { a.w-tw-5.0 } else { minf(174.0,a.w-tw-224.0) }
+        mix_chip(mut p,mut h,r(a.x+tw+5.0,y,width,26.0),scan.channel.name,MA_SCAN_STRIP,0u64,1u64,focused,LILAC)
+    }
+    let stamp = "${stamp(s.song,m.start)}–${stamp(s.song,m.end)}"
+    let extra = if m.truncated { " · Partial" } else if m.tail_frames > 0u64 { " + Tail" } else { "" }
+    let x = if compact { a.x } else { a.x+a.w-220.0 }
+    if compact { y += 27.0 }
+    text(mut p,r(x,y,a.x+a.w-x,26.0),"${stamp}${extra} · ${mix_fixed(m.duration_seconds,2)} s",if m.truncated { PEACH } else { DIM },11.5,1,2)
+    let box = r(a.x,y+34.0,a.w,a.y+a.h-y-34.0)
+    let length = scan_height(strip,a.w)
+    let offset = minf(s.mix.offset,maxf(0.0,length-box.h))
+    let keep = p.clip
+    p.clip = intersect(keep,box)
+    scan_readout(mut p,s,r(box.x,box.y-offset,box.w,box.h),strip)
+    if length > box.h { fill(mut p,r(box.x+box.w-3.0,box.y+offset*box.h/length,3.0,box.h*box.h/length),MUTED,1.5) }
+    p.clip = keep
+}

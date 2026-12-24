@@ -354,6 +354,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Piano roll and audio clip editor", keys: "Ctrl+1", id: A_TAB, icon: I_ROLL },
         Item { label: "Link phrase repeats", id: A_PHRASE, arg: 1, icon: I_ROLL },
         Item { label: "Mixer", keys: "Ctrl+2", id: A_TAB, arg: 1, icon: I_MIXER },
+        Item { label: "Analyze mix · Loudness and true peak", id: A_SOUND_POP, arg: MO_SCAN.to_u64(), icon: I_MIXER },
         Item { label: "Sound editor", keys: "Ctrl+3", id: A_SOUND_PAGE, icon: I_SOUND },
         Item { label: "Automation", keys: "Ctrl+4", id: A_TAB, arg: 3, icon: I_CURVE },
         Item { label: "History and checkpoints", keys: "Ctrl+5", id: A_TAB, arg: 4, icon: I_HISTORY },

@@ -88,6 +88,10 @@ fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         text(mut p,b,tabs[n],if on { accent } else if over { WHITE } else { DIM },12.5,2,1)
         x += widths[n]+4.0
     }
+    if a.w >= 840.0 || master && a.x+a.w-x > 99.0 {
+        let right: f32 = if master { 14.0 } else { 114.0 }
+        mix_chip(mut p,mut h,r(a.x+a.w-right-92.0,a.y+7.0,92.0,28.0),if s.mix.scan.busy { "Scanning…" } else { "Analyze" },MA_POP,0u64,MO_SCAN.to_u64() << 32,s.mix.scan.busy,MINT)
+    }
     if some && !master && a.w >= 700.0 {
         mix_chip(mut p,mut h,r(a.x+a.w-108.0,a.y+7.0,94.0,28.0),"Save sound",MA_POP,s.track,MO_SAVE.to_u64() << 32)
     }

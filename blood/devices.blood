@@ -27,7 +27,15 @@ pub struct DevState {
 @derive(std.Json)
 pub struct MicTake { phase: str = "", beat: f32 = 0.0, seconds: f32 = 0.0, peak: f32 = 0.0, hearing: bool = false, peaks: Option<Vec<f32>> = .None }
 
-pub struct Devices { open: bool = false, known: bool = false, state: DevState = DevState {}, list: u64 = 0, midi: MidiDesk = MidiDesk {} }
+pub struct Devices {
+    open: bool = false
+    known: bool = false
+    state: DevState = DevState {}
+    list: u64 = 0
+    midi: MidiDesk = MidiDesk {}
+    mic_track: u64 = 0
+    mic_keep: u64 = 0
+}
 
 pub const A_DEV: u32 = 140
 pub const A_DEV_CLOSE: u32 = 141
@@ -52,7 +60,13 @@ const MIC_FINISH: u64 = 9184
 
 fn mic_finished(mut s: Studio, reply: Packet) {
     if reply.id != MIC_FINISH || !reply.ok { return }
-    send(mut s,"{\"generation\":${reply.generation},\"action\":\"take\",\"step\":\"keep\",\"id\":9001}")
+    mic_place(mut s,reply.generation,s.dev.mic_keep)
+}
+
+fn mic_place(mut s: Studio, generation: u64, track: u64) {
+    if track != 0u64 && mix_find(s,track) >= s.song.tracks.len() { toast(mut s,"Track unavailable · Choose New track"); return }
+    let dest = if track != 0u64 { ",\"track\":$track" } else { "" }
+    send(mut s,"{\"generation\":${generation},\"action\":\"take\",\"step\":\"keep\",\"id\":9001${dest}}")
     s.sh.reveal = true
 }
 
@@ -110,10 +124,13 @@ pub fn devices_act(mut s: Studio, id: u32, arg: u64) -> bool {
             device(mut s,"\"input\"${at},\"channels\":${all[arg%4u64]}")
         }
         A_DEV_RELEASE => device(mut s,if out.state == "released" || out.state == "unavailable" { "\"retry\"" } else { "\"release\"" })
-        A_MIC => { s.dev.open = false; mic(mut s,"start") }
-        A_MIC_STOP => send(mut s,"{\"action\":\"take\",\"step\":\"stop\",\"id\":${MIC_FINISH}}")
+        A_MIC => { s.dev.open = false; s.dev.mic_track = s.track; s.dev.mic_keep = 0; mic(mut s,"start") }
+        A_MIC_STOP => {
+            s.dev.mic_keep = arg
+            send(mut s,"{\"action\":\"take\",\"step\":\"stop\",\"id\":${MIC_FINISH}}")
+        }
         A_MIC_HEAR => mic(mut s,"hear")
-        A_MIC_KEEP => { mic(mut s,"keep"); s.sh.reveal = true }
+        A_MIC_KEEP => mic_place(mut s,s.song.generation,arg)
         A_MIC_DROP => mic(mut s,"discard")
         _ => {}
     }
@@ -220,7 +237,7 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
 pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
     if s.live.take is .Some(t) {
         let w = minf(620.0,s.width-24.0)
-        let a = r((s.width-w)*0.5,l.over.y-62.0,w,52.0)
+        let a = r((s.width-w)*0.5,maxf(4.0,l.over.y-102.0),w,92.0)
         p.overlay = true
         card(mut p,a,10.0)
         hit(mut p,a,A_NOOP,"Microphone")
@@ -229,10 +246,12 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
         let words = if review { "Take" } else if t.phase == "opening" { "Opening…" } else if t.phase == "recording" { "Recording" } else { "Finishing…" }
         text(mut p,r(a.x+32.0,a.y+6.0,76.0,22.0),words,WHITE,13.0,2)
         text(mut p,r(a.x+32.0,a.y+25.0,76.0,18.0),"${std.text.fmt_f32_fixed(t.seconds,1)} s",DIM,12.0,1)
-        let end = a.x+a.w-(if review { 238.0 } else { 88.0 })
+        let end = a.x+a.w-(if review { 164.0 } else { 0.0 })
         let lane = r(a.x+112.0,a.y+9.0,maxf(0.0,end-a.x-122.0),34.0)
         fill(mut p,lane,0x17171c,5.0)
-        if t.peaks is .Some(v) {
+        if lane.w < 28.0 {
+            fill(mut p,lane,PANEL)
+        } else if t.peaks is .Some(v) {
             let step = lane.w/maxf(1.0,v.len().to_f32())
             for i in 0u64..v.len() { let h = maxf(1.5,minf(1.0,v[i])*30.0); fill(mut p,r(lane.x+i.to_f32()*step,lane.y+17.0-h*0.5,maxf(1.0,step-1.0),h),LILAC,0.8) }
         } else {
@@ -242,11 +261,23 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
             let hear = r(end,a.y+10.0,68.0,32.0)
             button(mut p,hear,if t.hearing { "Stop" } else { "Hear" },t.hearing,LILAC)
             hit(mut p,hear,A_MIC_HEAR,"Play the take with the song")
-            primary(mut p,r(end+74.0,a.y+10.0,72.0,32.0),"Retry",A_MIC_KEEP,"Save the recording and add it to the timeline")
-            let drop = r(end+152.0,a.y+10.0,76.0,32.0)
+            let drop = r(end+74.0,a.y+10.0,80.0,32.0)
             button(mut p,drop,"Set aside")
             hit(mut p,drop,A_MIC_DROP,"Save the WAV in Imports without adding a clip")
-        } else { primary(mut p,r(end,a.y+10.0,78.0,32.0),"Stop",A_MIC_STOP,"Stop and add the recording to the timeline") }
+        }
+        let i = mix_find(s,s.dev.mic_track)
+        let selected = s.dev.mic_track != 0u64 && i < s.song.tracks.len()
+        let act = if review { A_MIC_KEEP } else { A_MIC_STOP }
+        let x = a.x+(if w < 410.0 { 64.0 } else { 104.0 })
+        let y = a.y+50.0
+        text(mut p,r(a.x+12.0,y,x-a.x-12.0,32.0),if review { "Keep on" } else if w < 410.0 { "Stop to" } else { "Stop & add to" },DIM,11.5,2)
+        let size = if selected { minf(152.0,(a.x+a.w-x-16.0)*0.44) } else { a.x+a.w-x-10.0 }
+        primary(mut p,r(x,y,size,32.0),"New track",act,"Add this take on a new track")
+        if selected {
+            let b = r(x+size+6.0,y,a.x+a.w-x-size-16.0,32.0)
+            button(mut p,b,s.song.tracks[i].name,true,color(s.song.tracks[i].color))
+            hit(mut p,b,act,"Add to ${s.song.tracks[i].name} · Keep existing clips",s.dev.mic_track)
+        }
         p.overlay = false
         return true
     }

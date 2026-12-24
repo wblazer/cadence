@@ -25,12 +25,13 @@ pub struct StockShelf {
 }
 
 fn shelf_open(pop: u32) -> bool { pop == MO_PRESETS || pop == MO_SOURCE || pop == MO_SAVED || shelf_fx(pop) }
-fn shelf_fx(pop: u32) -> bool { pop == MO_INSERT || pop == MO_CHAINS }
+fn shelf_fx(pop: u32) -> bool { pop == MO_INSERT || pop == MO_CHAINS || pop == MO_RETURN }
 
 fn shelf_title(s: Studio) -> str {
-    let i = track_index(s)
+    let i = mix_find(s,mix_here(s))
     let track = if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "" }
     if s.mix.shelf.new_track { return "New instrument track" }
+    if s.mix.pop == MO_RETURN { return "FX return   ·   $track" }
     if !shelf_fx(s.mix.pop) { return "Sounds   ·   ${track}" }
     let op = if s.mix.pop == MO_CHAINS { "Channel chain" } else if s.mix.shelf.swap { "Swap effect" } else { "Add effect" }
     "${op}   ·   ${if s.mix.master { "Master" } else { track }}"
@@ -75,7 +76,7 @@ fn shelf_refresh(mut s: Studio) {
             shelf_add(mut shelf,StockRow { name: chain.name.clone(), group: chain.category.clone(), detail: std.text.join(path,"  ›  "), index: n, tint: MINT })
         }
     } else {
-        let fx = pop == MO_INSERT
+        let fx = shelf_fx(pop)
         for d in s.mix.devices {
             if fx != (d.role == "effect") { continue }
             if d.kind == "chop" && !shelf_sample(s) { continue }
@@ -160,6 +161,14 @@ fn shelf_voice_op(s: Studio, id: u64, row: StockRow) -> str {
 fn shelf_pick(mut s: Studio, n: u64, listen: bool) {
     if n >= s.mix.shelf.matches.len() { return }
     let row = s.mix.shelf.rows[s.mix.shelf.matches[n]].clone()
+    if s.mix.pop == MO_RETURN {
+        if listen || mix_find(s,s.mix.strip) >= s.song.tracks.len() { return }
+        let op = "{\"op\":\"add_bus\",\"name\":${quote("${row.name} ${s.song.tracks.len()+1}")},\"tracks\":[${s.mix.strip}],\"return_fx\":${quote(row.kind)}}"
+        mix_edit(mut s,"Add ${row.name} return",op)
+        select(mut s,s.mix.strip,0u64)
+        mix_close(mut s)
+        return
+    }
     let fx = shelf_fx(s.mix.pop)
     let master = fx && s.mix.master
     let add = s.mix.shelf.new_track && !listen
