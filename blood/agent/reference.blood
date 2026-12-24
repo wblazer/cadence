@@ -43,6 +43,12 @@ fn agent_cadenza() -> Reply {
 }
 
 fn agent_command_examples(op: str) -> str {
+    if op == "export" {
+        return j_array([
+            "{\"op\":\"export\",\"format\":\"mp3\",\"sample_rate\":48000,\"range\":\"song\",\"tail\":\"release\",\"preview\":true}",
+            "{\"op\":\"export\",\"format\":\"mp3\",\"sample_rate\":48000,\"range\":\"song\",\"tail\":\"release\",\"name\":\"Radio\"}"
+        ])
+    }
     if op == "stretch" {
         return j_array([
             "{\"op\":\"stretch\",\"clip\":42,\"mode\":\"tune\",\"amount\":0.6,\"retune_ms\":85,\"vibrato\":0.9}",
