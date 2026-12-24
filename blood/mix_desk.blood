@@ -265,8 +265,8 @@ fn mix_master_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     fill(mut p,a,0x29292f)
     fill(mut p,r(a.x,a.y,a.w,2.0),MINT)
     fill(mut p,r(a.x,a.y,1.0,a.h),0x131317)
-    text(mut p,r(a.x+10.0,a.y+7.0,a.w-20.0,20.0),"Master",MINT,12.5,2)
-    text(mut p,r(a.x+10.0,a.y+26.0,a.w-20.0,16.0),"Stereo out",DIM,11.5)
+    text(mut p,r(a.x+10.0,a.y+3.0,a.w-20.0,18.0),"Master",MINT,12.5,2)
+    mix_chip(mut p,mut h,r(a.x+10.0,a.y+22.0,a.w-20.0,22.0),if s.mix.scan.busy { "Scanning…" } else { "Analyze" },MA_POP,0u64,MO_SCAN.to_u64() << 32,s.mix.scan.busy,MINT)
     let bottom = a.y+a.h-32.0
     let c = MixCtl { kind: MC_MASTER }
     mix_fader(mut p,mut h,s,c,r(a.x,a.y+46.0,a.w,maxf(38.0,bottom-68.0-a.y)),MINT,s.live.left,s.live.right,true)

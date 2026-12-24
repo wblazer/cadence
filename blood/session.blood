@@ -130,6 +130,8 @@ pub struct Pulse {
     percent: f32 = 0.0
     task_id: u64 = 0
     panel: str = ""
+    panel_serial: u64 = 0
+    grid_fx: bool = false
     view_serial: u64 = 0
     view: Option<AgentView> = .None
     preview: bool = false
@@ -290,11 +292,11 @@ fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
         s.live = std.json.decode_bytes<Pulse>(bytes) ?? Pulse {}
         s.sh.pulse_ns = s.now
         takes_pulse(mut s)
-        if s.live.view_serial != s.sh.view_serial { s.sh.view_serial = s.live.view_serial; if s.live.view_serial != 0u64 { return VIEW } }
         let choosing = false
         for body in s.outbox { if body.contains("\"action\":\"select\"") { choosing = true } }
         if !choosing && s.sh.pending == 0u64 { s.track = s.live.track; s.clip = s.live.clip }
         roll_file_ask(mut s)
+        if s.live.view_serial != s.sh.view_serial { s.sh.view_serial = s.live.view_serial; if s.live.view_serial != 0u64 { return VIEW } }
     } else if packet.kind == "snapshot" {
         try {
             let next = std.json.decode_bytes<Song>(bytes)?

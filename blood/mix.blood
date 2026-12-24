@@ -35,6 +35,7 @@ pub struct Mix {
     eq_band: u64 = 2
     keying: bool = false
     wet: StockWet = StockWet {}
+    scan: StockScan = StockScan {}
     // Routing derived from the newest snapshot, one entry per track.
     stamp: u64 = 0
     heard: Vec<bool> = []
@@ -142,6 +143,8 @@ pub const MA_SPAN: u32 = 70
 pub const MA_EQ: u32 = 71
 pub const MA_BAND: u32 = 72
 pub const MA_CUT: u32 = 73
+pub const MA_SCAN: u32 = 74
+pub const MA_SCAN_STRIP: u32 = 75
 
 pub const MO_PRESETS: u32 = 1
 pub const MO_SOURCE: u32 = 2
@@ -163,6 +166,7 @@ pub const MO_PRINT: u32 = 17
 pub const MO_CHAINS: u32 = 18
 pub const MO_SAVED: u32 = 19
 pub const MO_CHOICE: u32 = 20
+pub const MO_SCAN: u32 = 21
 
 pub const MIX_LIBRARY: u64 = 660001
 pub const MIX_FILES: u64 = 660002
@@ -697,6 +701,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         if mix_modal(s) {
             if shelf_open(s.mix.pop) { shelf_scroll(mut s,e); return true }
             if s.mix.pop == MO_CHOICE { stock_scroll_choices(mut s,e.dy); return true }
+            if s.mix.pop == MO_SCAN { scan_scroll(mut s,e.dy); return true }
             s.mix.offset = maxf(0.0,s.mix.offset+e.dy)
             return true
         }
@@ -739,6 +744,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         return found is .Some(_)
     }
     if e.kind != DOWN { return false }
+    s.hint = ""
     s.mix.typing = false
     if !mix_modal(s) && found is .Some(k) && k.act != MA_SCRUB && k.act != MA_FADER { s.mix.focus = MixCtl {} }
     if found is .Some(h) {
@@ -831,6 +837,13 @@ fn mix_hint(s: Studio, h: MixHit) -> str {
         71 => "${eq_name(h.n)} · Drag for frequency${if h.n > 0u64 && h.n < 6u64 { " and gain" } else { "" }} · Shift for fine"
         72 => "Edit ${eq_name(h.n)}"
         73 => "Drag cut · Right-click to remove"
+        74 => match h.n {
+            0 => "Measure 16 beats from the playhead · Up to 12 s"
+            1 => "Measure the selection · Up to 12 s"
+            2 => "Measure the loop · Up to 12 s"
+            _ => "Measure the song including the release · Master only"
+        }
+        75 => if h.n == 1u64 { "Post-fader · In the mix, not soloed" } else { "Master output" }
         60 => "Hold to try this sound without loading it"
         43 => if h.n == 0u64 { "Previous sound" } else { "Next sound" }
         _ => ""
@@ -850,6 +863,7 @@ fn mix_pop_hint(pop: u32) -> str {
         9 => "Outputs, sends, groups and ducking for this channel"
         15 => "Keep this sound for other songs"
         17 => "Record this track to audio · The original is kept, muted"
+        21 => "Measure loudness, true peak and balance offline"
         _ => ""
     }
 }
@@ -993,6 +1007,8 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         69 => mix_edit(mut s,"Clear wet curve",stock_insert(id,s.mix.fx,"\"mix_curve\":[]"))
         70 => { s.mix.wet.all = !s.mix.wet.all }
         72 => { s.mix.eq_band = h.n }
+        74 => scan_start(mut s,h.n)
+        75 => { s.mix.scan.strip = h.n == 1u64; s.mix.offset = 0.0 }
         _ => if h.act >= MA_RACK_PICK && h.act <= MA_RACK_CANCEL { mix_rack_act(mut s,h) } else { mix_pop_act(mut s,h) }
     }
 }

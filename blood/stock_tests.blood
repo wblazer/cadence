@@ -1,5 +1,106 @@
 namespace cadence
 
+test "mic and file destinations append only to an explicitly chosen track" {
+    let s = stock_fixture()
+    s.outbox.clear()
+    assert devices_act(mut s,A_MIC_STOP,4u64)
+    mic_finished(mut s,Packet { id: MIC_FINISH, generation: 17, ok: true })
+    assert s.outbox[1].contains("\"step\":\"keep\",\"id\":9001,\"track\":4")
+    s.outbox.clear()
+    files_open(mut s,"import")
+    s.files.lane = 4
+    files_take(mut s,"part.wav")
+    assert s.outbox[s.outbox.len()-1].contains("\"track\":4")
+    assert !s.outbox[s.outbox.len()-1].contains("sampler")
+}
+
+test "FX returns use the same searchable device bank as inserts" {
+    let s = stock_fixture()
+    mix_open(mut s,MO_ROUTE,4u64)
+    mix_open(mut s,MO_RETURN,0u64)
+    s.mix.query = "tone_unit"
+    shelf_filter(mut s)
+    assert s.mix.shelf.matches.len() == 1u64
+    s.outbox.clear()
+    shelf_pick(mut s,0u64,true)
+    assert s.outbox.len() == 0u64
+    shelf_pick(mut s,0u64,false)
+    assert s.outbox[0].contains("\"return_fx\":\"tone_unit\"")
+    assert s.outbox[0].contains("\"tracks\":[4]")
+    assert s.mix.pop == MO_ROUTE
+}
+
+test "explicit panel serial is independent of viewport and local tabs" {
+    let s = stock_fixture()
+    let payload: [u8] = "{\"kind\":\"pulse\",\"generation\":17,\"track\":4,\"panel\":\"mix\",\"panel_serial\":5,\"view_serial\":6,\"view\":{\"start\":16,\"beats\":32}}"
+    assert incoming(mut s,payload) == VIEW
+    agent_panel(mut s)
+    assert s.tab == 1u32 && s.sh.panel_open
+    tab_open(mut s,0)
+    let _ = incoming(mut s,payload)
+    agent_panel(mut s)
+    assert s.tab == 0u32
+    s.live.panel = "sound"
+    s.live.panel_serial = 6
+    s.mix.master = true
+    s.mix.page = 2
+    agent_panel(mut s)
+    assert s.tab == 2u32 && !s.mix.master && s.mix.page == 0u32
+    s.live.panel = "grid"
+    s.live.grid_fx = true
+    s.live.panel_serial = 7
+    agent_panel(mut s)
+    assert grid_shown(s) && s.circuit.effect
+    s.live.panel = "automation"
+    s.live.panel_serial = 8
+    agent_panel(mut s)
+    assert !grid_shown(s) && s.tab == 3u32
+    s.live.panel = "history"
+    s.live.panel_serial = 9
+    agent_panel(mut s)
+    assert s.tab == 4u32
+    s.live.panel = "notes"
+    s.live.panel_serial = 10
+    agent_panel(mut s)
+    assert s.tab == 0u32
+}
+
+test "offline scans poll once per reply, distinguish strip and insert reduction, and discard stale ranges" {
+    let s = stock_fixture()
+    s.outbox.clear()
+    scan_start(mut s,0u64)
+    assert s.outbox.len() == 1u64
+    assert s.outbox[0].contains("\"track\":4")
+    assert s.outbox[0].contains("\"background\":true")
+    assert !s.outbox[0].contains("edit")
+    s.result = "{\"id\":660013,\"ok\":true,\"data\":{\"job\":3,\"pending\":true,\"revision\":17}}"
+    assert mix_answer(mut s)
+    scan_tick(mut s)
+    assert s.outbox.len() == 1u64
+    s.now += 301000000u64
+    scan_tick(mut s)
+    scan_tick(mut s)
+    assert s.outbox.len() == 2u64
+    assert s.outbox[1].contains("\"job\":3")
+    s.result = "{\"id\":660013,\"ok\":true,\"data\":{\"job\":3,\"pending\":false,\"revision\":17,\"analysis\":{\"start\":0,\"end\":8,\"duration_seconds\":4,\"true_peak_dbtp\":-1.5,\"integrated_lufs\":null,\"spectrum\":{\"power_pct\":[null,null,null,null,null,null,null]},\"tracks\":[{\"id\":4,\"name\":\"Drums\",\"max_reduction_db\":2.5,\"insert_gr\":[{\"index\":2,\"kind\":\"dynamic_eq\",\"scope\":\"band\",\"peak_reduction_db\":3.45},{\"index\":3,\"kind\":\"bus_comp\",\"scope\":\"full\",\"peak_reduction_db\":null}]}]}}}"
+    assert mix_answer(mut s)
+    assert !s.mix.scan.busy
+    assert s.mix.scan.master.integrated_lufs is .None
+    assert (s.mix.scan.master.true_peak_dbtp ?? 0.0) == -1.5
+    assert s.mix.scan.master.spectrum.power_pct.len() == 7u64
+    assert (s.mix.scan.channel.max_reduction_db ?? 0.0) == 2.5
+    assert s.mix.scan.channel.insert_gr.len() == 2u64
+    assert s.mix.scan.channel.insert_gr[0].scope == "band"
+    assert s.mix.scan.channel.insert_gr[1].peak_reduction_db is .None
+    scan_start(mut s,3u64)
+    assert s.outbox[2].contains("\"master_only\":true")
+    assert !s.outbox[2].contains("\"track\"")
+    s.song.generation = 18
+    assert mix_answer(mut s)
+    assert s.mix.scan.master.duration_seconds == 0.0
+    assert s.mix.scan.problem != ""
+}
+
 test "custom sample slices are chronological, unique and inside the trim" {
     let d = StockDevice { role: "instrument", kind: "chop", name: "Chop", params: [StockParam { key: "cut_1" },StockParam { key: "cut_2" },StockParam { key: "cut_3" },StockParam { key: "cut_4" },StockParam { key: "cut_5" }] }
     let v: Vec<f32> = [67.5,0.0,18.0,100.0,18.0]

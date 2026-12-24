@@ -249,6 +249,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
             s.mix.page = if s.mix.master { 2u32 } else { arg.to_u32() }
         }
         A_SOUND_POP => {
+            if arg == MO_SCAN.to_u64() { mix_open(mut s,MO_SCAN,s.track); return }
             if track_index(s) >= s.song.tracks.len() { toast(mut s,"Select a track first"); return }
             let track = s.track
             tab_open(mut s,if arg == MO_ROUTE.to_u64() { 1u32 } else { 2u32 })
@@ -1211,7 +1212,35 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
 }
 
 /// Per-frame motion: follow the playhead, and scroll while a clip is dragged past an edge.
+fn agent_panel(mut s: Studio) {
+    if s.live.panel_serial == s.sh.panel_serial { return }
+    if s.live.panel_serial == 0u64 { s.sh.panel_serial = 0; return }
+    if s.live.track != s.track || s.live.clip != s.clip || s.live.generation > s.song.generation { return }
+    if s.sh.drag.kind != D_NONE || s.mix.drag || s.mix.typing || s.sh.field.kind != F_NONE || s.sh.guard != "" || s.modal != "" || mix_modal(s) || popup_open(s) || s.shop.open || s.dev.midi.open { return }
+    s.sh.panel_serial = s.live.panel_serial
+    s.idea.open = false
+    s.dev.open = false
+    match s.live.panel {
+        "notes" => tab_open(mut s,0)
+        "mix" => tab_open(mut s,1)
+        "sound" => {
+            s.mix.master = false
+            s.mix.page = 0
+            s.mix.scroll = 0.0
+            s.mix.common = false
+            s.mix.focus = MixCtl {}
+            tab_open(mut s,2)
+        }
+        "automation" => tab_open(mut s,3)
+        "history" => tab_open(mut s,4)
+        "grid" => grid_open(mut s,s.live.grid_fx)
+        _ => {}
+    }
+}
+
 fn tick(mut s: Studio, seconds: f32) {
+    agent_panel(mut s)
+    scan_tick(mut s)
     let l = layout(s)
     let d = s.sh.drag
     jam_tick(mut s)

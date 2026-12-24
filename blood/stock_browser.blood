@@ -79,7 +79,7 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let chain = pop == MO_CHAINS
     let target = if s.mix.master { 0u64 } else { s.track }
     let has = fx && mix_effects(s,target).len() > 0u64
-    let pages: Vec<u32> = if fx { [MO_INSERT,MO_CHAINS] } else { [MO_PRESETS,MO_SOURCE] }
+    let pages: Vec<u32> = if pop == MO_RETURN { [MO_RETURN] } else if fx { [MO_INSERT,MO_CHAINS] } else { [MO_PRESETS,MO_SOURCE] }
     if !fx && !s.mix.shelf.new_track { pages.push(MO_SAVED) }
     let group = if q.stacked { a.w } else if fx { if chain && has { 354.0 } else { 180.0 } } else { 283.0 }
     let choices = chain && has
@@ -88,7 +88,7 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     mix_field_box(mut p,r(a.x,a.y,sw,31.0),s.mix.query,if chain { "Find a chain or processor" } else if fx { "Find an effect" } else { "Find a sound or style" })
     let w = (bar.w+4.0)/(pages.len()+(if choices { 2u64 } else { 0u64 })).to_f32()
     for i in 0u64..pages.len() {
-        let label = match pages[i] { 1 => "Presets", 2 => "Instruments", 8 => "Effects", 18 => "Chains", _ => "Saved" }
+        let label = match pages[i] { 1 => "Presets", 2 => "Instruments", 8 => "Effects", 12 => "100% wet · Send −12 dB", 18 => "Chains", _ => "Saved" }
         mix_chip(mut p,mut h,r(bar.x+i.to_f32()*w,bar.y,w-4.0,bar.h),label,MA_SHELF,0u64,pages[i].to_u64(),pop == pages[i],if fx { MINT } else { PEACH })
     }
     if choices {
@@ -118,7 +118,7 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let i = track_index(s)
     let active = if i >= s.song.tracks.len() || fx || s.mix.shelf.new_track { "" } else if pop == MO_SOURCE { s.song.tracks[i].instrument.clone() } else { mix_voice_name(s,s.song.tracks[i],mix_patch(s.song.tracks[i])) }
     let count = s.mix.shelf.matches.len()
-    let can_hear = pop != MO_SAVED && (if fx && s.mix.master { s.live.playing } else { i < s.song.tracks.len() })
+    let can_hear = pop != MO_SAVED && pop != MO_RETURN && (if fx && s.mix.master { s.live.playing } else { i < s.song.tracks.len() })
     p.clip = intersect(keep,list)
     for n in 0u64..count {
         let y = list.y+(n/q.cols).to_f32()*q.height-offset
@@ -156,7 +156,7 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         mix_chip(mut p,mut h,r(foot.x,foot.y,minf(196.0,a.w),foot.h),"Save current sound…",MA_POP,s.track,MO_SAVE.to_u64() << 32)
         return
     }
-    let cue = if can_hear { if a.w > 500.0 { "Hold ▶ or Shift+Space to audition" } else { "Hold ▶ to audition" } } else if fx && s.mix.master { "Play to audition" } else { "" }
+    let cue = if can_hear { if a.w > 500.0 { "Hold ▶ or Shift+Space to audition" } else { "Hold ▶ to audition" } } else if pop == MO_RETURN { "Post-fader send" } else if fx && s.mix.master { "Play to audition" } else { "" }
     let verb = if chain && has { if s.mix.shelf.append { "Append" } else { "Replace chain" } } else if fx && !chain && s.mix.shelf.swap { "Swap" } else if s.mix.shelf.new_track || fx { "Add" } else { "Load" }
     let n = if a.w > 500.0 { "${count}   ·   " } else { "" }
     text(mut p,r(foot.x+3.0,foot.y,foot.w-126.0,foot.h),"${n}${cue}",DIM,11.5)

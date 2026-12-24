@@ -24,6 +24,7 @@ pub const FILES_A_UNLINK: u32 = 21
 pub const FILES_A_FIND: u32 = 22
 pub const FILES_A_RESOLVE: u32 = 24
 pub const FILES_A_SAMPLER: u32 = 25
+pub const FILES_A_LANE: u32 = 26
 pub const FILES_PAD: f32 = 12.0
 
 priv const FILES_K_TEXT: u32 = 0
@@ -96,7 +97,8 @@ pub fn files_list_rect(s: Studio, a: ui.Rect) -> ui.Rect {
     let narrow = files_narrow(s, a)
     let left = if narrow { p.x + 20.0 } else { p.x + 216.0 }
     let top = p.y + (if narrow { 164.0 } else { 122.0 })
-    let foot: f32 = (if s.files.mode == "save_as" { 128.0 } else { 76.0 }) + files_banner(s, p.x + p.w - 20.0 - left)
+    let stacked = s.files.mode == "import" && p.w < 714.0 && s.files.missing.len() == 0
+    let foot: f32 = (if s.files.mode == "save_as" { 128.0 } else if stacked { 116.0 } else { 76.0 }) + files_banner(s, p.x + p.w - 20.0 - left)
     r(left, top, p.x + p.w - 20.0 - left, maxf(40.0, p.y + p.h - foot - top))
 }
 
@@ -321,8 +323,20 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             files_press(mut o, r(x+110.0, foot, 92.0, 36.0), FILES_A_BEAT, 1, "At the start", FILES_K_CHOICE, !f.playhead, busy)
             x += 212.0
         }
-        if f.missing.len() == 0 { files_press(mut o,r(x,foot,minf(125.0,right-x-106.0),36.0),FILES_A_SAMPLER,0,if p.w < 478.0 { "Sampler" } else { "As sampler" },FILES_K_CHOICE,f.sampler,busy) }
-        if busy && right-x > 320.0 { files_status(s, mut o, x+137.0, foot, right-253.0-x) }
+        if f.missing.len() == 0 {
+            let stacked = p.w < 714.0
+            x = if stacked { p.x+20.0 } else { x+10.0 }
+            let y = if stacked { foot-42.0 } else { foot }
+            let width = right-x-(if stacked { 0.0 } else { 114.0 })
+            let w = minf(97.0,(width-12.0)*0.29)
+            let id = if f.lane != 0u64 { f.lane } else { s.track }
+            let i = mix_find(s,id)
+            let selected = i < s.song.tracks.len()
+            let name = if selected { s.song.tracks[i].name.clone() } else { "No track" }
+            files_press(mut o,r(x,y,w,36.0),FILES_A_LANE,0,if w < 82.0 { "New" } else { "New track" },FILES_K_CHOICE,!f.sampler && f.lane == 0u64,busy)
+            files_press(mut o,r(x+w+6.0,y,width-2.0*w-12.0,36.0),FILES_A_LANE,id,if width < 358.0 { name } else { "To $name" },FILES_K_CHOICE,f.lane != 0u64,busy || !selected)
+            files_press(mut o,r(x+width-w,y,w,36.0),FILES_A_SAMPLER,0,"Sampler",FILES_K_CHOICE,f.sampler,busy)
+        }
     }
 }
 

@@ -62,6 +62,7 @@ pub struct Files {
     exact: bool = false
     playhead: bool = true
     sampler: bool = false
+    lane: u64 = 0
     task: u64 = 0
     copied: u64 = 0
     ask: u32 = 0
@@ -452,8 +453,17 @@ fn files_take(mut s: Studio, path: str) {
     }
     let beat = if s.files.playhead { s.live.beat } else { 0.0 }
     let at = s.song.generation
-    let sampler = if s.files.sampler && s.files.missing.len() == 0 { ",\"sampler\":true" } else { "" }
-    files_run(mut s, FILES_Q_IMPORT, "import", ",\"path\":${quote(path)},\"beat\":${num(beat)}${sampler}", at)
+    let target = ""
+    if s.files.missing.len() == 0 {
+        if s.files.sampler { target = ",\"sampler\":true" }
+        else if s.files.lane != 0u64 {
+            if mix_find(s,s.files.lane) >= s.song.tracks.len() { s.files.error = "Track unavailable · Choose New track"; return }
+            target = ",\"track\":${s.files.lane}"
+        }
+        let ext = files_ext(path)
+        if target != "" && (ext == "mid" || ext == "midi") { s.files.error = "Choose New track for MIDI"; return }
+    }
+    files_run(mut s, FILES_Q_IMPORT, "import", ",\"path\":${quote(path)},\"beat\":${num(beat)}${target}", at)
 }
 
 fn files_get(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
@@ -566,6 +576,14 @@ fn files_result(mut s: Studio) {
         return
     }
     if op == FILES_Q_IMPORT && s.files.sampler {
+        let created = files_get(data,"created")
+        if files_get(created,"tracks") is .List { items } && items.len() > 0u64 {
+            if items.get(0) is .Number { value } {
+                s.track = std.num.parse_u64(value.text) ?? s.track
+                if track_index(s) < s.song.tracks.len() { reveal_track(mut s,layout(s)) }
+                else { s.sh.reveal = true }
+            }
+        }
         s.mix.master = false
         s.mix.common = false
         s.mix.page = 0
@@ -622,7 +640,8 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
     else if act == FILES_A_RATE { s.files.rate = arg; files_changed_export(mut s) }
     else if act == FILES_A_TAIL { s.files.exact = arg == 1; files_changed_export(mut s) }
     else if act == FILES_A_BEAT { s.files.playhead = arg == 0 }
-    else if act == FILES_A_SAMPLER { s.files.sampler = !s.files.sampler }
+    else if act == FILES_A_SAMPLER { s.files.sampler = true; s.files.lane = 0; s.files.error = "" }
+    else if act == FILES_A_LANE { s.files.sampler = false; s.files.lane = arg; s.files.error = "" }
     else if act == FILES_A_FIND {
         let typed = s.files.fields[FILES_F_SEARCH].clone()
         files_go(mut s, FILES_STUDIO)
