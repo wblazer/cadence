@@ -116,6 +116,7 @@ fn host_release_all(mut h: Host) needs { HostIO } {
 }
 
 pub fn host_key(mut h: Host, track: u64, pitch: u64, velocity: f64, duration: u64) -> Reply needs { HostIO } {
+    host_match_stop(mut h)
     if pitch > 127 || velocity < 0.0 || velocity > 1.0 { return Reply { error: "Use pitch 0–127 and velocity 0–1" } }
     if velocity > 0.0 && host_index_track(h.index,track) == h.index.tracks.len() { return Reply { error: "No track ${track}" } }
     let key = pitch.to_u8()

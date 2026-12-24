@@ -308,6 +308,7 @@ pub fn midi_tick(mut h: Host) needs { HostIO } {
 }
 
 pub fn midi_panic(mut h: Host) needs { HostIO } {
+    host_match_stop(mut h)
     midi_reset_input(mut h)
     midi_silence(mut h.midi)
     h.device_due = 0

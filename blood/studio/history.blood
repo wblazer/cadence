@@ -57,6 +57,7 @@ fn host_install(mut h: Host, project: str, path: str, replace_song: bool) -> Rep
     }
     let previous = h.project.clone()
     let old_path = h.path.clone()
+    host_match_stop(mut h)
     h.project = project.clone()
     h.path = path.clone()
     if h.online {

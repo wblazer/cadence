@@ -45,7 +45,7 @@ fn host_dispatch(mut h: Host, op: str, command: str, agent: bool) -> Reply needs
     if op == "listen" && !agent && h.pair.job != 0 && (j_bool(command,"background") || j_get(command,"job") != "") {
         return Reply { error: "Finish the passage scan first" }
     }
-    if h.pair.playing && (host_one_of(op,["play","pause","stop","seek","record","panic","note_on","preview","launch","takes"]) || (op == "listen" && !agent)) {
+    if h.pair.playing && (host_one_of(op,["play","pause","stop","seek","record","panic","note_on","note_off","preview","launch","takes"]) || (op == "listen" && !agent)) {
         host_match_stop(mut h)
     }
     if host_one_of(op,["propose","compare","keep","discard","cue"]) {
@@ -121,7 +121,10 @@ pub fn host_command(mut h: Host, command: str, agent: bool) -> Reply needs { Hos
 fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
     if action == "snapshot" { h.refresh = true; return Reply {} }
     if action == "match" { return host_match(mut h,request) }
-    if h.pair.playing && host_one_of(action,["take","comp","audition","gesture","preview","record"]) { host_match_stop(mut h) }
+    if h.pair.playing && (host_one_of(action,["take","comp","audition","gesture","preview","record"]) ||
+        (action == "device" && host_one_of(j_str(request,"do"),["output","release","retry"]))) {
+        host_match_stop(mut h)
+    }
     if takes_busy(h) && !host_one_of(action,["comp","wave","command","play","pause","stop"]) {
         let input = h.takes.axis.id != 0 && h.device.phase == "" && action == "device" && host_one_of(j_str(request,"do"),["input","channels","scan","audio_scan"])
         if !input { return Reply { error: "Finish editing takes first" } }
