@@ -37,10 +37,27 @@ test "factory patches and chains are editable without a catalog pointer" {
         }
         for row in j_items(STOCK_CHAINS) {
             let name = j_get(row,"name")
-            let result = model_edit(original,3,"[{\"op\":\"chain\",\"track\":1,\"name\":$name}]")
+            let recall = "{\"op\":\"chain\",\"track\":1,\"name\":$name}"
+            let keyed = false
+            for item in j_items(j_get(row,"effects")) {
+                if j_f64(j_get(item,"params"),"external") == 1.0 { keyed = true }
+            }
+            let edits = "[$recall]"
+            if keyed {
+                assert model_edit(original,3,edits).error != ""
+                edits = "[{\"op\":\"add_track\",\"id\":3},{\"op\":\"duck\",\"track\":1,\"sidechain\":{\"source\":3,\"depth_db\":0}},$recall]"
+            }
+            let result = model_edit(original,3,edits)
             assert result.error == ""
             let saved = j_items(j_get(j_items(j_get(result.data,"tracks"))[0],"inserts"))
             assert saved.len() == j_items(j_get(row,"effects")).len()
+            if keyed {
+                let removed = model_edit(result.data,4,"[{\"op\":\"remove_track\",\"track\":3}]")
+                assert removed.error == ""
+                for item in j_items(j_get(j_items(j_get(removed.data,"tracks"))[0],"inserts")) {
+                    if j_f64(j_get(item,"params"),"external") == 1.0 { assert j_bool(item,"bypass") }
+                }
+            }
         }
     }
 }

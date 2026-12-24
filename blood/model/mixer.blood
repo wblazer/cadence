@@ -19,6 +19,7 @@ priv fn model_route(body: str, edit: str, op: str) -> str fails { ModelError } {
             for key in j_keys(update) { model_assert(j_get(update,key) != "null","Invalid sidechain field")? }
         }
         routing = j_set(routing,"duck",sidechain)
+        if sidechain == "" { return model_routed(model_unkey(body),routing) }
     } else {
         let target = model_integer(edit,"target")?
         let sends: Vec<str> = []
@@ -45,7 +46,10 @@ priv fn model_disconnect(body: str, removed: u64, parent: str) -> str {
     let routing = j_get(body,"routing")
     let member = j_u64(routing,"output") == removed
     if member { routing = j_set(routing,"output",parent) }
-    if j_u64(j_get(routing,"duck"),"source") == removed { routing = j_set(routing,"duck","") }
+    if j_u64(j_get(routing,"duck"),"source") == removed {
+        routing = j_set(routing,"duck","")
+        result = model_unkey(result)
+    }
     let sends: Vec<str> = []
     for send in j_items(j_get(routing,"sends")) {
         let target = j_u64(send,"target")

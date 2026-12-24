@@ -139,13 +139,29 @@ priv fn model_insert_edit(body: str, edit: str, op: str) -> str fails { ModelErr
     j_set(body,"inserts",j_array(rack))
 }
 
+priv fn model_external_key(effect: str) -> bool {
+    model_in(j_str(effect,"kind"),"bus_comp dynamic_eq") && j_f64(j_get(effect,"params"),"external") == 1.0
+}
+
+priv fn model_unkey(body: str) -> str {
+    let slots = j_items(j_get(body,"inserts"))
+    let changed = false
+    for i in 0..slots.len() {
+        if model_external_key(slots[i]) && !j_bool(slots[i],"bypass") {
+            slots[i] = j_set(slots[i],"bypass","true")
+            changed = true
+        }
+    }
+    if changed { j_set(body,"inserts",j_array(slots)) } else { body.clone() }
+}
+
 priv fn model_mix_curves(body: str, length: f64, master: bool) fails { ModelError } {
     let rack = j_get(body,"inserts")
     if rack == "[]" { return }
     for effect in j_items(rack) {
-        let kind = j_str(effect,"kind")
-        if model_in(kind,"bus_comp dynamic_eq") && j_f64(j_get(effect,"params"),"external") == 1.0 {
-            model_assert(!master && model_some(j_get(body,"routing"),"duck"),"Assign a track key with duck before enabling External")?
+        if model_external_key(effect) {
+            model_assert(!master,"Master has no external key. Put this chain on a track or bus.")?
+            model_assert(j_bool(effect,"bypass") || model_some(j_get(body,"routing"),"duck"),"Choose a sidechain source first. Set duck depth to 0 dB for a key only.")?
         }
         if j_get(effect,"mix_curve") == "" { continue }
         let prev = -1.0f64
