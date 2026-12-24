@@ -25,6 +25,7 @@ def library(build, scratch):
     for name, args, result in (
         ("play", [c.c_int], None), ("seek", [c.c_double], None),
         ("render", [pointer, size], None), ("last", [pointer, pointer, size], c.c_float),
+        ("reductions", [pointer, size], size),
         ("frames", [], c.c_uint64), ("beat", [], c.c_double),
         ("failed", [], c.c_int), ("free", [], None),
     ):
@@ -89,6 +90,7 @@ def transfer(lib, rate):
     for kind, params, expected in (
         ("precision_eq", {"bell2_hz": 1000, "bell2_q": 18, "bell2_db": -9}, -9),
         ("dynamic_eq", {"freq_hz": 1000, "threshold_db": -36, "range_db": 6}, -6),
+        ("dynamic_eq", {"freq_hz": 1000, "threshold_db": -36, "range_db": 6, "mode": 2}, -6),
     ):
         song = project(rate, tone, [{"kind": kind, "params": params}])
         with renderer(lib, rate, song) as r:
@@ -107,9 +109,69 @@ def key(lib, rate):
     for pre in (False, True):
         destination["routing"] = {"duck": {"source": 2, "depth_db": 0, "pre": pre}}
         with renderer(lib, rate, song) as r:
+            assert lib.cadence_renderer_reductions(r, None, 0) == 1
             target = (24 + 20 * math.log10(0.5)) * 0.75 if pre else 0
             a = run(lib, r, rate // 4)[1][0]
             assert abs(a - 0.5 * gain(-target)) < 1e-6, (pre, a)
+            measured = (c.c_float * 1)()
+            lib.cadence_renderer_reductions(r, measured, 1)
+            assert abs(measured[0] - gain(-target)) < 1e-6
+
+
+def meters(lib, rate):
+    peak = {"kind": "peak_limit", "mix": 0.25, "params": {"input_db": 6, "ceiling_db": -12, "release_ms": 10}}
+    guard = {"kind": "peak_limit", "params": {"ceiling_db": -12}}
+    track = [peak, {"kind": "precision_eq"}, dict(peak, bypass=True), dict(peak, mix=0),
+             dict(peak, mix_curve=[{"beat": 0, "value": 0}]), {"kind": "bus_comp", "params": {"listen": 1, "key_hz": 0}}]
+    index = rate // 32
+    data = [0.0] * rate
+    data[2 * index] = 0.75
+    dry = [-1.0] * 6
+    for extra in ([], [guard], [{"kind": "soft_clip", "params": {"ceiling_db": 0, "softness": 0}}, guard]):
+        song = project(rate, data, track, [{"kind": "bus_comp", "params": {"ratio": 1}}] + extra)
+        song["tracks"].append({"id": 2, "muted": True, "inserts": [peak]})
+        count = 8 + len(extra)
+        with renderer(lib, rate, song) as r:
+            def take(n=count):
+                gains = (c.c_float * n)() if n else None
+                assert lib.cadence_renderer_reductions(r, gains, n) == count
+                return list(gains) if n else []
+
+            take(0)
+            run(lib, r, index - 1)
+            take(0)
+            run(lib, r, 1)
+            before = take()
+            assert before[:8] == [1] + dry + [1], before
+            out, tap, driven = run(lib, r, 1)
+            now = take()
+            expected = (0.75 + 0.25 * gain(-12) / 0.75) / (0.75 + 0.25 * gain(6))
+            assert abs(now[0] - expected) < 1e-6 and now[1:8] == dry + [1], now
+            assert abs(tap[0] / 0.75 / (0.75 + 0.25 * gain(6)) - now[0]) < 1e-6
+            if extra:
+                assert 0 < now[-1] < 1 and abs(out[0] / driven - now[-1]) < 1e-6
+                assert now[8:-1] == [-1] * (len(extra) - 1)
+            assert take() == [-1] * count
+            lib.cadence_renderer_seek(r, 0)
+            run(lib, r, 1)
+            assert take()[0] == 1
+            run(lib, r, index)
+            run(lib, r, rate // 8)
+            assert take(1) == now[:1]
+            assert take() == [-1] * count
+            run(lib, r, 1)
+            assert take()[0] > 0.999
+
+    source = [0.5 * math.cos(2 * math.pi * 1000 * (i // 2) / rate) for i in range(rate)]
+    eq = {"kind": "dynamic_eq", "mix": 0.5, "params": {"freq_hz": 1000, "threshold_db": -48, "range_db": 6}}
+    comp = {"kind": "bus_comp", "mix": 0.5, "params": {"threshold_db": -48, "range_db": 4, "attack_ms": 1, "makeup_db": 6}}
+    with renderer(lib, rate, project(rate, source, [eq], [comp, guard])) as r:
+        assert lib.cadence_renderer_reductions(r, None, 0) == 3
+        run(lib, r, rate // 8)
+        gains = (c.c_float * 3)()
+        lib.cadence_renderer_reductions(r, gains, 3)
+        assert abs(gains[0] - 0.5 * (1 + gain(-6))) < 1e-6
+        assert abs(gains[1] - (1 + gain(2)) / (1 + gain(6))) < 1e-6
 
 
 def protection(lib, rate):
@@ -163,4 +225,5 @@ if __name__ == "__main__":
             transfer(lib, rate)
             key(lib, rate)
             protection(lib, rate)
-            print(rate, "Hz: EQ, reduction, key taps, wet automation, seek, lookahead, peak, bypass, tail OK")
+            meters(lib, rate)
+            print(rate, "Hz: EQ, aligned insert GR, key taps, wet automation, seek, lookahead, peak, bypass, tail OK")

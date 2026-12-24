@@ -16,6 +16,7 @@ fn stock_fx_height(s: Studio, b: ui.Rect) -> f32 {
         let e = chain[s.mix.fx]
         let index = stock_find(s,e.kind)
         if s.mix.wet.show { detail = header+170.0 }
+        else if e.kind == "precision_eq" && index < s.mix.devices.len() { detail = header+eq_height(width) }
         else if index < s.mix.devices.len() {
             let matrix = stock_plan(s.mix.devices[index],width,0.0)
             detail = header+matrix.height+stock_fx_foot(e.kind,id)
@@ -41,6 +42,7 @@ fn stock_fx(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, k: u64, e: Mix
     let values = stock_values(s,d,ctrl,e.params)
     let foot = stock_fx_foot(e.kind,id)
     let body = r(a.x,a.y,a.w,a.h-foot)
+    if e.kind == "precision_eq" { eq_editor(mut p,mut h,s,body,ctrl,d,values,e); return }
     stock_matrix(mut p,mut h,s,body,ctrl,d,values,accent)
     let y = a.y+a.h-28.0
     if stock_keyed(e.kind) && id != 0u64 {

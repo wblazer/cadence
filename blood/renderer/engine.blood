@@ -334,6 +334,9 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             s.tick += 1
         } else {
             let tempo = if delayed != s.beat { tempo_index(tempi, delayed, false) } else { s.tempo }
+            if mix[0].capture != 0 {
+                mix[0].capture = if mix[0].preroll != 0 || s.plugins.skip != 0 { 2 } else { 1 }
+            }
             let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, mut lanes, mut grid, mix_beat, tempi[tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
             if s.draining > 0 { s.draining -= 1 }
             if mix[0].preroll > 0 && (s.offline != 0 || running || s.draining > 0) {
@@ -358,8 +361,8 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
     } else {
         if mix[0].latency != 0 && session[0].isolated == 0 {
             if session[0].draining != 0 && (cmd == 1 || cmd == 2 || cmd == 4) {
-                session[0].playing = 1
                 if cmd == 2 { return 1 }
+                session[0].playing = 1
             }
             if cmd == 2 && session[0].playing == 0 {
                 mix[0].preroll = mix[0].latency
@@ -372,11 +375,12 @@ pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], note
                 let at = session[0].audible_beat
                 locate(mut session[0], tempi, at)
                 session[0].error = 0.0
-                session[0].after_loop = flag(at >= session[0].loop_end)
                 session[0].cursor = note_cursor(notes, session[0].events, at)
+                session[0].next_region = 0
+                session[0].ringing = 0
             }
         }
-        if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length && session[0].playing == 0) {
+        if cmd == 1 || cmd == 3 || cmd == 4 || (cmd == 2 && session[0].beat >= session[0].length && (session[0].playing == 0 || mix[0].latency == 0)) {
             plugins_reset(mut session[0], mut racks)
             mix_reset(mut mix[0], mut strips, mut effects)
             mix_clear_taps(mut mix[0], mut lanes)

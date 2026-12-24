@@ -2,6 +2,8 @@ namespace host
 
 fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     if op == "listen" {
+        if key == "preview_strip" { return "{\"type\":\"boolean\",\"description\":\"With audio and track, audition that post-fader strip in context instead of Master. Does not change solo or measurements.\"}" }
+        if key == "preview_trim_db" { return "{\"type\":\"number\",\"minimum\":-60,\"maximum\":0,\"description\":\"Attenuate the audio preview only for level comparison, never the mix or measurements.\"}" }
         if key == "section_beats" { return "{\"type\":\"number\",\"exclusiveMinimum\":0,\"description\":\"Split the measured mix into up to 64 equal beat spans for comparing sections; short last span allowed.\"}" }
         if key == "tail" { return "{\"enum\":[\"exact\",\"release\"],\"default\":\"exact\",\"description\":\"Include export release only in master_only mode with exact pre-roll and without preview or sections.\"}" }
         if key == "range" { return "{\"enum\":[\"song\",\"selection\",\"loop\",\"custom\"],\"description\":\"Instead of beats. Selection is clip bounds, not solo. Use start and end with custom.\"}" }

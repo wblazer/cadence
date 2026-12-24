@@ -180,7 +180,7 @@ fn shelf_pick(mut s: Studio, n: u64, listen: bool) {
         s.mix.previewed = true
         send(mut s,"{\"action\":\"preview\",\"id\":${MIX_PREVIEW},\"edits\":[${op}]}")
         if note {
-            s.mix.pitch = mix_pitch(if fx { s.song.tracks[i].instrument.clone() } else { row.kind.clone() })
+            s.mix.pitch = stock_pitch(s,if fx { s.song.tracks[i].instrument.clone() } else { row.kind.clone() })
             mix_audition(mut s,id,0.78)
         }
         return

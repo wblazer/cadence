@@ -73,7 +73,8 @@ priv fn mix_latency(mode: u8, sr: f32) -> u64 {
 }
 
 priv fn mix_safety_size(root: std.json.DocNode, tracks: u64, sr: f32) -> u64 {
-    mix_latency(mix_master_mode(root), sr) * (tracks * 3 + 9)
+    let n = mix_latency(mix_master_mode(root), sr)
+    n * (tracks * 3 + 9) + mix_meter_size(root, n)
 }
 
 priv fn mix_polyphase(offset: f32, radius: u64) -> [f32; 96] needs { Math } {
@@ -100,6 +101,7 @@ priv fn mix_safety_prepare(mut state: MixState, root: std.json.DocNode, tracks: 
     if needed == 0 { return true }
     let mode = mix_master_mode(root)
     state.latency = mix_latency(mode, state.sr)
+    state.meter_base = offset + state.latency * (tracks * 3 + 9)
     state.safety.base = offset
     state.safety.kernel = mix_kernel(48)
     if mode == 2 {

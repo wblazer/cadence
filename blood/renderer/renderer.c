@@ -241,6 +241,16 @@ float cadence_renderer_last(const CadenceRenderer *r, float *tracks, float *duck
     }
     return r->mix.guard_input;
 }
+size_t cadence_renderer_reductions(CadenceRenderer *r, float *out, size_t count) {
+    if (!r || !r->session.offline || r->session.isolated) return 0;
+    const size_t slots = r->layout.effects;
+    for (size_t i = 0; i < slots; i++) {
+        if (out && i < count) out[i] = r->mix.capture ? r->effects[i].tap_gain : -1.0f;
+        r->effects[i].tap_gain = -1.0f;
+    }
+    if (slots) r->mix.capture = 1;
+    return slots;
+}
 void cadence_renderer_returns(const CadenceRenderer *r, float stereo[4]) {
     memcpy(stereo, r->mix.returns, 4 * sizeof(float));
 }

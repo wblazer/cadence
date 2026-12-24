@@ -1,8 +1,8 @@
 namespace cadence
 
 fn stock_at(d: StockDevice, values: Vec<f32>, key: str) -> f32 {
-    for i in 0u64..d.params.len() { if d.params[i].key == key { return values[i] } }
-    0.0
+    let i = stock_index(d,key)
+    if i < values.len() { values[i] } else { 0.0 }
 }
 
 fn stock_source(s: Studio, t: Track) -> u64 {
@@ -33,9 +33,6 @@ fn stock_voice(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mix
     let _ = mix_icon(mut p,mut h,hear,MA_HEAR,t.id,0u64)
     mix_play(mut p,hear.x+14.0,hear.y+14.0,accent)
     mix_chip(mut p,mut h,r(hear.x+32.0,a.y,120.0,28.0),if d.kind == "arc" { "Waves & layer" } else { "Tone & layer" },MA_COMMON)
-    let x = hear.x+162.0
-    let line = d.about.split(". ").get(0) ?? ""
-    if mix_width(line,12.0) <= a.x+a.w-x { text(mut p,r(x,a.y,a.x+a.w-x,28.0),line,DIM,12.0) }
     if d.kind == "alloy" { stock_drums(mut p,mut h,s,t,src,accent) }
     else if d.kind == "chop" { stock_sample(mut p,mut h,s,t,patch,src,d,values,accent) }
     else { mix_envelope_card(mut p,mut h,s,t,src,accent) }
@@ -80,13 +77,31 @@ fn stock_drums(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect
     }
 }
 
+fn stock_cuts(d: StockDevice, values: Vec<f32>) -> Vec<u64> {
+    let marks: Vec<u64> = []
+    for j in 1u64..8u64 {
+        let i = stock_index(d,"cut_$j")
+        if i >= values.len() || values[i] <= 0.0 || values[i] >= 100.0 { continue }
+        let n: u64 = 0
+        while n < marks.len() && values[marks[n]] < values[i] { n += 1 }
+        if n < marks.len() && values[marks[n]] == values[i] { continue }
+        let tail = marks.len()
+        marks.push(i)
+        while tail > n { marks[tail] = marks[tail-1]; tail -= 1 }
+        marks[n] = i
+    }
+    marks
+}
+
 fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, d: StockDevice, values: Vec<f32>, accent: u32) {
     fill(mut p,a,MIX_CARD,8.0)
     let sample = mix_sample(t) ?? MixSample {}
     let mode = stock_at(d,values,"map").to_u64()
     let root = stock_at(d,values,"root").to_u64()
     let cut = mode == 1u64 || mode == 2u64 || mode == 3u64
-    let n = if cut { maxf(1.0,stock_at(d,values,"slices")).to_u64() } else { 1u64 }
+    let marks = stock_cuts(d,values)
+    let custom = cut && marks.len() > 0u64
+    let n = if custom { marks.len()+1u64 } else if cut { maxf(1.0,stock_at(d,values,"slices")).to_u64() } else { 1u64 }
     let first = mix_pc(t,MF_START)
     let last = mix_pc(t,MF_END)
     let lo = mix_value(s,first)
@@ -105,14 +120,30 @@ fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
         let height = clamp(sample.peaks[i*sample.peaks.len()/count],0.014,1.0)*(box.h-8.0)
         fill(mut p,r(x,box.y+(box.h-height)*0.5,maxf(1.5,box.w/count.to_f32()-0.8),height),if x >= from && x < to { accent } else { RULE },0.7)
     }
+    let x = from
     for i in 0u64..n {
-        let x = from+(to-from)*i.to_f32()/n.to_f32()
-        let b = r(x,box.y,(to-from)/n.to_f32(),box.h)
+        let bound = if custom && i < marks.len() { values[marks[i]]*0.01 } else { (i+1).to_f32()/n.to_f32() }
+        let right = from+(to-from)*bound
+        let b = r(x,box.y,right-x,box.h)
         let pitch = if mode == 1u64 { root+i } else { root }
         let velocity = if mode == 2u64 { (i.to_f32()+0.5)/n.to_f32() } else { 0.82 }
         let over = pitch <= 127u64 && stock_pad(p,mut h,b,t.id,pitch,velocity)
-        if over { alpha_fill(mut p,b,WHITE,0.16) }
-        if i > 0u64 { fill(mut p,r(x,box.y,1.0,box.h),0x777780) }
+        if over && mode != 3u64 { alpha_fill(mut p,b,WHITE,0.16) }
+        if mode == 1u64 && b.w > 28.0 {
+            fill(mut p,r(x+1.0,b.y+b.h-19.0,b.w-2.0,18.0),BG,3.0)
+            text(mut p,r(x,b.y+b.h-19.0,b.w,18.0),if pitch <= 127u64 { roll_name(pitch) } else { "—" },DIM,10.5,2,1)
+        }
+        if i > 0u64 { fill(mut p,r(x,box.y,1.0,box.h),if custom { MINT } else { MUTED }) }
+        x = right
+    }
+    if custom && to-from > 1.0 {
+        let device = stock_find(s,d.kind)
+        for field in marks {
+            let cx = from+(to-from)*values[field]*0.01
+            let c = MixCtl { kind: MC_VOICE, track: t.id, device, field: field.to_u32() }
+            let over = mix_control(p,mut h,r(cx-4.0,box.y,8.0,box.h),MA_CUT,c,to-from)
+            fill(mut p,r(cx-3.5,box.y,7.0,9.0),if over || mix_busy(s,c) { WHITE } else { MINT },1.5)
+        }
     }
     for x in [from,to] {
         fill(mut p,r(clamp(x-1.5,box.x,box.x+box.w-3.0),box.y,3.0,box.h),WHITE,1.0)
@@ -122,7 +153,8 @@ fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
     }
     p.clip = keep
     let lead = if mode == 1u64 { "${n} pads · ${roll_name(root)}" } else if mode == 2u64 { "${n} layers" } else if mode == 3u64 { "${n} variants" } else { roll_name(root) }
-    text(mut p,r(box.x,box.y+box.h+3.0,box.w,21.0),"${lead}   ·   ${if mode == 1u64 { "Hold a slice" } else { "Hold to play" }}",DIM,11.5,0,1)
+    let hint = if custom { "Drag cuts" } else if mode == 1u64 { "Hold a slice" } else if mode == 3u64 { "Random" } else { "Hold to play" }
+    text(mut p,r(box.x,box.y+box.h+3.0,box.w,21.0),"${lead}   ·   ${hint}",DIM,11.5,0,1)
     let w = (box.w-6.0)*0.5
     mix_bar(mut p,mut h,s,first,r(box.x,a.y+a.h-39.0,w,30.0),accent)
     mix_bar(mut p,mut h,s,last,r(box.x+w+6.0,a.y+a.h-39.0,w,30.0),accent)

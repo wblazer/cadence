@@ -1,0 +1,165 @@
+namespace cadence
+
+struct EqStage {
+    warp: f32
+    damping: f32
+    low: f32 = 1.0
+    band: f32 = 1.0
+    high: f32 = 1.0
+}
+
+fn eq_gain(db: f32) -> f32 { std.f32.exp(0.115129255*db) }
+fn eq_warp(hz: f32, rate: f32) -> f32 { std.f32.tan(3.14159265*minf(0.475,hz/rate)) }
+
+fn eq_add(mut stages: Vec<EqStage>, n: u64, warp: f32, amount: f32, q: f32) {
+    if amount == 0.0 { return }
+    let a = eq_gain(0.5*amount)
+    let k = 1.41421356f32
+    if n == 0u64 || n == 6u64 {
+        let cut = EqStage { warp, damping: if amount > 1.5 { 0.765366865 } else { k }, low: if n == 0u64 { 0.0 } else { 1.0 }, band: 0.0, high: if n == 0u64 { 1.0 } else { 0.0 } }
+        if amount > 1.5 { stages.push(EqStage { damping: 1.847759065, ..cut }) }
+        stages.push(move cut)
+    } else if n == 1u64 {
+        stages.push(EqStage { warp: warp/std.f32.sqrt(a), damping: k, low: a*a, band: a })
+    } else if n == 5u64 {
+        stages.push(EqStage { warp: warp*std.f32.sqrt(a), damping: k, band: a, high: a*a })
+    } else {
+        stages.push(EqStage { warp, damping: 1.0/(maxf(0.15,q)*a), band: a*a })
+    }
+}
+
+fn eq_db(stages: Vec<EqStage>, freq: f32, trim: f32, wet: f32) -> f32 {
+    let re = trim
+    let im: f32 = 0.0
+    for t in stages {
+        let z = freq/t.warp
+        let x = 1.0-z*z
+        let y = t.damping*z
+        let u = t.low-t.high*z*z
+        let v = t.band*y
+        let scale = 1.0/(x*x+y*y)
+        let ar = (u*x+v*y)*scale
+        let ai = (v*x-u*y)*scale
+        let next = re*ar-im*ai
+        im = re*ai+im*ar
+        re = next
+    }
+    re = 1.0+wet*(re-1.0)
+    im *= wet
+    10.0*std.f32.log10(maxf(0.00000001,re*re+im*im))
+}
+
+fn eq_name(n: u64) -> str {
+    match n {
+        0 => "High pass"
+        1 => "Low shelf"
+        5 => "High shelf"
+        6 => "Low pass"
+        _ => "Bell ${n-1}"
+    }
+}
+
+fn eq_key(n: u64) -> str {
+    match n {
+        0 => "hp"
+        1 => "low"
+        5 => "high"
+        6 => "lp"
+        _ => "bell${n-1}"
+    }
+}
+
+fn eq_height(w: f32) -> f32 { if w < 634.0 { 360.0 } else { 174.0 } }
+
+fn eq_editor(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl, d: StockDevice, values: Vec<f32>, e: MixFx) {
+    let stack = a.w < 634.0
+    let width = if stack { a.w } else { clamp(a.w*0.32,265.0,348.0) }
+    let area = if stack { r(a.x,a.y+a.h-164.0,a.w,164.0) } else { r(a.x+a.w-width,a.y,width,a.h) }
+    let b = if stack { r(a.x,a.y,a.w,a.h-172.0) } else { r(a.x,a.y,a.w-width-8.0,a.h) }
+    let q = r(b.x+36.0,b.y+14.0,b.w-54.0,b.h-77.0)
+    let selected = s.mix.eq_band
+    let channel = stock_at(d,values,"channel")
+    let rate = if s.live.sample_rate > 0u64 { s.live.sample_rate.to_f32() } else { 48000.0 }
+    let span = std.f32.ln(1100.0)
+    let stages: Vec<EqStage> = []
+    let wet = if e.bypass { 0.0 } else { stock_mix_value(s,c.track,c.index,e) }
+    let tint = if wet == 0.0 { MUTED } else { MINT }
+    fill(mut p,b,BG,8.0)
+    fill(mut p,area,MIX_CARD,8.0)
+    text(mut p,r(area.x+12.0,area.y+3.0,width-24.0,24.0),eq_name(selected),MINT,12.5,2)
+    let output = if channel == 1.0 { "Mid" } else if channel == 2.0 { "Side" } else { "Stereo" }
+    let label = if s.live.sample_rate == 0u64 { "48 kHz ref" } else { "${mix_fixed(rate*0.001,1)} kHz" }
+    text(mut p,r(area.x+80.0,area.y+3.0,width-91.0,24.0),"${output} · ${label}",DIM,11.5,0,2)
+    for n in 0u64..7u64 {
+        let key = eq_key(n)
+        let cut = n == 0u64 || n == 6u64
+        let hz = stock_at(d,values,"${key}_hz")
+        let amount = stock_at(d,values,if cut { "${key}_slope" } else { "${key}_db" })
+        eq_add(mut stages,n,eq_warp(hz,rate),amount,stock_at(d,values,"${key}_q"))
+        let name = if b.w >= 552.0 { eq_name(n) } else { match n { 0 => "HP", 1 => "Low", 5 => "High", 6 => "LP", _ => "B${n-1}" } }
+        let w = (b.w-6.0)/7.0
+        let tab = r(b.x+5.0+n.to_f32()*w,b.y+b.h-33.0,w-4.0,28.0)
+        mix_chip(mut p,mut h,tab,name,MA_BAND,c.track,n,n == selected,MINT)
+        if amount != 0.0 { fill(mut p,r(tab.x+5.0,tab.y+24.0,tab.w-10.0,2.0),MINT,1.0) }
+    }
+    if !p.picking {
+        for db in [-12.0f32,0.0,12.0] {
+            let y = q.y+q.h*(0.5-db/40.0)
+            mix_line(mut p,q.x,y,q.x+q.w,y,if db == 0.0 { 0x51515d } else { RAISED },1.0)
+            text(mut p,r(b.x+1.0,y-8.0,29.0,16.0),if db > 0.0 { "+12" } else if db < 0.0 { "−12" } else { "0" },DIM,10.5,0,2)
+        }
+        for hz in [20u64,50,100,200,500,1000,2000,5000,10000,20000] {
+            if q.w < 425.0 && (hz == 50u64 || hz == 200u64 || hz == 2000u64 || hz == 10000u64) { continue }
+            let x = q.x+q.w*std.f32.ln(hz.to_f32()/20.0)/span
+            mix_line(mut p,x,q.y,x,q.y+q.h,RAISED,1.0)
+            text(mut p,r(x-17.0,q.y+q.h,34.0,19.0),if hz >= 1000u64 { "${hz/1000}k" } else { "$hz" },DIM,10.5,0,1)
+        }
+        let trim = eq_gain(stock_at(d,values,"trim_db"))
+        let samples = minf(1000.0,q.w).to_u64()
+        let px = q.x
+        let py = q.y
+        for i in 0u64..samples+1u64 {
+            let at = i.to_f32()/samples.to_f32()
+            let hz = 20.0*std.f32.exp(span*at)
+            if hz > 0.475*rate { break }
+            let x = q.x+q.w*at
+            let level = eq_db(stages,eq_warp(hz,rate),trim,wet)
+            let y = q.y+q.h*clamp(0.5-level/40.0,0.0,1.0)
+            if i > 0u64 { mix_line(mut p,px,py,x,y,tint,2.1) }
+            px = x
+            py = y
+        }
+    }
+    for j in 0u64..7u64 {
+        let n = (j+selected+1)%7
+        let key = eq_key(n)
+        let cut = n == 0u64 || n == 6u64
+        let freq = stock_index(d,"${key}_hz")
+        let gain = stock_index(d,if cut { "${key}_slope" } else { "${key}_db" })
+        if freq >= values.len() || gain >= values.len() { continue }
+        let x = q.x+q.w*std.f32.ln(values[freq]/20.0)/span
+        let y = q.y+q.h*(0.5-(if cut { -3.0 } else { values[gain] })/40.0)
+        let active = n == selected
+        let target = r(x-9.0,y-9.0,18.0,18.0)
+        let k = d.params[freq]
+        let size = q.w*std.f32.ln(k.high/k.low)/span
+        let top = if cut { 1.0 } else { q.h*(d.params[gain].high-d.params[gain].low)/40.0 }
+        h.push(MixHit { a: intersect(target,p.clip), act: MA_EQ, ctl: MixCtl { field: freq.to_u32(), ..c }, n, id: gain, size, top })
+        let over = hot(p,target) && !s.mix.drag
+        if active { mix_line(mut p,x,q.y,x,q.y+q.h,blend(BG,MINT,0.37),1.0) }
+        circle(mut p,x,y,if active || over { 7.0 } else { 5.0 },if active || over { WHITE } else if cut && values[gain] == 0.0 { MUTED } else { MINT })
+        circle(mut p,x,y,if active || over { 5.5 } else { 3.4 },if active { MINT } else { BG })
+        if active {
+            let row = (area.h-31.0)/3.0
+            let col = (width-8.0)*0.5
+            let fields = [freq,gain,stock_index(d,"${key}_q"),stock_index(d,"channel"),stock_index(d,"trim_db")]
+            for i in 0u64..fields.len() {
+                let field = fields[i]
+                if field >= values.len() { continue }
+                let ix = if i > 2u64 { i+1 } else { i }
+                let cell = r(area.x+4.0+col*(ix%2).to_f32(),area.y+27.0+row*(ix/2).to_f32(),col-1.0,row-1.0)
+                stock_cell(mut p,mut h,s,cell,MixCtl { field: field.to_u32(), ..c },d.params[field],values[field],if i >= 3u64 { LILAC } else { MINT })
+            }
+        }
+    }
+}
