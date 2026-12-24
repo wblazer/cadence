@@ -1,0 +1,738 @@
+{
+  "version": 1,
+  "name": "Indie Room",
+  "bpm": 94,
+  "length": 160,
+  "loop_start": 0,
+  "loop_end": 32,
+  "looping": false,
+  "metronome": false,
+  "swing": 0,
+  "master": 0.88,
+  "inserts": [
+    {
+      "kind": "peak_limit",
+      "bypass": false,
+      "mix": 1,
+      "params": {
+        "input_db": 0.0,
+        "ceiling_db": -1.5,
+        "release_ms": 175.0
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": 1,
+      "name": "Nylon",
+      "color": 5,
+      "patch": {
+        "instrument": "felt",
+        "layer": null,
+        "layer_mix": 0.35,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.36,
+        "fm": 0.08,
+        "tone": 0.53,
+        "resonance": 0.66,
+        "motion": 0.09,
+        "width": 0.41,
+        "attack": 0.003,
+        "decay": 0.88,
+        "sustain": 0.38,
+        "release": 0.21,
+        "lfo_rate": 2.9,
+        "mods": [],
+        "sample_start": 0.0,
+        "sample_end": 1.0,
+        "params": {
+          "mode": 0.0,
+          "glide_ms": 55.0,
+          "transpose": 0.0,
+          "touch": 0.89,
+          "material": 1.0,
+          "strike": 0.35,
+          "stretch_ct": 3.6,
+          "ring_s": 4.4,
+          "body": 0.86,
+          "hammer": 0.47,
+          "double_ct": 1.1,
+          "drive_db": 1.4,
+          "level_db": 1.7
+        }
+      },
+      "gain": 0.73,
+      "pan": -0.21,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [
+        {
+          "kind": "precision_eq",
+          "bypass": false,
+          "mix": 1,
+          "params": {
+            "channel": 0.0,
+            "hp_slope": 1.0,
+            "hp_hz": 91.0,
+            "low_hz": 120.0,
+            "low_db": 0.0,
+            "bell1_hz": 280.0,
+            "bell1_db": -1.6,
+            "bell1_q": 1.32,
+            "bell2_hz": 1200.0,
+            "bell2_db": 0.0,
+            "bell2_q": 1.0,
+            "bell3_hz": 4500.0,
+            "bell3_db": 0.0,
+            "bell3_q": 1.0,
+            "high_hz": 10000.0,
+            "high_db": 0.0,
+            "lp_slope": 0.0,
+            "lp_hz": 16000.0,
+            "trim_db": 0.0
+          }
+        }
+      ],
+      "automation": [],
+      "routing": {
+        "output": 7
+      },
+      "clips": [
+        {
+          "id": 2,
+          "name": "Nylon",
+          "start": 0.0,
+          "length": 32.0,
+          "muted": false,
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "Vocal",
+      "color": 4,
+      "patch": {
+        "instrument": "synth",
+        "graph": {
+          "name": "Paper Choir",
+          "nodes": [
+            {
+              "id": 1,
+              "unit": {
+                "kind": "osc",
+                "wave": "saw",
+                "ratio": 1.0,
+                "detune": -5.0,
+                "index": 0.0,
+                "width": 0.43
+              }
+            },
+            {
+              "id": 2,
+              "unit": {
+                "kind": "osc",
+                "wave": "pulse",
+                "ratio": 1.0,
+                "detune": 4.0,
+                "index": 0.0,
+                "width": 0.43
+              }
+            },
+            {
+              "id": 3,
+              "unit": {
+                "kind": "scale",
+                "input": 2,
+                "gain": -0.72,
+                "bias": 0.0
+              }
+            },
+            {
+              "id": 4,
+              "unit": {
+                "kind": "mix",
+                "a": 1,
+                "b": 3,
+                "balance": 0.42,
+                "depth": 0.0
+              }
+            },
+            {
+              "id": 5,
+              "unit": {
+                "kind": "control",
+                "source": "morph"
+              }
+            },
+            {
+              "id": 6,
+              "unit": {
+                "kind": "filter",
+                "input": 4,
+                "mode": "bandpass",
+                "hz": 415.0,
+                "resonance": 0.82,
+                "cutoff": 5,
+                "octaves": 0.91
+              }
+            },
+            {
+              "id": 7,
+              "unit": {
+                "kind": "filter",
+                "input": 4,
+                "mode": "bandpass",
+                "hz": 960.0,
+                "resonance": 0.82,
+                "cutoff": 5,
+                "octaves": 0.63
+              }
+            },
+            {
+              "id": 8,
+              "unit": {
+                "kind": "filter",
+                "input": 4,
+                "mode": "bandpass",
+                "hz": 2550.0,
+                "resonance": 0.82,
+                "cutoff": 5,
+                "octaves": 0.23
+              }
+            },
+            {
+              "id": 9,
+              "unit": {
+                "kind": "mix",
+                "a": 6,
+                "b": 7,
+                "balance": 0.37,
+                "depth": 0.0
+              }
+            },
+            {
+              "id": 10,
+              "unit": {
+                "kind": "mix",
+                "a": 9,
+                "b": 8,
+                "balance": 0.16,
+                "depth": 0.0
+              }
+            },
+            {
+              "id": 11,
+              "unit": {
+                "kind": "shape",
+                "input": 10,
+                "mode": "soft",
+                "drive": 1.6
+              }
+            }
+          ],
+          "left": 11
+        },
+        "layer": "pad",
+        "layer_mix": 0.21,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.48,
+        "fm": 0.08,
+        "tone": 0.62,
+        "resonance": 0.12,
+        "motion": 0.34,
+        "width": 0.72,
+        "attack": 0.54,
+        "decay": 1.9,
+        "sustain": 0.78,
+        "release": 1.64,
+        "lfo_rate": 0.2,
+        "mods": [
+          {
+            "source": "lfo",
+            "target": "morph",
+            "amount": 0.19
+          },
+          {
+            "source": "random",
+            "target": "pan",
+            "amount": 0.51
+          }
+        ],
+        "sample_start": 0.0,
+        "sample_end": 1.0
+      },
+      "gain": 0.72,
+      "pan": 0,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [
+        {
+          "kind": "precision_eq",
+          "bypass": false,
+          "mix": 1.0,
+          "params": {
+            "channel": 0.0,
+            "hp_slope": 1.0,
+            "hp_hz": 68.0,
+            "low_hz": 120.0,
+            "low_db": 0.0,
+            "bell1_hz": 215.0,
+            "bell1_db": -1.5,
+            "bell1_q": 0.9,
+            "bell2_hz": 1200.0,
+            "bell2_db": 0.0,
+            "bell2_q": 1.0,
+            "bell3_hz": 4500.0,
+            "bell3_db": 0.0,
+            "bell3_q": 1.0,
+            "high_hz": 11400.0,
+            "high_db": 1.6,
+            "lp_slope": 0.0,
+            "lp_hz": 16000.0,
+            "trim_db": 0.0
+          }
+        },
+        {
+          "kind": "bus_comp",
+          "bypass": false,
+          "mix": 1.0,
+          "params": {
+            "threshold_db": -26.0,
+            "ratio": 2.1,
+            "knee_db": 10.0,
+            "range_db": 4.0,
+            "attack_ms": 14.0,
+            "release_ms": 175.0,
+            "detector": 1.0,
+            "external": 0.0,
+            "key_hz": 130.0,
+            "listen": 0.0,
+            "makeup_db": 1.1
+          }
+        },
+        {
+          "kind": "dynamic_eq",
+          "bypass": false,
+          "mix": 1.0,
+          "params": {
+            "mode": 1.0,
+            "freq_hz": 7300.0,
+            "q": 1.05,
+            "threshold_db": -34.0,
+            "ratio": 3.0,
+            "knee_db": 6.0,
+            "range_db": 3.2,
+            "attack_ms": 0.4,
+            "release_ms": 64.0,
+            "external": 0.0,
+            "listen": 0.0
+          }
+        }
+      ],
+      "automation": [],
+      "routing": {
+        "output": 7
+      },
+      "clips": [
+        {
+          "id": 102,
+          "name": "Vocal",
+          "start": 0.0,
+          "length": 32.0,
+          "muted": false,
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "Piano",
+      "color": 3,
+      "patch": {
+        "instrument": "felt",
+        "layer": null,
+        "layer_mix": 0.35,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.33,
+        "fm": 0.08,
+        "tone": 0.24,
+        "resonance": 0.62,
+        "motion": 0.09,
+        "width": 0.68,
+        "attack": 0.006,
+        "decay": 1.67,
+        "sustain": 0.61,
+        "release": 0.32,
+        "lfo_rate": 0.78,
+        "mods": [
+          {
+            "source": "key",
+            "target": "pan",
+            "amount": 0.61
+          }
+        ],
+        "sample_start": 0.0,
+        "sample_end": 1.0,
+        "params": {
+          "mode": 0.0,
+          "glide_ms": 55.0,
+          "transpose": 0.0,
+          "touch": 0.94,
+          "material": 0.0,
+          "strike": 0.239,
+          "stretch_ct": 6.0,
+          "ring_s": 5.6,
+          "body": 0.75,
+          "hammer": 0.52,
+          "double_ct": 4.4,
+          "drive_db": 1.6,
+          "level_db": 0.7
+        }
+      },
+      "gain": 0.61,
+      "pan": 0.19,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [
+        {
+          "kind": "precision_eq",
+          "bypass": false,
+          "mix": 1,
+          "params": {
+            "channel": 0.0,
+            "hp_slope": 1.0,
+            "hp_hz": 116.0,
+            "low_hz": 120.0,
+            "low_db": 0.0,
+            "bell1_hz": 250.0,
+            "bell1_db": 0.0,
+            "bell1_q": 1.0,
+            "bell2_hz": 1200.0,
+            "bell2_db": 0.0,
+            "bell2_q": 1.0,
+            "bell3_hz": 4500.0,
+            "bell3_db": 0.0,
+            "bell3_q": 1.0,
+            "high_hz": 10000.0,
+            "high_db": 0.0,
+            "lp_slope": 0.0,
+            "lp_hz": 16000.0,
+            "trim_db": 0.0
+          }
+        }
+      ],
+      "automation": [],
+      "routing": {
+        "sends": [
+          {
+            "target": 8,
+            "db": -15,
+            "pre": false
+          }
+        ]
+      },
+      "clips": [
+        {
+          "id": 103,
+          "name": "Piano",
+          "start": 0.0,
+          "length": 32.0,
+          "muted": false,
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "Bass",
+      "color": 1,
+      "patch": {
+        "instrument": "felt",
+        "layer": null,
+        "layer_mix": 0.35,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.54,
+        "fm": 0.08,
+        "tone": 0.44,
+        "resonance": 0.68,
+        "motion": 0.12,
+        "width": 0.09,
+        "attack": 0.003,
+        "decay": 0.71,
+        "sustain": 0.45,
+        "release": 0.16,
+        "lfo_rate": 3.7,
+        "mods": [],
+        "sample_start": 0.0,
+        "sample_end": 1.0,
+        "params": {
+          "mode": 2.0,
+          "glide_ms": 29.0,
+          "transpose": 0.0,
+          "touch": 0.71,
+          "material": 1.0,
+          "strike": 0.27,
+          "stretch_ct": 4.0,
+          "ring_s": 4.1,
+          "body": 0.69,
+          "hammer": 0.58,
+          "double_ct": 0.0,
+          "drive_db": 4.0,
+          "level_db": 2.6
+        }
+      },
+      "gain": 0.66,
+      "pan": 0,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [],
+      "automation": [],
+      "routing": {
+        "sends": [
+          {
+            "target": 8,
+            "db": -25,
+            "pre": false
+          }
+        ]
+      },
+      "clips": [
+        {
+          "id": 104,
+          "name": "Bass",
+          "start": 0.0,
+          "length": 32.0,
+          "muted": false,
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "Brushes",
+      "color": 2,
+      "patch": {
+        "instrument": "alloy",
+        "layer": null,
+        "layer_mix": 0.35,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.81,
+        "fm": 0.08,
+        "tone": 0.34,
+        "resonance": 0.28,
+        "motion": 0.91,
+        "width": 0.66,
+        "attack": 0.004,
+        "decay": 0.35,
+        "sustain": 0.6,
+        "release": 0.32,
+        "lfo_rate": 2.0,
+        "mods": [],
+        "sample_start": 0.0,
+        "sample_end": 1.0,
+        "params": {
+          "kick_hz": 71.0,
+          "kick_ms": 372.0,
+          "drop": 0.13,
+          "knock": 0.09,
+          "snare_hz": 151.0,
+          "snare_ms": 595.0,
+          "wire": 0.96,
+          "clap_ms": 41.0,
+          "hat_ms": 184.0,
+          "open_ms": 970.0,
+          "metal": 0.19,
+          "tune": 0.0,
+          "tail": 1.0,
+          "snap": 0.16,
+          "drive": 0.0,
+          "room": 0.16,
+          "kick_db": -1.2,
+          "snare_db": 0.0,
+          "clap_db": -2.5,
+          "hat_db": 1.6,
+          "cymbal_db": -0.7,
+          "tom_db": 0.0,
+          "perc_db": 1.2,
+          "level_db": 0.0
+        }
+      },
+      "gain": 0.57,
+      "pan": 0,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [],
+      "automation": [],
+      "routing": {
+        "sends": [
+          {
+            "target": 8,
+            "db": -13,
+            "pre": false
+          }
+        ]
+      },
+      "clips": [
+        {
+          "id": 105,
+          "name": "Brushes",
+          "start": 0.0,
+          "length": 32.0,
+          "muted": false,
+          "notes": []
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "name": "Duo",
+      "color": 8,
+      "patch": {
+        "instrument": "keys",
+        "layer": null,
+        "layer_mix": 0.35,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.3,
+        "fm": 0.08,
+        "tone": 0.65,
+        "resonance": 0.12,
+        "motion": 0.15,
+        "width": 0.35,
+        "attack": 0.004,
+        "decay": 0.35,
+        "sustain": 0.6,
+        "release": 0.32,
+        "lfo_rate": 2.0,
+        "mods": [],
+        "sample_start": 0.0,
+        "sample_end": 1.0
+      },
+      "gain": 1,
+      "pan": 0,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [
+        {
+          "kind": "oxide",
+          "bypass": false,
+          "mix": 0.28,
+          "params": {
+            "drive_db": 10.0,
+            "bias": 0.36,
+            "focus_hz": 520.0,
+            "weight": 0.55,
+            "output_db": -1.3
+          }
+        }
+      ],
+      "automation": [],
+      "routing": {
+        "sends": [
+          {
+            "target": 8,
+            "db": -12,
+            "pre": false
+          }
+        ]
+      },
+      "clips": []
+    },
+    {
+      "id": 8,
+      "name": "Room",
+      "color": 9,
+      "patch": {
+        "instrument": "keys",
+        "layer": null,
+        "layer_mix": 0.35,
+        "layer_semitones": 0,
+        "wave_a": "saw",
+        "wave_b": "triangle",
+        "detune": 7.0,
+        "interval": 0,
+        "morph": 0.3,
+        "fm": 0.08,
+        "tone": 0.65,
+        "resonance": 0.12,
+        "motion": 0.15,
+        "width": 0.35,
+        "attack": 0.004,
+        "decay": 0.35,
+        "sustain": 0.6,
+        "release": 0.32,
+        "lfo_rate": 2.0,
+        "mods": [],
+        "sample_start": 0.0,
+        "sample_end": 1.0
+      },
+      "gain": 1,
+      "pan": 0,
+      "muted": false,
+      "solo": false,
+      "reverb": 0,
+      "delay": 0,
+      "inserts": [
+        {
+          "kind": "atrium",
+          "bypass": false,
+          "mix": 1,
+          "params": {
+            "mode": 0.0,
+            "predelay_ms": 18.0,
+            "decay_s": 1.14,
+            "bass_time": 0.79,
+            "size": 0.55,
+            "early": 0.39,
+            "diffusion": 0.73,
+            "low_cut_hz": 135.0,
+            "damping_hz": 6400.0,
+            "motion": 0.08,
+            "width": 1.03,
+            "duck": 0.0,
+            "gate_ms": 0.0,
+            "gate_db": -32.0
+          }
+        }
+      ],
+      "automation": [],
+      "clips": []
+    }
+  ]
+}
