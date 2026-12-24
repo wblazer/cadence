@@ -34,7 +34,11 @@ pub const FILES_DROPPED: str = "@drop"
 
 pub struct FilesEntry { name: str, path: str, dir: bool = false, size: u64 = 0, modified: i64 = 0 }
 pub struct FilesPlace { label: str, path: str }
-pub struct FilesSong { name: str, bpm: f32, tracks: u64, beats: f32, template: bool = false, category: str = "", about: str = "" }
+pub struct FilesSong {
+    name: str, bpm: f32, tracks: u64, beats: f32
+    template: bool = false, mix: bool = false
+    origin: str = "", category: str = "", about: str = ""
+}
 pub struct FilesSlot { slot: u64, name: str, modified: i64 }
 
 pub struct Files {
@@ -219,6 +223,12 @@ fn files_accepts(mode: str, name: str) -> bool {
     ext == "cadence" || ext == "score"
 }
 
+fn files_song_matches(song: FilesSong, needle: str) -> bool {
+    if needle.is_empty() { return true }
+    let mix = if song.mix { "Mix ${song.origin}" } else { "" }
+    files_lower("${song.name} $mix ${song.category} ${song.about}").contains(needle)
+}
+
 /// Rebuilds the visible rows from the directory, search text and sort order.
 fn files_filter(mut f: Files) {
     let typed: str = if f.fields.len() > 0 { files_lower(f.fields[FILES_F_SEARCH].text) } else { "" }
@@ -228,8 +238,17 @@ fn files_filter(mut f: Files) {
     let studio = f.dir == FILES_STUDIO || f.dir == FILES_TEMPLATES
     let total = if studio { f.songs.len() } else if f.dir == FILES_RECOVERY { f.slots.len() } else { f.entries.len() }
     for i in 0..total {
-        if studio && f.songs[i].template != (f.dir == FILES_TEMPLATES) { continue }
-        let name = if studio { "${f.songs[i].name} ${f.songs[i].category} ${f.songs[i].about}" } else if f.dir == FILES_RECOVERY { f.slots[i].name.clone() } else { f.entries[i].name.clone() }
+        if studio {
+            if f.songs[i].template != (f.dir == FILES_TEMPLATES) || f.songs[i].mix { continue }
+            if files_song_matches(f.songs[i],needle) { out.push(i) }
+            if f.dir == FILES_STUDIO {
+                for j in 0..total {
+                    if f.songs[j].mix && f.songs[j].origin == f.songs[i].name && files_song_matches(f.songs[j],needle) { out.push(j) }
+                }
+            }
+            continue
+        }
+        let name = if f.dir == FILES_RECOVERY { f.slots[i].name.clone() } else { f.entries[i].name.clone() }
         if needle.is_empty() || files_lower(name).contains(needle) { out.push(i) }
     }
     f.shown = move out
@@ -242,7 +261,7 @@ pub fn files_elsewhere(f: Files) -> u64 {
     let typed = files_lower(f.fields[FILES_F_SEARCH].text)
     if typed.is_empty() || typed.starts_with("/") || typed.starts_with("~") { return 0 }
     let n: u64 = 0
-    for one in f.songs { if !one.template && files_lower(one.name).contains(typed) { n += 1 } }
+    for one in f.songs { if !one.template && files_song_matches(one,typed) { n += 1 } }
     n
 }
 
@@ -487,7 +506,7 @@ fn files_result(mut s: Studio) {
             if files_get(data, "songs") is .List { items } {
                 for n in 0..items.len() {
                     let i = items.get(n)
-                    out.push(FilesSong { name: files_str(i, "name"), bpm: files_num(i, "bpm").to_f32(), tracks: files_whole(i, "tracks"), beats: files_num(i, "beats").to_f32(), template: files_flag(i,"template"), category: files_str(i,"category"), about: files_str(i,"about") })
+                    out.push(FilesSong { name: files_str(i, "name"), bpm: files_num(i, "bpm").to_f32(), tracks: files_whole(i, "tracks"), beats: files_num(i, "beats").to_f32(), template: files_flag(i,"template"), mix: files_flag(i,"mix"), origin: files_str(i,"origin"), category: files_str(i,"category"), about: files_str(i,"about") })
                 }
             }
             s.files.songs = move out

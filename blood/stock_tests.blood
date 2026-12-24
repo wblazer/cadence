@@ -1,5 +1,31 @@
 namespace cadence
 
+test "Tune uses only correction settings, leaves timing pins alone and takes its own measured result" {
+    let s = roll_tape(0.0,false)
+    s.roll.unit = 1
+    s.roll.semis = -4.5
+    let v = roll_wave(s,roll_area())
+    roll_audio_press(mut s,v,99u32)
+    assert s.roll.deck && s.roll.tune.open && !roll_deck_musical(s)
+    let _ = roll_tune_press(mut s,v,140u32,Input { kind: DOWN })
+    let _ = roll_tune_press(mut s,v,141u32,Input { kind: DOWN, shift: true })
+    let _ = roll_tune_press(mut s,v,142u32,Input { kind: DOWN })
+    roll_tune_set(mut s.roll.tune,ROLL_AMOUNT,95.0)
+    roll_tune_set(mut s.roll.tune,ROLL_RETUNE,5.0)
+    roll_tune_set(mut s.roll.tune,ROLL_VIBRATO,25.0)
+    let op = roll_tune_request(s)
+    assert op == "{\"op\":\"stretch\",\"mode\":\"tune\",\"clip\":2,\"root\":11,\"scale\":\"major\",\"voice_range\":\"low\",\"amount\":0.95,\"retune_ms\":5.0,\"vibrato\":0.25}"
+    s.result = "{\"id\":6508,\"ok\":true,\"data\":{\"job\":5,\"clip\":2,\"state\":\"rendering\"}}"
+    roll_tune_take(mut s)
+    assert s.roll.tune.job == 5u64
+    s.result = "{\"id\":6509,\"ok\":true,\"data\":{\"stretch\":{\"job\":5,\"clip\":2,\"revision\":10,\"voiced_seconds\":1.75,\"state\":\"ready\"}}}"
+    roll_tune_take(mut s)
+    assert s.roll.tune.voiced == 1.75 && s.roll.tune.job == 0u64
+    roll_audio_press(mut s,v,96u32)
+    assert s.roll.deck && !s.roll.tune.open && roll_deck_musical(s)
+    assert s.roll.semis == -4.5
+}
+
 test "mic and file destinations append only to an explicitly chosen track" {
     let s = stock_fixture()
     s.outbox.clear()
@@ -139,6 +165,39 @@ fn stock_fixture() -> Studio {
     s
 }
 
+test "gain rides expose a separate trim and keep the gain curve reachable" {
+    let s = stock_fixture()
+    s.tab = 1
+    let trim = MixCtl { kind: MC_TRACK, track: 4, field: MP_TRIM }
+    let gain = MixCtl { field: MP_GAIN, ..trim }
+    assert mix_value(s,trim) == 0.0 && mix_reset(s,trim) == 0.0
+    assert mix_format(s,trim,-90.0) == "−∞ dB" && mix_format(s,trim,6.0) == "+6.0 dB"
+    for db in [-90.0f32,-75.0,-24.0,-6.5,0.0,12.0] {
+        assert (mix_from(trim,mix_position(trim,db))-db).abs() < 0.0001
+    }
+    s.song.tracks[0u64].automation = [Automation { param: "gain", points: [Point { beat: 0.0, value: 0.8 },Point { beat: 8.0, value: 1.2 }] }]
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), picking: true, clip: r(0.0,0.0,130.0,400.0) }
+    let hits: Vec<MixHit> = []
+    mix_strip(mut p,mut hits,s,0,p.clip)
+    let auto = false
+    let free = false
+    for h in hits {
+        if h.act == MA_AUTO && h.ctl == gain { auto = true }
+        if h.act == MA_FADER && h.ctl == trim { free = true }
+    }
+    assert auto && free
+    assert mix_op(s,trim,-6.0) == "{\"op\":\"track\",\"track\":4,\"trim_db\":-6.0}"
+    assert mix_automated(s,gain) && !mix_automated(s,trim)
+    s.song.tracks[0u64].trim_db = -6.0
+    s.song.tracks[0u64].automation[0u64].points.clear()
+    assert !mix_automated(s,gain) && mix_value(s,trim) == -6.0
+    hits.clear()
+    mix_strip(mut p,mut hits,s,0,p.clip)
+    let ordinary = false
+    for h in hits { if h.act == MA_FADER && h.ctl == gain { ordinary = true } }
+    assert ordinary
+}
+
 test "device wire retains real units and does not send sibling parameters" {
     let s = stock_fixture()
     assert s.mix.devices.len() == 2u64
@@ -220,4 +279,45 @@ test "templates are separate from starter songs and local video enters import" {
     files_go(mut s,FILES_STUDIO)
     assert s.files.shown.len() == 1u64 && s.files.shown[0] == 0u64
     for file in ["one.MP4","two.mov","three.m4a"] { assert files_accepts("import",file) && drop_mode(file) == "import" }
+}
+
+test "Studio pairs each mix with its original and searches the mix category" {
+    let f = Files { dir: FILES_STUDIO, fields: [files_field("")] }
+    let one = FilesSong { name: "Night", bpm: 112.0, beats: 16.0, tracks: 8 }
+    f.songs = [one.clone(),FilesSong { name: "Day", ..one.clone() },FilesSong { name: "Ready", template: true, ..one.clone() },FilesSong { name: "Night - Late", mix: true, origin: "Night", category: "Club", ..one }]
+    files_filter(mut f)
+    assert f.shown.len() == 3u64 && f.shown[0] == 0u64 && f.shown[1] == 3u64 && f.shown[2] == 1u64
+    f.fields = [files_field("club")]
+    files_filter(mut f)
+    assert f.shown.len() == 1u64 && f.shown[0] == 3u64
+}
+
+test "My chains save and recall use guarded commands apart from sound and factory chain edits" {
+    let s = stock_fixture()
+    s.mix.master = true
+    mix_open(mut s,MO_CHAINS,0u64)
+    mix_open(mut s,MO_CHAIN_SAVE,0u64)
+    s.mix.name = "Chorus"
+    s.outbox.clear()
+    mix_make(mut s)
+    assert s.outbox.len() == 1u64 && s.outbox[0].contains("\"op\":\"save_chain\",\"name\":\"Chorus\",\"overwrite\":false,\"if_revision\":17")
+    s.result = "{\"id\":660014,\"ok\":true}"
+    let _ = mix_answer(mut s)
+    assert s.mix.pop == MO_MY_CHAINS
+    s.result = "{\"id\":660002,\"ok\":true,\"data\":{\"chains\":[\"Chorus.cadence-chain\"]}}"
+    let _ = mix_answer(mut s)
+    assert s.mix.shelf.rows.len() == 1u64 && s.mix.shelf.rows[0].name == "Chorus"
+    s.mix.master = false
+    s.outbox.clear()
+    shelf_pick(mut s,0u64,true)
+    assert s.outbox.len() == 0u64
+    shelf_pick(mut s,0u64,false)
+    assert s.outbox[0].contains("\"op\":\"recall_chain\",\"track\":4,\"name\":\"Chorus\",\"if_revision\":17")
+    mix_open(mut s,MO_CHAIN_SAVE,4u64)
+    s.mix.name = "Chorus"
+    s.outbox.clear()
+    mix_make(mut s)
+    assert s.outbox.len() == 0u64
+    mix_pop_act(mut s,MixHit { act: MA_REPLACE_CHAIN })
+    assert s.outbox[0].contains("\"track\":4,\"name\":\"Chorus\",\"overwrite\":true")
 }

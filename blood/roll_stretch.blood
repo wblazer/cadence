@@ -1,7 +1,7 @@
 namespace cadence
 
 /// Whether the stretch controls are aiming for bars or beats, which is when timing pins apply.
-fn roll_deck_musical(s: Studio) -> bool { (s.roll.unit == 1u32 || s.roll.unit == 2u32) && s.live.task != "stretch" && s.roll.file.takes == 0u64 }
+fn roll_deck_musical(s: Studio) -> bool { !s.roll.tune.open && (s.roll.unit == 1u32 || s.roll.unit == 2u32) && s.live.task != "stretch" && s.roll.file.takes == 0u64 }
 
 /// Target length in beats and seconds.
 fn roll_deck_target(s: Studio, v: RollWave) -> (f64, f64) {
@@ -51,6 +51,7 @@ fn roll_deck_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
         return out
     }
     if s.roll.file.takes > 0u64 { return out }
+    if s.roll.tune.open { return roll_tune_buttons(s,v) }
     let one = v.deck.h < 50.0
     let x = v.deck.x + 8.0
     let y = v.deck.y + 4.0
@@ -82,6 +83,7 @@ fn roll_deck_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
 fn roll_deck_down(mut s: Studio, v: RollWave, e: Input) -> u32 {
     let id: u32 = 0
     for b in roll_deck_buttons(s,v) { if inside(b.a,e.x,e.y) { id = b.id } }
+    if id >= 140u32 && id <= 146u32 { return roll_tune_press(mut s,v,id,e) }
     if id >= 120u32 && id <= 123u32 { roll_deck_unit(mut s,v,id - 120u32) }
     if id == 124u32 || id == 125u32 {
         let step: f32 = if s.roll.unit == 1u32 { 1.0 } else if s.roll.unit == 2u32 { 0.5 } else if e.shift { 0.01 } else { 0.1 }
@@ -130,12 +132,13 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     fill(mut p,r(v.deck.x,v.deck.y,v.deck.w,1.0),RULE)
     let line = r(v.deck.x + 14.0,v.deck.y,v.deck.w - 110.0,34.0)
     if s.live.task == "stretch" {
-        text(mut p,line,"Stretching · ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
+        text(mut p,line,"${if s.roll.tune.job == s.live.task_id && s.roll.tune.job != 0u64 { "Tuning" } else { "Stretching" }} · ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
         let track = r(v.deck.x + 220.0,v.deck.y + 15.0,maxf(0.0,v.deck.w - 320.0),5.0)
         fill(mut p,track,BG,2.5)
         fill(mut p,r(track.x,track.y,track.w * clamp(s.live.percent / 100.0,0.0,1.0),5.0),MINT,2.5)
     }
-    else if s.roll.file.takes > 0u64 { text(mut p,line,"This clip combines ${s.roll.file.takes + 1u64} takes. Print the comp before stretching it",DIM,12.5) }
+    else if s.roll.file.takes > 0u64 { text(mut p,line,"Print the comp first",DIM,12.5) }
+    else if s.roll.tune.open { roll_tune_draw(mut p,s,v); return }
     let list = roll_deck_buttons(s,v)
     let left = v.deck.x + 8.0
     let right = v.deck.x + v.deck.w - 8.0

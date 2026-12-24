@@ -307,17 +307,23 @@ fn roll_wave_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
     let x = v.bar.x + 8.0
     let y = v.bar.y + 5.0
-    out.push(RollButton { id: 90, a: r(x,y,66.0,26.0), label: "Reverse", on: v.clip.reverse })
+    let tiny = v.bar.w < 384.0
+    let reverse = if tiny { 41.0 } else { 66.0 }
+    out.push(RollButton { id: 90, a: r(x,y,reverse,26.0), label: if tiny { "Rev" } else { "Reverse" }, on: v.clip.reverse })
+    x += reverse+4.0
     let speed = if s.roll.g.kind == ROLL_SPEED { s.roll.level.to_f64() } else { v.clip.speed }
-    out.push(RollButton { id: 91, a: r(x + 70.0,y,104.0,26.0), label: "Speed ${roll_speed_name(speed)} ▾", on: s.roll.menu == 4u32 || speed != 1.0 })
+    out.push(RollButton { id: 91, a: r(x,y,if tiny { 72.0 } else { 104.0 },26.0), label: if tiny { "${roll_speed_name(speed)} ▾" } else { "Speed ${roll_speed_name(speed)} ▾" }, on: s.roll.menu == 4u32 || speed != 1.0 })
+    x += if tiny { 76.0 } else { 108.0 }
     let wide = v.bar.w >= 640.0
-    out.push(RollButton { id: 96, a: r(x + 178.0,y,if wide { 112.0 } else { 64.0 },26.0), label: if wide { "Stretch & pitch" } else { "Stretch" }, on: s.roll.deck })
-    x += if wide { 294.0 } else { 246.0 }
+    out.push(RollButton { id: 96, a: r(x,y,if wide { 112.0 } else { 64.0 },26.0), label: if wide { "Stretch & pitch" } else { "Stretch" }, on: s.roll.deck && !s.roll.tune.open })
+    x += if wide { 116.0 } else { 68.0 }
+    out.push(RollButton { id: 99, a: r(x,y,52.0,26.0), label: "Tune", on: s.roll.deck && s.roll.tune.open })
+    x += 56.0
     out.push(RollButton { id: 94, a: r(x,y,46.0,26.0), label: "Split" })
     x += 50.0
     if v.bar.w >= 480.0 { out.push(RollButton { id: 95, a: r(x,y,62.0,26.0), label: "Restore" }); x += 66.0 }
-    if ROLL_TAKES && v.bar.w >= 432.0 { out.push(RollButton { id: 98, a: r(x,y,54.0,26.0), label: "Takes" }) }
-    if roll_wave_hidden(v) && !s.roll.deck && v.bar.w >= 560.0 {
+    if ROLL_TAKES && v.bar.w >= 432.0 { out.push(RollButton { id: 98, a: r(x,y,54.0,26.0), label: "Takes" }); x += 58.0 }
+    if roll_wave_hidden(v) && !s.roll.deck && v.bar.x+v.bar.w-x >= 98.0 {
         out.push(RollButton { id: 97, a: r(v.bar.x + v.bar.w - 98.0,y,90.0,26.0), label: "Whole file", on: s.roll.whole })
     }
     out
@@ -469,7 +475,7 @@ fn roll_audio_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         if e.double && kind == ROLL_FADE_IN { roll_audio_edit(mut s,"Remove fade in","\"fade_in\":0.0"); kind = ROLL_PRESS }
         if e.double && kind == ROLL_FADE_OUT { roll_audio_edit(mut s,"Remove fade out","\"fade_out\":0.0"); kind = ROLL_PRESS }
         s.roll.level = if kind == ROLL_GAIN { v.clip.gain } else if kind == ROLL_FADE_IN { v.clip.fade_in } else if kind == ROLL_FADE_OUT { v.clip.fade_out }
-            else if kind == ROLL_SPEED { v.clip.speed.to_f32() } else { s.roll.semis }
+            else if kind == ROLL_SPEED { v.clip.speed.to_f32() } else if roll_tune_drag(kind) { roll_tune_value(s.roll.tune,kind) } else { s.roll.semis }
         s.roll.before = s.roll.sel.clone()
         s.roll.trial = RollTrial { from: 0.0, to: v.seconds, slip: 0.0, v0: v.v0, v1: v.v1 }
         s.roll.g = RollDrag { kind, button: e.button, x0: e.x, y0: e.y, x: e.x, y: e.y, value0: s.roll.level, generation: s.song.generation, clip: s.clip }
@@ -507,6 +513,10 @@ fn roll_audio_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
             s.roll.semis = clamp(if e.shift { (to * 100.0).round() / 100.0 } else { (to * 2.0).round() / 2.0 },-24.0,24.0)
         }
         if g.kind == ROLL_PIN { roll_pin_move(mut s,v,e) }
+        if roll_tune_drag(g.kind) {
+            let delta = (e.x-g.x0+g.y0-e.y)*fine
+            roll_tune_set(mut s.roll.tune,g.kind,g.value0+delta*roll_tune_max(g.kind)/140.0)
+        }
         if window && !g.hit { roll_wave_try(mut s,v,e) }
     }
     if e.kind == MOVE && s.roll.g.live {
@@ -554,7 +564,13 @@ fn roll_audio_cue(mut s: Studio, v: RollWave, e: Input) {
 
 fn roll_audio_press(mut s: Studio, v: RollWave, id: u32) {
     if id == 97u32 { s.roll.whole = !s.roll.whole; return }
-    if id == 96u32 { s.roll.deck = !s.roll.deck; s.roll.menu = 0; return }
+    if id == 96u32 || id == 99u32 {
+        let tune = id == 99u32
+        s.roll.deck = !s.roll.deck || s.roll.tune.open != tune
+        s.roll.tune.open = s.roll.deck && tune
+        s.roll.menu = 0
+        return
+    }
     if roll_locked(mut s) { s.roll.menu = 0; return }
     if id == 90u32 { roll_audio_edit(mut s,if v.clip.reverse { "Play audio forward" } else { "Reverse audio" },"\"reverse\":${if v.clip.reverse { "false" } else { "true" }}"); return }
     if id >= 110u32 && id <= 114u32 {
@@ -612,6 +628,7 @@ fn roll_audio_status(p: Paint, s: Studio, v: RollWave) -> str {
                 96 => "Fit bars without changing pitch, or change pitch alone"
                 97 => "Show the trimmed-away parts of the recording"
                 98 => "Loop takes, punch in and combine phrases"
+                99 => if v.bar.w < 860.0 { "Solo pitch correction" } else { "Offline pitch correction · One voice or instrument" }
                 _ => ""
             }
         }
@@ -621,6 +638,18 @@ fn roll_audio_status(p: Paint, s: Studio, v: RollWave) -> str {
         if over == ROLL_FADE_IN || over == ROLL_FADE_OUT { return "Drag to fade · Double-click removes it" }
         if over == ROLL_GAIN { return "Drag for gain · Double-click for 0 dB" }
         if over == ROLL_SLIP { return "Drag to move the sound inside the clip" }
+    }
+    if s.roll.tune.open {
+        if v.bar.w < 860.0 { return "One voice · Offline" }
+        if roll_tune_drag(g) { return "Shift for fine · Right-click to reset" }
+        for b in roll_tune_buttons(s,v) {
+            if !hot(p,b.a) { continue }
+            if b.id == 142u32 { return "Low 65–350 Hz · High 140–1000 Hz · Wide 65–1000 Hz" }
+            if b.id == 143u32 { return "100% corrects fully to the target" }
+            if b.id == 144u32 { return "Shorter times snap to pitch faster" }
+            if b.id == 145u32 { return "Keep the original pitch fluctuations" }
+        }
+        return "Offline · One voice or instrument"
     }
     "${s.song.tracks[v.t].clips[v.c].name} · ${long} · ${db(v.clip.gain)}"
 }
