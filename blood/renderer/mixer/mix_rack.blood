@@ -80,8 +80,10 @@ priv fn mix_phaser(mut e: MixEffect, x: [f32; 2], sr: f32) -> [f32; 2] needs { M
     result
 }
 
-priv fn mix_insert(mut e: MixEffect, mut mem: [f32], x: [f32; 2], beat: f64, sr: f32, smooth: f32) -> [f32; 2] needs { Math, MixMath } {
-    if e.wet == 0.0 { return x }
+priv fn mix_insert(mut e: MixEffect, mut mem: [f32], x: [f32; 2], key: [f32; 2], beat: f64, sr: f32, smooth: f32) -> [f32; 2] needs { Math, MixMath } {
+    let wet = e.wet
+    if e.curve.count > 0 { wet = mix_curve_wet(mut e.curve, mem, beat) }
+    else if wet == 0.0 { return x }
     let a = e.amount
     let d = e.time
     let y = [0.0f32; 2]
@@ -146,8 +148,29 @@ priv fn mix_insert(mut e: MixEffect, mut mem: [f32], x: [f32; 2], beat: f64, sr:
         MIX_TAPE => { y = mix_tape(mut e, mut mem, x, sr) },
         MIX_PUMP | MIX_PAN => { y = mix_motion(mut e, x, beat) },
         MIX_PHASER => { y = mix_phaser(mut e, x, sr) },
-        _ => { return x },
+        MIX_EQ => { y = mix_eq(mut e.tone_stack, x) },
+        MIX_FIELD => { y = mix_field(mut e.tone_stack, x) },
+        MIX_BUS | MIX_DYNAMIC => { y = mix_compress(mut e.dynamics, x, key) },
+        MIX_CLIP => { y = mix_clip(e.dynamics, x) },
+        MIX_LIMIT => { y = mix_limit(mut e.dynamics, x) },
+        _ => {
+            if e.kind < MIX_SPATIAL { return x }
+            y = space_process(mut e, mut mem, x, beat, sr, smooth)
+        },
     }
-    for i in 0u64..2u64 { y[i] = bounded(lerp(x[i], y[i], e.wet), -16.0, 16.0) }
+    if wet == 0.0 { return x }
+    if e.kind >= MIX_EQ {
+        let scale = 1.0f32
+        if e.kind == SPACE_ATRIUM || e.kind == SPACE_RELAY || e.kind == SPACE_SILK {
+            let dry = 1.0 - wet
+            scale = 1.0 / (dry * dry + wet * wet).sqrt()
+        }
+        for i in 0u64..2u64 {
+            let v = if wet == 1.0 { y[i] } else { scale * lerp(x[i], y[i], wet) }
+            y[i] = if v.is_finite() { v } else { 0.0f32 }
+        }
+    } else {
+        for i in 0u64..2u64 { y[i] = bounded(lerp(x[i], y[i], wet), -16.0, 16.0) }
+    }
     y
 }

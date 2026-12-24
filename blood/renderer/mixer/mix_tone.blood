@@ -1,0 +1,140 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct MixBand {
+    poles: MixCoeffs = MixCoeffs {}
+    dry: f32 = 0.0
+    band: f32 = 0.0
+    low: f32 = 0.0
+    state: [MixFilter; 2] = [MixFilter {}; 2]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixTone {
+    bands: [MixBand; 9] = [MixBand {}; 9]
+    active: u64 = 0
+    channel: u8 = 0
+    trim: f32 = 1.0
+    width: f32 = 1.0
+}
+
+priv fn mix_param(p: std.json.DocNode, name: str, initial: f32, lo: f32, hi: f32) -> f32 {
+    clamp(real(p, name, initial), lo, hi)
+}
+
+priv fn mix_db(db: f32) -> f32 needs { Math } {
+    Math.exp2(db * 0.1660964047443681)
+}
+
+priv fn mix_warp(hz: f32, sr: f32) -> f32 needs { MixMath } {
+    MixMath.tan(std.f32.PI * (hz / sr).min(0.475))
+}
+
+priv fn mix_poles(w: f32, k: f32) -> MixCoeffs {
+    let a = 1.0 / (1.0 + w * (w + k))
+    MixCoeffs { a1: a, a2: w * a, a3: w * a * w, k: k }
+}
+
+priv fn mix_tone_reset(mut t: MixTone) {
+    for i in 0..t.active { t.bands[i].state = [MixFilter {}; 2] }
+}
+
+priv fn mix_add_cut(mut t: MixTone, hz: f32, slope: u8, highpass: bool, sr: f32) needs { MixMath } {
+    if slope == 0 { return }
+    let g = mix_warp(hz, sr)
+    for i in 0u8..slope {
+        let k = if slope == 1 { 1.41421356f32 } else if i == 0 { 0.765366865f32 } else { 1.847759065f32 }
+        let stage = MixBand { poles: mix_poles(g, k), low: 1.0 }
+        if highpass {
+            stage.dry = 1.0
+            stage.band = -k
+            stage.low = -1.0
+        }
+        t.bands[t.active] = stage
+        t.active += 1
+    }
+}
+
+priv fn mix_add_shelf(mut t: MixTone, hz: f32, db: f32, high: bool, sr: f32) needs { Math, MixMath } {
+    if db == 0.0 { return }
+    let a = mix_db(0.5 * db)
+    let k = 1.41421356f32
+    let g = mix_warp(hz, sr)
+    let stage = if high {
+        MixBand { poles: mix_poles(g * a.sqrt(), k), dry: a * a, band: a * k * (1.0 - a), low: 1.0 - a * a }
+    } else {
+        MixBand { poles: mix_poles(g / a.sqrt(), k), dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
+    }
+    t.bands[t.active] = stage
+    t.active += 1
+}
+
+priv fn mix_add_bell(mut t: MixTone, p: std.json.DocNode, freq: str, level: str, width: str, center: f32, sr: f32) needs { Math, MixMath } {
+    let db = mix_param(p, level, 0.0, -18.0, 18.0)
+    if db == 0.0 { return }
+    let hz = mix_param(p, freq, center, 20.0, 22000.0)
+    let q = mix_param(p, width, 1.0, 0.15, 24.0)
+    let a = mix_db(db * 0.5)
+    let k = 1.0 / (a * q)
+    let c = mix_poles(mix_warp(hz, sr), k)
+    t.bands[t.active] = MixBand { poles: c, dry: 1.0, band: k * (a * a - 1.0) }
+    t.active += 1
+}
+
+priv fn mix_tone_init(mut t: MixTone, kind: u8, p: std.json.DocNode, sr: f32) needs { Math, MixMath } {
+    t.trim = mix_db(mix_param(p, "trim_db", 0.0, -18.0, 18.0))
+    if kind == MIX_FIELD {
+        t.channel = mix_param(p, "mode", 0.0, 0.0, 3.0).round().to_u8()
+        t.width = mix_param(p, "width_pct", 100.0, 0.0, 200.0) * 0.01
+        if mix_param(p, "bass_mono", 0.0, 0.0, 1.0) >= 0.5 {
+            mix_add_cut(mut t, mix_param(p, "mono_hz", 110.0, 30.0, 500.0), 1, true, sr)
+        }
+        return
+    }
+    t.channel = mix_param(p, "channel", 0.0, 0.0, 2.0).round().to_u8()
+    mix_add_cut(mut t, mix_param(p, "hp_hz", 80.0, 20.0, 2000.0), mix_param(p, "hp_slope", 0.0, 0.0, 2.0).round().to_u8(), true, sr)
+    mix_add_shelf(mut t, mix_param(p, "low_hz", 120.0, 30.0, 1000.0), mix_param(p, "low_db", 0.0, -15.0, 15.0), false, sr)
+    mix_add_bell(mut t, p, "bell1_hz", "bell1_db", "bell1_q", 250.0, sr)
+    mix_add_bell(mut t, p, "bell2_hz", "bell2_db", "bell2_q", 1200.0, sr)
+    mix_add_bell(mut t, p, "bell3_hz", "bell3_db", "bell3_q", 4500.0, sr)
+    mix_add_shelf(mut t, mix_param(p, "high_hz", 10000.0, 1000.0, 22000.0), mix_param(p, "high_db", 0.0, -15.0, 15.0), true, sr)
+    mix_add_cut(mut t, mix_param(p, "lp_hz", 16000.0, 500.0, 22000.0), mix_param(p, "lp_slope", 0.0, 0.0, 2.0).round().to_u8(), false, sr)
+}
+
+@inline
+priv fn mix_band_pass(mut b: MixBand, x: f32, channel: u64) -> f32 {
+    let v = mix_filter(mut b.state[channel], x, b.poles)
+    b.dry * x + b.band * v[1] + b.low * v[0]
+}
+
+priv fn mix_eq(mut t: MixTone, x: [f32; 2]) -> [f32; 2] {
+    if t.active == 0 && t.trim == 1.0 { return x }
+    if t.channel == 0 {
+        let y = x
+        for i in 0..t.active {
+            y[0] = mix_band_pass(mut t.bands[i], y[0], 0)
+            y[1] = mix_band_pass(mut t.bands[i], y[1], 1)
+        }
+        return [y[0] * t.trim, y[1] * t.trim]
+    }
+    let sign = if t.channel == 1 { 1.0f32 } else { -1.0f32 }
+    let original = (x[0] + sign * x[1]) * 0.5
+    let v = original
+    for i in 0..t.active { v = mix_band_pass(mut t.bands[i], v, 0) }
+    let delta = v * t.trim - original
+    [x[0] + delta, x[1] + sign * delta]
+}
+
+priv fn mix_field(mut t: MixTone, x: [f32; 2]) -> [f32; 2] {
+    if t.active == 0 && t.channel == 0 && t.width == 1.0 { return [x[0] * t.trim, x[1] * t.trim] }
+    let mid = 0.5 * (x[0] + x[1])
+    let side = 0.5 * (x[0] - x[1])
+    if t.active > 0 { side = mix_band_pass(mut t.bands[0], side, 0) }
+    side *= t.width
+    if t.channel == 1 { side = 0.0 }
+    if t.channel == 2 { mid = 0.0 }
+    if t.channel == 3 { side = -side }
+    [(mid + side) * t.trim, (mid - side) * t.trim]
+}
