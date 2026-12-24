@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Vocal Pop",
+    "file": "starter-pop.cadence",
+    "category": "Pop",
+    "about": "Lead and doubles over tines and synth. The lead clears space in the keys. Shared plate and echo."
+  },
+  {
+    "name": "Sub Club",
+    "file": "starter-club.cadence",
+    "category": "House",
+    "about": "Kick and tops on separate kits. The kick carves the sub; stabs and lead share a filtered delay."
+  },
+  {
+    "name": "Fast Breaks",
+    "file": "starter-breaks.cadence",
+    "category": "Drum and bass",
+    "about": "Tape kit with a parallel crush room. Metallic tops, a sliding bass and wide pads stay separate."
+  },
+  {
+    "name": "Pocket Soul",
+    "file": "starter-pocket.cadence",
+    "category": "Hip-hop",
+    "about": "Swing, electric piano and a dry bass. A dark room for the band, a short tape echo for the hook."
+  },
+  {
+    "name": "Indie Room",
+    "file": "starter-indie.cadence",
+    "category": "Acoustic",
+    "about": "Vocal and nylon guitar up front. Piano, bass and brushes share a small room with the duo."
+  },
+  {
+    "name": "Wide Score",
+    "file": "starter-score.cadence",
+    "category": "Cinematic",
+    "about": "Ambient score in 3/4. Felt piano and bells in front of bowed strings. Long hall and a drifting bloom."
+  }
+]
