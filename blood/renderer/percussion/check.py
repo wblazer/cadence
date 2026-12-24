@@ -100,6 +100,14 @@ def kit_checks(lib):
     short = hit(lib, {**patch, "params": {"kick_ms": 220}}, 36)
     long = hit(lib, {**patch, "params": {"kick_ms": 1250}}, 36)
     assert power(long[-9600:]) > 100 * power(short[-9600:])
+    clap = hit(lib, {**patch, "motion": 0, "params": {
+        "tail": 0.35, "snare_ms": 85, "room": 0, "clap_ms": 60,
+    }}, 39)
+    assert power(clap[5760:6720]) > 0.001
+    for a, b in [(69, 70), (70, 82), (51, 53), (49, 52)]:
+        x = hit(lib, patch, a, 0.8)
+        y = hit(lib, patch, b, 0.8)
+        assert power([v - w for v, w in zip(x, y)]) > 0.1 * power(x)
     with Renderer(lib, solo(patch), 48000) as r:
         r.note(46, 1)
         r.render(4800)
@@ -126,6 +134,14 @@ def chop_checks(lib):
         assert frame <= peak < frame + 8, (reverse, peak)
     layered = {**patch, "params": {**params, "map": 2}}
     assert any(hit(lib, layered, 36, 0.4)) and not any(hit(lib, layered, 36, 0.9))
+    cuts = {**params, "cut_1": 64, "cut_2": 10, "cut_3": 10, "cut_4": 100}
+    marked = {**patch, "params": cuts}
+    assert not any(hit(lib, marked, 36))
+    assert not any(hit(lib, marked, 38))
+    x = hit(lib, marked, 37)
+    assert 120 <= max(range(len(x)), key=lambda i: abs(x[i])) // 2 < 128
+    marked["params"] = {**cuts, "map": 2}
+    assert not any(hit(lib, marked, 60, 0.2)) and any(hit(lib, marked, 60, 0.5))
     assert not any(hit(lib, {"instrument": "chop"}, 60))
     for shot in [0, 1]:
         gated = {**patch, "release": 0.008, "params": {"shot": shot}}

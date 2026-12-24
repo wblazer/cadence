@@ -65,28 +65,48 @@ priv fn oxide_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid:
     e.fx.color[1] = push * (1.88 - weight * 1.76)
     e.makeup = (1.0 + 0.018 * drive) * MixMath.pow(10.0, output * 0.05)
     e.attack = mix_coeff(1.0 / (std.f32.TAU * 11.0), sr)
+    e.gain = 1.0 - MixMath.exp(-std.f32.TAU * (14400.0 / sr).min(0.35))
+    e.fx.polish = drive / (drive + 5.0)
+    let pole = MixMath.tan(std.f32.PI * 0.18)
+    e.fx.pre_filter = pole / (1.0 + pole)
+}
+
+@inline
+priv fn oxide_residual(a: f32, b: f32, norm: f32, offset: f32, bias: f32) -> f32 {
+    let integral = (a + b) / ((1.0 + a * a).sqrt() + (1.0 + b * b).sqrt())
+    norm * (integral - offset) - (0.5 * (a + b) - bias)
 }
 
 priv fn oxide(mut e: MixEffect, x: [f32; 2]) -> [f32; 2] {
     let result = [0.0f32; 2]
     for c in 0u64..2u64 {
-        let lp = lerp(e.h.low[c], x[c], e.low)
+        let soft = lerp(e.h.high[c], x[c], e.fx.pre_filter)
+        e.h.high[c] = flush(2.0 * soft - e.h.high[c])
+        let lp = lerp(e.h.low[c], soft, e.low)
         e.h.low[c] = flush(2.0 * lp - e.h.low[c])
-        let bands = [lp, x[c] - lp]
-        let residual = 0.0f32
+        let bands = [lp, soft - lp]
+        let early = 0.0f32
+        let late = 0.0f32
         for i in 0u64..2u64 {
             let gain = e.fx.color[i]
             if gain < 0.001 { continue }
             let at = 2 * c + i
             let a = bands[i] * gain + e.fx.bias
             let b = e.h.stages[at] * gain + e.fx.bias
-            let shape = (a + b) / ((1.0 + a * a).sqrt() + (1.0 + b * b).sqrt())
-            let sat_mid = e.fx.slope_trim * (shape - e.fx.offset) / gain
-            residual += sat_mid - 0.5 * (e.h.stages[at] + bands[i])
+            let mid = 0.5 * (a + b)
+            early += oxide_residual(b, mid, e.fx.slope_trim, e.fx.offset, e.fx.bias) / gain
+            late += oxide_residual(mid, a, e.fx.slope_trim, e.fx.offset, e.fx.bias) / gain
             e.h.stages[at] = bands[i]
         }
+        let k = 4 + 3 * c
+        let residual = 0.2 * late + 0.43 * early + 0.32 * e.h.stages[k] + 0.08 * e.h.stages[k + 1] - 0.03 * e.h.stages[k + 2]
+        e.h.stages[k + 2] = e.h.stages[k]
+        e.h.stages[k] = flush(late)
+        e.h.stages[k + 1] = flush(early)
         e.h.dc[c] = flush(lerp(e.h.dc[c], residual, e.attack))
-        result[c] = (x[c] + (residual - e.h.dc[c])) * e.makeup
+        let z = x[c] + (residual - e.h.dc[c])
+        e.h.damped[c] = flush(lerp(e.h.damped[c], z, e.gain))
+        result[c] = lerp(z, e.h.damped[c], e.fx.polish) * e.makeup
     }
     result
 }

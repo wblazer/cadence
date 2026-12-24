@@ -15,11 +15,21 @@ pub struct SpaceFX {
     spread: f32 = 0.0
     predelay: u64 = 0
     reflections: [u64; 14] = [0; 14]
+    bloom: [u64; 10] = [0; 10]
     early: f32 = 0.0
     late: f32 = 0.0
     scatter: [MixLine; 8] = [MixLine {}; 8]
     diffusion: f32 = 0.0
     loop_gain: [f32; 8] = [0.0; 8]
+    bass_delta: [f32; 8] = [0.0; 8]
+    bass: [f32; 8] = [0.0; 8]
+    crossover: f32 = 0.0
+    gate_level: f32 = 0.0
+    gate_duration: u64 = 0
+    gate_left: u64 = 0
+    gate_open: f32 = 0.0
+    gate_close: f32 = 0.0
+    gate: f32 = 0.0
     lengths: [f32; 8] = [0.0; 8]
     taps: [u64; 8] = [0; 8]
     phase: [f64; 8] = [0.0; 8]
@@ -38,6 +48,8 @@ pub struct SpaceFX {
     offset: f32 = 0.0
     slope_trim: f32 = 0.0
     color: [f32; 2] = [0.0; 2]
+    pre_filter: f32 = 0.0
+    polish: f32 = 0.0
 }
 
 priv fn space_kind(name: str) -> u8 {
@@ -53,7 +65,7 @@ priv fn space_kind(name: str) -> u8 {
 priv fn space_length(kind: u8, i: u64, sr: f32) -> u64 {
     if kind == SPACE_ATRIUM {
         if i < 8 { return (sr * 0.11).ceil().to_u64() + 4 }
-        if i < 10 { return (sr * 0.31).ceil().to_u64() + 4 }
+        if i < 10 { return (sr * 0.41).ceil().to_u64() + 4 }
         if i < 12 { return (sr * 0.06).ceil().to_u64() + 16 }
     }
     if i >= 2 { return 0 }
@@ -106,6 +118,9 @@ priv fn space_init(mut e: MixEffect, node: std.json.DocNode, sr: f32) -> bool ne
 
 priv fn space_reset(mut e: MixEffect) {
     if e.kind == SPACE_ATRIUM || e.kind == SPACE_SILK {
+        e.fx.bass = [0.0; 8]
+        e.fx.gate = 0.0
+        e.fx.gate_left = 0
         for i in 0u64..8u64 {
             e.fx.scatter[i].valid = 0
             e.fx.scatter[i].cursor = 0

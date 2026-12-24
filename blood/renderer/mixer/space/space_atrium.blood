@@ -4,12 +4,15 @@ priv fn atrium_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid
     let mode = space_choice(node, "mode", 1.0, 3.0, mut valid)
     let predelay = space_param(node, "predelay_ms", 24.0, 0.0, 200.0, mut valid)
     let decay = space_param(node, "decay_s", 1.8, 0.18, 12.0, mut valid)
+    let bass = space_param(node, "bass_time", 1.0, 0.35, 1.75, mut valid)
     let size = space_param(node, "size", 0.55, 0.0, 1.0, mut valid)
     let early = space_param(node, "early", 0.24, 0.0, 1.0, mut valid)
     let diffusion = space_param(node, "diffusion", 0.78, 0.0, 1.0, mut valid)
     let hp = space_param(node, "low_cut_hz", 160.0, 20.0, 1200.0, mut valid)
     let damping = space_param(node, "damping_hz", 7400.0, 600.0, 20000.0, mut valid)
     let motion = space_param(node, "motion", 0.32, 0.0, 1.0, mut valid)
+    let gate = space_param(node, "gate_ms", 0.0, 0.0, 1500.0, mut valid)
+    let threshold = space_param(node, "gate_db", -32.0, -72.0, 0.0, mut valid)
     let geometry: [f32; 4] = [0.58, 0.79, 1.0, 1.13]
     let walls: [f32; 4] = [0.66, 0.38, 1.0, 1.19]
     let scatter: [f32; 4] = [0.22, 0.4, 0.3, 0.47]
@@ -21,12 +24,24 @@ priv fn atrium_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid
     e.fx.diffusion = lerp(scatter[mode], 0.72, diffusion)
     e.fx.motion = motion * ms * scale * (if mode == 3 { 1.68f32 } else { 0.93f32 })
     e.first = mix_filter_coeff(hp, 1.41421356, sr)
+    let pole = MixMath.tan(std.f32.PI * 340.0 / sr)
+    e.fx.crossover = pole / (1.0 + pole)
+    if gate > 0.0 {
+        e.fx.gate_duration = ((predelay + gate) * ms).ceil().to_u64()
+        e.fx.gate_level = MixMath.pow(10.0, threshold * 0.05)
+        e.fx.gate_open = mix_coeff(0.001, sr)
+        e.fx.gate_close = mix_coeff(0.008, sr)
+    }
     e.low = 1.0 - MixMath.exp(-std.f32.TAU * damping / sr)
     e.gain = 1.0 - MixMath.exp(-std.f32.TAU * (damping * 1.45).min(20000.0) / sr)
     let er: [f32; 14] = [4.37, 8.83, 15.61, 20.17, 27.89, 38.27, 52.19, 5.13, 10.79, 13.43, 22.91, 32.33, 41.69, 48.01]
     for i in 0u64..14u64 {
         let d = ms * er[i] * walls[mode] * (0.55 + 0.9 * size)
         e.fx.reflections[i] = e.fx.predelay + d.round().to_u64()
+    }
+    let swell: [f32; 10] = [17.71, 46.13, 71.81, 97.13, 119.47, 23.43, 38.87, 66.53, 89.77, 113.33]
+    for i in 0u64..10u64 {
+        e.fx.bloom[i] = e.fx.predelay + (ms * swell[i] * scale).round().to_u64()
     }
     let lengths: [f32; 8] = [24.73, 28.97, 34.21, 38.71, 43.43, 49.91, 56.17, 61.73]
     let positions: [f32; 8] = [0.26, 0.46, 0.63, 0.31, 0.82, 0.57, 0.73, 0.38]
@@ -39,6 +54,7 @@ priv fn atrium_init(mut e: MixEffect, node: std.json.DocNode, sr: f32, mut valid
         let g = MixMath.exp(-6.90775528 * d / (sr * decay))
         e.fx.lengths[i] = d
         e.fx.loop_gain[i] = g
+        e.fx.bass_delta[i] = MixMath.exp(-6.90775528 * d / (sr * (bass * decay).min(12.0))) - g
         total += 1.0 - g * g
         let position = if mode == 3 { 0.58 + positions[i] * 0.45 } else { positions[i] }
         e.fx.taps[i] = (d * position).round().to_u64()
@@ -81,6 +97,14 @@ priv fn atrium_walls(mut e: MixEffect, mut mem: [f32], x: [f32; 2], mut feed: [f
         let j = 0.15 * mix_tap(near, mem, e.fx.reflections[k + 6])
         early[c] = a + b - d + f - g + h - j
         let v = 0.86 * mix_tap(near, mem, e.fx.predelay) + 0.48 * early[c]
+        if e.fx.mode == 3 {
+            let t = c * 5
+            v = 0.15 * v + 0.21 * mix_tap(near, mem, e.fx.bloom[t])
+            v -= 0.32 * mix_tap(far, mem, e.fx.bloom[t + 1])
+            v += 0.44 * mix_tap(near, mem, e.fx.bloom[t + 2])
+            v -= 0.51 * mix_tap(far, mem, e.fx.bloom[t + 3])
+            v += 0.62 * mix_tap(near, mem, e.fx.bloom[t + 4])
+        }
         let start = c * 4
         let depth = e.fx.diffusion
         v = atrium_scatter(mut e.fx.scatter[start], mut mem, v, depth)
@@ -125,7 +149,9 @@ priv fn atrium(mut e: MixEffect, mut mem: [f32], x: [f32; 2]) -> [f32; 2] {
         e.h.stages[i] += e.h.poles[i]
         let y = flush(lerp(e.h.damped[i], v, e.low))
         e.h.damped[i] = y
-        looped[i] = y * e.fx.loop_gain[i]
+        let bass = lerp(e.fx.bass[i], y, e.fx.crossover)
+        e.fx.bass[i] = flush(2.0 * bass - e.fx.bass[i])
+        looped[i] = y * e.fx.loop_gain[i] + bass * e.fx.bass_delta[i]
         taps[i] = mix_tap(e.lines[i], mem, e.fx.taps[i])
     }
     let rotated = atrium_matrix(looped)
@@ -138,5 +164,16 @@ priv fn atrium(mut e: MixEffect, mut mem: [f32], x: [f32; 2]) -> [f32; 2] {
     let z = e.h.damped
     let left = taps[0] + taps[3] - taps[4] + taps[7] + 0.62 * (z[1] - z[2] + z[5] + z[6])
     let right = taps[1] - taps[2] + taps[5] - taps[6] + 0.62 * (z[0] + z[3] - z[4] - z[7])
-    [e.fx.early * early[0] + e.fx.late * left, e.fx.early * early[1] + e.fx.late * right]
+    let gain = 1.0f32
+    if e.fx.gate_duration != 0 {
+        if mix_peak(x) >= e.fx.gate_level { e.fx.gate_left = e.fx.gate_duration }
+        if e.fx.gate_left != 0 {
+            e.fx.gate_left -= 1
+            e.fx.gate = lerp(e.fx.gate, 1.0, e.fx.gate_open)
+        } else {
+            e.fx.gate = flush(lerp(e.fx.gate, 0.0, e.fx.gate_close))
+        }
+        gain = e.fx.gate
+    }
+    [gain * (e.fx.early * early[0] + e.fx.late * left), gain * (e.fx.early * early[1] + e.fx.late * right)]
 }
