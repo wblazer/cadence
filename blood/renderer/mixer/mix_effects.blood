@@ -26,6 +26,7 @@ priv const MIX_BUS: u8 = 18
 priv const MIX_DYNAMIC: u8 = 19
 priv const MIX_CLIP: u8 = 20
 priv const MIX_LIMIT: u8 = 21
+priv const MIX_AMP: u8 = 22
 priv const MIX_SPATIAL: u8 = 64
 
 @repr(C)
@@ -98,6 +99,7 @@ pub struct MixEffect {
     motion_hp: bool = false
     tone_stack: MixTone = MixTone {}
     dynamics: MixDynamics = MixDynamics {}
+    amp: MixAmp = MixAmp {}
     fx: SpaceFX = SpaceFX {}
     tap_gain: f32 = -1.0
     tap_wet: f32 = 0.0
@@ -214,6 +216,7 @@ priv fn mix_clear(mut e: MixEffect) {
         e.lines[i].valid = 0
     }
     if e.kind >= MIX_SPATIAL { space_reset(mut e) }
+    if e.kind == MIX_AMP { amp_clear(mut e) }
     if e.kind == MIX_EQ || e.kind == MIX_FIELD { mix_tone_reset(mut e.tone_stack) }
     if e.kind == MIX_BUS || e.kind == MIX_DYNAMIC || e.kind == MIX_LIMIT { mix_dynamics_reset(mut e.dynamics) }
 }

@@ -1,0 +1,99 @@
+{
+  "devices": [
+    {
+      "type": "instrument",
+      "kind": "coil",
+      "name": "Coil",
+      "category": "Guitar",
+      "about": "Dry electric strings. Morph blends neck to bridge, Tone and Resonance shape the pickup. Width spreads a paired course. Motion adds vibrato. Overlap to slide in Legato. Try Amp & Cab after Coil.",
+      "common": ["attack", "decay", "sustain", "release", "tone", "resonance", "morph", "motion", "width", "lfo_rate"],
+      "params": [
+        {"group":"Pick","key":"stroke","name":"Stroke","min":0,"max":3,"step":1,"default":0,"unit":"","choices":["Auto","Down","Up","Fingers"]},
+        {"group":"Pick","key":"pluck_pct","name":"From bridge","min":5,"max":38,"default":16,"unit":"%"},
+        {"group":"Pick","key":"pick","name":"Hardness","min":0,"max":1,"default":0.58,"unit":""},
+        {"group":"Pick","key":"palm","name":"Palm mute","min":0,"max":1,"default":0.08,"unit":""},
+        {"group":"Pick","key":"ring_s","name":"Ring","min":0.5,"max":16,"default":7.5,"unit":"s","scale":"log"},
+        {"group":"Play","key":"touch","name":"Velocity","min":0,"max":1,"default":0.8,"unit":""},
+        {"group":"Play","key":"mode","name":"Voices","min":0,"max":2,"step":1,"default":0,"unit":"","choices":["Poly","Mono","Legato"]},
+        {"group":"Play","key":"glide_ms","name":"Glide","min":0,"max":1500,"default":55,"unit":"ms"},
+        {"group":"Output","key":"level_db","name":"Level","min":-24,"max":12,"default":0,"unit":"dB"}
+      ]
+    },
+    {
+      "type": "effect",
+      "kind": "amp",
+      "name": "Amp & Cab",
+      "category": "Color",
+      "about": "Drive pushes two gain stages. Tight trims lows before breakup, Sag softens the bloom. Move the mic from center to edge for less bite.",
+      "params": [
+        {"group":"Amp","key":"drive_db","name":"Drive","min":-12,"max":42,"default":10,"unit":"dB"},
+        {"group":"Amp","key":"tight","name":"Tight","min":0,"max":1,"default":0.36,"unit":""},
+        {"group":"Amp","key":"sag","name":"Sag","min":0,"max":1,"default":0.36,"unit":""},
+        {"group":"Tone","key":"bass_db","name":"Bass","min":-12,"max":12,"default":0,"unit":"dB"},
+        {"group":"Tone","key":"mid_db","name":"Mid","min":-12,"max":12,"default":0,"unit":"dB"},
+        {"group":"Tone","key":"treble_db","name":"Treble","min":-12,"max":12,"default":0,"unit":"dB"},
+        {"group":"Speaker","key":"cab","name":"Cabinet","min":0,"max":2,"step":1,"default":0,"unit":"","choices":["Open","Closed","Bass"]},
+        {"group":"Speaker","key":"mic_pct","name":"Mic to edge","min":0,"max":100,"default":35,"unit":"%"},
+        {"group":"Output","key":"level_db","name":"Level","min":-24,"max":12,"default":0,"unit":"dB"}
+      ]
+    }
+  ],
+  "presets": [
+    {"name":"Honey Neck","category":"Guitar","patch":{
+      "instrument":"coil","attack":0.0026,"decay":0.41,"sustain":0.87,"release":0.22,"tone":0.56,"resonance":0.21,"morph":0.08,"width":0.19,"motion":0.09,"lfo_rate":4.9,
+      "params":{"stroke":3,"pluck_pct":25,"pick":0.47,"palm":0.075,"ring_s":8,"touch":0.9}
+    }},
+    {"name":"Single Glass","category":"Guitar","patch":{
+      "instrument":"coil","attack":0.0011,"decay":0.32,"sustain":0.79,"release":0.16,"tone":0.84,"resonance":0.58,"morph":0.69,"width":0.24,"motion":0.07,"lfo_rate":5.1,
+      "params":{"stroke":0,"pluck_pct":15,"pick":0.73,"palm":0.05,"ring_s":8.4,"touch":0.85}
+    }},
+    {"name":"Palm Snap","category":"Guitar","patch":{
+      "instrument":"coil","attack":0.0009,"decay":0.145,"sustain":0.74,"release":0.072,"tone":0.88,"resonance":0.48,"morph":0.78,"width":0.12,"motion":0,"lfo_rate":5,
+      "params":{"stroke":0,"pluck_pct":11,"pick":0.88,"palm":0.59,"ring_s":4.7,"touch":0.76,"level_db":2}
+    }},
+    {"name":"Twin Steel","category":"Guitar","patch":{
+      "instrument":"coil","attack":0.0012,"decay":0.43,"sustain":0.89,"release":0.115,"tone":0.78,"resonance":0.35,"morph":0.86,"width":1,"motion":0.09,"lfo_rate":4.3,
+      "params":{"stroke":1,"pluck_pct":12,"pick":0.79,"palm":0.17,"ring_s":10.5,"touch":0.65}
+    }},
+    {"name":"Wire Slide","category":"Guitar","patch":{
+      "instrument":"coil","attack":0.002,"decay":0.48,"sustain":0.96,"release":0.24,"tone":0.71,"resonance":0.4,"morph":0.45,"width":0.33,"motion":0.36,"lfo_rate":5.6,
+      "params":{"stroke":0,"pluck_pct":19,"pick":0.54,"palm":0.01,"ring_s":13,"touch":0.86,"mode":2,"glide_ms":68}
+    }},
+    {"name":"Velvet Flats","category":"Bass","patch":{
+      "instrument":"coil","attack":0.0039,"decay":0.45,"sustain":0.89,"release":0.14,"tone":0.42,"resonance":0.24,"morph":0.09,"width":0,"motion":0.04,"lfo_rate":4.3,
+      "params":{"stroke":3,"pluck_pct":32,"pick":0.28,"palm":0.14,"ring_s":8.2,"touch":0.76,"mode":2,"glide_ms":44}
+    }},
+    {"name":"Iron Bass","category":"Bass","patch":{
+      "instrument":"coil","attack":0.0015,"decay":0.34,"sustain":0.85,"release":0.106,"tone":0.78,"resonance":0.35,"morph":0.39,"width":0.04,"motion":0,"lfo_rate":5,
+      "params":{"stroke":1,"pluck_pct":19,"pick":0.74,"palm":0.09,"ring_s":10,"touch":0.69,"mode":1,"glide_ms":0}
+    }},
+    {"name":"Nickel Pop","category":"Bass","patch":{
+      "instrument":"coil","attack":0.0008,"decay":0.21,"sustain":0.65,"release":0.088,"tone":0.98,"resonance":0.63,"morph":0.55,"width":0.12,"motion":0.04,"lfo_rate":5.3,
+      "params":{"stroke":2,"pluck_pct":23,"pick":0.99,"palm":0.27,"ring_s":6,"touch":0.93,"mode":1,"glide_ms":0,"level_db":1.4}
+    }}
+  ],
+  "chains": [
+    {"name":"Guitar · Sunroom","category":"Guitar","effects":[
+      {"kind":"amp","params":{"drive_db":-5,"bass_db":0.6,"mid_db":1.1,"treble_db":1.5,"tight":0.19,"sag":0.42,"cab":0,"mic_pct":46,"level_db":-1.5}},
+      {"kind":"atrium","mix":0.115,"params":{"mode":0,"predelay_ms":12,"decay_s":0.78,"size":0.36,"early":0.58,"low_cut_hz":210,"damping_hz":6100,"motion":0.08,"width":0.9}}
+    ]},
+    {"name":"Guitar · Hot Wire","category":"Guitar","effects":[
+      {"kind":"amp","params":{"drive_db":17,"bass_db":-0.8,"mid_db":2.3,"treble_db":2,"tight":0.47,"sag":0.46,"cab":0,"mic_pct":25,"level_db":1.3}}
+    ]},
+    {"name":"Guitar · Stack","category":"Guitar","effects":[
+      {"kind":"amp","params":{"drive_db":32,"bass_db":1.3,"mid_db":-0.8,"treble_db":2.6,"tight":0.78,"sag":0.21,"cab":1,"mic_pct":38,"level_db":-3.7}},
+      {"kind":"stereo_field","params":{"bass_mono":1,"mono_hz":130,"width_pct":115}}
+    ]},
+    {"name":"Guitar · Long Burn","category":"Guitar","effects":[
+      {"kind":"amp","params":{"drive_db":26,"bass_db":-0.6,"mid_db":3.7,"treble_db":0.8,"tight":0.56,"sag":0.69,"cab":1,"mic_pct":66,"level_db":0.9}},
+      {"kind":"atrium","mix":0.16,"params":{"mode":1,"predelay_ms":37,"decay_s":1.48,"low_cut_hz":290,"damping_hz":4650,"width":0.91,"duck":0.36}}
+    ]},
+    {"name":"Bass · Velvet Box","category":"Bass","effects":[
+      {"kind":"amp","params":{"drive_db":8,"bass_db":1.9,"mid_db":0.8,"treble_db":-0.7,"tight":0.06,"sag":0.28,"cab":2,"mic_pct":63,"level_db":-1.6}},
+      {"kind":"bus_comp","params":{"threshold_db":-16,"ratio":2.7,"attack_ms":21,"release_ms":105,"key_hz":32,"knee_db":6,"range_db":4,"makeup_db":1}}
+    ]},
+    {"name":"Bass · Teeth","category":"Bass","effects":[
+      {"kind":"amp","mix":0.7,"params":{"drive_db":23,"bass_db":0.6,"mid_db":3.2,"treble_db":2.5,"tight":0.23,"sag":0.27,"cab":2,"mic_pct":33,"level_db":1.6}}
+    ]}
+  ]
+}

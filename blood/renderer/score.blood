@@ -101,7 +101,7 @@ priv fn instrument(name: str) -> u32 {
         "keys" => 1, "sub" => 2, "bass" => 3, "pluck" => 4,
         "pad" => 5, "lead" => 6, "bell" => 7, "synth" => 8,
         "kit" => 9, "sampler" => 10, "alloy" => 11, "chop" => 12,
-        "arc" => ARC, "ember" => EMBER, "felt" => FELT, _ => 0,
+        "arc" => ARC, "ember" => EMBER, "felt" => FELT, "coil" => COIL, _ => 0,
     }
 }
 

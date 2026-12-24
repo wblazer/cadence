@@ -1,0 +1,192 @@
+namespace cadence_sound
+
+@repr(C)
+@derive(Copy)
+pub struct CoilPatch {
+    stroke: u32 = 0
+    contact: f32 = 0.0
+    edge: f32 = 0.0
+    palm: f32 = 0.0
+    ring: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CoilMode {
+    phase: f32 = 0.0
+    speed: f32 = 0.0
+    split: f32 = 0.0
+    spread: f32 = 0.0
+    neck: f32 = 0.0
+    bridge: f32 = 0.0
+    gain: f32 = 0.0
+    lift: f32 = 0.0
+    loss: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CoilString {
+    modes: [CoilMode; 24] = [CoilMode {}; 24]
+    seed: u32 = 0
+    tension: f32 = 0.0
+    scrape: f32 = 0.0
+    fret: f32 = 0.0
+    hammer: f32 = 0.0
+    contact: f32 = 0.0
+    rate: f32 = 0.0
+    slip: f32 = 0.0
+    split: f32 = 0.0
+    wander: f32 = 0.0
+    bridge: f32 = 0.0
+    neck: f32 = 0.0
+}
+
+priv fn coil_patch(o: std.json.DocNode) -> CoilPatch {
+    CoilPatch {
+        stroke: clamp(real(o, "stroke", 0.0), 0.0, 3.0).round().to_u32(),
+        contact: 0.01 * clamp(real(o, "pluck_pct", 16.0), 5.0, 38.0),
+        edge: clamp(real(o, "pick", 0.58), 0.0, 1.0),
+        palm: clamp(real(o, "palm", 0.08), 0.0, 1.0),
+        ring: clamp(real(o, "ring_s", 7.5), 0.5, 16.0),
+    }
+}
+
+priv fn coil_start(mut v: InstrumentVoice, a: Instrument, hit: Note, step: f32, sr: f32, elapsed: f64, live: bool) needs { Math, Dsp } {
+    let c = a.coil
+    let odd = if live { (hit.seed & 1) != 0 } else { (hit.id & 1) != 0 }
+    let up = c.stroke == 2 || (c.stroke == 0 && odd)
+    let finger = c.stroke == 3
+    let sign = if up { -1.0f32 } else { 1.0f32 }
+    let velocity = lerp(0.72, hit.velocity, a.touch)
+    let seed = std.num.max(hit.seed, 1)
+    let edge = c.edge * (if finger { 0.36 } else { 1.0 })
+    let palm = c.palm * c.palm * (1.16 - 0.32 * velocity)
+    let hz = step * sr
+    let neck = 0.214 + 0.095 * hz / (hz + 285.0)
+    let bridge = 0.054 + 0.041 * hz / (hz + 350.0)
+    let contact = c.contact * (1.0 + 0.062 * random_sample(mut seed) + (if up { -0.13 } else if finger { 0.12 } else { 0.0 }))
+    let age = elapsed.to_f32()
+    let chirp = 0.001 + velocity * velocity * (0.002 + edge * 0.012 + 0.009 * palm)
+    let snap = clamp((velocity - 0.72) * 4.1, 0.0, 1.0)
+    let force = (0.38 + 0.82 * velocity) * (0.23 + edge) * (if up { 1.12 } else { 1.0 })
+    let slip = 1.1 + 0.47 * random_sample(mut seed)
+    let speed = 1.0 + 0.00061 * random_sample(mut seed)
+    let stretch = 0.000014 + 0.000044 * hz / (hz + 155.0)
+    let scale = 0.3 * sign * (if up { 0.94 } else { 1.0 })
+    let scrape = (0.014 + 0.094 * edge + 0.058 * snap) * force * (if finger { 0.48 } else { 1.0 })
+    let s = CoilString {
+        seed: hit.seed, tension: chirp, scrape: scrape * (sr / 48000.0).sqrt(),
+        fret: (0.08 + 0.36 * snap) * force * edge * sign,
+        contact: (0.00032 - 0.00015 * edge) * sr,
+        slip: slip, split: Dsp.exponential(-age / 0.135), rate: Dsp.exponential(-1.0 / (0.135 * sr)),
+        wander: 0.63 + 0.19 * random_sample(mut seed),
+    }
+    v.rate = Dsp.exponential(-1.0 / (0.034 * sr))
+    v.fall = Dsp.exponential(-age / 0.034)
+    let cycles = (elapsed + (chirp * 0.034 * (1.0 - v.fall)).to_f64()) * hz.to_f64() * speed.to_f64()
+    let aperture = if finger { 0.054f32 } else { 0.024f32 }
+    let hardness = 0.34 + 0.78 * force
+    let decay = 6.907755 / c.ring
+    for i in 0..24 {
+        let n = (i + 1).to_f32()
+        let partial = n * (1.0 + stretch * (n * n - 1.0)).sqrt()
+        let khz = 0.001 * hz * partial
+        let k = 0.5 * n
+        let pluck = sine(contact * k) / (n * n.sqrt())
+        let tilt = (n - 1.0) * aperture / hardness
+        let area = 1.0 / (1.0 + tilt * tilt)
+        let field = pluck * area * lerp(1.0, hardness, (n - 1.0) / (n + 1.0))
+        let b = field * sine(bridge * k)
+        let r = field * sine(neck * k)
+        s.bridge += b*b
+        s.neck += r*r
+        let loss = decay * (1.0 + 0.085 * (n - 1.0) + 0.57 * khz + 0.59 * khz * khz)
+            + palm * (20.0 + 7.0 * n + 17.0 * khz)
+        let scatter = random_sample(mut seed)
+        let offset = 0.042 * (n - 1.0).min(5.0) * scatter + sign * 0.0035 * n
+        let phase = (cycles * partial.to_f64()).fract().to_f32() + offset
+        s.modes[i] = CoilMode {
+            phase: wrap(phase), speed: partial * speed,
+            split: (0.066 * n).min(0.26) * (0.87 + 0.35 * random_sample(mut seed)),
+            spread: (0.165 * n).min(1.0) * random_sample(mut seed),
+            neck: r, bridge: b, gain: Dsp.exponential(-age * loss), loss: Dsp.exponential(-loss / sr),
+        }
+    }
+    s.bridge = scale / s.bridge.sqrt()
+    s.neck = scale / s.neck.sqrt()
+    v.bridge[0].coeffs = coefficients(208.0, 0.51, sr)
+    v.bridge[1].coeffs = coefficients(208.0, 0.51, sr)
+    v.bridge[2].coeffs = coefficients(1280.0 + 2400.0 * edge, 0.79, sr)
+    v.bridge[3].coeffs = v.bridge[2].coeffs
+    v.string = s
+}
+
+priv fn coil_control(mut p: Player, a: Instrument, sr: f32) needs { Math, Dsp } {
+    let m = p.target
+    let velocity = a.touch * (m.velocity - 0.72)
+    let corner = 615.0 * Math.exp2(3.35 * m.tone + 0.48 * velocity + 0.32 * m.morph - 0.47 * a.coil.palm)
+    let c = coefficients(corner.min(0.39 * sr), 1.54 - 1.13 * m.resonance, sr)
+    p.a.a1 = c[0]
+    p.a.a2 = c[1]
+    p.a.a3 = c[2]
+    if p.tick == 0 { p.sound.poles = c }
+    if p.sound.string.seed != p.hit.seed {
+        p.sound.string.seed = p.hit.seed
+        let hammer = (0.25 + 0.34 * m.velocity) * (1.0 - 0.58 * a.coil.palm)
+        for i in 0..24 {
+            let mode = p.sound.string.modes[i]
+            let g = mode.gain * (1.0 - mode.lift * p.sound.string.hammer)
+            let renewed = g.max(hammer / (1.0 + 0.39 * i.to_f32()))
+            p.sound.string.modes[i].gain = renewed
+            p.sound.string.modes[i].lift = 1.0 - g / renewed
+        }
+        p.sound.string.hammer = 1.0
+    }
+}
+
+priv fn coil_play(mut v: InstrumentVoice, part: Part, m: Target, mut voice: Voice, dt: f32) -> [f32; 2] {
+    let k = m.smooth
+    v.poles[0] = lerp(v.poles[0], part.a1, k)
+    v.poles[1] = lerp(v.poles[1], part.a2, k)
+    v.poles[2] = lerp(v.poles[2], part.a3, k)
+    let rate = dt * (1.0 + v.fall * v.string.tension + 0.009 * v.lfo * v.motion * (1.0 - v.fall))
+    let bridge = v.morph * v.string.bridge
+    let neck = (1.0 - v.morph) * v.string.neck
+    let wander = sine(voice.phase + v.string.wander)
+    let splay = (1.0 - v.string.split) * v.string.slip + 0.117 * wander
+    v.string.split = flush(v.string.split * v.string.rate)
+    let left = 0.0f32
+    let right = 0.0f32
+    for i in 0..24 {
+        let mode = v.string.modes[i]
+        let step = rate * mode.speed
+        let phase = wrap(mode.phase + step)
+        v.string.modes[i].phase = phase
+        v.string.modes[i].gain = flush(mode.gain * mode.loss)
+        if step >= 0.48 || mode.gain == 0.0 { continue }
+        let a = (neck * mode.neck + bridge * mode.bridge) * mode.gain * band_limit(step) * (1.0 - mode.lift * v.string.hammer)
+        let split = v.width * (mode.split * splay + mode.spread * (0.24 + 0.042 * wander))
+        left += a * sine(phase)
+        right += a * sine(phase + split)
+    }
+    v.string.hammer = flush(v.string.hammer * (1.0 - k))
+    let pick = v.string.scrape * voice.fall[2]
+    let area = rate * v.string.contact.max(3.5)
+    let spot = (wrap(v.string.modes[0].phase + 0.27) - 0.5) / area.max(0.00001)
+    let tap = (1.0 - spot * spot).max(0.0)
+    let fret = v.string.fret * tap * tap * v.fall * band_limit(area)
+    let n = random_sample(mut voice.rng)
+    let pair = lerp(n, random_sample(mut voice.rng), v.width)
+    let frame = [
+        left + band_limit(rate) * felt_box(mut v.bridge[2], n * pick + fret),
+        right + band_limit(rate) * felt_box(mut v.bridge[3], pair * pick + fret),
+    ]
+    let compensation = (1.0 + 0.59 * v.morph * (1.0 - v.morph)) * (1.0 - 0.3 * v.peak * v.peak)
+    for ch in 0..2 {
+        let x = frame[ch] + 0.071 * felt_box(mut v.bridge[ch], frame[ch])
+        let response = arc_pole(mut v.band[ch], mut v.low[ch], x, v.poles, 0, 0.0)
+        frame[ch] = response * compensation
+    }
+    frame
+}

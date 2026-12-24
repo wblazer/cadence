@@ -156,6 +156,7 @@ priv fn mix_insert(mut e: MixEffect, mut mem: [f32], curves: [f32], x: [f32; 2],
             y = mix_compress(mut e.dynamics, x, key)
         },
         MIX_CLIP => { y = mix_clip(e.dynamics, x) },
+        MIX_AMP => { y = amp_play(mut e, x) },
         MIX_LIMIT => {
             e.tap_wet = wet
             y = mix_limit(mut e.dynamics, x)
