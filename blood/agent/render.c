@@ -45,6 +45,10 @@ float cadence_agent_last(uintptr_t r, float *tracks, size_t samples, float *duck
     return cadence_renderer_last((CadenceRenderer *)r, tracks, duck, samples / 2 < count ? samples / 2 : count);
 }
 
+size_t cadence_agent_reductions(uintptr_t r, float *gains, size_t count) {
+    return cadence_renderer_reductions((CadenceRenderer *)r, count ? gains : NULL, count);
+}
+
 extern int32_t cadence_agent_measure(uintptr_t, const uint8_t *, size_t, uint8_t *, size_t);
 
 struct Worker {

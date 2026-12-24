@@ -143,6 +143,44 @@ priv fn agent_wav(mono: [f32]) -> std.bytes.Bytes {
     wav
 }
 
+priv fn agent_gr_rack(rack: str, mut slots: u64) -> str {
+    let devices: Vec<str> = []
+    let inserts = j_items(j_get(rack,"inserts"))
+    for i in 0u64..inserts.len() {
+        let kind = j_str(inserts[i],"kind")
+        if kind != "bus_comp" && kind != "dynamic_eq" && kind != "peak_limit" { continue }
+        let scope = "full"
+        if kind == "dynamic_eq" {
+            let mode = j_f64(j_get(inserts[i],"params"),"mode").round()
+            if mode == 0.0 { scope = "band" }
+            if mode == 1.0 { scope = "high" }
+        }
+        devices.push("{\"tap\":${slots+i},\"index\":$i,\"kind\":\"$kind\",\"scope\":\"$scope\"}")
+    }
+    slots += inserts.len()
+    j_array(devices)
+}
+
+priv fn agent_gr_read(rack: str, gains: [f32]) -> str {
+    let devices: Vec<str> = []
+    for slot in j_items(rack) {
+        let gain = gains[j_u64(slot,"tap")]
+        let reduction = if gain < 0.0 { "null" } else { agent_round(20.0*(1.0/gain.to_f64().max(0.000001)).log10()) }
+        devices.push(j_set(j_set(slot,"tap",""),"peak_reduction_db",reduction))
+    }
+    j_array(devices)
+}
+
+priv fn agent_gr_section(row: str, rack: str, tracks: Vec<str>, first: u64, last: u64, gains: [f32]) -> str {
+    let strips: Vec<str> = []
+    for i in first..last {
+        let slots = j_get(tracks[i],"gr")
+        if slots == "[]" { continue }
+        strips.push("{\"id\":${j_u64(tracks[i],"id")},\"insert_gr\":${agent_gr_read(slots,gains)}}")
+    }
+    j_set(j_set(row,"insert_gr",agent_gr_read(rack,gains)),"track_gr",j_array(strips))
+}
+
 priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO } {
     let tracks = j_items(j_get(payload,"tracks"))
     let start = j_f64(payload,"start")
@@ -182,6 +220,15 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     if exact && from+count > 28800000 { return Reply { error: "Exact scans must end by 10 minutes. Choose a shorter range or exact:false for a bounded pre-roll." } }
     let sections = agent_sections(handle,j_f64(payload,"section_beats"),start,end,from,from+count)
     if sections.error != "" { return Reply { error: sections.error } }
+    let rack = j_get(payload,"gr")
+    let slots = j_u64(payload,"gr_slots")
+    let minima = std.buf.filled<f32>(slots,-1.0)
+    let gr = std.buf.slice_mut<f32>(mut minima,0,slots)
+    let readings = std.buf.filled<f32>(slots,-1.0)
+    let block_gr = std.buf.slice_mut<f32>(mut readings,0,slots)
+    if slots > 0 && AgentIO.reductions(handle,mut gr[0..0]) != slots {
+        return Reply { error: "Unexpected renderer insert count" }
+    }
     let warm = if !exact && from > 576000 { 576000u64 } else { from }
     if from > warm { AgentIO.seek(handle,AgentIO.beat(handle,(from-warm).to_f64()/48000.0)) }
     AgentIO.play(handle)
@@ -192,6 +239,9 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
         let frames = if remaining > 256 { 256u64 } else { remaining }
         AgentIO.render(handle,mut scratch[0..frames*2])
         remaining -= frames
+    }
+    if slots > 0 && AgentIO.reductions(handle,mut gr[0..0]) != slots {
+        return Reply { error: "Could not reset insert meters" }
     }
     let channels = std.buf.filled<f32>(n*2,0.0)
     let gains = std.buf.filled<f32>(n,1.0)
@@ -212,13 +262,14 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     let before: f32 = 0.0
     let block_start = 0u64
     let block_end = 0u64
+    let gr_end = if slots > 0 && sections.enabled { sections.frames[1]-from } else { count }
     let tap_l = 0.0f32
     let tap_r = 0.0f32
     for i in 0u64..count {
         if (i&4095) == 0 && AgentIO.cancelled() != 0 { return Reply { error: "Scan cancelled" } }
         if i == block_end {
             block_start = i
-            block_end = if master_only { std.num.min(i+256,count) } else { i+1 }
+            block_end = if master_only { std.num.min(i+256,gr_end) } else { i+1 }
             AgentIO.render(handle,mut scratch[0..(block_end-i)*2])
         }
         if !master_only {
@@ -248,6 +299,22 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
         agent_bands(mut power,mut low_r,mut high_r,right)
         agent_analyse_frame(mut metrics,i,left,right)
         if sections.enabled { agent_section_frame(mut sections,from+i,left,right) }
+        if slots > 0 && i+1 == gr_end {
+            if AgentIO.reductions(handle,mut block_gr) != slots {
+                return Reply { error: "Could not read insert meters" }
+            }
+            for k in 0u64..slots {
+                let gain = block_gr[k]
+                if gain == -1.0 { continue }
+                if !(gain >= 0.0 && gain <= 1.0) { return Reply { error: "Invalid insert gain" } }
+                if gr[k] < 0.0 || gain < gr[k] { gr[k] = gain }
+            }
+            if sections.enabled {
+                let index = sections.rows.len()-1
+                sections.rows[index] = agent_gr_section(sections.rows[index],rack,tracks,first,last,block_gr)
+                if gr_end < count { gr_end = sections.frames[index+2]-from }
+            }
+        }
         if left.abs() >= 1.0 { clipped += 1 }
         if right.abs() >= 1.0 { clipped += 1 }
         if audio {
@@ -270,7 +337,8 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
         let image = AgentImage { l: level.left, r: level.right, cross: level.cross }
         let total = image.l+image.r
         let pct = if total <= 1e-15 { "null" } else { agent_round(((bass.l+bass.r)/total).min(1.0)*100.0) }
-        let detail = if source.is_empty() { "" } else { ",\"duck_source\":$source,\"max_reduction_db\":${agent_number((-agent_db(level.gain.to_f64())).max(0.0))}" }
+        let detail = if source.is_empty() { "" } else { ",\"duck_source\":$source,\"reduction_source\":\"routing.duck\",\"max_reduction_db\":${agent_number((-agent_db(level.gain.to_f64())).max(0.0))}" }
+        detail.push(",\"insert_gr\":${agent_gr_read(j_get(tracks[i],"gr"),gr)}")
         detail.push(",\"correlation\":${agent_correlation(image)},\"bass_pct\":$pct")
         if focus == 0 {
             detail.push(",\"crest_db\":${agent_crest(level.peak,total,count)},\"mono_delta_db\":${agent_mono(image)},\"bass_correlation\":${agent_correlation(bass)}")
@@ -294,6 +362,7 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     }
     let analysis = "{\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"beats\":${agent_number(end-start)},\"start_frame\":$from,\"end_frame\":${from+count-tail},\"duration_seconds\":${agent_number(count.to_f64()/48000.0)},\"frames\":$count,\"sample_rate\":48000,\"truncated\":${requested_end > end+1e-9},\"preroll_seconds\":${agent_number(warm.to_f64()/48000.0)},\"tail_frames\":$tail"
     if sections.enabled { analysis.push(",\"sections\":${j_array(sections.rows)}") }
+    analysis.push(",\"insert_gr\":${agent_gr_read(rack,gr)}")
     let image = AgentImage { l: master.left, r: master.right, cross: master.cross }
     let pre = if master_only { "null" } else { agent_number(agent_db(before.to_f64())) }
     let overload = if master_only { "null" } else { "$hot" }
@@ -413,10 +482,22 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, Impo
         return Reply { error: "Offline renderer: $issue" }
     }
     let tracks: Vec<str> = []
-    if !master_only {
-        for track in j_items(j_get(project,"tracks")) { tracks.push(agent_pick(track,"name id routing")) }
+    let slots = 0u64
+    let capture = false
+    for track in j_items(j_get(project,"tracks")) {
+        if master_only || (focus != 0 && j_u64(track,"id") != focus) {
+            slots += j_items(j_get(track,"inserts")).len()
+            if !master_only { tracks.push(agent_pick(track,"id")) }
+        } else {
+            let rack = agent_gr_rack(track,mut slots)
+            if rack != "[]" { capture = true }
+            tracks.push(j_set(agent_pick(track,"name id routing"),"gr",rack))
+        }
     }
+    let rack = agent_gr_rack(project,mut slots)
+    if !capture && rack == "[]" { slots = 0 }
     let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"stereo\":$stereo,\"preview_strip\":$preview_strip,\"preview_trim_db\":${agent_number(trim)},\"revision\":${h.generation},\"master_only\":$master_only,\"exact\":$exact,\"tail_frames\":$tail,\"track\":$focus,\"section_beats\":${agent_get(cmd,"section_beats","0")}}"
+    payload = j_set(j_set(payload,"gr",rack),"gr_slots","$slots")
     if background {
         h.agent.meter = AgentIO.spawn(handle,payload,AGENT_OUTPUT.to_u32())
         if h.agent.meter == 0 {
