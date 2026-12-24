@@ -349,10 +349,15 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
 
 fn files_choices(mut o: Vec<FilesItem>, x: f32, y: f32, w: f32, act: u32, on: u64, off: bool, names: Vec<str>) {
     let n = names.len().to_f32()
-    let each = (w - 6.0 * (n - 1.0)) / n
+    let gap: f32 = if w < 190.0 { 3.0 } else { 6.0 }
+    let extra: f32 = if act == FILES_A_TAIL && names.len() == 3u64 && w < 190.0 { 22.0 } else { 0.0 }
+    let first: f32 = if act == FILES_A_RATE && names.len() == 3u64 && w < 150.0 { 12.0 } else { 0.0 }
+    let each = (w - gap * (n - 1.0) - extra - first) / n
     for i in 0..names.len() {
         let arg = if act == FILES_A_FORMAT { [0u64,1u64,4u64,2u64,3u64][i] } else { i }
-        files_press(mut o, r(x + i.to_f32() * (each + 6.0), y, each, 34.0), act, arg, names[i], FILES_K_CHOICE, on == arg, off)
+        let width = if i == 0 { each+first } else if i+1 == names.len() { each+extra } else { each }
+        let left = x+i.to_f32()*(each+gap)+(if i == 0 { 0.0 } else { first })
+        files_press(mut o, r(left, y, width, 34.0), act, arg, names[i], FILES_K_CHOICE, on == arg, off)
     }
 }
 
@@ -391,34 +396,40 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     if f.format != 3 {
         let rates: Vec<str> = if narrow { ["44.1k","48k"] } else { ["44.1 kHz","48 kHz"] }
         if !mp3 { rates.push(if narrow { "96k" } else { "96 kHz" }) }
-        let left = if mp3 { (w-14.0)*0.5 } else { w*0.56 }
+        let gap: f32 = if narrow { 8.0 } else { 14.0 }
+        let left = (w-gap)*(if mp3 { 0.4 } else if files_master(f.format) { 0.47 } else { 0.56 })
         files_choices(mut o, x, y, left, FILES_A_RATE, f.rate, busy, rates)
-        files_choices(mut o, x + left + 14.0, y, w - left - 14.0, FILES_A_TAIL, if f.exact { 1 } else { 0 }, busy, [if narrow { "Ring" } else { "Let it ring" }, if narrow { "Cut" } else if mp3 { "Cut tail" } else { "Cut exactly" }])
+        let tails: Vec<str> = [if narrow { "Ring" } else { "Release" }, if narrow { "Cut" } else if mp3 { "Cut tail" } else { "Cut exactly" }]
+        if files_master(f.format) { tails.push("Natural") }
+        files_choices(mut o, x + left + gap, y, w-left-gap, FILES_A_TAIL, if f.natural { 2 } else if f.exact { 1 } else { 0 }, busy, tails)
     } else { files_put(mut o, x, y + 8.0, w, "Notes, controls, tempo and meter. No audio or sounds.", DIM, 13.0) }
     y += if short { 37.0 } else { 48.0 }
     let foot = p.y + p.h - (if short { 44.0 } else { 54.0 })
     let small = foot-y < 72.0
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, y, w, foot - (if short { 4.0 } else { 16.0 }) - y), c: BG, size: 8.0 })
     let b = f.preview
+    let duration = if b.pending_tail { "Up to ${files_clock(b.max_seconds)}" } else { files_clock(b.seconds) }
     let ix = x + 16.0
     let iw = w - 32.0
     if narrow && (f.error != "" || busy) { files_status(s,mut o,ix,y+3.0,iw,if small { 1 } else { 2 }) }
     else if small {
         let line = if f.preview_error != "" { f.preview_error.clone() } else if !b.ready { "Measuring…" } else if mp3 { "MP3 · 320 kb/s" } else if b.large { "Up to ${files_size(b.zip)}" } else { "${b.from} → ${b.to}" }
-        let room = if b.ready { iw-72.0 } else { iw }
+        let room = if b.ready { iw-tw(duration,12.0)-10.0 } else { iw }
         files_put(mut o,ix,y+5.0,room,files_fit(f.adv,line,room,12.0,2),if f.preview_error != "" { RED } else { MINT },12.0,2)
-        if b.ready { files_put(mut o,ix,y+5.0,iw,files_clock(b.seconds),WHITE,12.0,2,2) }
+        if b.ready { files_put(mut o,ix,y+5.0,iw,duration,WHITE,12.0,2,2) }
     }
     else if !f.preview_error.is_empty() { let _ = files_para(mut o, f.adv, ix, y + 14.0, iw, f.preview_error, RED, 13.0, 2) }
     else if !b.ready { files_put(mut o, ix, y + 14.0, iw, if s.connected { "Measuring…" } else { "Connect the engine to measure this export." }, DIM, 13.0) }
     else {
-        files_put(mut o, ix, y + 12.0, iw * 0.6, "${b.from}  →  ${b.to}", MINT, 13.0, 2)
-        files_put(mut o, ix, y + 10.0, iw, files_clock(b.seconds), WHITE, 16.0, 2, 2)
-        let detail = if f.format == 3 { "${b.ticks} ticks" } else if f.format == 2 { "Up to ${files_size(b.zip)}" } else if mp3 { if narrow { "320 kb/s" } else { "Stereo · 320 kb/s CBR" } } else { "${b.frames} frames · 24-bit" }
+        let size: f32 = if narrow { 13.0 } else { 16.0 }
+        files_put(mut o, ix, y + 12.0, iw-tw(duration,size)-10.0, "${b.from}  →  ${b.to}", MINT, 13.0, 2)
+        files_put(mut o, ix, y + 10.0, iw, duration, WHITE, size, 2, 2)
+        let detail = if f.format == 3 { "${b.ticks} ticks" } else if f.format == 2 { "Up to ${files_size(b.zip)}" } else if mp3 { if narrow { "320 kb/s" } else { "Stereo · 320 kb/s CBR" } } else if b.pending_tail { "24-bit" } else { "${b.frames} frames · 24-bit" }
         files_put(mut o, ix, y + 38.0, iw, detail, DIM, 12.5, 0, 2)
         let warn = !b.notes || b.solo > 0 || b.large
         let hint = if !b.notes { "No notes in this range. Check mute and solo." }
             else if b.solo > 0 { if b.solo == 1 { "1 track is soloed; only it will be heard." } else { "${b.solo} tracks are soloed; only they will be heard." } }
+            else if b.pending_tail { if narrow { "Trim quiet tail" } else { "Keep the decay, trim quiet padding." } }
             else if f.range == 2 { "Clips set the time. Every audible part is included." }
             else if b.large && !busy { "Very large. Cadence asks once more before writing." }
             else if f.format == 2 { "Each output as its own file, plus shared effects." }
@@ -426,7 +437,7 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
             else if f.format == 3 || !f.exact { "The song is not changed by exporting." }
             else { "Stops on the exact frame, without a fade." }
         let room = maxf(0.0,iw-files_width(f.adv,detail,12.5,0)-12.0)
-        if room > 50.0 { files_put(mut o, ix, y + 38.0, room, files_fit(f.adv, hint, room, 12.5, 0), if warn { PEACH } else { DIM }, 12.5) }
+        if room > 50.0 && (warn || room > 140.0 || b.pending_tail) { files_put(mut o, ix, y + 38.0, room, files_fit(f.adv, hint, room, 12.5, 0), if warn { PEACH } else { DIM }, 12.5) }
     }
     let right = x+w
     files_press(mut o, r(right - 104.0, foot, 104.0, 36.0), FILES_A_COMMIT, 0, "Export", FILES_K_MAIN, false, busy || path.is_empty() || !f.preview_error.is_empty() || !b.ready)

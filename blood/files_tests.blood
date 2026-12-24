@@ -267,6 +267,38 @@ test "MP3 picker avoids unsupported rates and PCM claims even at minimum size" {
     }
 }
 
+test "Natural is opt-in for stereo masters and shows a duration bound without a frame count" {
+    let s = files_sample()
+    let a = r(0.0,0.0,768.0,568.0)
+    files_open(mut s,"export")
+    s.files.dir = "/music"
+    for format in [0u64,1u64,4u64,2u64,3u64] {
+        files_do(mut s,a,FILES_A_FORMAT,format)
+        let master = format != 2 && format != 3
+        let offered = false
+        for i in files_items(s,a) {
+            if i.act == FILES_A_TAIL && i.label == "Natural" { offered = true }
+        }
+        assert offered == master
+        files_do(mut s,a,FILES_A_TAIL,2)
+        assert (files_export_options(s) ?? "").contains("\"tail\":\"natural\"") == master
+        if !master { continue }
+        files_ask_preview(mut s)
+        s.result = "{\"kind\":\"result\",\"id\":${s.files.preview_id},\"ok\":true,\"data\":{\"bounce\":{\"tail\":\"natural\",\"pending_tail\":true,\"max_duration_seconds\":9.5,\"min_duration_seconds\":5.5}}}"
+        files_result(mut s)
+        for b in [a,r(0.0,0.0,320.0,360.0)] {
+            let bound = false
+            for item in files_items(s,b) {
+                if item.label == "Up to 0:09.500" { bound = true }
+                assert !item.label.contains("frames") && !item.label.contains("0:00.000")
+            }
+            assert bound
+        }
+        files_do(mut s,a,FILES_A_TAIL,0)
+        assert (files_export_options(s) ?? "").contains("\"tail\":\"release\"")
+    }
+}
+
 test "files bars are right when the first meter change comes later" {
     let s = files_sample()
     s.song.meters = [Meter { beat: 4.0, numerator: 7, denominator: 8 }, Meter { beat: 11.0, numerator: 3, denominator: 4 }]
