@@ -23,6 +23,7 @@ pub const FILES_A_RELOAD: u32 = 20
 pub const FILES_A_UNLINK: u32 = 21
 pub const FILES_A_FIND: u32 = 22
 pub const FILES_A_RESOLVE: u32 = 24
+pub const FILES_A_SAMPLER: u32 = 25
 pub const FILES_PAD: f32 = 12.0
 
 priv const FILES_K_TEXT: u32 = 0
@@ -102,7 +103,7 @@ pub fn files_list_rect(s: Studio, a: ui.Rect) -> ui.Rect {
 pub fn files_grid(s: Studio, list: ui.Rect) -> (u64, f32) {
     if s.files.mode == "agent" { return (1, 22.0) }
     if s.files.mode == "link_score" { return (1, 19.0) }
-    if s.files.dir == FILES_STUDIO { return (if list.w > 440.0 { 2 } else { 1 }, 74.0) }
+    if s.files.dir == FILES_STUDIO || s.files.dir == FILES_TEMPLATES { return (if list.w > 440.0 { 2 } else { 1 }, 74.0) }
     (1, 40.0)
 }
 
@@ -156,7 +157,8 @@ pub fn files_items(s: Studio, a: ui.Rect) -> Vec<FilesItem> {
     let f = s.files
     let p = files_panel(s, a)
     if f.ask != 0 { files_ask_view(s, p, mut o); return o }
-    files_put(mut o, p.x + 24.0, p.y + 18.0, p.w - 100.0, files_title(f.mode), WHITE, 20.0, 2)
+    let heading = if f.mode == "open" && f.dir == FILES_TEMPLATES { "Start from a template" } else if f.mode == "import" && f.sampler { "Import to sampler" } else { files_title(f.mode) }
+    files_put(mut o, p.x + 24.0, p.y + 18.0, p.w - 84.0, heading, WHITE, if p.w < 400.0 { 16.0 } else { 20.0 }, 2)
     o.push(FilesItem { kind: FILES_K_CROSS, r: r(p.x + p.w - 52.0, p.y + 16.0, 34.0, 34.0), act: FILES_A_CLOSE })
     if files_is_list(f.mode) { files_browser(s, a, p, mut o) }
     else if f.mode == "export" { files_export_view(s, p, mut o) }
@@ -197,11 +199,22 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     let top = p.y + 66.0
     if narrow {
         let x = p.x + 20.0
-        for i in 0..f.places.len() {
-            let w = files_width(f.adv, f.places[i].label, 12.5, 2) + 22.0
-            if x + w > p.x + p.w - 20.0 { break }
-            files_press(mut o, r(x, top, w, 32.0), FILES_A_PLACE, i, f.places[i].label, FILES_K_CHOICE, f.places[i].path == f.dir, busy)
-            x += w + 6.0
+        let primary = f.mode == "open" && f.places.len() >= 2u64
+        let slots: u64 = if p.w >= 485.0 { 4 } else { 3 }
+        let w = (p.w-34.0)/slots.to_f32()
+        let picked: Vec<u64> = []
+        if primary {
+            for path in [FILES_STUDIO,FILES_TEMPLATES] {
+                for i in 0..f.places.len() { if f.places[i].path == path { picked.push(i) } }
+            }
+        }
+        for i in 0..f.places.len() { if !picked.contains(i) { picked.push(i) } }
+        for j in 0..picked.len() {
+            if j >= slots { break }
+            let i = picked[j]
+            let label = if f.places[i].path == FILES_STUDIO { "Songs" } else { f.places[i].label.clone() }
+            files_press(mut o,r(x,top,w-6.0,32.0),FILES_A_PLACE,i,files_fit(f.adv,label,w-14.0,12.0,2),FILES_K_CHOICE,f.places[i].path == f.dir,busy)
+            x += w
         }
     } else {
         for i in 0..f.places.len() {
@@ -216,7 +229,7 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     if saving {
         files_put(mut o, list.x, bar + 8.0, list.w - sortw - 48.0, files_fit_end(f.adv, f.dir, list.w - sortw - 48.0, 13.0, 0), DIM, 13.0)
     } else {
-        o.push(FilesItem { kind: FILES_K_FIELD, r: r(list.x, bar, list.w - (if sortw > 0.0 { sortw + 48.0 } else { 0.0 }), 38.0), act: FILES_A_FIELD, arg: 0, note: if f.dir == FILES_STUDIO { "Find a song" } else { "Search, or paste a full path" }, off: busy })
+        o.push(FilesItem { kind: FILES_K_FIELD, r: r(list.x, bar, list.w - (if sortw > 0.0 { sortw + 48.0 } else { 0.0 }), 38.0), act: FILES_A_FIELD, arg: 0, note: if f.dir == FILES_STUDIO { "Find a song" } else if f.dir == FILES_TEMPLATES { "Find a template or style" } else { "Search, or paste a full path" }, off: busy })
     }
     if sortw > 0.0 {
         files_press(mut o, r(list.x + list.w - sortw - 40.0, bar + 1.0, 34.0, 36.0), FILES_A_UP, 0, "↑", FILES_K_BUTTON, false, busy || f.dir == "/")
@@ -233,11 +246,12 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
         let wide = list.w / cols.to_f32()
         let box = r(list.x + (n % cols).to_f32() * wide, y, wide, tall)
         let item = FilesItem { kind: FILES_K_ROW, r: box, act: FILES_A_ROW, arg: n, on: n == f.cursor && !typing, off: busy, list: true }
-        if f.dir == FILES_STUDIO {
+        if f.dir == FILES_STUDIO || f.dir == FILES_TEMPLATES {
             item.kind = FILES_K_CARD
             item.label = f.songs[i].name.clone()
             item.c = i.to_u32()
-            item.note = "${std.text.fmt_f32_fixed(f.songs[i].bpm, 0)} BPM  ·  ${f.songs[i].tracks} tracks"
+            let prefix = if f.songs[i].template && f.songs[i].category != "" { "${f.songs[i].category}  ·  " } else { "" }
+            item.note = "${prefix}${std.text.fmt_f32_fixed(f.songs[i].bpm, 0)} BPM  ·  ${f.songs[i].tracks} tracks"
         } else if f.dir == FILES_RECOVERY {
             item.label = f.slots[i].name.clone()
             item.note = files_ago(f.now, f.slots[i].modified)
@@ -246,7 +260,7 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             item.label = f.entries[i].name.clone()
             let ext = files_ext(item.label)
             item.c = if f.entries[i].dir { DIM } else if ext == "score" { LILAC } else if ext == "mid" || ext == "midi" { MINT } else { PEACH }
-            item.note = if f.entries[i].dir { "Folder" } else { files_ago(f.now, f.entries[i].modified) }
+            item.note = if f.entries[i].dir { "Folder" } else if ext == "mp4" || ext == "mov" || ext == "m4a" { "Audio stream" } else { files_ago(f.now, f.entries[i].modified) }
             item.align = if f.entries[i].dir { 1 } else { 0 }
             if !f.entries[i].dir { item.size_note = files_size(f.entries[i].size) }
         }
@@ -258,14 +272,15 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             else if f.dir == FILES_STUDIO && !f.songs_known { if s.connected { "Loading the studio songs…" } else { "Engine disconnected" } }
             else if typed { if f.fields[0].text.starts_with("/") { "Press Enter to go to this path" } else { "No matches" } }
             else if f.mode == "import" { "No audio or MIDI here" }
+            else if f.dir == FILES_TEMPLATES { if f.songs_known { "No templates installed" } else { "Loading templates…" } }
             else if f.mode == "tool" { "No Cadenza tools here" }
             else { "No Cadence songs here yet" }
         let hint = if !f.list_error.is_empty() { f.list_error.clone() }
             else if typed { "" }
-            else if f.mode == "import" { "WAV, FLAC, MP3, OGG, AIFF and MIDI files appear in this list." }
+            else if f.mode == "import" { "WAV, FLAC, MP3, OGG, AIFF, MIDI or audio in MP4, MOV and M4A." }
             else if f.mode == "tool" { "Cadenza tools are text files that end in .cadenza." }
             else if f.mode == "save_as" { "Your song will be the first." }
-            else if f.dir == FILES_STUDIO { "" } else { "Open a studio song, or save one of yours to this folder." }
+            else if f.dir == FILES_STUDIO || f.dir == FILES_TEMPLATES { "" } else { "Open a studio song, or save one of yours to this folder." }
         files_put(mut o, list.x, list.y + 28.0, list.w, title, WHITE, 14.0, 2, 1)
         let found = files_elsewhere(f)
         if found > 0 { files_press(mut o, r(list.x + (list.w - 220.0) * 0.5, list.y + 58.0, 220.0, 36.0), FILES_A_FIND, 0, if found == 1 { "Show 1 studio song" } else { "Show $found studio songs" }, FILES_K_BUTTON, false, busy) }
@@ -288,17 +303,26 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
         if busy { files_status(s, mut o, list.x, foot, right - 220.0 - list.x) }
         return
     }
-    let label = if f.mode == "import" { "Import" } else if f.mode == "tool" { "Read it" } else { "Open" }
+    let label = if f.mode == "import" { "Import" } else if f.mode == "tool" { "Read it" } else if f.dir == FILES_TEMPLATES { "Start" } else { "Open" }
     let ready = picked || f.fields.len() > 0 && f.fields[0].text.starts_with("/")
     files_press(mut o, r(right - 100.0, foot, 100.0, 36.0), FILES_A_COMMIT, 0, label, FILES_K_MAIN, false, busy || !ready)
     if f.mode == "open" {
-        files_press(mut o, r(p.x + 20.0, foot, 96.0, 36.0), FILES_A_NEW, 0, "New song", FILES_K_BUTTON, false, busy)
-        files_press(mut o, r(p.x + 124.0, foot, 84.0, 36.0), FILES_A_MODE, 1, "Import…", FILES_K_BUTTON, false, busy)
+        let nw = minf(96.0,(p.w-159.0)*0.5)
+        files_press(mut o, r(p.x + 20.0, foot, nw, 36.0), FILES_A_NEW, 0, if nw < 82.0 { "New" } else { "New song" }, FILES_K_BUTTON, false, busy)
+        files_press(mut o, r(p.x + 28.0+nw, foot, minf(84.0,nw), 36.0), FILES_A_MODE, 1, "Import…", FILES_K_BUTTON, false, busy)
         if busy { files_status(s, mut o, p.x + 224.0, foot, right - 116.0 - p.x - 224.0) }
     } else if f.mode == "import" {
-        files_press(mut o, r(p.x + 20.0, foot, 112.0, 36.0), FILES_A_BEAT, 0, "At playhead", FILES_K_CHOICE, f.playhead, busy)
-        files_press(mut o, r(p.x + 138.0, foot, 104.0, 36.0), FILES_A_BEAT, 1, "At the start", FILES_K_CHOICE, !f.playhead, busy)
-        if busy { files_status(s, mut o, p.x + 258.0, foot, right - 116.0 - p.x - 258.0) }
+        let x = p.x+20.0
+        if p.w < 478.0 {
+            files_press(mut o,r(x,foot,(p.w-152.0)*0.5,36.0),FILES_A_BEAT,if f.playhead { 1 } else { 0 },if f.playhead { "Playhead" } else { "Start" },FILES_K_CHOICE,true,busy)
+            x += (p.w-152.0)*0.5+5.0
+        } else {
+            files_press(mut o, r(x, foot, 104.0, 36.0), FILES_A_BEAT, 0, "At playhead", FILES_K_CHOICE, f.playhead, busy)
+            files_press(mut o, r(x+110.0, foot, 92.0, 36.0), FILES_A_BEAT, 1, "At the start", FILES_K_CHOICE, !f.playhead, busy)
+            x += 212.0
+        }
+        if f.missing.len() == 0 { files_press(mut o,r(x,foot,minf(125.0,right-x-106.0),36.0),FILES_A_SAMPLER,0,if p.w < 478.0 { "Sampler" } else { "As sampler" },FILES_K_CHOICE,f.sampler,busy) }
+        if busy && right-x > 320.0 { files_status(s, mut o, x+137.0, foot, right-253.0-x) }
     }
 }
 

@@ -28,6 +28,12 @@ pub struct Mix {
     previewed: bool = false
     mute_preview: bool = false
     focus: MixCtl = MixCtl {}
+    entry: str = ""
+    typing: bool = false
+    fresh: bool = false
+    common: bool = false
+    keying: bool = false
+    wet: StockWet = StockWet {}
     // Routing derived from the newest snapshot, one entry per track.
     stamp: u64 = 0
     heard: Vec<bool> = []
@@ -41,10 +47,11 @@ pub struct Mix {
     offset: f32 = 0.0
     query: str = ""
     name: str = ""
-    family: str = ""
-    saved: bool = false
+    shelf: StockShelf = StockShelf {}
     members: Vec<u64> = []
     presets: Vec<MixPreset> = []
+    devices: Vec<StockDevice> = []
+    chains: Vec<StockChain> = []
     patches: Vec<str> = []
     asked: bool = false
     back: u32 = 0
@@ -65,7 +72,7 @@ pub struct Mix {
 pub struct MixNamed { name: str, patch: str }
 
 @derive(std.Json)
-pub struct MixPreset { name: str, instrument: str = "synth", grid_nodes: Option<u64> = .None, fx_grid: Option<str> = .None }
+pub struct MixPreset { name: str, instrument: str = "synth", category: str = "", grid_nodes: Option<u64> = .None, fx_grid: Option<str> = .None }
 
 @derive(Copy)
 pub struct MixHit {
@@ -75,6 +82,7 @@ pub struct MixHit {
     id: u64 = 0
     n: u64 = 0
     size: f32 = 145.0
+    top: f32 = 0.0
 }
 
 pub const MA_BLOCK: u32 = 0
@@ -105,9 +113,9 @@ pub const MA_MOD_REMOVE: u32 = 24
 pub const MA_POP: u32 = 30
 pub const MA_CLOSE: u32 = 31
 pub const MA_PICK: u32 = 32
-pub const MA_FAMILY: u32 = 33
-pub const MA_SAVED: u32 = 34
-pub const MA_RECALL: u32 = 35
+pub const MA_CATEGORY: u32 = 33
+pub const MA_SHELF: u32 = 34
+pub const MA_APPEND: u32 = 35
 pub const MA_SEND_TAP: u32 = 37
 pub const MA_SEND_REMOVE: u32 = 38
 pub const MA_KEY_TAP: u32 = 39
@@ -121,6 +129,15 @@ pub const MA_PRINT_RETURN: u32 = 59
 /// Hold a sound in the browser to try it without loading it.
 pub const MA_LISTEN: u32 = 60
 pub const MA_GRID: u32 = 61
+pub const MA_COMMON: u32 = 62
+pub const MA_CHOICE: u32 = 63
+pub const MA_TRIGGER: u32 = 64
+pub const MA_CHOP: u32 = 65
+pub const MA_KEY_SOURCE: u32 = 66
+pub const MA_WET: u32 = 67
+pub const MA_CURVE: u32 = 68
+pub const MA_FLAT: u32 = 69
+pub const MA_SPAN: u32 = 70
 
 pub const MO_PRESETS: u32 = 1
 pub const MO_SOURCE: u32 = 2
@@ -139,6 +156,9 @@ pub const MO_GROUP: u32 = 14
 pub const MO_SAVE: u32 = 15
 pub const MO_CHANNEL: u32 = 16
 pub const MO_PRINT: u32 = 17
+pub const MO_CHAINS: u32 = 18
+pub const MO_SAVED: u32 = 19
+pub const MO_CHOICE: u32 = 20
 
 pub const MIX_LIBRARY: u64 = 660001
 pub const MIX_FILES: u64 = 660002
@@ -373,6 +393,7 @@ fn mix_guard(s: Studio) -> str {
 }
 
 fn mix_place(s: Studio, c: MixCtl) -> str {
+    if stock_control(c) { return stock_kind(s,c) }
     if c.kind == MC_FX {
         let chain = mix_effects(s,c.track)
         return if c.index < chain.len() { chain[c.index].kind.clone() } else { "gone" }
@@ -398,9 +419,7 @@ fn mix_pending(s: Studio) -> str {
     if c.kind == MC_FX {
         let chain = mix_effects(s,c.track)
         if c.index >= chain.len() { return "" }
-        chain[c.index].tone = s.mix.now
-        chain[c.index].amount = s.mix.other
-        return mix_inserts_op(c.track,chain)
+        return stock_insert(c.track,c.index,"\"tone\":${num(s.mix.now)},\"amount\":${num(s.mix.other)}")
     }
     let first = mix_op(s,c,s.mix.now)
     let second = mix_op(s,d,s.mix.other)
@@ -424,6 +443,7 @@ fn mix_label(s: Studio) -> str {
     if c.kind == MC_SEND { return "Change send" }
     if c.kind == MC_DUCK { return "Shape sidechain" }
     if c.kind == MC_MOD { return "Change modulation" }
+    if stock_control(c) { return "${stock_name(s,stock_kind(s,c))} · ${mix_name(s,c)}" }
     if c.kind >= MC_PLUG { return "Adjust plug-in" }
     mix_name(s,c)
 }
@@ -438,7 +458,7 @@ fn mix_preview(mut s: Studio) {
 }
 
 fn mix_drop(mut s: Studio) {
-    if s.mix.drag && (s.mix.hit.act == MA_HOLD || s.mix.hit.act == MA_LISTEN) { mix_audition(mut s,s.mix.hit.id,0.0) }
+    if s.mix.drag && (s.mix.hit.act == MA_HOLD || s.mix.hit.act == MA_LISTEN && s.mix.hit.id != 0u64) { mix_audition(mut s,s.mix.hit.id,0.0) }
     if s.mix.previewed && !s.mix.mute_preview { send(mut s,"{\"action\":\"preview_end\",\"id\":${MIX_PREVIEW}}") }
     s.mix.previewed = false
     s.mix.drag = false
@@ -480,24 +500,7 @@ fn mix_audition(mut s: Studio, track: u64, velocity: f32) {
     send(mut s,"{\"action\":\"audition\",\"track\":${track},\"pitch\":${s.mix.pitch},\"velocity\":${num(velocity)}}")
 }
 
-fn mix_pitch(kind: str) -> u64 { if kind == "kit" || kind == "bass" || kind == "sub" { 36 } else if kind == "bell" || kind == "lead" { 67 } else { 60 } }
-
-/// Borrow the track for one sound while the button is down, then give it back untouched.
-fn mix_listen(mut s: Studio, h: MixHit) {
-    let i = mix_find(s,s.track)
-    if h.n >= s.mix.presets.len() || i == s.song.tracks.len() { return }
-    mix_drop(mut s)
-    let quiet = mix_quiet(s,i)
-    if quiet != "" { toast(mut s,quiet) }
-    s.mix.drag = true
-    s.mix.moved = false
-    s.mix.hit = MixHit { id: s.track, ..h }
-    s.mix.pitch = mix_pitch(s.mix.presets[h.n].instrument)
-    s.mix.previewed = true
-    let name = s.mix.presets[h.n].name.clone()
-    send(mut s,"{\"action\":\"preview\",\"id\":${MIX_PREVIEW},\"edits\":[{\"op\":\"preset\",\"track\":${s.track},\"name\":${quote(name)}}]}")
-    mix_audition(mut s,s.track,0.78)
-}
+fn mix_pitch(kind: str) -> u64 { if mix_kit(kind) || kind == "chop" || kind == "ember" || kind == "bass" || kind == "sub" { 36 } else if kind == "bell" || kind == "lead" { 67 } else { 60 } }
 
 fn mix_begin(mut s: Studio, h: MixHit, e: Input) {
     // A second grab continues from the value just released, even before its snapshot lands.
@@ -583,6 +586,7 @@ fn mix_move(mut s: Studio, e: Input) {
     let side = s.mix.also
     s.mix.now = mix_from(main,s.mix.at)
     s.mix.other = mix_from(side,s.mix.at_other)
+    if stock_control(main) { let k = stock_spec(s,main); s.mix.now = stock_position(k,stock_real(k,s.mix.at)) }
     // A fader settles on exact unity instead of a hair either side of it.
     if h.act == MA_FADER && !e.shift && (s.mix.at-0.70710678).abs() < 0.012 { s.mix.now = 1.0 }
     if h.act == MA_SCRUB && !e.shift {
@@ -596,6 +600,12 @@ fn mix_nudge(mut s: Studio, c: MixCtl, steps: f32) {
     if mix_automated(s,c) { return }
     let whole = c.kind == MC_PATCH && (c.field == MF_LAYER || c.field == MF_INTERVAL)
     let v = mix_value(s,c)
+    if stock_control(c) {
+        let k = stock_spec(s,c)
+        let to = stock_nudge(k,v,steps)
+        if v != to { mix_set(mut s,c,to) }
+        return
+    }
     if c.kind == MC_PLUG || c.kind == MC_PLUG_END {
         if c.field.to_u64() >= s.mix.rack.spec.params.len() { return }
         let k = s.mix.rack.spec.params[c.field.to_u64()]
@@ -611,6 +621,7 @@ fn mix_nudge(mut s: Studio, c: MixCtl, steps: f32) {
 fn mix_sync(mut s: Studio, a: ui.Rect) {
     let n = s.song.tracks.len()
     if s.mix.stamp != s.song.generation || s.mix.heard.len() != n {
+        stock_sync_wet(mut s)
         s.mix.stamp = s.song.generation
         let (heard,bus) = mix_hearing(s)
         s.mix.heard = move heard
@@ -618,13 +629,17 @@ fn mix_sync(mut s: Studio, a: ui.Rect) {
     }
     s.mix.first = mix_first(s,a)
     if s.mix.seen != s.track {
+        s.mix.focus = MixCtl {}
+        s.mix.common = false
+        s.mix.wet.show = false
+        s.mix.typing = false
         s.mix.seen = s.track
         s.mix.fx = 0
         s.mix.scroll = 0.0
         mix_rack_open(mut s,0u64)
     }
     mix_rack_sync(mut s)
-    if s.tab == 2u32 && !s.mix.asked && s.connected { mix_ask(mut s) }
+    if !s.mix.asked && s.connected && s.song.generation != 0u64 { mix_ask(mut s) }
     mix_remember(mut s)
     if s.mix.pop >= MO_ROUTE && s.mix.pop <= MO_GROUP && mix_find(s,s.mix.strip) == n { s.mix.pop = 0; s.mix.back = 0 }
     let chain = mix_effects(s,if s.mix.master { 0u64 } else { s.track })
@@ -642,11 +657,16 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         return false
     }
     if e.kind == RESULT { return mix_answer(mut s) }
-    if e.kind == CANCEL { mix_drop(mut s); return true }
+    if e.kind == CANCEL { mix_drop(mut s); s.mix.typing = false; return true }
     if e.kind == KEY { return if mix_modal(s) { mix_pop_key(mut s,e) } else { mix_key(mut s,a,e) } }
-    if e.kind == KEY_UP { return false }
+    if e.kind == KEY_UP {
+        if e.key == 32u32 && s.mix.drag && s.mix.hit.act == MA_LISTEN { mix_drop(mut s); return true }
+        return false
+    }
     if e.kind == WHEEL {
         if mix_modal(s) {
+            if shelf_open(s.mix.pop) { shelf_scroll(mut s,e); return true }
+            if s.mix.pop == MO_CHOICE { stock_scroll_choices(mut s,e.dy); return true }
             s.mix.offset = maxf(0.0,s.mix.offset+e.dy)
             return true
         }
@@ -662,6 +682,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     }
     if e.kind == MOVE && s.mix.drag {
         if s.mix.hit.act == MA_HOLD || s.mix.hit.act == MA_LISTEN { return true }
+        if s.mix.hit.act == MA_WET { stock_drag_wet(mut s,e); return true }
         mix_move(mut s,e)
         s.mix.x = e.x
         s.mix.y = e.y
@@ -670,6 +691,13 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     }
     if e.kind == UP {
         if !s.mix.drag { return false }
+        if s.mix.hit.act == MA_WET { stock_commit_wet(mut s); return true }
+        if stock_control(s.mix.hit.ctl) && !s.mix.moved && s.mix.hit.act == MA_SCRUB {
+            let h = s.mix.hit
+            mix_drop(mut s)
+            if h.n == 1u64 { stock_select(mut s,h.ctl) }
+            return true
+        }
         if s.mix.hit.act == MA_BANK { s.mix.drag = false } else if s.mix.hit.act == MA_HOLD || s.mix.hit.act == MA_LISTEN { mix_drop(mut s) } else { mix_commit(mut s) }
         return true
     }
@@ -681,14 +709,18 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         return found is .Some(_)
     }
     if e.kind != DOWN { return false }
+    s.mix.typing = false
+    if !mix_modal(s) && found is .Some(k) && k.act != MA_SCRUB && k.act != MA_FADER { s.mix.focus = MixCtl {} }
     if found is .Some(h) {
         if e.button == 2u32 { return true }
+        if h.act == MA_WET { stock_press_wet(mut s,h,e); return true }
         if e.button == 1u32 {
             if h.act == MA_SCRUB || h.act == MA_FADER { mix_set(mut s,h.ctl,mix_reset(s,h.ctl)); s.mix.focus = h.ctl }
             else if h.act == MA_SELECT && h.id != 0u64 { select(mut s,h.id,0u64); mix_open(mut s,MO_CHANNEL,h.id) }
             return true
         }
-        if h.act == MA_LISTEN { mix_listen(mut s,h) }
+        if h.act == MA_LISTEN { shelf_pick(mut s,h.n,true) }
+        else if h.act == MA_TRIGGER { stock_trigger(mut s,h) }
         else if h.act >= MA_SCRUB && h.act <= MA_BANK {
             if e.double && (h.act == MA_SCRUB || h.act == MA_FADER) { mix_drop(mut s); mix_set(mut s,h.ctl,mix_reset(s,h.ctl)) }
             else { mix_begin(mut s,h,e) }
@@ -715,6 +747,10 @@ fn mix_module(s: Studio, c: MixCtl) -> str {
 }
 
 fn mix_hint(s: Studio, h: MixHit) -> str {
+    if h.act == MA_SCRUB && stock_control(h.ctl) {
+        let k = stock_spec(s,h.ctl)
+        return "${k.name}  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}   ·   Drag · Shift for fine · ${if k.choices.len() > 0u64 || stock_toggle(k) { "Click to choose" } else { "Click value to type" }} · Right-click to reset"
+    }
     match h.act {
         1 => "${mix_module(s,h.ctl)}${mix_name(s,h.ctl)}  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}   ·   Drag up or right · Shift for fine · Double-click to reset"
         2 => "Volume  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}   ·   Drag up or down · Shift for fine · Double-click for unity"
@@ -750,6 +786,14 @@ fn mix_hint(s: Studio, h: MixHit) -> str {
         53 => "Read what this file is before trusting it"
         55 => "Remove trust for this file"
         61 => if h.n == 1u64 { "Build this track's own effect in the Grid" } else { "Build this voice from blocks in the Grid · Ctrl+G" }
+        62 => "Switch between instrument controls and common voice controls"
+        64 => "Hold to play ${roll_name(h.n)}"
+        65 => "Switch to Chop · Eight equal slices from C2"
+        66 => "Use a track to drive the detector · Shared with strip ducking"
+        67 => "Click to add · Drag to move · Shift for free timing · Right-click removes a point"
+        68 => "Automate wet mix along the song"
+        69 => "Remove wet automation and return to the static mix"
+        70 => "Show the whole song or follow the arrangement view"
         60 => "Hold to try this sound without loading it"
         43 => if h.n == 0u64 { "Previous sound" } else { "Next sound" }
         _ => ""
@@ -784,6 +828,12 @@ fn mix_toggle(mut s: Studio, id: u64, solo: bool) {
 fn mix_key(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     if e.ctrl || e.alt { return false }
     if s.mix.drag && e.key == ESC { mix_drop(mut s); return true }
+    if stock_control(s.mix.focus) && !s.mix.drag {
+        if s.tab != 2u32 || stock_op(s,s.mix.focus,0.0) == "" || s.mix.focus.kind == MC_VOICE && (s.mix.page != 0u32 || s.mix.common) || s.mix.focus.kind == MC_INSERT && (s.mix.page != 2u32 || s.mix.focus.index != s.mix.fx || s.mix.master != (s.mix.focus.track == 0u64)) {
+            s.mix.focus = MixCtl {}
+            s.mix.typing = false
+        } else if stock_key(mut s,e) { return true }
+    }
     if s.mix.focus.kind != MC_NONE {
         if e.key == ESC { s.mix.focus = MixCtl {}; return true }
         if e.key == UP_KEY || e.key == DOWN_KEY {
@@ -821,13 +871,10 @@ pub fn mix_hear(mut s: Studio) {
     mix_note(mut s,kind)
 }
 
-/// Rewrite the whole insert chain from its newest state.
-fn mix_rechain(mut s: Studio, label: str, chain: Vec<MixFx>) {
-    mix_edit(mut s,label,mix_inserts_op(if s.mix.master { 0u64 } else { s.track },chain))
-}
 
 fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
-    let chain = mix_effects(s,if s.mix.master { 0u64 } else { s.track })
+    let id = if s.mix.master { 0u64 } else { s.track }
+    let chain = mix_effects(s,id)
     match h.act {
         7 => { select(mut s,h.ctl.track,0u64); s.param = mix_param(h.ctl.field); s.tab = 3 }
         10 => {
@@ -850,28 +897,22 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         14 => mix_set(mut s,h.ctl,1.0)
         15 => { s.mix.seen = 0; s.mix.first = mix_first(s,a); s.mix.seen = s.track }
         16 => { s.mix.page = h.n.to_u32(); s.mix.scroll = 0.0; if h.n != 2u64 { s.mix.master = false } }
-        17 => { s.mix.master = h.n == 1u64; s.mix.fx = 0 }
-        18 => { s.mix.fx = h.n }
+        17 => { s.mix.master = h.n == 1u64; s.mix.fx = 0; s.mix.scroll = 0.0 }
+        18 => { s.mix.fx = h.n; s.mix.scroll = 0.0 }
         19 => {
-            if h.n < chain.len() {
-                chain[h.n].bypass = !chain[h.n].bypass
-                mix_rechain(mut s,"Toggle effect",chain)
-            }
+            if h.n < chain.len() { mix_edit(mut s,"Toggle ${stock_name(s,chain[h.n].kind)}",stock_insert(id,h.n,"\"bypass\":${!chain[h.n].bypass}")) }
         }
         20 => {
             let from = s.mix.fx
             let to = if h.n == 0u64 { if from == 0u64 { 0u64 } else { from-1 } } else { from+1 }
             if from < chain.len() && to < chain.len() && from != to {
-                chain.swap(from,to)
-                mix_rechain(mut s,"Move effect",chain)
+                mix_edit(mut s,"Move ${stock_name(s,chain[from].kind)}",stock_insert(id,from,"\"move_to\":${to}"))
                 s.mix.fx = to
             }
         }
         21 => {
             if h.n < chain.len() {
-                let kept: Vec<MixFx> = []
-                for k in 0u64..chain.len() { if k != h.n { kept.push(chain[k].clone()) } }
-                mix_rechain(mut s,"Remove effect",kept)
+                mix_edit(mut s,"Remove ${stock_name(s,chain[h.n].kind)}",stock_insert(id,h.n,"\"remove\":true"))
             }
         }
         22 => mix_hear(mut s)
@@ -903,6 +944,17 @@ fn mix_act(mut s: Studio, a: ui.Rect, h: MixHit, double: bool) {
         30 => mix_open(mut s,(h.n >> 32).to_u32(),if h.id != 0u64 { h.id } else { h.n & 0xffffffff })
         43 => mix_step(mut s,h.n == 1u64)
         61 => grid_open(mut s,h.n == 1u64)
+        62 => { s.mix.common = !s.mix.common; s.mix.scroll = 0.0 }
+        63 => stock_choose(mut s,h.n)
+        65 => {
+            mix_edit(mut s,"Slice in Chop",mix_patch_op(s.track,"\"instrument\":\"chop\",\"params\":{\"map\":1,\"slices\":8,\"root\":36}"))
+            s.mix.common = false
+            s.mix.scroll = 0.0
+        }
+        66 => stock_key_source(mut s,h.id)
+        68 => { s.mix.wet.show = !s.mix.wet.show; s.mix.scroll = 0.0 }
+        69 => mix_edit(mut s,"Clear wet curve",stock_insert(id,s.mix.fx,"\"mix_curve\":[]"))
+        70 => { s.mix.wet.all = !s.mix.wet.all }
         _ => if h.act >= MA_RACK_PICK && h.act <= MA_RACK_CANCEL { mix_rack_act(mut s,h) } else { mix_pop_act(mut s,h) }
     }
 }

@@ -1,0 +1,146 @@
+namespace cadence
+
+@derive(std.Json)
+pub struct StockParam {
+    key: str = ""
+    name: str = ""
+    @std.Json(rename: "min") low: f32 = 0.0
+    @std.Json(rename: "max") high: f32 = 1.0
+    @std.Json(rename: "default") home: f32 = 0.0
+    step: f32 = 0.0
+    scale: str = ""
+    unit: str = ""
+    group: str = ""
+    choices: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct StockDevice {
+    @std.Json(rename: "type") role: str
+    kind: str
+    name: str
+    category: str = ""
+    about: str = ""
+    params: Vec<StockParam> = []
+    common: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct StockChain {
+    name: str
+    category: str = ""
+    effects: Vec<MixFx> = []
+}
+
+fn mix_kit(kind: str) -> bool { kind == "kit" || kind == "alloy" }
+
+fn stock_find(s: Studio, kind: str) -> u64 {
+    for i in 0u64..s.mix.devices.len() { if s.mix.devices[i].kind == kind { return i } }
+    s.mix.devices.len()
+}
+
+fn stock_name(s: Studio, kind: str) -> str {
+    let i = stock_find(s,kind)
+    if i < s.mix.devices.len() { s.mix.devices[i].name.clone() } else { mix_fx_title(mix_title(kind)) }
+}
+
+fn stock_control(c: MixCtl) -> bool { c.kind == MC_VOICE || c.kind == MC_INSERT }
+
+fn stock_kind(s: Studio, c: MixCtl) -> str {
+    if c.kind == MC_INSERT {
+        let chain = mix_effects(s,c.track)
+        return if c.index < chain.len() { chain[c.index].kind.clone() } else { "" }
+    }
+    let i = mix_find(s,c.track)
+    if i < s.song.tracks.len() { s.song.tracks[i].instrument.clone() } else { "" }
+}
+
+fn stock_spec(s: Studio, c: MixCtl) -> StockParam {
+    if c.device >= s.mix.devices.len() || c.field.to_u64() >= s.mix.devices[c.device].params.len() { return StockParam {} }
+    s.mix.devices[c.device].params[c.field.to_u64()].clone()
+}
+
+fn stock_position(k: StockParam, v: f32) -> f32 {
+    if k.high <= k.low { return 0.0 }
+    if k.scale == "log" && k.low > 0.0 { return clamp(std.f32.ln(maxf(v,k.low)/k.low)/std.f32.ln(k.high/k.low),0.0,1.0) }
+    clamp((v-k.low)/(k.high-k.low),0.0,1.0)
+}
+
+fn stock_snap(k: StockParam, v: f32) -> f32 {
+    if k.step <= 0.0 { return clamp(v,k.low,k.high) }
+    clamp(k.low+std.f32.round((v-k.low)/k.step)*k.step,k.low,k.high)
+}
+
+fn stock_real(k: StockParam, at: f32) -> f32 {
+    if at >= 1.0 { return k.high }
+    if at <= 0.0 { return k.low }
+    if k.scale == "log" && k.low > 0.0 { return stock_snap(k,k.low*std.f32.exp(at*std.f32.ln(k.high/k.low))) }
+    stock_snap(k,k.low+(k.high-k.low)*at)
+}
+
+fn stock_nudge(k: StockParam, at: f32, steps: f32) -> f32 {
+    if k.step > 0.0 { return stock_position(k,stock_real(k,at)+(if steps > 0.0 { k.step } else { 0.0-k.step })) }
+    if k.unit == "dB" { return stock_position(k,stock_real(k,at)+steps*0.5) }
+    clamp(at+steps*0.01,0.0,1.0)
+}
+
+fn stock_toggle(k: StockParam) -> bool { k.low == 0.0 && k.high == 1.0 && k.step == 1.0 }
+
+fn stock_format(k: StockParam, v: f32) -> str {
+    if v >= 0.0 && v.to_u64() < k.choices.len() { return k.choices[v.to_u64()].clone() }
+    if stock_toggle(k) { return if v >= 0.5 { "On" } else { "Off" } }
+    if k.unit == "Hz" {
+        if v < 10.0 { return "${mix_fixed(v,2)} Hz" }
+        if v < 150.0 { return "${mix_fixed(v,1)} Hz" }
+        if v >= 1000.0 { return "${mix_fixed(v/1000.0,3)} kHz" }
+        return mix_hz(v)
+    }
+    if k.key == "q" || k.key.ends_with("_q") { return mix_fixed(v,2) }
+    if k.key == "root" && v >= 0.0 && v < 128.0 { return "${roll_name(v.to_u64())}  ·  ${v.to_u64()}" }
+    if k.unit == "s" { return mix_time(v) }
+    if k.unit == "ms" { return "${mix_fixed(v,if v < 10.0 { 2 } else if v < 100.0 { 1 } else { 0 })} ms" }
+    if k.unit == "dB" { return "${if k.low < 0.0 && k.high > 0.0 { mix_signed(v,1) } else { mix_fixed(v,1) }} dB" }
+    if k.unit == "ratio" || k.unit == ":1" { return "${mix_fixed(v,1)} : 1" }
+    if k.unit == "%" { return "${mix_fixed(v,1)}%" }
+    if k.unit == "" && k.low == 0.0 && k.high == 1.0 { return mix_percent(v) }
+    let places: u64 = if k.step >= 1.0 { 0 } else if k.high-k.low > 15.0 { 1 } else { 2 }
+    let value = if k.low < 0.0 { mix_signed(v,places) } else { mix_fixed(v,places) }
+    if k.unit == "" { value } else { "${value} ${k.unit}" }
+}
+
+fn stock_read(params: std.json.DocNode, k: StockParam) -> f32 {
+    if params.get(k.key) is .Some(value) { if value.as_f64() is .Some(v) { return v.to_f32() } }
+    k.home
+}
+
+fn stock_stored(s: Studio, c: MixCtl) -> f32 {
+    let k = stock_spec(s,c)
+    let raw = "{}"
+    if c.kind == MC_INSERT {
+        let chain = mix_effects(s,c.track)
+        if c.index < chain.len() { raw = chain[c.index].params.clone() }
+    } else {
+        let i = mix_find(s,c.track)
+        if i < s.song.tracks.len() { raw = mix_patch(s.song.tracks[i]).params.clone() }
+    }
+    let doc = std.json.Doc.parse(raw) ?? std.json.Doc.new()
+    if doc.is_empty() { return stock_position(k,k.home) }
+    stock_position(k,stock_read(doc.root(),k))
+}
+
+fn stock_channel(track: u64) -> str { if track == 0u64 { "" } else { "\"track\":${track}," } }
+
+fn stock_insert(track: u64, slot: u64, fields: str) -> str {
+    "{\"op\":\"insert\",${stock_channel(track)}\"index\":${slot},${fields}}"
+}
+
+fn stock_op(s: Studio, c: MixCtl, at: f32) -> str {
+    stock_op_real(s,c,stock_real(stock_spec(s,c),at))
+}
+
+fn stock_op_real(s: Studio, c: MixCtl, v: f32) -> str {
+    let k = stock_spec(s,c)
+    if k.key == "" || stock_kind(s,c) != s.mix.devices[c.device].kind { return "" }
+    let fields = "\"params\":{${quote(k.key)}:${num(v)}}"
+    if c.kind == MC_INSERT { stock_insert(c.track,c.index,fields) } else { mix_patch_op(c.track,fields) }
+}

@@ -1,0 +1,68 @@
+namespace cadence
+
+fn stock_rail_width(w: f32) -> f32 { if w < 518.0 { w } else { clamp(w*0.2,178.0,255.0) } }
+fn stock_fx_header(w: f32) -> f32 { if w < 596.0 { 69.0 } else { 36.0 } }
+fn stock_keyed(kind: str) -> bool { kind == "bus_comp" || kind == "dynamic_eq" }
+
+fn stock_fx_height(s: Studio, b: ui.Rect) -> f32 {
+    let id = if s.mix.master { 0u64 } else { s.track }
+    let chain = mix_effects(s,id)
+    let rail = mix_fx_rail(s,chain.len())
+    let stacked = b.w < 518.0
+    let width = if stacked { b.w } else { b.w-stock_rail_width(b.w)-24.0 }
+    let detail: f32 = 146.0
+    if s.mix.fx < chain.len() {
+        let header = stock_fx_header(width)
+        let e = chain[s.mix.fx]
+        let index = stock_find(s,e.kind)
+        if s.mix.wet.show { detail = header+170.0 }
+        else if index < s.mix.devices.len() {
+            let matrix = stock_plan(s.mix.devices[index],width,0.0)
+            detail = header+matrix.height+stock_fx_foot(e.kind,id)
+        } else { detail = header+(if width < 505.0 { 158.0 } else { 134.0 }) }
+    }
+    maxf(b.h,if stacked { rail+detail } else { maxf(rail,detail) })
+}
+
+fn stock_fx_foot(kind: str, id: u64) -> f32 {
+    if kind == "peak_limit" || stock_keyed(kind) && id != 0u64 { 34.0 } else { 0.0 }
+}
+
+fn stock_key_source(mut s: Studio, track: u64) {
+    if track == 0u64 { return }
+    s.mix.strip = track
+    mix_open(mut s,MO_KEY,track)
+    s.mix.keying = true
+}
+
+fn stock_fx(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, k: u64, e: MixFx, index: u64, a: ui.Rect, accent: u32) {
+    let d = s.mix.devices[index]
+    let ctrl = MixCtl { kind: MC_INSERT, track: id, index: k, device: index }
+    let values = stock_values(s,d,ctrl,e.params)
+    let foot = stock_fx_foot(e.kind,id)
+    let body = r(a.x,a.y,a.w,a.h-foot)
+    stock_matrix(mut p,mut h,s,body,ctrl,d,values,accent)
+    let y = a.y+a.h-28.0
+    if stock_keyed(e.kind) && id != 0u64 {
+        let i = mix_find(s,id)
+        if i == s.song.tracks.len() { return }
+        let route = mix_route(s.song.tracks[i])
+        let source = "Choose key…"
+        let duck = false
+        if route.duck is .Some(side) {
+            let from = mix_find(s,side.source)
+            if from < s.song.tracks.len() { source = "Key · ${s.song.tracks[from].name}" }
+            duck = side.depth_db > 0.0
+        }
+        let w = minf(220.0,a.w-90.0)
+        mix_chip(mut p,mut h,r(a.x,y,w,27.0),source,MA_KEY_SOURCE,id,k,stock_at(d,values,"external") > 0.5,LILAC)
+        mix_chip(mut p,mut h,r(a.x+w+5.0,y,82.0,27.0),"Routing",MA_POP,id,MO_ROUTE.to_u64() << 32)
+        if duck && a.w > 565.0 { text(mut p,r(a.x+w+98.0,y,a.w-w-98.0,27.0),"Strip ducking is also on",LILAC,11.5) }
+    }
+    if e.kind == "peak_limit" {
+        let wet = mix_value(s,MixCtl { kind: MC_FX, track: id, index: k, field: MX_MIX })
+        let look = id == 0u64 && !e.bypass && wet == 1.0 && k+1 == mix_effects(s,id).len() && !stock_has_curve(e)
+        let label = if e.bypass { "Bypassed" } else if look { "3 ms lookahead · Master" } else if a.w < 495.0 { "No lookahead · Use last on Master, 100% wet" } else { "No lookahead · Use last on Master at 100% wet, without a mix curve" }
+        text(mut p,r(a.x+3.0,y,a.w-6.0,26.0),label,if look { MINT } else { DIM },11.5,2)
+    }
+}

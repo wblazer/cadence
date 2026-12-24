@@ -51,6 +51,7 @@ fn files_begin(mut s: Studio) needs { std.sys.Fs, std.sys.Env } {
     let out: Vec<FilesPlace> = []
     if mode == "import" && s.files.dropped.len() > 0 { out.push(FilesPlace { label: "Dropped files", path: FILES_DROPPED }) }
     if mode == "open" { out.push(FilesPlace { label: "Studio songs", path: FILES_STUDIO }) }
+    if mode == "open" { out.push(FilesPlace { label: "Templates", path: FILES_TEMPLATES }) }
     if mode == "import" && root != "" { files_offer(mut out, "Cadence imports", files_join(root, "imports")) }
     if mode == "export" && root != "" { files_offer(mut out, "Exports", files_join(root, "exports")) }
     if mode != "import" && mode != "tool" { files_offer(mut out, "Your songs", s.song.projects) }
@@ -70,6 +71,7 @@ fn files_begin(mut s: Studio) needs { std.sys.Fs, std.sys.Env } {
     } else if mode == "tool" {
         for p in s.files.places { if p.label == "Downloads" { start = p.path.clone() } }
     } else if mode != "import" && mode != "export" && s.song.path.starts_with("/") { start = files_parent(s.song.path) }
+    if mode == "open" && s.files.dir == FILES_TEMPLATES { start = FILES_TEMPLATES }
     files_go(mut s, start)
 }
 

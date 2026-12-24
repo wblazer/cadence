@@ -22,7 +22,7 @@ pub fn files_config(s: Studio, which: u64) -> str {
 
 fn files_kit(s: Studio) -> bool {
     let t = track_index(s)
-    t < s.song.tracks.len() && s.song.tracks[t].instrument == "kit"
+    t < s.song.tracks.len() && mix_kit(s.song.tracks[t].instrument)
 }
 
 fn files_blank(s: Studio) -> bool {

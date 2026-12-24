@@ -28,12 +28,13 @@ priv const FILES_ASK_UNLINK: u32 = 7
 priv const FILES_ASK_LARGE: u32 = 8
 
 pub const FILES_STUDIO: str = "@studio"
+pub const FILES_TEMPLATES: str = "@templates"
 pub const FILES_RECOVERY: str = "@recovery"
 pub const FILES_DROPPED: str = "@drop"
 
 pub struct FilesEntry { name: str, path: str, dir: bool = false, size: u64 = 0, modified: i64 = 0 }
 pub struct FilesPlace { label: str, path: str }
-pub struct FilesSong { name: str, bpm: f32, tracks: u64, beats: f32 }
+pub struct FilesSong { name: str, bpm: f32, tracks: u64, beats: f32, template: bool = false, category: str = "", about: str = "" }
 pub struct FilesSlot { slot: u64, name: str, modified: i64 }
 
 pub struct Files {
@@ -60,6 +61,7 @@ pub struct Files {
     rate: u64 = 1
     exact: bool = false
     playhead: bool = true
+    sampler: bool = false
     task: u64 = 0
     copied: u64 = 0
     ask: u32 = 0
@@ -209,7 +211,7 @@ pub fn files_is_list(mode: str) -> bool { mode == "open" || mode == "import" || 
 fn files_accepts(mode: str, name: str) -> bool {
     let ext = files_ext(name)
     if mode == "import" {
-        return ext == "wav" || ext == "flac" || ext == "mp3" || ext == "ogg" || ext == "aif" || ext == "aiff" || ext == "mid" || ext == "midi"
+        return ext == "wav" || ext == "flac" || ext == "mp3" || ext == "ogg" || ext == "aif" || ext == "aiff" || ext == "mid" || ext == "midi" || ext == "mp4" || ext == "mov" || ext == "m4a"
     }
     if mode == "tool" { return ext == "cadenza" }
     if mode == "save_as" { return ext == "cadence" }
@@ -222,9 +224,11 @@ fn files_filter(mut f: Files) {
     let path = typed.starts_with("/") || typed.starts_with("~")
     let needle: str = if f.mode == "save_as" || path { "" } else { typed }
     let out: Vec<u64> = []
-    let total = if f.dir == FILES_STUDIO { f.songs.len() } else if f.dir == FILES_RECOVERY { f.slots.len() } else { f.entries.len() }
+    let studio = f.dir == FILES_STUDIO || f.dir == FILES_TEMPLATES
+    let total = if studio { f.songs.len() } else if f.dir == FILES_RECOVERY { f.slots.len() } else { f.entries.len() }
     for i in 0..total {
-        let name = if f.dir == FILES_STUDIO { f.songs[i].name.clone() } else if f.dir == FILES_RECOVERY { f.slots[i].name.clone() } else { f.entries[i].name.clone() }
+        if studio && f.songs[i].template != (f.dir == FILES_TEMPLATES) { continue }
+        let name = if studio { "${f.songs[i].name} ${f.songs[i].category} ${f.songs[i].about}" } else if f.dir == FILES_RECOVERY { f.slots[i].name.clone() } else { f.entries[i].name.clone() }
         if needle.is_empty() || files_lower(name).contains(needle) { out.push(i) }
     }
     f.shown = move out
@@ -237,7 +241,7 @@ pub fn files_elsewhere(f: Files) -> u64 {
     let typed = files_lower(f.fields[FILES_F_SEARCH].text)
     if typed.is_empty() || typed.starts_with("/") || typed.starts_with("~") { return 0 }
     let n: u64 = 0
-    for one in f.songs { if files_lower(one.name).contains(typed) { n += 1 } }
+    for one in f.songs { if !one.template && files_lower(one.name).contains(typed) { n += 1 } }
     n
 }
 
@@ -425,7 +429,7 @@ fn files_pick(mut s: Studio) {
     let f = s.files
     if f.cursor >= f.shown.len() { return }
     let i = f.shown[f.cursor]
-    if f.dir == FILES_STUDIO { let name = f.songs[i].name.clone(); files_replace_song(mut s, "song", name); return }
+    if f.dir == FILES_STUDIO || f.dir == FILES_TEMPLATES { let name = f.songs[i].name.clone(); files_replace_song(mut s, "song", name); return }
     if f.dir == FILES_RECOVERY { let slot = "${f.slots[i].slot}"; files_replace_song(mut s, "recover", slot); return }
     let path = f.entries[i].path.clone()
     if f.entries[i].dir { files_go(mut s, path); return }
@@ -448,7 +452,8 @@ fn files_take(mut s: Studio, path: str) {
     }
     let beat = if s.files.playhead { s.live.beat } else { 0.0 }
     let at = s.song.generation
-    files_run(mut s, FILES_Q_IMPORT, "import", ",\"path\":${quote(path)},\"beat\":${num(beat)}", at)
+    let sampler = if s.files.sampler && s.files.missing.len() == 0 { ",\"sampler\":true" } else { "" }
+    files_run(mut s, FILES_Q_IMPORT, "import", ",\"path\":${quote(path)},\"beat\":${num(beat)}${sampler}", at)
 }
 
 fn files_get(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
@@ -470,7 +475,10 @@ fn files_result(mut s: Studio) {
         if ok {
             let out: Vec<FilesSong> = []
             if files_get(data, "songs") is .List { items } {
-                for n in 0..items.len() { let i = items.get(n); out.push(FilesSong { name: files_str(i, "name"), bpm: files_num(i, "bpm").to_f32(), tracks: files_whole(i, "tracks"), beats: files_num(i, "beats").to_f32() }) }
+                for n in 0..items.len() {
+                    let i = items.get(n)
+                    out.push(FilesSong { name: files_str(i, "name"), bpm: files_num(i, "bpm").to_f32(), tracks: files_whole(i, "tracks"), beats: files_num(i, "beats").to_f32(), template: files_flag(i,"template"), category: files_str(i,"category"), about: files_str(i,"about") })
+                }
             }
             s.files.songs = move out
             s.files.songs_known = true
@@ -557,6 +565,13 @@ fn files_result(mut s: Studio) {
         s.files.op_id = files_query(mut s, "{\"op\":\"status\"}")
         return
     }
+    if op == FILES_Q_IMPORT && s.files.sampler {
+        s.mix.master = false
+        s.mix.common = false
+        s.mix.page = 0
+        s.mix.scroll = 0.0
+        tab_open(mut s,2u32)
+    }
     files_close(mut s)
 }
 
@@ -607,6 +622,7 @@ fn files_do(mut s: Studio, a: ui.Rect, act: u32, arg: u64) {
     else if act == FILES_A_RATE { s.files.rate = arg; files_changed_export(mut s) }
     else if act == FILES_A_TAIL { s.files.exact = arg == 1; files_changed_export(mut s) }
     else if act == FILES_A_BEAT { s.files.playhead = arg == 0 }
+    else if act == FILES_A_SAMPLER { s.files.sampler = !s.files.sampler }
     else if act == FILES_A_FIND {
         let typed = s.files.fields[FILES_F_SEARCH].clone()
         files_go(mut s, FILES_STUDIO)
@@ -711,7 +727,7 @@ fn files_key(mut s: Studio, a: ui.Rect, e: Input) {
         if !s.files.dir.starts_with("@") && s.files.dir != "/" { files_do(mut s, a, FILES_A_UP, 0) }
         return
     }
-    if s.files.dir == FILES_STUDIO && s.files.fields[FILES_F_SEARCH].text.is_empty() && (e.key == LEFT || e.key == RIGHT) {
+    if (s.files.dir == FILES_STUDIO || s.files.dir == FILES_TEMPLATES) && s.files.fields[FILES_F_SEARCH].text.is_empty() && (e.key == LEFT || e.key == RIGHT) {
         if e.key == LEFT && s.files.cursor > 0 { s.files.cursor -= 1 }
         if e.key == RIGHT && s.files.cursor + 1 < s.files.shown.len() { s.files.cursor += 1 }
         s.files.focus = FILES_A_ROW

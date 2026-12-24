@@ -1,0 +1,94 @@
+namespace cadence
+
+fn stock_fixture() -> Studio {
+    let s = Studio { track: 4, connected: true, width: 1280.0, height: 800.0, tab: 2 }
+    let raw: [u8] = "{\"kind\":\"snapshot\",\"generation\":17,\"length\":64,\"tracks\":[{\"id\":4,\"name\":\"Drums\",\"instrument\":\"alloy\",\"color\":2,\"muted\":false,\"solo\":false,\"gain\":1.0,\"pan\":0.0,\"reverb\":0.0,\"delay\":0.0,\"patch\":{\"instrument\":\"alloy\",\"params\":{\"kick_hz\":55.25}}}],\"inserts\":[{\"kind\":\"tone_unit\",\"params\":{\"level\":-4.25},\"mix\":1,\"mix_curve\":[{\"beat\":0,\"value\":0.2},{\"beat\":4,\"value\":0.8}]},{\"kind\":\"tape\"}]}"
+    let _ = incoming(mut s,raw)
+    s.result = "{\"id\":660001,\"ok\":true,\"data\":{\"presets\":[{\"name\":\"Test\",\"category\":\"Breaks\",\"instrument\":\"alloy\"}],\"devices\":[{\"kind\":\"alloy\",\"type\":\"instrument\",\"name\":\"Alloy\",\"params\":[{\"key\":\"kick_hz\",\"name\":\"Pitch\",\"scale\":\"log\",\"min\":20,\"max\":2000,\"default\":70,\"unit\":\"Hz\"}]},{\"kind\":\"tone_unit\",\"type\":\"effect\",\"name\":\"Lift\",\"category\":\"EQ\",\"params\":[{\"key\":\"level\",\"name\":\"Gain\",\"min\":-12,\"max\":12,\"default\":0,\"unit\":\"dB\"}]}],\"chains\":[{\"name\":\"Tight\",\"category\":\"Drums\",\"effects\":[{\"kind\":\"tone_unit\"}]}]}}"
+    let _ = mix_answer(mut s)
+    s.mix.asked = true
+    s
+}
+
+test "device wire retains real units and does not send sibling parameters" {
+    let s = stock_fixture()
+    assert s.mix.devices.len() == 2u64
+    let c = MixCtl { kind: MC_VOICE, track: 4 }
+    let k = stock_spec(s,c)
+    assert k.home == 70.0
+    assert (stock_real(k,mix_stored(s,c))-55.25).abs() < 0.001
+    assert (stock_real(k,mix_reset(s,c))-70.0).abs() < 0.001
+    assert stock_op_real(s,c,77.5) == "{\"op\":\"patch\",\"track\":4,\"patch\":{\"params\":{\"kick_hz\":77.5}}}"
+    assert (stock_number(k,"1.2k") ?? 0.0) == 1200.0
+    assert stock_number(k,"2.4k") is .None
+    let gain = MixCtl { kind: MC_INSERT, device: 1 }
+    assert mix_format(s,gain,mix_stored(s,gain)).contains("dB")
+    let op = stock_op_real(s,gain,-2.25)
+    assert op == "{\"op\":\"insert\",\"index\":0,\"params\":{\"level\":-2.25}}"
+    s.song.inserts = "[{\"kind\":\"drive\"}]"
+    assert stock_op_real(s,gain,-2.25) == ""
+}
+
+test "one held browser audition is not an edit" {
+    let s = stock_fixture()
+    mix_open(mut s,MO_PRESETS,0u64)
+    s.mix.query = "allo breaks"
+    shelf_filter(mut s)
+    assert s.mix.shelf.matches.len() == 1u64
+    s.outbox.clear()
+    shelf_pick(mut s,0u64,true)
+    assert s.mix.drag && s.mix.previewed
+    mix_drop(mut s)
+    assert !s.mix.drag && s.outbox.len() == 4u64
+    assert s.outbox[0].contains("\"action\":\"preview\"")
+    assert s.outbox[1].contains("\"pitch\":36")
+    assert s.outbox[3].contains("\"preview_end\"")
+    for op in s.outbox { assert !op.contains("\"action\":\"edit\"") }
+}
+
+test "master move and bypass are sparse and chain search includes device names" {
+    let s = stock_fixture()
+    s.mix.master = true
+    s.mix.page = 2
+    let a = r(0.0,0.0,800.0,240.0)
+    mix_act(mut s,a,MixHit { act: MA_FX_TOGGLE },false)
+    mix_act(mut s,a,MixHit { act: MA_FX_MOVE, n: 1 },false)
+    assert s.outbox[0].contains("\"index\":0,\"bypass\":true")
+    assert s.outbox[1].contains("\"index\":0,\"move_to\":1")
+    for op in s.outbox { assert !op.contains("\"track\"") && !op.contains("effects") }
+    mix_open(mut s,MO_CHAINS,0u64)
+    s.mix.query = "drums lift"
+    shelf_filter(mut s)
+    assert s.mix.shelf.matches.len() == 1u64
+    s.mix.shelf.append = true
+    shelf_pick(mut s,0u64,false)
+    assert s.outbox[2].contains("\"op\":\"chain\",\"name\":\"Tight\",\"append\":true")
+}
+
+test "wet curves interpolate and quick edits keep points before the reply" {
+    let s = stock_fixture()
+    s.mix.master = true
+    s.mix.page = 2
+    s.mix.wet.all = true
+    let old = stock_points(mix_effects(s,0u64)[0])
+    assert stock_mix_at(old,2.0,1.0) == 0.5
+    assert stock_mix_at(old,7.0,1.0) == 0.8
+    let h = MixHit { act: MA_WET, a: r(0.0,0.0,652.0,112.0), size: 100.0, top: 6.0 }
+    for x in [86.0f32,166.0f32] {
+        stock_press_wet(mut s,h,Input { kind: DOWN, x, y: 56.0 })
+        stock_commit_wet(mut s)
+    }
+    let pending = stock_edit_points(s,0u64,0u64,mix_effects(s,0u64)[0])
+    assert pending.len() == 4u64 && pending[2].beat == 8.0 && pending[3].beat == 16.0
+}
+
+test "templates are separate from starter songs and local video enters import" {
+    let s = Studio {}
+    s.files.songs = [FilesSong { name: "Demo", bpm: 100.0, tracks: 4, beats: 8.0 },FilesSong { name: "Ready", bpm: 90.0, tracks: 8, beats: 16.0, template: true }]
+    s.files.fields = [files_field("")]
+    files_go(mut s,FILES_TEMPLATES)
+    assert s.files.shown.len() == 1u64 && s.files.shown[0] == 1u64
+    files_go(mut s,FILES_STUDIO)
+    assert s.files.shown.len() == 1u64 && s.files.shown[0] == 0u64
+    for file in ["one.MP4","two.mov","three.m4a"] { assert files_accepts("import",file) && drop_mode(file) == "import" }
+}

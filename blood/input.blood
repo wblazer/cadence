@@ -197,13 +197,14 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         }
         A_ADD => {
             let names: [str; 10] = ["keys","kit","bass","sub","pluck","pad","lead","bell","synth","sampler"]
-            let items: Vec<Item> = []
+            let items: Vec<Item> = [item("Browse sounds…",A_ADD_KIND,"",SHELF_NEW,I_SOUND)]
             for i in 0u64..10u64 { items.push(item(title(names[i]),A_ADD_KIND,"",i,instrument_icon(names[i]),color(s.song.tracks.len()))) }
             items.push(item("",A_NONE))
             items.push(item("Bus",A_ADD_BUS,"",0,I_BUS))
             menu(mut s,if y > l.top.h { 8.0 } else { x },if y > l.top.h { l.ruler.y+38.0 } else { l.top.h-2.0 },move items)
         }
         A_ADD_KIND => {
+            if arg == SHELF_NEW { mix_open(mut s,MO_PRESETS,SHELF_NEW); return }
             let names: [str; 10] = ["keys","kit","bass","sub","pluck","pad","lead","bell","synth","sampler"]
             let id = s.song.next_id
             let c = s.song.tracks.len()%10u64
@@ -235,8 +236,8 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         A_SAVE => { if s.song.path == "" { files_open(mut s,"save_as") } else { action(mut s,"save") } }
         A_SAVE_AS => files_open(mut s,"save_as")
         A_EXPORT => files_open(mut s,"export")
-        A_OPEN => files_open(mut s,"open")
-        A_IMPORT => files_open(mut s,"import")
+        A_OPEN => { files_open(mut s,"open"); if arg == 1u64 { s.files.dir = FILES_TEMPLATES } }
+        A_IMPORT => { files_open(mut s,"import"); s.files.sampler = arg == 1u64 }
         A_SCORE => files_open(mut s,"link_score")
         A_NEW => action(mut s,"new")
         A_CLOSE => ask_quit(mut s)

@@ -143,7 +143,7 @@ fn draw_roll_note(mut p: Paint, s: Studio, v: RollView, n: Note, tint: u32, pick
 fn draw_roll_notes(mut p: Paint, s: Studio, v: RollView, tint: u32) {
     if s.roll.ghosts && !v.kit {
         for i in 0u64..s.song.tracks.len() {
-            if i == v.t || s.song.tracks[i].instrument == "kit" { continue }
+            if i == v.t || mix_kit(s.song.tracks[i].instrument) { continue }
             let shade = blend(BG,color(s.song.tracks[i].color),0.3)
             for j in 0u64..s.song.tracks[i].clips.len() {
                 let from = s.song.tracks[i].clips[j].start - v.offset

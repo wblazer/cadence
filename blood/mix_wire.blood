@@ -29,6 +29,8 @@ pub struct MixFx {
     amount: f32 = 0.4
     tone: f32 = 0.55
     time: f32 = 0.5
+    @std.Json(raw: true, omit_empty: true) params: str = ""
+    @std.Json(raw: true, omit_empty: true) mix_curve: str = ""
 }
 
 @derive(std.Json)
@@ -43,6 +45,7 @@ pub struct MixSample { name: str = "Sample", seconds: f32 = 0.0, peaks: Vec<f32>
 @derive(std.Json)
 pub struct MixPatch {
     instrument: str = "keys"
+    @std.Json(raw: true) params: str = "{}"
     graph: Option<MixGraph> = .None
     fx_graph: Option<MixGraph> = .None
     fx_wet: f32 = 1.0
@@ -87,7 +90,7 @@ pub fn mix_effects(s: Studio, track: u64) -> Vec<MixFx> {
 
 /// One adjustable value. The track is 0 for the master chain.
 @derive(Copy, std.Eq)
-pub struct MixCtl { kind: u32 = 0, track: u64 = 0, index: u64 = 0, field: u32 = 0 }
+pub struct MixCtl { kind: u32 = 0, track: u64 = 0, index: u64 = 0, field: u32 = 0, device: u64 = 0 }
 
 pub const MC_NONE: u32 = 0
 pub const MC_MASTER: u32 = 1
@@ -100,6 +103,8 @@ pub const MC_DUCK: u32 = 7
 pub const MC_PLUG: u32 = 8
 pub const MC_PLUG_END: u32 = 9
 pub const MC_WET: u32 = 10
+pub const MC_VOICE: u32 = 11
+pub const MC_INSERT: u32 = 12
 
 pub const MP_GAIN: u32 = 0
 pub const MP_PAN: u32 = 1
@@ -240,6 +245,7 @@ fn mix_duck_value(d: MixDuck, field: u32) -> f32 {
 /// The committed value, before any drag in progress.
 pub fn mix_stored(s: Studio, c: MixCtl) -> f32 {
     if c.kind == MC_MASTER { return s.song.master }
+    if stock_control(c) { return stock_stored(s,c) }
     if c.kind >= MC_PLUG { return mix_rack_value(s,c) }
     if c.kind == MC_FX {
         let chain = mix_effects(s,c.track)
@@ -322,6 +328,7 @@ pub fn mix_from(c: MixCtl, at: f32) -> f32 {
 }
 
 pub fn mix_reset(s: Studio, c: MixCtl) -> f32 {
+    if stock_control(c) { let k = stock_spec(s,c); return stock_position(k,k.home) }
     if c.kind >= MC_PLUG { return mix_rack_reset(s,c) }
     match c.kind {
         1 => 1.0
@@ -329,6 +336,7 @@ pub fn mix_reset(s: Studio, c: MixCtl) -> f32 {
         3 => mix_patch_value(MixPatch {},c.field)
         5 => {
             let chain = mix_effects(s,c.track)
+            if c.index < chain.len() && stock_find(s,chain[c.index].kind) < s.mix.devices.len() { return 1.0 }
             if c.index < chain.len() { mix_fx_value(mix_new_fx(chain[c.index].kind),c.field) } else { 0.5 }
         }
         6 => -12.0
@@ -357,6 +365,7 @@ fn mix_hz(v: f32) -> str {
 }
 
 pub fn mix_format(s: Studio, c: MixCtl, v: f32) -> str {
+    if stock_control(c) { let k = stock_spec(s,c); return stock_format(k,stock_real(k,v)) }
     if c.kind >= MC_PLUG { return mix_rack_text(s,c,v) }
     match c.kind {
         1 => mix_level(v)
@@ -396,6 +405,7 @@ pub fn mix_format(s: Studio, c: MixCtl, v: f32) -> str {
 fn mix_time(v: f32) -> str { if v < 1.0 { "${mix_fixed(v*1000.0,0)} ms" } else { "${mix_fixed(v,2)} s" } }
 
 pub fn mix_name(s: Studio, c: MixCtl) -> str {
+    if stock_control(c) { return stock_spec(s,c).name.clone() }
     if c.kind >= MC_PLUG { return mix_rack_name(s,c) }
     match c.kind {
         1 => "Master"
@@ -441,17 +451,13 @@ pub fn mix_op(s: Studio, c: MixCtl, v: f32) -> str {
     let (lo,hi) = mix_bounds(c)
     let value = clamp(v,lo,hi)
     if c.kind == MC_MASTER { return "{\"op\":\"master\",\"gain\":${num(value)}}" }
+    if stock_control(c) { return stock_op(s,c,value) }
     if c.kind >= MC_PLUG { return mix_rack_set(s,c,value) }
     if c.kind == MC_FX {
         let chain = mix_effects(s,c.track)
         if c.index >= chain.len() { return "" }
-        match c.field {
-            0 => { chain[c.index].mix = value }
-            1 => { chain[c.index].amount = value }
-            2 => { chain[c.index].tone = value }
-            _ => { chain[c.index].time = value }
-        }
-        return mix_inserts_op(c.track,chain)
+        let key = match c.field { 0 => "mix", 1 => "amount", 2 => "tone", _ => "time" }
+        return stock_insert(c.track,c.index,"\"${key}\":${num(value)}")
     }
     let i = mix_find(s,c.track)
     if i == s.song.tracks.len() { return "" }
@@ -498,10 +504,6 @@ pub fn mix_op(s: Studio, c: MixCtl, v: f32) -> str {
 
 pub fn mix_patch_op(track: u64, fields: str) -> str { "{\"op\":\"patch\",\"track\":${track},\"patch\":{${fields}}}" }
 pub fn mix_mods_op(track: u64, mods: Vec<MixMod>) -> str { mix_patch_op(track,"\"mods\":${std.json.encode<Vec<MixMod>>(mods)}") }
-pub fn mix_inserts_op(track: u64, chain: Vec<MixFx>) -> str {
-    let id = if track == 0u64 { "null" } else { "${track}" }
-    "{\"op\":\"inserts\",\"track\":${id},\"effects\":${std.json.encode<Vec<MixFx>>(chain)}}"
-}
 pub fn mix_send_op(track: u64, target: u64, level: str, pre: bool) -> str {
     "{\"op\":\"send\",\"track\":${track},\"target\":${target},\"db\":${level},\"pre\":${pre}}"
 }
@@ -586,6 +588,11 @@ pub fn mix_fx_color(kind: str) -> u32 {
         "delay" => color(6)
         "pump" => color(3)
         "compressor" => color(3)
+        "precision_eq" | "dynamic_eq" => MINT
+        "peak_limit" | "bus_comp" => color(3)
+        "oxide" | "soft_clip" => PEACH
+        "atrium" | "relay" => color(6)
+        "stereo_field" | "silk" => color(2)
         _ => LILAC
     }
 }
@@ -673,6 +680,11 @@ pub fn mix_title(raw: str) -> str {
         "bell" => "Bell"
         "synth" => "Synth"
         "sampler" => "Sampler"
+        "chop" => "Chop"
+        "alloy" => "Alloy"
+        "arc" => "Arc"
+        "felt" => "Felt"
+        "ember" => "Ember"
         "sine" => "Sine"
         "triangle" => "Triangle"
         "saw" => "Saw"
