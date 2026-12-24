@@ -152,27 +152,27 @@ priv fn mix_compress(mut d: MixDynamics, x: [f32; 2], key: [f32; 2]) -> [f32; 2]
     y
 }
 
+@inline
+priv fn mix_shape(v: f32, ceiling: f32, k: f32) -> f32 {
+    let start = ceiling - k
+    let mag = v.abs()
+    if mag >= ceiling + k {
+        mag = ceiling
+    } else if mag > start {
+        let t = (mag - start) / (2.0 * k)
+        mag = start + k * t * (2.0 + t * t * (t - 2.0))
+    }
+    if v < 0.0 { -mag } else { mag }
+}
+
 priv fn mix_clip(d: MixDynamics, x: [f32; 2]) -> [f32; 2] {
     let k = d.threshold * d.knee
-    let start = d.threshold - k
-    let y = x
-    for i in 0u64..2u64 {
-        let v = x[i] * d.input
-        let mag = v.abs()
-        if mag >= d.threshold + k {
-            mag = d.threshold
-        } else if mag > start {
-            let t = (mag - start) / (2.0 * k)
-            mag = start + k * t * (2.0 + t * t * (t - 2.0))
-        }
-        y[i] = (if v < 0.0 { -mag } else { mag }) * d.makeup
-    }
-    y
+    [mix_shape(x[0] * d.input, d.threshold, k) * d.makeup, mix_shape(x[1] * d.input, d.threshold, k) * d.makeup]
 }
 
 priv fn mix_limit_gain(mut d: MixDynamics, peak: f32, ceiling: f32) -> f32 {
     let held = mix_hold(mut d.env, peak, d.hold)
-    let target = ((held - ceiling) / held.max(ceiling)).max(0.0).to_f64()
+    let target = 1.0 - ceiling.to_f64() / held.max(ceiling).to_f64()
     if target >= d.env.control { d.env.control = target }
     else { d.env.control += (target - d.env.control) * d.release }
     if d.env.control < 1e-10 { d.env.control = 0.0 }

@@ -2,10 +2,25 @@ namespace cadence_sound
 
 @repr(C)
 @derive(Copy)
-pub struct MixDetector {
-    left: [f32; 64] = [0.0; 64]
-    right: [f32; 64] = [0.0; 64]
+pub struct MixFIR {
+    left: [f32; 192] = [0.0; 192]
+    right: [f32; 192] = [0.0; 192]
     head: u64 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixKernel {
+    radius: u64 = 0
+    quarter: [f32; 96] = [0.0; 96]
+    half: [f32; 96] = [0.0; 96]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MixDetector {
+    meter: MixFIR = MixFIR {}
+    prior: [f32; 2] = [0.0; 2]
     index: u64 = 0
     written: u64 = 0
     phase: u64 = 0
@@ -14,54 +29,90 @@ pub struct MixDetector {
 
 @repr(C)
 @derive(Copy)
+pub struct MixClipper {
+    history: MixFIR = MixFIR {}
+    residual: [[f32; 6]; 32] = [[0.0; 6]; 32]
+    gain: [f32; 32] = [0.0; 32]
+    click: [f32; 32] = [0.0; 32]
+}
+
+@repr(C)
+@derive(Copy)
 pub struct MixSafety {
     base: u64 = 0
     span: u64 = 0
-    quarter: [f32; 32] = [0.0; 32]
-    half: [f32; 32] = [0.0; 32]
+    kernel: MixKernel = MixKernel {}
     detector: MixDetector = MixDetector {}
+    extra: u64 = 0
+    upsample: MixKernel = MixKernel {}
+    clipper: MixClipper = MixClipper {}
 }
 
-priv fn mix_safety_size(root: std.json.DocNode, tracks: u64, sr: f32) -> u64 {
+priv fn mix_master_mode(root: std.json.DocNode) -> u8 {
     let protect = false
+    let clip = false
+    let previous = false
     if root.get("inserts") is .Some(rack) {
         let it = rack.elems()
         while it.next(rack) is .Some(e) {
-            protect = mix_kind(e) == MIX_LIMIT && mix_flag(e, "bypass", false) == 0 &&
-                mix_number(e, "mix", 1.0) == 1.0 && count(e, "mix_curve") == 0
+            let kind = mix_kind(e)
+            let full = mix_flag(e, "bypass", false) == 0 && number(e, "mix", 1.0) == 1.0 && count(e, "mix_curve") == 0
+            clip = previous
+            protect = kind == MIX_LIMIT && full
+            previous = kind == MIX_CLIP && full
         }
     }
     if !protect { return 0 }
-    (sr * 0.003).ceil().to_u64() * (tracks * 3 + 9)
+    if clip { 2 } else { 1 }
 }
 
-priv fn mix_polyphase(offset: f32) -> [f32; 32] needs { Math } {
-    let taps = [0.0f32; 32]
+priv fn mix_latency(mode: u8, sr: f32) -> u64 {
+    if mode == 0 { return 0 }
+    let minimum = if mode == 2 { 88.0f32 } else { 56.0f32 }
+    (sr * 0.003).ceil().max(minimum).to_u64()
+}
+
+priv fn mix_safety_size(root: std.json.DocNode, tracks: u64, sr: f32) -> u64 {
+    mix_latency(mix_master_mode(root), sr) * (tracks * 3 + 9)
+}
+
+priv fn mix_polyphase(offset: f32, radius: u64) -> [f32; 96] needs { Math } {
+    let taps = [0.0f32; 96]
     let sum = 0.0f32
-    for i in 0u64..32u64 {
-        let x = std.f32.PI * (i.to_f32() - 15.0 - offset)
-        let window = 0.42 + 0.5 * Math.cos(x / 16.0) + 0.08 * Math.cos(x / 8.0)
+    for i in 0u64..(radius * 2) {
+        let x = std.f32.PI * (i.to_f32() + 1.0 - radius.to_f32() - offset)
+        let w = x / radius.to_f32()
+        let window = 0.42 + 0.5 * Math.cos(w) + 0.08 * Math.cos(2.0 * w)
         taps[i] = window * Math.sin(x) / x
         sum += taps[i]
     }
-    for i in 0u64..32u64 { taps[i] /= sum }
+    for i in 0u64..(radius * 2) { taps[i] /= sum }
     taps
+}
+
+priv fn mix_kernel(radius: u64) -> MixKernel needs { Math } {
+    MixKernel { radius: radius, quarter: mix_polyphase(0.25, radius), half: mix_polyphase(0.5, radius) }
 }
 
 priv fn mix_safety_prepare(mut state: MixState, root: std.json.DocNode, tracks: u64, offset: u64, size: u64) -> bool needs { Math } {
     let needed = mix_safety_size(root, tracks, state.sr)
     if offset + needed != size { return false }
     if needed == 0 { return true }
-    state.latency = (state.sr * 0.003).ceil().to_u64()
+    let mode = mix_master_mode(root)
+    state.latency = mix_latency(mode, state.sr)
     state.safety.base = offset
-    state.safety.span = (state.latency - 16) / 2
-    state.safety.quarter = mix_polyphase(0.25)
-    state.safety.half = mix_polyphase(0.5)
+    state.safety.kernel = mix_kernel(48)
+    if mode == 2 {
+        state.safety.extra = 32
+        state.safety.upsample = mix_kernel(16)
+    }
+    state.safety.span = (state.latency - state.safety.extra - state.safety.kernel.radius) / 2
     true
 }
 
 priv fn mix_safety_reset(mut safety: MixSafety) {
     safety.detector = MixDetector {}
+    if safety.extra != 0 { safety.clipper = MixClipper {} }
 }
 
 @inline
@@ -71,24 +122,25 @@ priv fn mix_vertex(a: f32, b: f32, c: f32) -> f32 {
     (b + 0.125 * d * d / (2.0 * b - a - c)).abs()
 }
 
-priv fn mix_reconstructed(mut s: MixSafety, x: [f32; 2]) -> f32 {
-    let pos = s.detector.head
-    s.detector.left[pos] = x[0]
-    s.detector.left[pos + 32] = x[0]
-    s.detector.right[pos] = x[1]
-    s.detector.right[pos + 32] = x[1]
-    let head = (pos + 1) & 31
-    s.detector.head = head
+priv fn mix_interpolate(mut h: MixFIR, k: MixKernel, x: [f32; 2]) -> [f32; 8] {
+    let pos = h.head
+    let length = k.radius * 2
+    h.left[pos] = x[0]
+    h.left[pos + length] = x[0]
+    h.right[pos] = x[1]
+    h.right[pos + length] = x[1]
+    let head = if pos + 1 == length { 0u64 } else { pos + 1 }
+    h.head = head
     let l = [0.0f32; 3]
     let r = [0.0f32; 3]
-    for i in 0u64..16u64 {
-        let a = s.quarter[i]
-        let b = s.quarter[31 - i]
-        let c = s.half[i]
-        let x0 = s.detector.left[head + i]
-        let x1 = s.detector.left[head + 31 - i]
-        let y0 = s.detector.right[head + i]
-        let y1 = s.detector.right[head + 31 - i]
+    for i in 0u64..k.radius {
+        let a = k.quarter[i]
+        let b = k.quarter[length - 1 - i]
+        let c = k.half[i]
+        let x0 = h.left[head + i]
+        let x1 = h.left[head + length - 1 - i]
+        let y0 = h.right[head + i]
+        let y1 = h.right[head + length - 1 - i]
         l[0] += a * x0 + b * x1
         l[1] += c * (x0 + x1)
         l[2] += b * x0 + a * x1
@@ -96,14 +148,43 @@ priv fn mix_reconstructed(mut s: MixSafety, x: [f32; 2]) -> f32 {
         r[1] += c * (y0 + y1)
         r[2] += b * y0 + a * y1
     }
-    let ll = s.detector.left[head + 15]
-    let lr = s.detector.left[head + 16]
-    let rl = s.detector.right[head + 15]
-    let rr = s.detector.right[head + 16]
-    let peak = ll.abs().max(rl.abs())
-    peak = peak.max(mix_vertex(ll, l[0], l[1])).max(mix_vertex(rl, r[0], r[1]))
-    peak = peak.max(mix_vertex(l[0], l[1], l[2])).max(mix_vertex(r[0], r[1], r[2]))
-    peak.max(mix_vertex(l[1], l[2], lr)).max(mix_vertex(r[1], r[2], rr))
+    let center = head + k.radius - 1
+    [h.left[center], l[0], l[1], l[2], h.right[center], r[0], r[1], r[2]]
+}
+
+priv fn mix_oversample(mut h: MixClipper, kernel: MixKernel, d: MixDynamics, x: [f32; 2], click: f32, gain: f32) -> [f32; 2] {
+    let slot = h.history.head
+    let dry = [h.history.left[slot], h.history.right[slot]]
+    let v = mix_interpolate(mut h.history, kernel, [x[0] * d.input, x[1] * d.input])
+    let k = d.threshold * d.knee
+    let out = [0.0f32; 2]
+    for c in 0u64..2u64 {
+        let sum = mix_shape(dry[c], d.threshold, k) - dry[c]
+        let base = c * 3
+        for i in 0u64..32u64 {
+            let age = (slot + 31 - i) & 31
+            sum += kernel.quarter[i] * h.residual[age][base] + kernel.half[i] * h.residual[age][base + 1] +
+                kernel.quarter[31 - i] * h.residual[age][base + 2]
+        }
+        for i in 0u64..3u64 {
+            let value = v[c * 4 + 1 + i]
+            h.residual[slot][base + i] = mix_shape(value, d.threshold, k) - value
+        }
+        out[c] = ((dry[c] + 0.25 * sum) * d.makeup + h.click[slot]) * h.gain[slot]
+    }
+    h.click[slot] = click
+    h.gain[slot] = gain
+    out
+}
+
+priv fn mix_reconstructed(mut s: MixSafety, x: [f32; 2]) -> f32 {
+    let v = mix_interpolate(mut s.detector.meter, s.kernel, x)
+    let next = s.detector.meter.head + s.kernel.radius
+    let peak = mix_vertex(s.detector.prior[0], v[0], v[1]).max(mix_vertex(s.detector.prior[1], v[4], v[5]))
+    s.detector.prior = [v[3], v[7]]
+    peak = peak.max(mix_vertex(v[0], v[1], v[2])).max(mix_vertex(v[4], v[5], v[6]))
+    peak = peak.max(mix_vertex(v[1], v[2], v[3])).max(mix_vertex(v[5], v[6], v[7]))
+    peak.max(mix_vertex(v[2], v[3], s.detector.meter.left[next])).max(mix_vertex(v[6], v[7], s.detector.meter.right[next]))
 }
 
 priv fn mix_attack(mut s: MixSafety, mut mem: [f32], gain: f32) -> f32 {
@@ -143,7 +224,11 @@ priv fn mix_protect(mut state: MixState, mut d: MixDynamics, mut mem: [f32], mut
     let gain = mix_attack(mut state.safety, mut mem, target)
     d.env.gain = gain
     let delayed = [0.0f32; 2]
-    for i in 0u64..2u64 { delayed[i] = mix_exchange(mut mem, pos + i, driven[i], filled, 0.0) }
+    let write = if state.safety.extra == 0 { pos } else { base + ((index + n - state.safety.extra) % n) * width }
+    for i in 0u64..2u64 {
+        if filled { delayed[i] = mem[pos + i] }
+        mem[write + i] = driven[i]
+    }
     state.guard_input = mix_peak(delayed)
     for i in 0u64..4u64 { state.returns[i] = mix_exchange(mut mem, pos + 2 + i, state.returns[i], filled, 0.0) }
     for i in 0..strips.len() {
