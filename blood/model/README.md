@@ -25,6 +25,14 @@ The model separates header, raw media, track properties and clips during a trans
 
 Edit dispatch covers the v1 `Edit` wire tags. Host policy still applies: a valid rack in a file is not approval to load an external plug-in, and a `launch_take` transaction is not live clip launching. Linked media checks here cover metadata, sample windows, picks and the v1 overlap budget; storage/renderer code must independently verify the file. Memory charges in `limits.blood` preserve v1's 32 MiB score, 160 MiB effects at 48 kHz and 128 MiB overlapping stream limits. These are compatibility budgets, not measurements of resident memory.
 
+## Stock devices
+
+Use `production` for device controls, units, ranges, defaults, presets and chains. `preset` replaces a sound. A `patch` with `params` changes just the named controls; changing engines resets engine-specific settings. `sample_source` pins a media item instead of following the first audio region. Switching an imported sampler to Chop keeps the recording. Saving a project stores the values, not a live reference to a factory preset.
+
+`inserts` replaces an entire rack of up to six processors. `chain` replaces it with a named collection or appends when `append:true`. An `insert` with `kind` appends one processor. Use `index` instead of `kind` to change an existing slot, `move_to` to reposition it or `remove:true` to delete it. Slot indexes are zero-based. Omit `track` or use `null` for the master.
+
+`mix_curve` is an absolute wet level, not an offset from `mix`. Use up to 4,096 strictly increasing `{beat,value}` points inside the song, values from 0 to 1; pass `[]` to return to the static setting. Moving a slot keeps its curve. An external detector on `bus_comp` or `dynamic_eq` needs a track's `duck` source. Use `depth_db:0` for a key without an additional routing gain change. Removing the key bypasses the dependent processors. The master has no external detector source.
+
 ## Checks
 
 Run the `*_tests.blood` in a host test workspace with the same `Reply`, `StorageOS`, storage and catalog declarations as the application. The production builder excludes test files. For a built Linux studio, run `python3 blood/model/check/editor.py /path/to/cadence-studio '/path/to/Low Tide.cadence'`. It uses the native studio control fixture's private profile, virtual ALSA file sink and socket pair, operates only on a temporary copy, and checks saved documents after shift, Sketch, Undo, Redo and a rejected feedback route.

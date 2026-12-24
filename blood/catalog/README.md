@@ -28,6 +28,12 @@ All ten files were read back in the offline reference harness. Each document,
 patch and circuit passed its original validator and equaled the corresponding
 typed reference value, including sample frames and list order.
 
+## Production library
+
+`production.py` runs during `blood/studio/build`. It checks the banks in `production/*.json` and embeds device controls, instrument presets and insert chains into the temporary host build. Editing a JSON bank next to a running studio does not change its devices. Rebuild the matching renderer and studio together. The original `assets/presets.json` remains separate.
+
+`library` lists factory songs first, then any starter projects indexed in `assets/templates.json` with `template:true`. These open as detached copies, like the songs. Device and preset IDs should not replace legacy names. The `production` command exposes the new banks; `production kind=...` limits results to the named device and associated presets and chains.
+
 ## Grid validation
 
 Stage `graph.blood` in the `host` package with `blood/model/json.blood`.

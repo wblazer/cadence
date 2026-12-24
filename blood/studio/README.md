@@ -54,6 +54,12 @@ build. Keep `.cadence.media` beside the corresponding `.cadence` file.
 Keep a score's companion `.score.cadence` and its media with the `.score`.
 Do not replace an existing project to test file compatibility.
 
+For local MP4, MOV and M4A audio, the binary kit uses FFmpeg 6+ at
+`/usr/bin/ffmpeg` and `/usr/bin/ffprobe`. Nix supplies them. Import the
+first mono or stereo AAC, ALAC or PCM stream as a clip or sampler sound.
+Other audio formats do not need FFmpeg. Once saved, the song uses its own
+audio, not the original movie.
+
 The default library lives under `$XDG_DATA_HOME/cadence-studio` or
 `~/.local/share/cadence-studio`. To test separately, create a private
 directory (`umask 077`), set `CADENCE_HOME` to its absolute path and set
@@ -141,9 +147,11 @@ export CADENCE_CATALOG="$PWD/blood/catalog/assets"
 exe="$out/cadence-studio"
 blood/studio/build --host-only --test "$out"
 python3 -B blood/agent/check.py "$exe"
+python3 -B blood/agent/check.py "$exe" --production
 python3 -B blood/imports/check.py "$exe"
 python3 -B blood/imports/check_movie.py "$exe"
 python3 -B blood/studio/check/production.py "$exe"
+python3 -B blood/studio/check/stock.py "$exe"
 python3 -B blood/imports/check_stretch.py "$exe"
 python3 -B blood/imports/check_relink.py "$exe"
 python3 -B blood/storage/check/linked.py "$exe"
@@ -204,6 +212,12 @@ the RIFF header.
 - MIDI export writes the audible score at 960 ticks per quarter, including
   tempo, meter and performance messages. It does not contain audio, effects
   or instrument sounds. Use WAV or FLAC for the mix.
+- Exact exports stop at the chosen end. Release exports allow at least
+  14 seconds for an active Atrium or Relay on any strip or the master.
+  A final, fully wet master Peak Limit without wet automation enables
+  compensated lookahead; an immediately preceding fully wet Soft Clip
+  without wet automation joins that stage. Bypass, blend or automation
+  changes this behavior. Check the printed peak, not just the ceiling.
 - A stems ZIP contains the non-silent final mixer outputs, wet returns and
   a mastered reference. Bus members are not separate stems. Preview the
   size first. Each WAV must fit below 4 GiB.
