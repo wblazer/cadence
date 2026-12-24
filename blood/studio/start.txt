@@ -9,7 +9,15 @@ Close the other Cadence desktop before switching. For a separate library set
 CADENCE_HOME to a fresh private directory. Use a separate CADENCE_SOCKET in
 a private directory (mode 0700) if you need a different local agent endpoint.
 
-Space plays or pauses. Ctrl+Z undoes. Ctrl+Shift+Z redoes. Ctrl+S saves.
+Press Ctrl+O and choose Studio songs (Songs in a narrow window). Double-click
+a Mix to open an editable copy. Or type Downshift in the search box and
+press Enter. Space plays or pauses. Ctrl+S saves your own copy.
+For a new session, press Ctrl+P and choose Start from a template.
+
+Use Sound to change an instrument and Mixer to adjust levels and inserts.
+On a channel with a volume curve the fader trims the whole ride. Ctrl+P
+then Analyze mix checks loudness and true peak. Ctrl+Shift+Z redoes.
+
 Use ./cadence-native ctl inspect to inspect the live document, and
 ./cadence-native mcp for the stdio agent bridge. Keep Example.score as a
 reference; open a writable copy if you want to edit the text.

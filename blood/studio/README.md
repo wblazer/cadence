@@ -54,6 +54,24 @@ build. Keep `.cadence.media` beside the corresponding `.cadence` file.
 Keep a score's companion `.score.cadence` and its media with the `.score`.
 Do not replace an existing project to test file compatibility.
 
+Press **Ctrl+O** and choose **Studio songs** (**Songs** in a narrow window).
+On a fresh library this list opens first. Type `Downshift` and press Enter
+to open the **Mix** edition of Switchyard. Space starts playback. These
+editions keep the performances and open without a save path. Ctrl+S saves
+your own copy. **Ctrl+P → Start from a template** opens a prepared mixer
+without any performances.
+
+- Choose a voice in **Sound**. On **Mixer**, a fader on an automated channel
+  trims the whole volume ride without moving any points. Use **Route** to
+  check the trim after clearing a ride.
+- **Chains → My chains** stores stock inserts, settings, wet levels and
+  bypass switches, not the instrument, automation, routing or media.
+- **Ctrl+P → Analyze mix** measures the master. Check the active strip
+  separately for gain reduction. A loud strip can still feed a quiet master.
+- For pitch correction, select one isolated, unprocessed recording at
+  normal speed and open **Tune**. Undo the edit or restore the original
+  before another pass.
+
 For local MP4, MOV and M4A audio, the binary kit uses FFmpeg 6+ at
 `/usr/bin/ffmpeg` and `/usr/bin/ffprobe`. Nix supplies them. Import the
 first mono or stereo AAC, ALAC or PCM stream as a clip or sampler sound.
@@ -152,6 +170,11 @@ python3 -B blood/imports/check.py "$exe"
 python3 -B blood/imports/check_movie.py "$exe"
 python3 -B blood/studio/check/production.py "$exe"
 python3 -B blood/studio/check/stock.py "$exe"
+python3 -B blood/studio/check/chains.py "$exe"
+python3 -B blood/studio/check/trim.py "$exe"
+python3 -B blood/studio/check/movement.py "$exe"
+python3 -B blood/device/check/continuity.py "$exe"
+python3 -B blood/exports/check_mp3.py "$exe"
 python3 -B blood/imports/check_stretch.py "$exe"
 python3 -B blood/imports/check_relink.py "$exe"
 python3 -B blood/storage/check/linked.py "$exe"
