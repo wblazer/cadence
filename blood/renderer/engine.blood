@@ -69,6 +69,7 @@ pub fn prepare(bytes: [u8], sr: u32, offline: u8, mut session: [Session], mut tr
                 }
             }
         }
+        if tracks[index].instrument >= ARC && tracks[index].sound.mode != 0 { s.mono = 1 }
         if !media_sampler(r, dir, cache, missing, reader, sources, mut pcm, mut offset, mut tracks[index]) { return 3 }
         if !score_track(r, index, swing, mut notes, mut s.events, mut gestures, mut gi) { return 0 }
         tail = tail.max(tracks[index].release.to_f64() + 2.0)
@@ -242,7 +243,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
         let running = s.playing != 0
         let wrap_now = running && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
         if running && s.playing == 0 && mix[0].latency != 0 && s.isolated == 0 {
-            s.draining = mix[0].latency + s.plugins.delay
+            s.draining = mix[0].latency + s.plugins.delay + 1
         }
         let control = wrap_now || (s.tick & 31) == 0 || s.snap != 0 || s.stream.control != 0
         let delayed = if control && s.plugins.delay != 0 { plugins_delayed(s, alignment) } else { s.beat }
@@ -260,6 +261,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
         }
         let retained = 0u64
         let now = s.beat + s.step * 0.5
+        if s.mono != 0 { mono_lift(s, tracks, lanes, mut voices, now) }
         let tail_before = s.tail_frame
         if regions.len() > 0 && s.playing != 0 {
             let position = if tempi.len() == 1 { s.beat } else { s.seconds }

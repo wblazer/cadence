@@ -1,0 +1,198 @@
+namespace cadence_sound
+
+priv const ARC: u32 = 13
+priv const EMBER: u32 = 14
+priv const FELT: u32 = 15
+
+@repr(C)
+@derive(Copy)
+pub struct Instrument {
+    mode: u32 = 0
+    glide: f32 = 0.0
+    level: f32 = 1.0
+    touch: f32 = 0.0
+    drive: f32 = 1.0
+    root: f32 = 1.0
+    stack: u64 = 1
+    detune: [f32; 7] = [1.0; 7]
+    spread: [f32; 7] = [0.0; 7]
+    start: f32 = 0.0
+    pulse: f32 = 0.5
+    sub: f32 = 0.0
+    circuit: u32 = 0
+    contour: f32 = 0.0
+    sweep: f32 = 0.0
+    follow: f32 = 0.0
+    punch: f32 = 0.0
+    grit: f32 = 0.0
+    material: u32 = 0
+    stiffness: f32 = 0.0
+    position: f32 = 0.0
+    ring: f32 = 0.0
+    body: f32 = 0.0
+    chorus: f32 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct InstrumentVoice {
+    order: u64 = 0
+    focus: u32 = 0
+    step: f64 = 0.0
+    multiplier: f64 = 1.0
+    travel: u32 = 0
+    phase: [f32; 16] = [0.0; 16]
+    bass: f64 = 0.0
+    fall: f32 = 1.0
+    rate: f32 = 1.0
+    tone: f32 = 0.0
+    morph: f32 = 0.0
+    motion: f32 = 0.0
+    width: f32 = 0.0
+    peak: f32 = 0.0
+    lfo: f32 = 0.0
+    highpass: f32 = 0.0
+    dc: [f32; 2] = [0.0; 2]
+    poles: [f32; 3] = [0.0; 3]
+    band: [f32; 2] = [0.0; 2]
+    low: [f32; 2] = [0.0; 2]
+    decimator: [f32; 8] = [0.0; 8]
+    depth: f32 = 0.0
+    ratio: [f32; 12] = [1.0; 12]
+    gain: [f32; 12] = [0.0; 12]
+    loss: [f32; 12] = [1.0; 12]
+    bridge: [DrumFilter; 2] = [DrumFilter {}; 2]
+    knock: f32 = 0.0
+    damper: f32 = 0.0
+}
+
+priv fn instrument_patch(mut t: Track, node: std.json.DocNode) needs { Math } {
+    let o = node.get("params") ?? node
+    let bass = t.instrument == EMBER
+    let a = Instrument {
+        mode: clamp(real(o, "mode", if bass { 2.0 } else { 0.0 }), 0.0, 2.0).round().to_u32(),
+        glide: 0.001 * clamp(real(o, "glide_ms", if bass { 75.0 } else { 55.0 }), 0.0, 1500.0),
+        level: Math.exp2(clamp(real(o, "level_db", 0.0), -24.0, 12.0) / 6.0206),
+        touch: clamp(real(o, "touch", if bass { 0.45 } else { 0.8 }), 0.0, 1.0),
+        drive: Math.exp2(clamp(real(o, "drive_db", if bass { 6.0 } else { 2.0 }), 0.0, 24.0) / 6.0206),
+        root: Math.exp2(clamp(real(o, "transpose", 0.0), -24.0, 24.0) / 12.0),
+    }
+    if t.instrument == ARC {
+        let pairs = clamp(real(o, "pairs", 1.0), 0.0, 3.0).round().to_u64()
+        let spread = clamp(real(o, "spread_ct", 9.0), 0.0, 60.0)
+        a.stack = pairs * 2 + 1
+        for i in 0..pairs {
+            let x = (i + 1).to_f32() / pairs.to_f32()
+            let cents = spread * x * (0.62 + 0.38 * x)
+            let sign: f32 = if i == 1 { -1.0 } else { 1.0 }
+            let j = 1 + 2*i
+            a.detune[j] = Math.exp2(cents / 1200.0)
+            a.detune[j+1] = 1.0 / a.detune[j]
+            a.spread[j] = sign * (0.5 + 0.5*x)
+            a.spread[j+1] = -a.spread[j]
+        }
+        a.start = clamp(real(o, "scatter", 0.65), 0.0, 1.0)
+        a.pulse = clamp(real(o, "pulse", 0.43), 0.08, 0.92)
+        a.sub = clamp(real(o, "sub", 0.12), 0.0, 1.0)
+        a.circuit = clamp(real(o, "filter", 0.0), 0.0, 3.0).round().to_u32()
+        a.contour = clamp(real(o, "sweep_oct", 1.5), -6.0, 6.0)
+        a.sweep = clamp(real(o, "sweep_ms", 320.0), 5.0, 6000.0) * 0.001
+        a.follow = clamp(real(o, "tracking", 0.4), 0.0, 1.0)
+    } else if bass {
+        a.contour = clamp(real(o, "drop_st", 12.0), 0.0, 36.0)
+        a.sweep = clamp(real(o, "drop_ms", 48.0), 3.0, 400.0) * 0.001
+        a.punch = clamp(real(o, "knock", 0.24), 0.0, 1.0)
+        a.grit = clamp(real(o, "grit", 0.25), 0.0, 1.0)
+        a.root *= Math.exp2(clamp(real(o, "fine_ct", 0.0), -50.0, 50.0) / 1200.0)
+    } else {
+        a.material = clamp(real(o, "material", 0.0), 0.0, 4.0).round().to_u32()
+        a.position = clamp(real(o, "strike", 0.14), 0.035, 0.48)
+        a.stiffness = clamp(real(o, "stretch_ct", 10.0), 0.0, 120.0)
+        a.ring = clamp(real(o, "ring_s", 5.0), 0.2, 16.0)
+        a.body = clamp(real(o, "body", 0.32), 0.0, 1.0)
+        a.punch = clamp(real(o, "hammer", 0.32), 0.0, 1.0)
+        a.chorus = Math.exp2(clamp(real(o, "double_ct", 3.5), 0.0, 24.0) / 1200.0)
+    }
+    t.sound = a
+}
+
+priv fn instrument_gain(a: Instrument, velocity: f32) -> f32 {
+    a.level * lerp(0.83, velocity * (0.48 + 0.52 * velocity), a.touch)
+}
+
+priv fn instrument_start(mut p: Player, t: Track, sr: f32, elapsed: f64) needs { Math, Dsp } {
+    let a = t.sound
+    p.target.gain = instrument_gain(a, p.hit.velocity)
+    if elapsed == 0.0 { p.voice.gain = p.target.gain }
+    p.a.step *= a.root
+    p.sound.step = p.a.step.to_f64()
+    p.sound.highpass = coeff(0.028, sr)
+    if t.instrument == FELT {
+        felt_start(mut p.sound, a, p.hit, p.a.step, sr, elapsed)
+    } else {
+        p.sound.rate = Dsp.exponential(-5.0 / (sr * a.sweep))
+        p.sound.fall = Dsp.exponential(-5.0 * elapsed.to_f32() / a.sweep)
+        let at = elapsed * p.sound.step * sr.to_f64()
+        p.sound.bass = if t.instrument == ARC { (at * 0.5).fract() } else { at.fract() }
+        if t.instrument == ARC {
+            for i in 0..a.stack {
+                let phase = at * a.detune[i].to_f64()
+                let seed = if i == 0 { 0.0f32 } else { random_sample(mut p.voice.rng) * 0.5 * a.start }
+                p.sound.phase[i] = wrap(phase.fract().to_f32() + seed)
+                p.sound.phase[i+7] = wrap((phase * t.ratio.to_f64()).fract().to_f32() + seed + 0.23 * a.start)
+            }
+        }
+    }
+}
+
+priv fn instrument_control(mut p: Player, a: Instrument, sr: f32) needs { Math, Dsp } {
+    let m = p.target
+    if p.tick == 0 {
+        p.sound.tone = m.tone
+        p.sound.morph = m.morph
+        p.sound.motion = m.motion
+        p.sound.width = m.width
+        p.sound.peak = m.resonance
+        p.sound.lfo = m.lfo
+    }
+    if p.a.kind == ARC {
+        let tracking = a.follow * ((p.hit.key.to_f32() - 60.0) / 12.0)
+        let velocity = a.touch * (m.velocity - 0.75)
+        let oct = 8.65 * m.tone + tracking + 1.9 * velocity + p.sound.fall * a.contour * (1.0 + velocity)
+        let corner = 45.0 * Math.exp2(oct)
+        let hz = clamp(corner, 20.0, sr * 0.42)
+        let damping = 1.56 - 1.41 * m.resonance
+        let c = coefficients(hz, damping, sr * 2.0)
+        p.a.a1 = c[0]
+        p.a.a2 = c[1]
+        p.a.a3 = c[2]
+        if p.tick == 0 { p.sound.poles = c }
+        p.sound.depth = a.sub * clamp((p.sound.step.to_f32()*sr - 32.0) / 38.0, 0.0, 1.0)
+    }
+}
+
+priv fn instrument_play(mut p: Player, a: Instrument) -> [f32; 2] needs { Math, Dsp } {
+    if p.sound.travel != 0 {
+        p.sound.travel -= 1
+        p.sound.step = if p.sound.travel == 0 { p.a.step.to_f64() } else { p.sound.step * p.sound.multiplier }
+    }
+    let k = p.target.smooth
+    p.sound.morph = lerp(p.sound.morph, p.target.morph, k)
+    p.sound.tone = lerp(p.sound.tone, p.target.tone, k)
+    p.sound.peak = lerp(p.sound.peak, p.target.resonance, k)
+    p.sound.motion = lerp(p.sound.motion, p.target.motion, k)
+    p.sound.lfo = lerp(p.sound.lfo, p.target.lfo, 4.0*k)
+    p.sound.width = lerp(p.sound.width, p.target.width, k)
+    let dt = p.sound.step.to_f32() * p.voice.pitch
+    let signal = match p.a.kind {
+        ARC => arc_play(mut p.sound, a, p.a, p.target, mut p.voice, dt),
+        EMBER => ember_play(mut p.sound, a, p.target, mut p.voice, dt),
+        _ => felt_play(mut p.sound, a, p.target, mut p.voice, dt),
+    }
+    p.sound.fall = flush(p.sound.fall * p.sound.rate)
+    for ch in 0..2 {
+        p.sound.dc[ch] = flush(lerp(p.sound.dc[ch], signal[ch], p.sound.highpass))
+        signal[ch] = (signal[ch] - p.sound.dc[ch]) * p.voice.env
+    }
+    signal
+}

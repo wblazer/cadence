@@ -1,0 +1,300 @@
+{
+  "devices": [
+    {
+      "type": "instrument",
+      "kind": "arc",
+      "name": "Arc",
+      "category": "Synth",
+      "about": "Dual oscillators with a stereo stack and sub. Morph blends A to B; Tone opens the filter. Motion sweeps pitch, pulse width and filter. Overlap for Legato.",
+      "common": ["attack", "decay", "sustain", "release", "tone", "resonance", "morph", "motion", "width", "lfo_rate", "wave_a", "wave_b", "detune", "interval", "fm"],
+      "params": [
+        {"key": "mode", "name": "Voices", "group": "Play", "min": 0, "max": 2, "default": 0, "unit": "", "choices": ["Poly", "Mono", "Legato"], "step": 1},
+        {"key": "glide_ms", "name": "Glide", "group": "Play", "min": 0, "max": 1500, "default": 55, "unit": "ms"},
+        {"key": "transpose", "name": "Transpose", "group": "Play", "min": -24, "max": 24, "default": 0, "unit": "st", "step": 1},
+        {"key": "touch", "name": "Velocity", "group": "Play", "min": 0, "max": 1, "default": 0.8, "unit": ""},
+        {"key": "pairs", "name": "Unison", "group": "Oscillators", "min": 0, "max": 3, "default": 1, "unit": "", "choices": ["Single", "3 voices", "5 voices", "7 voices"], "step": 1},
+        {"key": "spread_ct", "name": "Spread", "group": "Oscillators", "min": 0, "max": 60, "default": 9, "unit": "ct"},
+        {"key": "scatter", "name": "Phase scatter", "group": "Oscillators", "min": 0, "max": 1, "default": 0.65, "unit": ""},
+        {"key": "pulse", "name": "Pulse width", "group": "Oscillators", "min": 0.08, "max": 0.92, "default": 0.43, "unit": ""},
+        {"key": "sub", "name": "Sub octave", "group": "Oscillators", "min": 0, "max": 1, "default": 0.12, "unit": ""},
+        {"key": "filter", "name": "Filter", "group": "Filter", "min": 0, "max": 3, "default": 0, "unit": "", "choices": ["Low 12", "Low 24", "Band", "High"], "step": 1},
+        {"key": "sweep_oct", "name": "Sweep", "group": "Filter", "min": -6, "max": 6, "default": 1.5, "unit": "oct"},
+        {"key": "sweep_ms", "name": "Fall", "group": "Filter", "min": 5, "max": 6000, "default": 320, "unit": "ms", "scale": "log"},
+        {"key": "tracking", "name": "Key follow", "group": "Filter", "min": 0, "max": 1, "default": 0.4, "unit": ""},
+        {"key": "drive_db", "name": "Drive", "group": "Output", "min": 0, "max": 24, "default": 2, "unit": "dB"},
+        {"key": "level_db", "name": "Level", "group": "Output", "min": -24, "max": 12, "default": 0, "unit": "dB"}
+      ]
+    },
+    {
+      "type": "instrument",
+      "kind": "ember",
+      "name": "Ember",
+      "category": "Bass",
+      "about": "Phase-locked sub with a tuned pitch drop. Morph adds overtones, Tone brightens them and Resonance brings out the third. Width spreads only the edge. Overlap to slide in Legato.",
+      "common": ["attack", "decay", "sustain", "release", "tone", "resonance", "morph", "motion", "width", "lfo_rate"],
+      "params": [
+        {"key": "mode", "name": "Voices", "group": "Play", "min": 0, "max": 2, "default": 2, "unit": "", "choices": ["Poly", "Mono", "Legato"], "step": 1},
+        {"key": "glide_ms", "name": "Glide", "group": "Play", "min": 0, "max": 1500, "default": 75, "unit": "ms"},
+        {"key": "transpose", "name": "Transpose", "group": "Play", "min": -24, "max": 24, "default": 0, "unit": "st", "step": 1},
+        {"key": "touch", "name": "Velocity", "group": "Play", "min": 0, "max": 1, "default": 0.45, "unit": ""},
+        {"key": "fine_ct", "name": "Fine tune", "group": "Pitch", "min": -50, "max": 50, "default": 0, "unit": "ct"},
+        {"key": "drop_st", "name": "Drop", "group": "Pitch", "min": 0, "max": 36, "default": 12, "unit": "st"},
+        {"key": "drop_ms", "name": "Fall", "group": "Pitch", "min": 3, "max": 400, "default": 48, "unit": "ms", "scale": "log"},
+        {"key": "knock", "name": "Knock", "group": "Color", "min": 0, "max": 1, "default": 0.24, "unit": ""},
+        {"key": "grit", "name": "Grit", "group": "Color", "min": 0, "max": 1, "default": 0.25, "unit": ""},
+        {"key": "drive_db", "name": "Drive", "group": "Output", "min": 0, "max": 24, "default": 6, "unit": "dB"},
+        {"key": "level_db", "name": "Level", "group": "Output", "min": -24, "max": 12, "default": 0, "unit": "dB"}
+      ]
+    },
+    {
+      "type": "instrument",
+      "kind": "felt",
+      "name": "Felt",
+      "category": "Acoustic",
+      "about": "Twelve ringing modes and a paired course. Tone sets brilliance; Morph shifts odd to even; Resonance brings up the soundboard. Motion adds vibrato and tine tremolo.",
+      "common": ["attack", "decay", "sustain", "release", "tone", "resonance", "morph", "motion", "width", "lfo_rate"],
+      "params": [
+        {"key": "mode", "name": "Voices", "group": "Play", "min": 0, "max": 2, "default": 0, "unit": "", "choices": ["Poly", "Mono", "Legato"], "step": 1},
+        {"key": "glide_ms", "name": "Glide", "group": "Play", "min": 0, "max": 1500, "default": 55, "unit": "ms"},
+        {"key": "transpose", "name": "Transpose", "group": "Play", "min": -24, "max": 24, "default": 0, "unit": "st", "step": 1},
+        {"key": "touch", "name": "Velocity", "group": "Play", "min": 0, "max": 1, "default": 0.8, "unit": ""},
+        {"key": "material", "name": "Material", "group": "Body", "min": 0, "max": 4, "default": 0, "unit": "", "choices": ["Piano", "String", "Tine", "Bar", "Bow"], "step": 1},
+        {"key": "strike", "name": "Contact", "group": "Body", "min": 0.035, "max": 0.48, "default": 0.14, "unit": ""},
+        {"key": "stretch_ct", "name": "Stretch", "group": "Body", "min": 0, "max": 120, "default": 10, "unit": "ct"},
+        {"key": "ring_s", "name": "Ring", "group": "Body", "min": 0.2, "max": 16, "default": 5, "unit": "s", "scale": "log"},
+        {"key": "body", "name": "Soundboard", "group": "Body", "min": 0, "max": 1, "default": 0.32, "unit": ""},
+        {"key": "hammer", "name": "Exciter", "group": "Body", "min": 0, "max": 1, "default": 0.32, "unit": ""},
+        {"key": "double_ct", "name": "Double", "group": "Body", "min": 0, "max": 24, "default": 3.5, "unit": "ct"},
+        {"key": "drive_db", "name": "Drive", "group": "Output", "min": 0, "max": 24, "default": 2, "unit": "dB"},
+        {"key": "level_db", "name": "Level", "group": "Output", "min": -24, "max": 12, "default": 0, "unit": "dB"}
+      ]
+    }
+  ],
+  "presets": [
+    {
+      "name": "Foundation Sub", "category": "Bass",
+      "patch": {
+        "instrument": "ember", "attack": 0.006, "decay": 0.48, "sustain": 0.93, "release": 0.18, "tone": 0.31, "resonance": 0.05, "morph": 0, "motion": 0, "width": 0, "lfo_rate": 0.4,
+        "params": {"mode": 2, "glide_ms": 42, "drop_st": 0, "drop_ms": 34, "knock": 0, "grit": 0, "drive_db": 0, "level_db": -1.8, "touch": 0.36}
+      }
+    },
+    {
+      "name": "Basement 808", "category": "Bass",
+      "patch": {
+        "instrument": "ember", "attack": 0.002, "decay": 3.6, "sustain": 0.23, "release": 0.69, "tone": 0.66, "resonance": 0.28, "morph": 0.49, "motion": 0.05, "width": 0.13, "lfo_rate": 2.1,
+        "params": {"mode": 2, "glide_ms": 98, "drop_st": 19, "drop_ms": 68, "knock": 0.47, "grit": 0.33, "drive_db": 7, "level_db": -0.5, "touch": 0.42}
+      }
+    },
+    {
+      "name": "Wire 808", "category": "Bass",
+      "patch": {
+        "instrument": "ember", "attack": 0.0014, "decay": 1.5, "sustain": 0.26, "release": 0.42, "tone": 0.88, "resonance": 0.68, "morph": 0.82, "motion": 0.12, "width": 0.38, "lfo_rate": 3.8,
+        "params": {"mode": 1, "glide_ms": 36, "drop_st": 28, "drop_ms": 34, "knock": 0.65, "grit": 0.94, "drive_db": 15, "level_db": -2.1, "touch": 0.46}
+      }
+    },
+    {
+      "name": "Velour Drop", "category": "Bass",
+      "patch": {
+        "instrument": "ember", "attack": 0.005, "decay": 4.2, "sustain": 0.32, "release": 1.16, "tone": 0.48, "resonance": 0.14, "morph": 0.28, "motion": 0.08, "width": 0.11, "lfo_rate": 0.55,
+        "params": {"mode": 2, "glide_ms": 185, "drop_st": 7, "drop_ms": 140, "knock": 0.08, "grit": 0.22, "drive_db": 3, "level_db": 0, "touch": 0.62}
+      }
+    },
+    {
+      "name": "Rubber Knock", "category": "Bass",
+      "patch": {
+        "instrument": "ember", "attack": 0.001, "decay": 0.52, "sustain": 0.19, "release": 0.14, "tone": 0.78, "resonance": 0.49, "morph": 0.62, "motion": 0.03, "width": 0.24, "lfo_rate": 1.2,
+        "params": {"mode": 1, "glide_ms": 11, "drop_st": 14, "drop_ms": 26, "knock": 0.92, "grit": 0.58, "drive_db": 9, "level_db": 0.5, "touch": 0.68}
+      }
+    },
+    {
+      "name": "Low Voltage", "category": "Bass",
+      "patch": {
+        "instrument": "ember", "attack": 0.015, "decay": 0.86, "sustain": 0.75, "release": 0.31, "tone": 0.74, "resonance": 0.09, "morph": 0.93, "motion": 0.72, "width": 0.7, "lfo_rate": 2.4, "mods": [{"source": "lfo", "target": "morph", "amount": 0.34}],
+        "params": {"mode": 2, "glide_ms": 68, "drop_st": 2, "drop_ms": 19, "knock": 0.04, "grit": 0.95, "drive_db": 13, "level_db": -3.4, "touch": 0.44}
+      }
+    },
+    {
+      "name": "Pocket Spring", "category": "Bass",
+      "patch": {
+        "instrument": "arc", "attack": 0.002, "decay": 0.34, "sustain": 0.33, "release": 0.11, "tone": 0.26, "resonance": 0.41, "morph": 0.38, "motion": 0.12, "width": 0.12, "lfo_rate": 2.2, "wave_a": "saw", "wave_b": "pulse", "detune": 0, "interval": 0, "fm": 0, "mods": [],
+        "params": {"mode": 1, "glide_ms": 12, "pairs": 0, "spread_ct": 0, "scatter": 0.08, "sub": 0.15, "filter": 1, "sweep_oct": 4.2, "sweep_ms": 388, "tracking": 0.35, "drive_db": 6, "level_db": 3.4, "pulse": 0.31, "touch": 0.62}
+      }
+    },
+    {
+      "name": "Silverline", "category": "Bass",
+      "patch": {
+        "instrument": "arc", "attack": 0.0016, "decay": 0.28, "sustain": 0.67, "release": 0.12, "tone": 0.31, "resonance": 0.79, "morph": 0.18, "motion": 0.2, "width": 0.07, "lfo_rate": 4.1, "wave_a": "saw", "wave_b": "pulse", "detune": 0, "interval": 12, "fm": 0, "mods": [{"source": "velocity", "target": "tone", "amount": 0.12}],
+        "params": {"mode": 2, "glide_ms": 78, "pairs": 0, "spread_ct": 0, "scatter": 0.1, "sub": 0.1, "filter": 0, "sweep_oct": 4.5, "sweep_ms": 420, "tracking": 0.66, "drive_db": 11, "level_db": 3.7, "pulse": 0.22, "touch": 0.71}
+      }
+    },
+    {
+      "name": "Tunnel Pair", "category": "Bass",
+      "patch": {
+        "instrument": "arc", "attack": 0.009, "decay": 0.85, "sustain": 0.82, "release": 0.26, "tone": 0.38, "resonance": 0.22, "morph": 0.42, "motion": 0.25, "width": 0.45, "lfo_rate": 0.24, "wave_a": "saw", "wave_b": "saw", "detune": -9, "interval": 0, "fm": 0.07, "mods": [],
+        "params": {"mode": 2, "glide_ms": 76, "pairs": 1, "spread_ct": 22, "scatter": 0.47, "sub": 0.21, "filter": 0, "sweep_oct": -1.8, "sweep_ms": 870, "tracking": 0.37, "drive_db": 8, "level_db": 0.5, "touch": 0.36}
+      }
+    },
+    {
+      "name": "Foldback", "category": "Bass",
+      "patch": {
+        "instrument": "arc", "attack": 0.003, "decay": 0.52, "sustain": 0.57, "release": 0.15, "tone": 0.31, "resonance": 0.57, "morph": 0.44, "motion": 0.67, "width": 0.39, "lfo_rate": 3.35, "wave_a": "pulse", "wave_b": "sine", "detune": 2, "interval": 19, "fm": 0.9, "mods": [{"source": "lfo", "target": "tone", "amount": 0.21}, {"source": "envelope", "target": "morph", "amount": 0.34}],
+        "params": {"mode": 1, "glide_ms": 42, "pairs": 1, "spread_ct": 9, "scatter": 0.04, "sub": 0.42, "filter": 0, "sweep_oct": 2.3, "sweep_ms": 414, "tracking": 0.7, "drive_db": 12, "level_db": 1.5, "touch": 0.58}
+      }
+    },
+    {
+      "name": "Caramel Bounce", "category": "Bass",
+      "patch": {
+        "instrument": "arc", "attack": 0.003, "decay": 0.82, "sustain": 0.24, "release": 0.14, "tone": 0.22, "resonance": 0.21, "morph": 0.62, "motion": 0.07, "width": 0.09, "lfo_rate": 1.54, "wave_a": "triangle", "wave_b": "sine", "detune": 1, "interval": 12, "fm": 0.71, "mods": [],
+        "params": {"mode": 2, "glide_ms": 35, "pairs": 0, "spread_ct": 0, "scatter": 0.29, "sub": 0.11, "filter": 0, "sweep_oct": 2.31, "sweep_ms": 370, "tracking": 0.46, "drive_db": 4, "level_db": 3.8, "touch": 0.63}
+      }
+    },
+    {
+      "name": "Orbit Brass", "category": "Lead",
+      "patch": {
+        "instrument": "arc", "attack": 0.014, "decay": 0.55, "sustain": 0.73, "release": 0.23, "tone": 0.59, "resonance": 0.21, "morph": 0.36, "motion": 0.13, "width": 0.82, "lfo_rate": 5.1, "wave_a": "saw", "wave_b": "pulse", "detune": 5, "interval": 0, "fm": 0.1, "mods": [],
+        "params": {"mode": 2, "glide_ms": 63, "pairs": 2, "spread_ct": 13, "scatter": 0.75, "sub": 0.22, "filter": 0, "sweep_oct": 1.74, "sweep_ms": 550, "tracking": 0.46, "drive_db": 4, "level_db": 0.7, "pulse": 0.39, "touch": 0.61}
+      }
+    },
+    {
+      "name": "Jump Lead", "category": "Lead",
+      "patch": {
+        "instrument": "arc", "attack": 0.002, "decay": 0.27, "sustain": 0.65, "release": 0.15, "tone": 0.69, "resonance": 0.18, "morph": 0.32, "motion": 0.37, "width": 0.66, "lfo_rate": 5.6, "wave_a": "pulse", "wave_b": "triangle", "detune": 2, "interval": 12, "fm": 0.11, "mods": [],
+        "params": {"mode": 2, "glide_ms": 39, "pairs": 1, "spread_ct": 5, "scatter": 0.34, "sub": 0.17, "filter": 0, "sweep_oct": 0.84, "sweep_ms": 108, "tracking": 0.33, "drive_db": 3, "level_db": 1.2, "pulse": 0.24, "touch": 0.55}
+      }
+    },
+    {
+      "name": "Jetstream", "category": "Lead",
+      "patch": {
+        "instrument": "arc", "attack": 0.004, "decay": 0.51, "sustain": 0.71, "release": 0.32, "tone": 0.84, "resonance": 0.12, "morph": 0.26, "motion": 0.05, "width": 0.94, "lfo_rate": 4.55, "wave_a": "saw", "wave_b": "saw", "detune": -3, "interval": 12, "fm": 0, "mods": [],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 3, "spread_ct": 18, "scatter": 0.83, "sub": 0.14, "filter": 0, "sweep_oct": 0.9, "sweep_ms": 880, "tracking": 0.21, "drive_db": 5, "level_db": 0, "touch": 0.59}
+      }
+    },
+    {
+      "name": "Night Ferry", "category": "Lead",
+      "patch": {
+        "instrument": "arc", "attack": 0.028, "decay": 0.64, "sustain": 0.62, "release": 0.38, "tone": 0.54, "resonance": 0.18, "morph": 0.47, "motion": 0.28, "width": 0.46, "lfo_rate": 5.3, "wave_a": "sine", "wave_b": "triangle", "detune": 0, "interval": 12, "fm": 0.76, "mods": [],
+        "params": {"mode": 2, "glide_ms": 112, "pairs": 1, "spread_ct": 5, "scatter": 0.37, "sub": 0, "filter": 0, "sweep_oct": 1.3, "sweep_ms": 250, "tracking": 0.36, "drive_db": 1, "level_db": 0.9, "touch": 0.73}
+      }
+    },
+    {
+      "name": "Quartz Pin", "category": "Pluck",
+      "patch": {
+        "instrument": "arc", "attack": 0.001, "decay": 0.43, "sustain": 0.05, "release": 0.24, "tone": 0.39, "resonance": 0.34, "morph": 0.38, "motion": 0.12, "width": 0.8, "lfo_rate": 1.8, "wave_a": "triangle", "wave_b": "pulse", "detune": 4, "interval": 19, "fm": 0.49, "mods": [{"source": "random", "target": "pan", "amount": 0.24}],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 1, "spread_ct": 10, "scatter": 0.19, "sub": 0, "filter": 0, "sweep_oct": 3.1, "sweep_ms": 183, "tracking": 0.64, "drive_db": 2, "level_db": 2.5, "pulse": 0.19}
+      }
+    },
+    {
+      "name": "Palm Stab", "category": "Keys",
+      "patch": {
+        "instrument": "arc", "attack": 0.006, "decay": 0.55, "sustain": 0.13, "release": 0.19, "tone": 0.28, "resonance": 0.33, "morph": 0.31, "motion": 0.05, "width": 0.61, "lfo_rate": 0.6, "wave_a": "pulse", "wave_b": "saw", "detune": -6, "interval": 12, "fm": 0, "mods": [],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 1, "spread_ct": 8, "scatter": 0.43, "sub": 0, "filter": 1, "sweep_oct": 4.32, "sweep_ms": 600, "tracking": 0.53, "drive_db": 4, "level_db": 1.3, "pulse": 0.43, "touch": 0.83}
+      }
+    },
+    {
+      "name": "Velvet Current", "category": "Pad",
+      "patch": {
+        "instrument": "arc", "attack": 0.29, "decay": 1.7, "sustain": 0.83, "release": 2.1, "tone": 0.46, "resonance": 0.22, "morph": 0.45, "motion": 0.34, "width": 0.92, "lfo_rate": 0.18, "wave_a": "saw", "wave_b": "triangle", "detune": -5, "interval": 0, "fm": 0.07, "mods": [{"source": "lfo", "target": "morph", "amount": 0.23}, {"source": "random", "target": "pan", "amount": 0.26}],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 2, "spread_ct": 11, "scatter": 0.9, "sub": 0.11, "filter": 0, "sweep_oct": -1.8, "sweep_ms": 3200, "tracking": 0.38, "drive_db": 3, "level_db": -2.3}
+      }
+    },
+    {
+      "name": "Polar Bloom", "category": "Pad",
+      "patch": {
+        "instrument": "arc", "attack": 0.42, "decay": 1.9, "sustain": 0.76, "release": 3.4, "tone": 0.57, "resonance": 0.27, "morph": 0.39, "motion": 0.42, "width": 0.97, "lfo_rate": 0.23, "wave_a": "pulse", "wave_b": "saw", "detune": 4, "interval": 12, "fm": 0.19, "mods": [{"source": "envelope", "target": "morph", "amount": 0.32}, {"source": "lfo", "target": "pan", "amount": 0.26}],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 3, "spread_ct": 17, "scatter": 0.82, "sub": 0.1, "filter": 0, "sweep_oct": -2.4, "sweep_ms": 2900, "tracking": 0.29, "drive_db": 2, "level_db": -1.2, "pulse": 0.49}
+      }
+    },
+    {
+      "name": "Paper Haze", "category": "Pad",
+      "patch": {
+        "instrument": "arc", "attack": 0.18, "decay": 2.1, "sustain": 0.64, "release": 2.85, "tone": 0.57, "resonance": 0.43, "morph": 0.08, "motion": 0.52, "width": 0.91, "lfo_rate": 0.42, "wave_a": "triangle", "wave_b": "noise", "detune": 0, "interval": 0, "fm": 0.08, "mods": [{"source": "random", "target": "tone", "amount": 0.09}, {"source": "lfo", "target": "morph", "amount": 0.07}],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 2, "spread_ct": 14, "scatter": 0.96, "sub": 0.07, "filter": 0, "sweep_oct": 1.24, "sweep_ms": 1900, "tracking": 0.53, "drive_db": 3, "level_db": -1.4}
+      }
+    },
+    {
+      "name": "Thin Air", "category": "Pad",
+      "patch": {
+        "instrument": "arc", "attack": 0.54, "decay": 1.16, "sustain": 0.71, "release": 3.25, "tone": 0.48, "resonance": 0.54, "morph": 0.32, "motion": 0.55, "width": 0.84, "lfo_rate": 0.14, "wave_a": "saw", "wave_b": "pulse", "detune": 4, "interval": 7, "fm": 0, "mods": [{"source": "random", "target": "pan", "amount": 0.52}],
+        "params": {"mode": 0, "glide_ms": 55, "pairs": 2, "spread_ct": 26, "scatter": 0.73, "sub": 0, "filter": 2, "sweep_oct": -1.43, "sweep_ms": 3190, "tracking": 0.83, "drive_db": 1, "level_db": 2.8, "pulse": 0.36}
+      }
+    },
+    {
+      "name": "Hearth Piano", "category": "Keys",
+      "patch": {
+        "instrument": "felt", "attack": 0.0025, "decay": 1.05, "sustain": 0.72, "release": 0.39, "tone": 0.49, "resonance": 0.44, "morph": 0.38, "motion": 0.07, "width": 0.75, "lfo_rate": 0.54, "mods": [{"source": "key", "target": "pan", "amount": 0.49}],
+        "params": {"material": 0, "strike": 0.137, "stretch_ct": 12, "ring_s": 7, "body": 0.56, "hammer": 0.4, "double_ct": 3.1, "drive_db": 1, "level_db": -0.8, "touch": 0.89}
+      }
+    },
+    {
+      "name": "Felt Room", "category": "Keys",
+      "patch": {
+        "instrument": "felt", "attack": 0.006, "decay": 1.67, "sustain": 0.61, "release": 0.32, "tone": 0.24, "resonance": 0.62, "morph": 0.33, "motion": 0.09, "width": 0.68, "lfo_rate": 0.78, "mods": [{"source": "key", "target": "pan", "amount": 0.61}],
+        "params": {"material": 0, "strike": 0.239, "stretch_ct": 6, "ring_s": 5.6, "body": 0.75, "hammer": 0.52, "double_ct": 4.4, "drive_db": 1.6, "level_db": 0.3, "touch": 0.94}
+      }
+    },
+    {
+      "name": "Golden Tines", "category": "Keys",
+      "patch": {
+        "instrument": "felt", "attack": 0.003, "decay": 1.72, "sustain": 0.7, "release": 0.48, "tone": 0.69, "resonance": 0.18, "morph": 0.68, "motion": 0.55, "width": 0.86, "lfo_rate": 4.35, "mods": [],
+        "params": {"material": 2, "strike": 0.09, "stretch_ct": 8, "ring_s": 9, "body": 0.41, "hammer": 0.13, "double_ct": 1.7, "drive_db": 3, "level_db": -4.8, "touch": 0.84}
+      }
+    },
+    {
+      "name": "Split Reed", "category": "Keys",
+      "patch": {
+        "instrument": "felt", "attack": 0.004, "decay": 0.74, "sustain": 0.6, "release": 0.3, "tone": 0.88, "resonance": 0.54, "morph": 0.86, "motion": 0.29, "width": 0.69, "lfo_rate": 5.7, "mods": [],
+        "params": {"material": 2, "strike": 0.056, "stretch_ct": 22, "ring_s": 5.4, "body": 0.67, "hammer": 0.31, "double_ct": 4.8, "drive_db": 9, "level_db": -3.2, "touch": 0.87}
+      }
+    },
+    {
+      "name": "Copper Wire", "category": "Pluck",
+      "patch": {
+        "instrument": "felt", "attack": 0.0017, "decay": 1.14, "sustain": 0.37, "release": 0.34, "tone": 0.77, "resonance": 0.52, "morph": 0.53, "motion": 0.15, "width": 0.79, "lfo_rate": 0.83, "mods": [{"source": "random", "target": "pan", "amount": 0.16}],
+        "params": {"material": 1, "strike": 0.114, "stretch_ct": 7, "ring_s": 5.8, "body": 0.52, "hammer": 0.57, "double_ct": 4.5, "drive_db": 1, "level_db": -1.4, "touch": 0.86}
+      }
+    },
+    {
+      "name": "Nylon Porch", "category": "Pluck",
+      "patch": {
+        "instrument": "felt", "attack": 0.003, "decay": 0.88, "sustain": 0.38, "release": 0.21, "tone": 0.53, "resonance": 0.66, "morph": 0.36, "motion": 0.09, "width": 0.41, "lfo_rate": 2.9, "mods": [],
+        "params": {"material": 1, "strike": 0.35, "stretch_ct": 3.6, "ring_s": 4.4, "body": 0.86, "hammer": 0.47, "double_ct": 1.1, "drive_db": 1.4, "level_db": 0.8, "touch": 0.89}
+      }
+    },
+    {
+      "name": "Walnut Thumb", "category": "Bass",
+      "patch": {
+        "instrument": "felt", "attack": 0.003, "decay": 0.71, "sustain": 0.45, "release": 0.16, "tone": 0.44, "resonance": 0.68, "morph": 0.54, "motion": 0.12, "width": 0.09, "lfo_rate": 3.7, "mods": [],
+        "params": {"material": 1, "strike": 0.27, "stretch_ct": 4, "ring_s": 4.1, "body": 0.69, "hammer": 0.58, "double_ct": 0, "drive_db": 4, "level_db": 1.6, "touch": 0.71, "mode": 2, "glide_ms": 29}
+      }
+    },
+    {
+      "name": "Rosewood Bars", "category": "Mallet",
+      "patch": {
+        "instrument": "felt", "attack": 0.001, "decay": 0.51, "sustain": 0.04, "release": 0.22, "tone": 0.47, "resonance": 0.47, "morph": 0.58, "motion": 0.1, "width": 0.62, "lfo_rate": 4, "mods": [],
+        "params": {"material": 3, "strike": 0.215, "stretch_ct": 1, "ring_s": 1.57, "body": 0.55, "hammer": 0.68, "double_ct": 2.4, "drive_db": 1, "level_db": 0.7, "touch": 0.87}
+      }
+    },
+    {
+      "name": "Mercury Bell", "category": "Mallet",
+      "patch": {
+        "instrument": "felt", "attack": 0.002, "decay": 2.23, "sustain": 0.43, "release": 1.2, "tone": 0.74, "resonance": 0.22, "morph": 0.44, "motion": 0.23, "width": 0.84, "lfo_rate": 4.35, "mods": [{"source": "random", "target": "pan", "amount": 0.24}],
+        "params": {"material": 3, "strike": 0.066, "stretch_ct": 37, "ring_s": 8.1, "body": 0.28, "hammer": 0.21, "double_ct": 6, "drive_db": 0, "level_db": -4.3, "touch": 0.83}
+      }
+    },
+    {
+      "name": "Rosin Section", "category": "Strings",
+      "patch": {
+        "instrument": "felt", "attack": 0.146, "decay": 0.82, "sustain": 0.89, "release": 0.84, "tone": 0.73, "resonance": 0.65, "morph": 0.39, "motion": 0.54, "width": 0.94, "lfo_rate": 5.2, "mods": [{"source": "key", "target": "pan", "amount": 0.59}, {"source": "envelope", "target": "tone", "amount": 0.1}],
+        "params": {"material": 4, "strike": 0.107, "stretch_ct": 21, "ring_s": 12, "body": 0.75, "hammer": 0.38, "double_ct": 11, "drive_db": 1, "level_db": -4.1, "touch": 0.87}
+      }
+    },
+    {
+      "name": "Cello Bridge", "category": "Strings",
+      "patch": {
+        "instrument": "felt", "attack": 0.068, "decay": 0.58, "sustain": 0.79, "release": 0.54, "tone": 0.66, "resonance": 0.74, "morph": 0.56, "motion": 0.37, "width": 0.43, "lfo_rate": 4.85, "mods": [],
+        "params": {"material": 4, "strike": 0.172, "stretch_ct": 6, "ring_s": 10, "body": 0.88, "hammer": 0.61, "double_ct": 2.6, "drive_db": 2.4, "level_db": -1.4, "touch": 0.82, "mode": 2, "glide_ms": 58}
+      }
+    }
+  ],
+  "chains": []
+}

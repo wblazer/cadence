@@ -1,0 +1,89 @@
+namespace cadence_sound
+
+priv const LEADER: u32 = 1
+priv const PARKED: u32 = 2
+priv const TAIL: u32 = 3
+
+priv fn mono_glide(mut p: Player, start: f64, sr: f32, seconds: f32) needs { Dsp } {
+    p.sound.travel = (seconds * sr).round().to_u32()
+    if p.sound.travel == 0 {
+        p.sound.step = p.a.step.to_f64()
+        return
+    }
+    let octaves = Dsp.log1p(p.a.step.to_f64() / start - 1.0) * 1.4426950408889634
+    p.sound.step = start
+    p.sound.multiplier = Dsp.exp2(octaves / p.sound.travel.to_f64())
+}
+
+priv fn mono_target(mut p: Player, hit: Note, t: Track, lane: MixLane, sr: f32, live: bool) needs { Math, Dsp } {
+    p.hit = hit
+    p.live = flag(live)
+    p.gesture = if live { lane.live } else { Gesture {} }
+    p.voice.released = 0
+    p.target.velocity = hit.velocity
+    p.target.gain = instrument_gain(t.sound, hit.velocity)
+    p.target.off = hit.off
+    p.a.step = note_hz(hit.key) * t.sound.root / sr
+    let start = p.sound.step
+    mono_glide(mut p, start, sr, t.sound.glide)
+    if p.b.kind != 0 {
+        p.b.step = note_hz(hit.key + t.semitones) / sr
+        if p.b.kind == 10 {
+            let head = media_start(t.sample, hit.key + t.semitones, 0.0, sr)
+            p.b.head.ratio = head.ratio
+        }
+    }
+}
+
+priv fn mono_start(s: Session, mut voices: [Player], slot: u64, hit: Note, t: Track, lane: MixLane, elapsed: f64, live: bool) needs { Math, Dsp } {
+    let prior = slot
+    for i in 0..s.active {
+        if i == slot || voices[i].hit.track != hit.track { continue }
+        let focus = voices[i].sound.focus
+        if focus == LEADER || (focus == TAIL && voices[i].voice.cut > 0.0 && prior == slot) { prior = i }
+    }
+    if elapsed > 0.0 && prior != slot && voices[prior].sound.focus == LEADER {
+        voices[slot] = Player { hit: hit, sound: InstrumentVoice { focus: PARKED, order: s.serial } }
+        return
+    }
+    let held = prior != slot && voices[prior].voice.released == 0 && voices[prior].hit.off > hit.start
+    if held && t.sound.mode == 2 {
+        voices[slot] = voices[prior]
+        mono_target(mut voices[slot], hit, t, lane, s.sr, live)
+        voices[prior].voice.cut = 0.0
+    } else {
+        start_voice(mut voices[slot], hit, t, lane, s.sr, elapsed, live)
+        if prior != slot && elapsed == 0.0 {
+            if t.sound.mode == 1 {
+                let origin = voices[prior].sound.step
+                mono_glide(mut voices[slot], origin, s.sr, t.sound.glide)
+            }
+            voices[prior].target.choke = 1.0 / (s.sr * 0.004)
+        }
+    }
+    if prior != slot { voices[prior].sound.focus = PARKED }
+    voices[slot].sound.focus = LEADER
+    voices[slot].sound.order = s.serial
+}
+
+priv fn mono_lift(s: Session, tracks: [Track], lanes: [MixLane], mut voices: [Player], now: f64) needs { Math, Dsp } {
+    for i in 0..s.active {
+        if voices[i].sound.focus != LEADER || (voices[i].voice.released == 0 && now < voices[i].hit.off) { continue }
+        let idx = voices[i].hit.track
+        let prior = i
+        for j in 0..s.active {
+            if voices[j].sound.focus != PARKED || voices[j].hit.track != idx || voices[j].voice.released != 0 || now >= voices[j].hit.off { continue }
+            if prior == i || voices[j].hit.start > voices[prior].hit.start ||
+                (voices[j].hit.start == voices[prior].hit.start && voices[j].sound.order > voices[prior].sound.order) { prior = j }
+        }
+        if prior == i {
+            voices[i].sound.focus = TAIL
+        } else {
+            let note = voices[prior].hit
+            let live = voices[prior].live != 0
+            voices[prior].voice.released = 1
+            voices[prior].voice.cut = 0.0
+            mono_target(mut voices[i], note, tracks[idx], lanes[idx], s.sr, live)
+        }
+    }
+}

@@ -9,6 +9,7 @@ pub struct Player {
     b: Part = Part {}
     voice: Voice = Voice {}
     beats: BeatVoice = BeatVoice {}
+    sound: InstrumentVoice = InstrumentVoice {}
     target: Target = Target {}
     held: f32 = 0.0
     tick: u32 = 0
@@ -82,6 +83,7 @@ priv fn start_voice(mut p: Player, hit: Note, t: Track, lane: MixLane, sr: f32, 
     if t.instrument == 10 || t.instrument == 12 { p.a.head = media_start(t.sample, hit.key, elapsed, sr) }
     if t.layer == 10 { p.b.head = media_start(t.sample, hit.key + t.semitones, elapsed, sr) }
     if t.instrument == 11 || t.instrument == 12 { beat_start(mut p, t, lane, sr, elapsed) }
+    if t.instrument >= ARC { instrument_start(mut p, t, sr, elapsed) }
 }
 
 priv fn tune(mut part: Part, m: Target, env: f32, pluck: f32, sr: f32) needs { Math, Dsp } {
@@ -149,9 +151,10 @@ priv fn modulate(mut p: Player, t: Track, lane: MixLane, sr: f32) needs { Math, 
     m.morph = clamp(m.morph, 0.0, 1.0)
     m.pitch = Math.exp2(clamp(bend, -24.0, 24.0) * (1.0 / 12.0))
     m.pan = [Dsp.sqrt(1.0 - pan) * amp, Dsp.sqrt(1.0 + pan) * amp]
-    tune(mut p.a, m, p.voice.env, p.voice.fall[1], sr)
+    if p.a.kind < ARC { tune(mut p.a, m, p.voice.env, p.voice.fall[1], sr) }
     if p.b.kind != 0 { tune(mut p.b, m, p.voice.env, p.voice.fall[1], sr) }
     p.target = m
+    if p.a.kind >= ARC { instrument_control(mut p, t.sound, sr) }
 }
 
 priv fn attack_decay(mut v: Voice, m: Target, first: bool) {
@@ -173,12 +176,12 @@ priv fn attack_decay(mut v: Voice, m: Target, first: bool) {
     v.gain = lerp(v.gain, m.gain, m.smooth)
 }
 
-priv fn stereo(mut v: Voice, m: Target, frame: [f32; 2]) -> [f32; 2] {
+priv fn stereo(mut v: Voice, m: Target, frame: [f32; 2], width: f32) -> [f32; 2] {
     for i in 0..3 { v.fall[i] = flush(v.fall[i] * m.rates[i]) }
     v.phase = wrap(v.phase + m.lfo_step)
     if m.choke != 0.0 { v.cut = (v.cut - m.choke).max(0.0) }
     let mid = (frame[0] + frame[1]) * 0.5
-    let side = (frame[1] - frame[0]) * m.width * 0.5
+    let side = (frame[1] - frame[0]) * width * 0.5
     let gain = v.gain * v.cut
     let left = (mid - side) * v.pan[0] * gain
     let right = (mid + side) * v.pan[1] * gain
@@ -189,6 +192,7 @@ priv fn stereo(mut v: Voice, m: Target, frame: [f32; 2]) -> [f32; 2] {
 @overflow(wrap)
 priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures: [Gesture], beat: f64, now: f64, song: f64, bar: f64, pcm: [f32], pages: [Page]) -> bool needs { Math, Dsp } {
     if now >= p.hit.off { p.voice.released = 1 }
+    if p.sound.focus == PARKED && p.voice.cut <= 0.0 { return p.voice.released == 0 }
     if p.hit.gestures > 0 && p.voice.released == 0 {
         if t.program.gestures != 0 { p.gesture = expression(p.hit, gestures, now) }
         else if (p.tick & 15) == 0 { p.gesture = expression(p.hit, gestures, beat) }
@@ -197,7 +201,9 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
         modulate(mut p, t, lane, sr)
     }
     attack_decay(mut p.voice, p.target, p.tick == 0)
-    let frame = if p.a.kind == 11 || p.a.kind == 12 {
+    let frame = if p.a.kind >= ARC {
+        instrument_play(mut p, t.sound)
+    } else if p.a.kind == 11 || p.a.kind == 12 {
         beat_play(mut p, t, sr, pcm, pages)
     } else if t.program.count == 0 {
         play_part(mut p.a, mut p.voice, p.target, pcm, pages)
@@ -220,9 +226,11 @@ priv fn play_voice(mut p: Player, t: Track, mut lane: MixLane, sr: f32, gestures
         for i in 0..2 { frame[i] = lerp(frame[i], other[i], p.voice.layer) }
     }
     p.tick += 1
-    let signal = stereo(mut p.voice, p.target, frame)
+    let width = if p.a.kind >= ARC { p.sound.width } else { p.target.width }
+    let signal = stereo(mut p.voice, p.target, frame, width)
     for i in 0..2 { lane.input[i] += signal[i] }
     let silent = p.voice.released != 0 && p.voice.env < 0.0001
+    if p.sound.focus == PARKED && p.voice.released == 0 { return true }
     let one_shot = p.a.kind == 9 || p.a.kind == 11 || (p.a.kind == 12 && t.beats.shot != 0)
     let a_done = p.a.done != 0 || (silent && !one_shot)
     let b_done = p.b.kind == 0 || p.b.done != 0 || (silent && p.b.kind != 9)
