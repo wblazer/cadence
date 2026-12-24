@@ -82,8 +82,9 @@ priv fn mix_phaser(mut e: MixEffect, x: [f32; 2], sr: f32) -> [f32; 2] needs { M
 
 priv fn mix_insert(mut e: MixEffect, mut mem: [f32], curves: [f32], x: [f32; 2], key: [f32; 2], beat: f64, sr: f32, smooth: f32) -> [f32; 2] needs { Math, MixMath } {
     let wet = e.wet
-    if e.curve.count > 0 { wet = mix_curve_wet(mut e.curve, curves, beat) }
+    if e.curve.count > 0 { wet = mix_curve_value(mut e.curve, curves, beat, false) }
     else if wet == 0.0 { return x }
+    if e.motion.count > 0 { mix_apply_motion(mut e, curves, beat, sr) }
     let a = e.amount
     let d = e.time
     let y = [0.0f32; 2]

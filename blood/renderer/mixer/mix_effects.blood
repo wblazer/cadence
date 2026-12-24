@@ -92,6 +92,10 @@ pub struct MixEffect {
     lines: [MixLine; 12] = [MixLine {}; 12]
     h: MixHistory = MixHistory {}
     curve: MixCurve = MixCurve {}
+    motion: MixCurve = MixCurve {}
+    motion_hz: f32 = 0.0
+    motion_stages: u8 = 0
+    motion_hp: bool = false
     tone_stack: MixTone = MixTone {}
     dynamics: MixDynamics = MixDynamics {}
     fx: SpaceFX = SpaceFX {}
@@ -200,6 +204,8 @@ priv fn mix_init(mut e: MixEffect, kind: u8, p: [f32; 4], sr: f32, start: u64) -
 priv fn mix_clear(mut e: MixEffect) {
     e.h = MixHistory {}
     e.curve.cursor = 0
+    e.motion.cursor = 0
+    e.motion_hz = 0.0
     e.tap_gain = -1.0
     e.tap_wet = 0.0
     e.delay = e.target
