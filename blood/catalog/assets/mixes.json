@@ -33,5 +33,12 @@
     "file": "produced-afterimage.cadence",
     "category": "Ambient",
     "about": "A close music box against a long hall. Open the Vowels reverb curve to move the choir back."
+  },
+  {
+    "name": "Kite String - Crosswind",
+    "origin": "Kite String",
+    "file": "produced-crosswind.cadence",
+    "category": "Electric band",
+    "about": "Two electric guitars trade accents in 7/8 over fretless bass. Bumper picks up the offbeats in four."
   }
 ]
