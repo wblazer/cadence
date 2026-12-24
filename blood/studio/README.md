@@ -189,6 +189,7 @@ python3 -B blood/studio/check/trim.py "$exe"
 python3 -B blood/studio/check/movement.py "$exe"
 python3 -B blood/device/check/continuity.py "$exe"
 python3 -B blood/device/check/match.py "$exe"
+python3 -B blood/studio/check/passage.py "$exe"
 python3 -B blood/exports/check_mp3.py "$exe"
 python3 -B blood/exports/check_natural.py "$exe"
 python3 -B blood/imports/check_slice.py "$exe" "/path/to/Cadence-0.2.0-Studio-Sessions.zip" --large
