@@ -2,13 +2,15 @@ namespace cadence
 
 const MIX_SAVED_ID: u64 = 660004
 const MIX_PRINT: u64 = 660012
+const MIX_SAVE_CHAIN: u64 = 660014
+const MIX_LOAD_CHAIN: u64 = 660015
 
 @derive(std.Json)
 struct MixLibrary { presets: Vec<MixPreset> = [], devices: Vec<StockDevice> = [], chains: Vec<StockChain> = [] }
 @derive(std.Json)
 struct MixLibraryPacket { id: u64 = 0, ok: bool = true, data: MixLibrary = MixLibrary {} }
 @derive(std.Json)
-struct MixFiles { patches: Vec<str> = [] }
+struct MixFiles { patches: Vec<str> = [], chains: Vec<str> = [] }
 @derive(std.Json)
 struct MixFilesPacket { id: u64 = 0, ok: bool = true, data: MixFiles = MixFiles {} }
 
@@ -40,7 +42,27 @@ fn mix_answer(mut s: Studio) -> bool {
     if head.id == MIX_FILES {
         let body = std.json.decode<MixFilesPacket>(s.result) ?? MixFilesPacket {}
         s.mix.patches = move body.data.patches
-        if s.mix.pop == MO_SAVED { shelf_refresh(mut s) }
+        s.mix.my_chains = move body.data.chains
+        if s.mix.pop == MO_SAVED || s.mix.pop == MO_MY_CHAINS { shelf_refresh(mut s) }
+        return true
+    }
+    if head.id == MIX_SAVE_CHAIN {
+        if head.ok {
+            if s.mix.pop == MO_CHAIN_SAVE { mix_close(mut s) }
+            mix_ask_files(mut s)
+        }
+        return true
+    }
+    if head.id == MIX_LOAD_CHAIN {
+        if head.ok && s.mix.pop == MO_MY_CHAINS {
+            s.mix.fx = 0
+            s.mix.page = 2
+            s.mix.scroll = 0.0
+            s.mix.focus = MixCtl {}
+            s.mix.wet.show = false
+            mix_close(mut s)
+            tab_open(mut s,2u32)
+        }
         return true
     }
     if head.id == MIX_PREVIEW {
@@ -66,6 +88,7 @@ fn mix_here(s: Studio) -> u64 { if s.mix.pop >= MO_ROUTE && s.mix.pop <= MO_GROU
 pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
     if s.mix.drag { mix_drop(mut s) }
     s.mix.back = if s.mix.pop == MO_ROUTE && pop > MO_ROUTE && pop <= MO_GROUP { MO_ROUTE } else if s.mix.pop == MO_SAVED && pop == MO_SAVE { MO_SAVED } else { 0u32 }
+    if pop == MO_CHAIN_SAVE && (s.mix.pop == MO_CHAINS || s.mix.pop == MO_MY_CHAINS) { s.mix.back = MO_MY_CHAINS }
     s.mix.pop = pop
     s.mix.keying = false
     s.mix.arg = arg
@@ -82,7 +105,7 @@ pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
     }
     if shelf_open(pop) {
         if !s.mix.asked { mix_ask(mut s) }
-        if !shelf_fx(pop) { mix_ask_files(mut s) }
+        if !shelf_fx(pop) || pop == MO_MY_CHAINS { mix_ask_files(mut s) }
         s.mix.shelf = StockShelf { new_track: pop == MO_PRESETS && arg == SHELF_NEW, swap: pop == MO_INSERT && arg == SHELF_SWAP }
         shelf_refresh(mut s)
     }
@@ -90,6 +113,7 @@ pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
         let k = mix_find(s,arg)
         s.mix.name = if k < s.song.tracks.len() { s.song.tracks[k].name.clone() } else { "" }
     }
+    if pop == MO_CHAIN_SAVE { s.mix.name = ""; mix_ask_files(mut s) }
     if pop == MO_GROUP {
         s.mix.name = ""
         s.mix.members.clear()
@@ -151,6 +175,7 @@ fn mix_pop_title(pop: u32) -> str {
         15 => "Save sound"
         17 => "Print to audio"
         21 => "Mix analysis · Offline"
+        23 => "Save chain"
         _ => "Channel"
     }
 }
@@ -197,6 +222,7 @@ fn mix_pop_rect(s: Studio, w: ui.Rect) -> ui.Rect {
         else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { (minf(460.0,w.w-32.0),minf(460.0,w.h-24.0)) }
         else if pop == MO_CHANNEL { (300.0f32,253.0f32) }
         else if pop == MO_SAVE { (340.0f32,132.0f32) }
+        else if pop == MO_CHAIN_SAVE { (minf(372.0,w.w-20.0),160.0f32) }
         else if pop == MO_PRINT { (minf(400.0,w.w-20.0),226.0f32) }
         else { (230.0f32,mix_choices(s,pop).len().to_f32()*33.0+46.0) }
     if shelf_open(pop) { return r(std.f32.round(w.x+(w.w-pw)*0.5),std.f32.round(w.y+(w.h-ph)*0.5),pw,ph) }
@@ -251,6 +277,13 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     else if pop == MO_OUTPUT || pop == MO_SEND || pop == MO_KEY || pop == MO_GROUP { mix_tracks(mut p,mut h,s,body) }
     else if pop == MO_CHANNEL { mix_channel(mut p,mut h,s,body) }
     else if pop == MO_PRINT { mix_print(mut p,mut h,s,body) }
+    else if pop == MO_CHAIN_SAVE {
+        let exists = shelf_chain_exists(s)
+        mix_field_box(mut p,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this chain")
+        text(mut p,r(body.x+2.0,body.y+37.0,body.w-4.0,22.0),"Stock inserts, wet and bypass · No curves",DIM,12.0)
+        if exists { text(mut p,r(body.x+2.0,body.y+68.0,body.w-136.0,30.0),"Name in use",RED,12.0) }
+        mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+68.0,130.0,30.0),if exists { "Replace saved" } else { "Save chain" },if exists { MA_REPLACE_CHAIN } else { MA_CREATE },0u64,0u64,true,if exists { RED } else { MINT })
+    }
     else if pop == MO_SAVE {
         mix_field_box(mut p,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this sound")
         mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+42.0,130.0,30.0),if s.mix.taken { "Replace saved" } else { "Save sound" },MA_CREATE,0u64,0u64,true,if s.mix.taken { RED } else { PEACH })
@@ -616,6 +649,8 @@ fn mix_make(mut s: Studio) {
         if name == "" { return }
         mix_edit(mut s,"Rename track","{\"op\":\"track\",\"track\":${s.mix.arg},\"name\":${quote(name)}}")
         mix_close(mut s)
+    } else if s.mix.pop == MO_CHAIN_SAVE {
+        if !shelf_chain_exists(s) { shelf_save_chain(mut s,false) }
     } else if s.mix.pop == MO_SAVE {
         if name == "" { return }
         send(mut s,"{\"action\":\"command\",\"id\":${MIX_SAVED_ID},\"command\":{\"op\":\"save_patch\",\"track\":${s.mix.arg},\"name\":${quote(name)},\"overwrite\":${s.mix.taken}}}")
@@ -688,7 +723,11 @@ fn mix_pop_act(mut s: Studio, h: MixHit) {
         31 => mix_close(mut s)
         32 => mix_pick(mut s,h)
         33 => { s.mix.shelf.filter = h.n; shelf_filter(mut s) }
-        34 => { s.mix.pop = h.n.to_u32(); shelf_refresh(mut s) }
+        34 => {
+            s.mix.pop = h.n.to_u32()
+            if s.mix.pop == MO_MY_CHAINS { mix_ask_files(mut s) }
+            shelf_refresh(mut s)
+        }
         35 => { s.mix.shelf.append = h.n == 1u64 }
         37 => {
             if i == s.song.tracks.len() { return }
@@ -707,6 +746,7 @@ fn mix_pop_act(mut s: Studio, h: MixHit) {
         }
         40 => mix_edit(mut s,"Remove sidechain","{\"op\":\"duck\",\"track\":${mix_here(s)},\"sidechain\":null}")
         41 => mix_make(mut s)
+        76 => if s.mix.pop == MO_CHAIN_SAVE && shelf_chain_exists(s) { shelf_save_chain(mut s,true) }
         42 => mix_edit(mut s,"Recolor track","{\"op\":\"track\",\"track\":${h.id},\"color\":${h.n}}")
         57 => {
             // The print arrives as a new track, which is how this popover knows it is done.
@@ -758,7 +798,7 @@ fn mix_pop_key(mut s: Studio, e: Input) -> bool {
         else if e.key == UP_KEY || e.key == DOWN_KEY { scan_scroll(mut s,if e.key == UP_KEY { -45.0 } else { 45.0 }) }
         return true
     }
-    let named = s.mix.pop == MO_GROUP || s.mix.pop == MO_CHANNEL || s.mix.pop == MO_SAVE
+    let named = s.mix.pop == MO_GROUP || s.mix.pop == MO_CHANNEL || s.mix.pop == MO_SAVE || s.mix.pop == MO_CHAIN_SAVE
     let search = s.mix.pop == MO_OUTPUT || s.mix.pop == MO_SEND || s.mix.pop == MO_KEY
     if e.key == ESC {
         if s.mix.drag { mix_drop(mut s) } else if search && s.mix.query != "" { s.mix.query = "" } else { mix_close(mut s) }

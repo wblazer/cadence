@@ -280,3 +280,44 @@ test "templates are separate from starter songs and local video enters import" {
     assert s.files.shown.len() == 1u64 && s.files.shown[0] == 0u64
     for file in ["one.MP4","two.mov","three.m4a"] { assert files_accepts("import",file) && drop_mode(file) == "import" }
 }
+
+test "Studio pairs each mix with its original and searches the mix category" {
+    let f = Files { dir: FILES_STUDIO, fields: [files_field("")] }
+    let one = FilesSong { name: "Night", bpm: 112.0, beats: 16.0, tracks: 8 }
+    f.songs = [one.clone(),FilesSong { name: "Day", ..one.clone() },FilesSong { name: "Ready", template: true, ..one.clone() },FilesSong { name: "Night - Late", mix: true, origin: "Night", category: "Club", ..one }]
+    files_filter(mut f)
+    assert f.shown.len() == 3u64 && f.shown[0] == 0u64 && f.shown[1] == 3u64 && f.shown[2] == 1u64
+    f.fields = [files_field("club")]
+    files_filter(mut f)
+    assert f.shown.len() == 1u64 && f.shown[0] == 3u64
+}
+
+test "My chains save and recall use guarded commands apart from sound and factory chain edits" {
+    let s = stock_fixture()
+    s.mix.master = true
+    mix_open(mut s,MO_CHAINS,0u64)
+    mix_open(mut s,MO_CHAIN_SAVE,0u64)
+    s.mix.name = "Chorus"
+    s.outbox.clear()
+    mix_make(mut s)
+    assert s.outbox.len() == 1u64 && s.outbox[0].contains("\"op\":\"save_chain\",\"name\":\"Chorus\",\"overwrite\":false,\"if_revision\":17")
+    s.result = "{\"id\":660014,\"ok\":true}"
+    let _ = mix_answer(mut s)
+    assert s.mix.pop == MO_MY_CHAINS
+    s.result = "{\"id\":660002,\"ok\":true,\"data\":{\"chains\":[\"Chorus.cadence-chain\"]}}"
+    let _ = mix_answer(mut s)
+    assert s.mix.shelf.rows.len() == 1u64 && s.mix.shelf.rows[0].name == "Chorus"
+    s.mix.master = false
+    s.outbox.clear()
+    shelf_pick(mut s,0u64,true)
+    assert s.outbox.len() == 0u64
+    shelf_pick(mut s,0u64,false)
+    assert s.outbox[0].contains("\"op\":\"recall_chain\",\"track\":4,\"name\":\"Chorus\",\"if_revision\":17")
+    mix_open(mut s,MO_CHAIN_SAVE,4u64)
+    s.mix.name = "Chorus"
+    s.outbox.clear()
+    mix_make(mut s)
+    assert s.outbox.len() == 0u64
+    mix_pop_act(mut s,MixHit { act: MA_REPLACE_CHAIN })
+    assert s.outbox[0].contains("\"track\":4,\"name\":\"Chorus\",\"overwrite\":true")
+}

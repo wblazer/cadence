@@ -231,7 +231,7 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     if saving {
         files_put(mut o, list.x, bar + 8.0, list.w - sortw - 48.0, files_fit_end(f.adv, f.dir, list.w - sortw - 48.0, 13.0, 0), DIM, 13.0)
     } else {
-        o.push(FilesItem { kind: FILES_K_FIELD, r: r(list.x, bar, list.w - (if sortw > 0.0 { sortw + 48.0 } else { 0.0 }), 38.0), act: FILES_A_FIELD, arg: 0, note: if f.dir == FILES_STUDIO { "Find a song" } else if f.dir == FILES_TEMPLATES { "Find a template or style" } else { "Search, or paste a full path" }, off: busy })
+        o.push(FilesItem { kind: FILES_K_FIELD, r: r(list.x, bar, list.w - (if sortw > 0.0 { sortw + 48.0 } else { 0.0 }), 38.0), act: FILES_A_FIELD, arg: 0, note: if f.dir == FILES_STUDIO { "Find a song, mix or style" } else if f.dir == FILES_TEMPLATES { "Find a template or style" } else { "Search, or paste a full path" }, off: busy })
     }
     if sortw > 0.0 {
         files_press(mut o, r(list.x + list.w - sortw - 40.0, bar + 1.0, 34.0, 36.0), FILES_A_UP, 0, "↑", FILES_K_BUTTON, false, busy || f.dir == "/")
@@ -252,7 +252,13 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             item.kind = FILES_K_CARD
             item.label = f.songs[i].name.clone()
             item.c = i.to_u32()
-            let prefix = if f.songs[i].template && f.songs[i].category != "" { "${f.songs[i].category}  ·  " } else { "" }
+            if f.songs[i].mix {
+                item.size_note = "Mix"
+                for j in 0..f.songs.len() {
+                    if f.songs[j].name == f.songs[i].origin { item.c = j.to_u32(); break }
+                }
+            }
+            let prefix = if (f.songs[i].template || f.songs[i].mix) && f.songs[i].category != "" { "${f.songs[i].category}  ·  " } else { "" }
             item.note = "${prefix}${std.text.fmt_f32_fixed(f.songs[i].bpm, 0)} BPM  ·  ${f.songs[i].tracks} tracks"
         } else if f.dir == FILES_RECOVERY {
             item.label = f.slots[i].name.clone()
@@ -713,6 +719,11 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
             if i.on || over { fill(mut p, inner, if i.on { blend(PANEL, MINT, 0.17) } else { RAISED }, 7.0) }
             if i.kind == FILES_K_CARD {
                 files_draw_cover(mut p, r(inner.x + 8.0, inner.y + 9.0, 52.0, 52.0), i.c.to_u64())
+                if i.size_note == "Mix" {
+                    let badge = r(inner.x+14.0,inner.y+39.0,40.0,18.0)
+                    fill(mut p,badge,MINT,4.0)
+                    text(mut p,badge,"Mix",BG,11.5,2,1)
+                }
                 text(mut p, r(inner.x + 74.0, inner.y + 14.0, inner.w - 82.0, 21.0), files_fit(f.adv, i.label, inner.w - 84.0, 14.5, 2), WHITE, 14.5, 2)
                 text(mut p, r(inner.x + 74.0, inner.y + 36.0, inner.w - 82.0, 19.0), files_fit(f.adv, i.note, inner.w - 84.0, 12.5, 0), DIM, 12.5)
             } else {

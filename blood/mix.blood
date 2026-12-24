@@ -54,6 +54,7 @@ pub struct Mix {
     presets: Vec<MixPreset> = []
     devices: Vec<StockDevice> = []
     chains: Vec<StockChain> = []
+    my_chains: Vec<str> = []
     patches: Vec<str> = []
     asked: bool = false
     back: u32 = 0
@@ -145,6 +146,7 @@ pub const MA_BAND: u32 = 72
 pub const MA_CUT: u32 = 73
 pub const MA_SCAN: u32 = 74
 pub const MA_SCAN_STRIP: u32 = 75
+pub const MA_REPLACE_CHAIN: u32 = 76
 
 pub const MO_PRESETS: u32 = 1
 pub const MO_SOURCE: u32 = 2
@@ -167,6 +169,8 @@ pub const MO_CHAINS: u32 = 18
 pub const MO_SAVED: u32 = 19
 pub const MO_CHOICE: u32 = 20
 pub const MO_SCAN: u32 = 21
+pub const MO_MY_CHAINS: u32 = 22
+pub const MO_CHAIN_SAVE: u32 = 23
 
 pub const MIX_LIBRARY: u64 = 660001
 pub const MIX_FILES: u64 = 660002
