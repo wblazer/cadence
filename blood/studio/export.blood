@@ -28,6 +28,8 @@ fn host_export(h: Host, request: str, chosen: bool) -> Reply needs { HostIO } {
         if j_get(request,"path") != "" { return Reply { error: "Choose a name in Exports, not a path" } }
     }
     if !host_one_of(format,["wav","flac","mp3","midi","stems"]) { return Reply { error: "Choose WAV, FLAC, MP3, MIDI or stems for this export" } }
+    let natural = j_str(request,"tail") == "natural"
+    if natural && (format == "midi" || format == "stems") { return Reply { error: "Natural is for WAV, FLAC or MP3 masters" } }
     if !chosen && !preview {
         let name = j_str(request,"name")
         if name == "" { name = j_str(h.project,"name") }
@@ -37,7 +39,7 @@ fn host_export(h: Host, request: str, chosen: bool) -> Reply needs { HostIO } {
         target = "${h.storage.root}/exports/${filename}"
     }
     let overwrite = j_bool(request,"overwrite")
-    let result = if format == "wav" { device_bounce(h,request,target,overwrite) } else { exports_run(h,request,format,target,overwrite) }
+    let result = if format == "wav" && !natural { device_bounce(h,request,target,overwrite) } else { exports_run(h,request,format,target,overwrite) }
     if result.error == "" && !preview { result.data = j_set(result.data,"rendered_revision","${h.generation}") }
     result
 }
