@@ -152,7 +152,7 @@ pub fn model_new(name: str) -> str {
     let first = "{\"id\":2,\"name\":\"First phrase\",\"start\":0.0,\"length\":16.0,\"muted\":false,\"notes\":[]}"
     let track = j_set(model_track_body(1,"Keys",0,"keys"),"clips","[$first]")
     let title = if name.is_empty() { "Untitled" } else { name.clone() }
-    "{\"version\":1,\"name\":${j_quote(title)},\"bpm\":112.0,\"length\":64.0,\"loop_start\":0.0,\"loop_end\":16.0,\"looping\":true,\"metronome\":false,\"swing\":0.0,\"master\":0.85,\"inserts\":[],\"tracks\":[$track]}"
+    "{\"version\":1,\"name\":${j_quote(title)},\"bpm\":112.0,\"length\":64.0,\"loop_start\":0.0,\"loop_end\":16.0,\"looping\":false,\"metronome\":false,\"swing\":0.0,\"master\":0.85,\"inserts\":[],\"tracks\":[$track]}"
 }
 
 priv fn model_unpack(project: str) -> ModelDoc fails { std.json.Bad, ModelError } {

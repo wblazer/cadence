@@ -89,8 +89,20 @@ priv fn storage_factory(mut h: Host, name: str) -> Reply needs { HostIO } {
 }
 
 pub fn storage_command(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO } {
-    let result = storage_dispatch(mut h,command,agent)
+    let op = j_str(command,"op")
+    let discard = agent && h.dirty && j_bool(command,"discard") && (op == "new" || op == "song" || op == "open" || op == "recover")
+    if discard {
+        let kept = storage_backup(mut h)
+        if kept != "" { return Reply { error: "Could not keep a recovery copy, so nothing was discarded: $kept" } }
+    }
+    let slot = h.storage.slot
+    let result = storage_dispatch(mut h,command,agent && !discard)
     if agent && result.error == "" && result.data == "null" { result.data = agent_status(h) }
+    if discard && result.error == "" {
+        storage_release(h.storage.lease)
+        h.storage.lease = -1
+        result.data = j_set(result.data,"discarded","{\"recovery_slot\":$slot}")
+    }
     result
 }
 
@@ -100,7 +112,7 @@ priv fn storage_dispatch(mut h: Host, command: str, agent: bool) -> Reply needs 
     if op == "files" { return storage_files(h) }
     if h.recording || h.device.phase != "" { return Reply { error: "Finish the take first." } }
     if agent && h.dirty && (op == "new" || op == "song" || op == "open" || op == "recover") {
-        return Reply { error: "Save the current song before opening another." }
+        return Reply { error: "Save the current song before opening another, or pass discard:true to replace it and keep a recovery copy." }
     }
     if op == "new" { return storage_new(mut h,command) }
     if op == "song" { return storage_factory(mut h,name) }

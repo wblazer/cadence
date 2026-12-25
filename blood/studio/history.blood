@@ -187,7 +187,11 @@ fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) ->
     host_append(mut h,step)
     if h.path != "" { host_resume(mut h) }
     host_history_label(mut h)
-    if agent { result.data = agent_status(h) }
+    if agent {
+        let discarded = j_get(result.data,"discarded")
+        result.data = agent_status(h)
+        if discarded != "" { result.data = j_set(result.data,"discarded",j_set(discarded,"version","${step.document}")) }
+    }
     result
 }
 
