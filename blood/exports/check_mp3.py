@@ -95,9 +95,10 @@ def exercise(exe, root, desk, song, rate):
     assert not target.exists() and preview["start_frame"] > 0 and preview["selection_clips"] == 1
     assert preview["tail"] == "exact" and not preview["tail_frames"]
     for change in (dict(sample_rate=96000), dict(sample_rate=32000, preview=True),
-                   dict(name="../escape"), dict(overwrite=True, preview=True),
+                   dict(name="../escape"),
                    dict(bitrate_kbps=128), dict(if_revision=revision-1), dict(max_zip_bytes=100)):
         mcp(exe, env, False, **dict(args, **change))
+    assert mcp(exe, env, **args, preview=True, overwrite=True)["data"]["bounce"] == preview
     assert not target.exists()
     receipt = mcp(exe, env, **args)["data"]
     assert receipt["rendered_revision"] == revision and receipt["bounce"] == preview

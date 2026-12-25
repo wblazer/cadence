@@ -48,7 +48,8 @@ fn agent_command_examples(op: str) -> str {
     if op == "export" {
         return j_array([
             "{\"op\":\"export\",\"format\":\"mp3\",\"sample_rate\":48000,\"range\":\"song\",\"tail\":\"natural\",\"preview\":true}",
-            "{\"op\":\"export\",\"format\":\"mp3\",\"sample_rate\":48000,\"range\":\"song\",\"tail\":\"natural\",\"name\":\"Radio\"}"
+            "{\"op\":\"export\",\"format\":\"mp3\",\"sample_rate\":48000,\"range\":\"song\",\"tail\":\"natural\",\"name\":\"Radio\"}",
+            "{\"op\":\"export\",\"format\":\"stems\",\"range\":\"song\",\"tracks\":[102,5000],\"stem_encoding\":\"pcm24\",\"reference\":false,\"returns\":false,\"name\":\"Drums\",\"preview\":true}"
         ])
     }
     if op == "stretch" {

@@ -77,7 +77,11 @@ pub fn device_plan(h: Host, request: str, format: str) -> Reply {
         std.json.Bad { .. } => { return Reply { error: "Malformed export request" } },
     }
     if j_get(request,"format") != "" && q.format != format { return Reply { error: "Export format and destination disagree" } }
-    if q.preview && q.overwrite { return Reply { error: "Do not overwrite during a preview" } }
+    if format != "stems" {
+        for key in ["tracks","stem_encoding","reference","returns"] {
+            if j_get(request,key) != "" { return Reply { error: "Use $key only with stems" } }
+        }
+    }
     let budget = j_get(request,"max_zip_bytes")
     if budget != "" && budget != "null" && (format != "stems" || q.preview) {
         return Reply { error: "Use max_zip_bytes only when writing a stems ZIP, not during preview" }
@@ -147,7 +151,6 @@ pub fn device_bounce(h: Host, request: str, target: str, overwrite: bool) -> Rep
     let frames = j_u64(bounce,"frames")
     if frames > 715827876 { return Reply { error: "WAV exceeds the 4 GiB RIFF limit" } }
     if j_bool(request,"preview") {
-        if overwrite { return Reply { error: "Do not overwrite during a preview" } }
         return Reply { data: "{\"preview\":true,\"bounce\":${bounce}}" }
     }
     if !target.starts_with("/") || !target.ends_with(".wav") { return Reply { error: "Choose a .wav destination" } }

@@ -62,7 +62,13 @@ The exporter uses the host's `MidiExpression` data type, never its MIDI ports.
 
 Stem archives collect the mixer's final outputs (not their bus members), wet
 Delay and Reverb returns, and a separately mastered reference in one offline
-pass. Requires `cadence_renderer_last`, `cadence_renderer_returns` and
+pass. `tracks` (IDs) prints only those channels' post-fader taps instead,
+including routed members before their bus (`feeds` in the manifest) and
+buses; `stem_encoding:"pcm24"`, `reference:false` and `returns:false` shrink
+the archive. The defaults and their bytes are unchanged. Stems keep the
+Release or Exact window; with Release the manifest reports `natural_frames`,
+computed from the master exactly as a Natural print, so trimming to it
+matches the Natural WAV. Preview ignores `overwrite`. Requires `cadence_renderer_last`, `cadence_renderer_returns` and
 `cadence_renderer_failed`. The returned FX samples already include the mixer's
 send-return gain; the offline release fade is applied to stems in Blood and
 to the reference by the renderer. No second master or synthetic substitute.
@@ -83,6 +89,7 @@ With the integrated host and the existing Studio Sessions, run:
 python3 blood/exports/check.py /path/to/cadence-studio "/path/to/Low Tide.cadence"
 python3 blood/exports/check_mp3.py /path/to/cadence-studio
 python3 blood/exports/check_natural.py /path/to/cadence-studio
+python3 blood/exports/check_stems.py /path/to/cadence-studio
 ```
 
 This exercises the real editor protocol, isolated virtual ALSA, a temporary

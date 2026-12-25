@@ -100,10 +100,10 @@ priv fn exports_write(h: Host, file: u64, plan: str, stems: ExportsStems) -> Rep
 
 pub fn exports_run(h: Host, request: str, format: str, target: str, overwrite: bool) -> Reply needs { HostIO } {
     let preview = j_bool(request,"preview")
-    if preview && (overwrite || j_bool(request,"overwrite")) { return Reply { error: "Do not overwrite during a preview" } }
     let midi = format == "midi"
     let natural = j_str(request,"tail") == "natural"
-    if natural && (midi || format == "stems") { return Reply { error: "Natural tails are for stereo WAV, FLAC or MP3" } }
+    if natural && midi { return Reply { error: "Natural tails are for stereo WAV, FLAC or MP3" } }
+    if natural && format == "stems" { return Reply { error: EXPORTS_STEMS_NATURAL } }
     let valid = match format {
         "wav" => natural && target.ends_with(".wav"),
         "midi" => target.ends_with(".mid") || target.ends_with(".midi"),

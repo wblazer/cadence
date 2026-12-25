@@ -34,7 +34,8 @@ def check(desk, root, song):
         assert preview["selection_clips"] == 2 and preview["tail"] == "exact"
         reject(desk, dict(command, name="../escaped"))
         reject(desk, dict(command, preview=True, path=str(chosen)))
-        reject(desk, dict(command, preview=True, overwrite=True))
+        assert desk.command(**command, preview=True, overwrite=True)["bounce"] == preview
+        assert not chosen.exists() and not managed.exists()
         reject(desk, dict(command, preview=True, max_zip_bytes=1))
         reject(desk, dict(command, if_side="b"))
         if fmt == "stems":
