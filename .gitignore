@@ -1,4 +1,7 @@
 /target/
+/result
+/dist/
+__pycache__/
 /.env-local/
 /sessions/
 /renders/

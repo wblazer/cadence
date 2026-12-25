@@ -1,10 +1,10 @@
 # The studio behind the Blood window
 
-`link.c` starts one `cadence --blood` process and exchanges JSON lines with it over a
+`link.c` starts one `cadence-studio --blood` process and exchanges JSON lines with it over a
 private socketpair. That process owns the audio engine, history, files and the normal
 agent socket. The Blood window draws what it is told and sends requests back.
 
-- `cadence_link_open` runs `CADENCE_ENGINE` (absolute), or `cadence` beside the window's
+- `cadence_link_open` runs `CADENCE_ENGINE` (absolute), or `cadence-studio` beside the window's
   own executable. Returns 1 or 0.
 - `cadence_link_send` queues one request, at most 256 KiB, no newline. 0 means it was not
   queued.
@@ -14,7 +14,7 @@ agent socket. The Blood window draws what it is told and sends requests back.
   then reaps it. After two seconds it is killed.
 
 Environment: `CADENCE_BLOOD_SILENT=1` for no sound device, `CADENCE_BLOOD_PROJECT` to open
-a song at startup, and `CADENCE_HOME` and `CADENCE_SOCKET` as in the Rust app.
+a song at startup, `CADENCE_HOME` for the profile and `CADENCE_SOCKET` for the agent socket.
 
 ## Rules worth keeping
 
@@ -31,8 +31,5 @@ a song at startup, and `CADENCE_HOME` and `CADENCE_SOCKET` as in the Rust app.
   and `save` writes it, even when a score is linked. With only a score, `dirty` tracks
   the score until unlink. Unlink restores the native checkpoint; a song opened directly
   from a score then needs a native save.
-- **Results must not wait for a dialog.** Session code asks `Studio::showing`, which is
-  always true here.
 
-The service is `crates/studio/src/actions/blood.rs`. Test it with
-`node crates/bridge/tests/blood.mjs target/debug/cadence`.
+See the [studio checks](../studio/README.md#check) to exercise the window protocol.

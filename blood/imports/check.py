@@ -17,7 +17,7 @@ import wave
 
 
 ROOT = Path(__file__).absolute().parents[2]
-FIXTURES = ROOT / "crates/studio/tests/fixtures"
+FIXTURES = ROOT / "tests/fixtures"
 sys.path.insert(0, str(ROOT / "blood/studio/check"))
 from control import Feed
 

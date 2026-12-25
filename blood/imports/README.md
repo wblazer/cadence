@@ -4,7 +4,7 @@ These files are part of the Blood `host` unit, not a standalone app. Build with 
 
 ## Boundaries
 
-* `decode.c` declares the libsndfile 1.x C ABI and adapts its file-descriptor decoder and `pread` to Blood spans. Use libsndfile 1.2+ with MPEG, FLAC and Ogg Vorbis support. The adapter receives no filename, project or command. `spectra.cpp` adapts interleaved spans to the existing MIT Signalsmith Stretch headers in `crates/stretch/vendor/`. It only configures, queries latency, processes and destroys a library handle. Include both vendor licenses with distributions.
+* `decode.c` declares the libsndfile 1.x C ABI and adapts its file-descriptor decoder and `pread` to Blood spans. Use libsndfile 1.2+ with MPEG, FLAC and Ogg Vorbis support. The adapter receives no filename, project or command. `spectra.cpp` adapts interleaved spans to the existing MIT Signalsmith Stretch headers in `vendor/signalsmith/`. It only configures, queries latency, processes and destroys a library handle. Include both vendor licenses with distributions.
 * `import.blood` accepts a chosen absolute editor path (including a kept recording) or simple managed Imports names. The caller must never set `chosen` for agent requests. The storage OS service opens regular, single-link files without following the final link. Source stamps, channels, sample rate, format, decoded frame count and amplitude are checked before adoption. Source files are never consumed or changed. Audio clips measure wall-clock duration through the project's tempo map. A sampler import instead gives the new patch its sample and a blank note clip.
 * The trusted take editor can call `imports_recording(mut h,project,path,title)` for a device WAV. Pass the **candidate** project (including earlier adoptions) for budget accounting. On success `Reply.data` is a raw sample, not an edited project. Commit the candidate in the owning transaction. If a candidate fails before commit, call `imports_abandon_recording(mut h,sample)` for each adopted sample at the same revision. This removes only new cache identities created by that adapter, never the source recording.
 * `media.blood` writes interleaved stereo little-endian float32. Short sources (at most 30 seconds, within the 9,600,000-frame embedded project budget) are encoded into the native document. For movie audio the per-source embedding cap is also 96,000 frames. Larger sources and relinks receive new random disk IDs and are gathered by native Save As. The media cache uses exclusive creation, no-replace installation, CRC32 and a fresh storage verification. Only generated files are subject to rollback. Successful cache files remain available for history. Waveform blocks carry verified ID, rate, frame count and checksum.
@@ -24,12 +24,12 @@ The probe must return under 4096 bytes. Limits are 64 MiB per FFmpeg allocation,
 
 ## Verification
 
-From a complete integrated source tree, pass the built studio executable to each command. Tests use disposable 0700 profiles, file/null ALSA and local sockets. `check.py` uses the existing chime fixtures; the stock MCP test uses the existing Pocket Finch WAV.
+From the source root, pass the built studio executable to each command. Tests use disposable 0700 profiles, file/null ALSA and local sockets. `check.py` uses the chimes in `tests/fixtures`. The production MCP check exercises tuning through the agent.
 
 ```sh
 python3 -B blood/imports/check.py "$studio"
 python3 -B blood/imports/check_movie.py "$studio"
 python3 -B blood/imports/check_stretch.py "$studio"
 python3 -B blood/imports/check_relink.py "$studio"
-node crates/bridge/tests/stretch.mjs "$studio"
+python3 -B blood/agent/check.py "$studio" --production
 ```

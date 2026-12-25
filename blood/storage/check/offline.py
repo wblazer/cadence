@@ -130,7 +130,7 @@ def main():
         shutil.copyfile(blood / "score/Example.score", root / "test.score")
         stage = base / "blood"
         shutil.copytree(blood, stage)
-        vendor = Path("crates/stretch/vendor")
+        vendor = Path("vendor/signalsmith")
         if (blood.parent / vendor).is_dir():
             shutil.copytree(blood.parent / vendor, base / vendor)
         tests = stage / "studio/host_tests.blood"

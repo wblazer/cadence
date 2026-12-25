@@ -197,7 +197,7 @@ def check_input(env):
 def main(args):
     os.umask(0o077)
     if not args:
-        sys.exit("Usage: dev setup | path | smoke | input | cargo ARGS... | exec CMD... | xvfb CMD... | sway CMD... | BLOOD-ARGS...")
+        sys.exit("Usage: dev setup | path | smoke | input | exec CMD... | xvfb CMD... | sway CMD... | BLOOD-ARGS...")
     base.mkdir(parents=True, exist_ok=True)
     with (base / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -207,12 +207,8 @@ def main(args):
         if action == "path":
             print(work)
             return
-        if action in ("exec", "xvfb", "sway", "cargo"):
+        if action in ("exec", "xvfb", "sway"):
             lock.close()
-            if action == "cargo":
-                env.pop("LD_LIBRARY_PATH", None)
-                os.chdir(source.parent)
-                os.execvpe("cargo", args, env)
             if action == "exec":
                 os.execvpe(args[1], args[1:], env)
             (xvfb if action == "xvfb" else sway)(args[1:], env)

@@ -1,9 +1,6 @@
 # Cadence Native
 
-`./cadence-native` runs the Blood editor, studio and renderer. It is a
-separate development build, not an engine switch inside `./cadence-blood`.
-The previous hybrid launcher and the original `./cadence` remain available
-in the full Git checkout, not in the separate Native source archive.
+`./cadence-native` runs the Blood editor, studio and renderer.
 Do not edit the same song in two desktops at once.
 
 ## Run on Linux
@@ -172,12 +169,11 @@ CADENCE_ENGINE="$out/cadence-studio" CADENCE_CATALOG="$PWD/blood/catalog/assets"
 `blood/studio/kit "$PWD/dist" --label local` builds the Linux tarball,
 checks ELF dependencies and includes the catalog, fonts, notices and the
 Blood notation helper. After SDK setup use `CADENCE_BLOOD_OFFLINE=1` to
-forbid SDK downloads. On Nix, build `./blood/platform#native` from a Git
-checkout or `"path:$PWD?dir=blood/platform#native"` from unpacked source.
-Neither path builds a Cadence Rust crate or needs Cargo or rustc.
+forbid SDK downloads. On Nix, run `nix build` from the repository root
+or the root of the unpacked source.
 From a Git branch, `blood/studio/release /absolute/new-folder` packages the
 committed HEAD only: Linux kit, native source, full Git history, and a
-three-file checksum manifest. Keep the full-history bundle private.
+three-file checksum manifest. The bundle includes earlier editions in Git history.
 
 ## Check
 

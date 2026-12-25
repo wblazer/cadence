@@ -8,7 +8,7 @@ It is optional. `.cadence` sessions work as before.
 
 Copy [Example.score](Example.score) into a new, writable folder. Open that copy in the Blood studio and press Play. The eight bars use the built-in Felt Piano; no studio file is needed. Change `E5` to `C5` on the `change 21` line, save, and listen at 12.6 seconds (bar 6, beat 2). Only that note changes. Undo in Cadence restores the file. The comments in the example suggest three other experiments.
 
-Use a copy because Cadence writes into it. Keep one text editor open, reload outside changes, and wait for the studio to finish saving before closing. To keep a separate native snapshot, use `cadence score build Example.score Eight.cadence` with a new output name.
+Use a copy because Cadence writes into it. Keep one text editor open, reload outside changes, and wait for the studio to finish saving before closing. To keep a separate native snapshot, use **Save As** with a new `.cadence` name.
 
 ## Another phrase
 
@@ -72,15 +72,8 @@ cadence-notation < song.score          # ok, or the line that's wrong and why
 cadence-notation --notes < song.score  # every note with its beat, to aim a change
 ```
 
-## Without an open studio
-
-```sh
-cadence score export Song.cadence Song.score    # session to score
-cadence score check Song.score                  # reads it the way the studio does: sounds and studio file too
-cadence score build Song.score New.cadence      # score back to a session
-```
-
-`check` and `build` also say what they leave out. None of these replaces a file. `cadence-notation` must sit beside `cadence`, or be named by its full path in `CADENCE_NOTATION`.
+The notation helper checks the text only. Open the score in Cadence Native
+to include sounds and the companion studio file.
 
 ## Linking it to an open song
 
@@ -135,7 +128,7 @@ A clip is laid out again as plain lines, keeping its comments, only when no smal
 
 ## What Cadence remembers
 
-To recognize an older copy, Cadence keeps score text in its own data folder, under `scores` (up to 32 prior versions within a 4 MiB text budget). This isn't a backup. A different computer, moved file, changed title, missing history or changed studio mark can prevent comparison. If a stale copy needs merging, open it in the studio: the command-line checker and builder won't rewrite it.
+If a stale copy needs merging, open it in the studio. The command-line notation helper won't rewrite it.
 
 Between two outside programs, the last save wins, as with any file. Cadence protects what was done in Cadence.
 

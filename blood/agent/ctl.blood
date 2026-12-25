@@ -1,6 +1,6 @@
 namespace host
 
-priv const AGENT_CTL_HELP: str = "Cadence • control your open studio\n  cadence ctl inspect [track=ID | clip=ID] [--pretty]\n  cadence ctl describe [edit | cadence_command | tune | mixing | meters]\n  cadence ctl mix [track=ID]\n  cadence ctl sounds query=bass type=chain\n  cadence ctl production kind=bus_comp\n  cadence ctl listen start=0 beats=8 exact=true\n  cadence ctl stretch clip=ID mode=tune --if-revision N\n  cadence ctl edit --if-revision N --label Lift tempo bpm=118\n  cadence ctl versions\n  cadence ctl checkpoint name=Verse --if-revision N\n  cadence ctl restore version=ID --if-revision N\n  cadence ctl -                 read a JSON command from stdin\n  cadence mcp                   serve a trusted MCP client over stdio\nUse key=value fields, JSON objects or edit arrays. Re-read after conflicts."
+priv const AGENT_CTL_HELP: str = "Cadence • control your open studio\n  cadence-native ctl inspect [track=ID | clip=ID] [--pretty]\n  cadence-native ctl describe [edit | cadence_command | tune | mixing | meters]\n  cadence-native ctl mix [track=ID]\n  cadence-native ctl sounds query=bass type=chain\n  cadence-native ctl production kind=bus_comp\n  cadence-native ctl listen start=0 beats=8 exact=true\n  cadence-native ctl stretch clip=ID mode=tune --if-revision N\n  cadence-native ctl edit --if-revision N --label Lift tempo bpm=118\n  cadence-native ctl versions\n  cadence-native ctl checkpoint name=Verse --if-revision N\n  cadence-native ctl restore version=ID --if-revision N\n  cadence-native ctl -                 read a JSON command from stdin\n  cadence-native mcp                   serve a trusted MCP client over stdio\nUse key=value fields, JSON objects or edit arrays. Re-read after conflicts."
 
 priv fn agent_cli_fail(msg: str) -> i32 needs { AgentIO } {
     let _ = AgentIO.write(2,"$msg\n")
@@ -119,7 +119,7 @@ priv fn agent_cli(path: str, args: Vec<str>) -> i32 needs { AgentIO } {
     let local = name == "describe" || name == "schema" || name == "help"
     let reply = Reply {}
     if local {
-        if words.len() > 2 || flags != "{}" { return agent_cli_fail("Usage: cadence ctl $name [operation]") }
+        if words.len() > 2 || flags != "{}" { return agent_cli_fail("Usage: cadence-native ctl $name [operation]") }
         reply = agent_describe(if words.len() == 2 { words[1].clone() } else { "" },name == "schema")
     } else {
         let prepared = agent_parse_words(words,flags)

@@ -1,11 +1,10 @@
 # Building the Blood desktop
 
-For the standalone Blood engine and `./cadence-native`, use the
-[native studio instructions](../studio/README.md). The commands below
-build the earlier hybrid desktop.
+Use the [native studio instructions](../studio/README.md#build) to build the app.
+The Blood window (`cadence-window`) starts the Blood host (`cadence-studio`)
+as a private child. The UI uses the third-party wgpu-native library.
+The Ubuntu SDK downloads the library as a binary. Nix supplies it from nixpkgs.
 
-Cadence's Blood window (`cadence-blood`) starts the Rust engine (`cadence`)
-as a private child. The score helper (`cadence-notation`) sits beside it.
 Blood 0.0.19 is a pre-alpha, so the compiler, standard library, UI source and
 native libraries are pinned by URL and SHA-256 in `pins.json`.
 
@@ -14,9 +13,6 @@ native libraries are pinned by URL and SHA-256 in `pins.json`.
 ```sh
 blood/platform/dev setup                                  # about 240 MiB, once
 blood/platform/dev build --dev cadence.main -o "$PWD/desk"
-blood/platform/dev cargo build --release -p cadence
-CADENCE_BLOOD_ONLY=score blood/platform/dev build --release notation.main -o "$PWD/target/release/cadence-notation"
-CADENCE_ENGINE="$PWD/target/release/cadence" blood/platform/dev exec ./desk
 ```
 
 Nothing is installed: the SDK lives in `~/.cache/cadence-blood`. After setup,
@@ -31,81 +27,18 @@ scratch workspace before each compile and passes other arguments to `blood`.
 
 ## NixOS
 
-From the root of the extracted source or Git checkout, with flakes enabled:
+Run `nix build` at the source root. For a development shell use `nix develop`.
+To iterate on the window without rebuilding the host:
 
 ```sh
-./cadence-blood
-```
-
-This launches the Blood desktop with Blood Grid. Use `CADENCE_GRID_DSP=rust`
-to select Rust Grid. To run Nix directly, use `nix run ./blood/platform#blood-sound`
-in Git or `nix run "path:$PWD?dir=blood/platform#blood-sound"` at an extracted
-source root. The flake needs the entire source tree. If the path contains
-spaces, use the launcher or `nix run 'path:.?dir=blood/platform#blood-sound'`
-from the extracted source root.
-
-The flake builds the window, engine and helper from this checkout using
-nixpkgs libraries, and adds a desktop entry when installed. To iterate on the
-window without rebuilding the engine:
-
-```sh
-nix build ./blood/platform#engine -o engine
-nix develop ./blood/platform
+nix build
+nix develop
 blood/platform/dev build --dev cadence.main -o "$PWD/desk"
-CADENCE_BLOOD_ONLY=score blood/platform/dev build --release notation.main -o "$PWD/cadence-notation"
-CADENCE_NOTATION="$PWD/cadence-notation" CADENCE_ENGINE="$PWD/engine/bin/cadence-studio" ./desk
+CADENCE_CATALOG="$PWD/result/libexec/catalog" CADENCE_ENGINE="$PWD/result/libexec/cadence-studio" ./desk
 ```
 
-The engine's Rust tests run in the root flake's `cadence-studio` check, not here.
-
-## Try an editable score
-
-Cadence writes back to the linked file. Work on a copy in a **new** directory;
-if the directory exists, pick another name. From an extracted Linux package:
-
-```sh
-mkdir "$HOME/Cadence sketch" &&
-  install -m 600 examples/Example.score "$HOME/Cadence sketch/Song.score" &&
-  CADENCE_BLOOD_PROJECT="$HOME/Cadence sketch/Song.score" ./cadence-blood
-```
-
-On NixOS, start at the source root (Git checkout or unpacked source):
-
-```sh
-mkdir "$HOME/Cadence sketch" &&
-  install -m 600 blood/score/Example.score "$HOME/Cadence sketch/Song.score" &&
-  CADENCE_BLOOD_PROJECT="$HOME/Cadence sketch/Song.score" ./cadence-blood
-```
-
-Change `E5` to `C5` on the `change 21` line and save. Only bar 6 changes.
-Reload external edits in the text editor. Keep any `.score.cadence` companion
-with its score. To check a copy, run `./cadence score check "$HOME/Cadence sketch/Song.score"`,
-or on NixOS, build the app with
-`app=$(nix build --no-link --print-out-paths 'path:.?dir=blood/platform#blood-sound')`
-and run `"$app/bin/cadence" score check "$HOME/Cadence sketch/Song.score"`.
-
-## Release archive
-
-On Ubuntu 24.04:
-
-```sh
-blood/platform/release.py dist --label "$(git rev-parse --short HEAD)"
-blood/platform/check/release.py dist/Cadence-Blood-*.tar.gz proof --song "Some song.cadence"
-```
-
-By default Grid audio stays in Rust. `--blood-sound` compiles `blood/sound` and
-links it into the engine, so Grid instruments and effects run in Blood unless
-Cadence starts with `CADENCE_GRID_DSP=rust`. Run `CADENCE_GRID_DSP=rust ./cadence`
-in the package for the Rust desktop and Rust Grid. The experimental build uses
-`target/blood-release` unless you set `CARGO_TARGET_DIR`, leaving the ordinary
-`target/release/cadence` alone. No compiler or SDK ships. The Nix equivalent is
-`nix run ./blood/platform#blood-sound`.
-
-The window, `cadence-notation` and the Blood Grid kernel need a CPU with AVX2,
-because Blood 0.0.19 always targets x86-64-v3.
-
-The archive runs from any folder. The check needs Docker and opens the
-packaged app, offline, on clean Ubuntu 24.04, Debian 13 and Fedora 43 images.
+`blood/platform/flake.nix` forwards to the root flake for existing consumers.
+Keep both nixpkgs pins and lock files in sync when updating the SDK.
 
 ## The host patch
 
@@ -121,4 +54,4 @@ packaged app, offline, on clean Ubuntu 24.04, Debian 13 and Fedora 43 images.
 
 When updating Blood, rebase the patch and run `dev input`. Blood compiles a
 stub, without failing, for any native library whose headers it cannot find.
-Both packages therefore check what was linked.
+Nix and the Linux kit therefore check what was linked.

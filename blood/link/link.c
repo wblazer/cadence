@@ -49,8 +49,8 @@ int32_t cadence_link_open(void) {
         if (n < 1 || n >= (ssize_t)sizeof path) return 0;
         path[n] = 0;
         char *name = strrchr(path, '/');
-        if (!name || (size_t)(name + 1 - path) > sizeof path - sizeof "cadence") return 0;
-        memcpy(name + 1, "cadence", sizeof "cadence");
+        if (!name || (size_t)(name + 1 - path) > sizeof path - sizeof "cadence-studio") return 0;
+        memcpy(name + 1, "cadence-studio", sizeof "cadence-studio");
         program = path;
     }
     if (program[0] != '/') return 0;

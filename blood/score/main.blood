@@ -70,7 +70,7 @@ pub fn main() -> u8 {
                     }
                 }
                 std.sys.Stdio.write_out("ok: ${quote(reader.score.name)}, ${reader.score.tracks.len()} tracks, ${reader.heads.len()} clips, $live notes, ${exact(reader.score.length)} beats\n")?
-                if !reader.score.studio.is_empty() { std.sys.Stdio.write_out("needs its studio file; `cadence score check` reads both\n")? }
+                if !reader.score.studio.is_empty() { std.sys.Stdio.write_out("needs its studio file; open the score in Cadence Native to read both\n")? }
                 for text in reader.score.idle { std.sys.Stdio.write_out("$text\n")? }
             }
             0

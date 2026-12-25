@@ -1,14 +1,10 @@
 {
   lib,
-  callPackage,
   fetchurl,
   runCommand,
   mkShell,
   llvmPackages,
   autoPatchelfHook,
-  makeBinaryWrapper,
-  makeFontsConf,
-  dejavu_fonts,
   python3,
   rsync,
   wgpu-native,
@@ -19,15 +15,11 @@
   libxkbcommon,
   libxcb,
   vulkan-loader,
-  sdkOnly ? false,
 }:
 let
   pins = lib.importJSON ./pins.json;
   fetch = name: fetchurl { inherit (pins.${name}) url sha256; };
   repo = ../..;
-  hasScore = builtins.pathExists (repo + "/blood/score/package.blood");
-  example = repo + "/blood/score/Example.score";
-  hasSound = builtins.pathExists (repo + "/blood/sound/package.blood");
   libraries = [
     wgpu-native
     harfbuzz
@@ -113,7 +105,7 @@ let
   '';
 
   desk = llvmPackages.stdenv.mkDerivation {
-    name = "cadence-blood-desk";
+    name = "cadence-window";
     src = bloodFiles;
     nativeBuildInputs = [ blood ];
     buildInputs = libraries;
@@ -125,10 +117,8 @@ let
         echo "$1" > workspace.blood
         blood build --release "$2" -o "$out/libexec/$3"
       }
-      build ${lib.escapeShellArg "Workspace { members: ${builtins.toJSON (lib.importJSON ./members.json ++ [ "blood" ])} }"} cadence.main cadence-blood
-      ${lib.optionalString hasScore ''
-        build 'Workspace { members: ["std", "blood/score"] }' notation.main cadence-notation
-      ''}
+      build ${lib.escapeShellArg "Workspace { members: ${builtins.toJSON (lib.importJSON ./members.json ++ [ "blood" ])} }"} cadence.main cadence-window
+      build 'Workspace { members: ["std", "blood/score"] }' notation.main cadence-notation
       runHook postBuild
     '';
     dontInstall = true;
@@ -136,43 +126,10 @@ let
     doInstallCheck = true;
     installCheckPhase = ''
       for name in wayland-client xkbcommon xcb xcb-randr wgpu_native harfbuzz fontconfig freetype; do
-        readelf -d $out/libexec/cadence-blood | grep -q "NEEDED.*lib$name\.so" || { echo "missing $name"; exit 1; }
+        readelf -d $out/libexec/cadence-window | grep -q "NEEDED.*lib$name\.so" || { echo "missing $name"; exit 1; }
       done
     '';
   };
-
-  sound = llvmPackages.stdenv.mkDerivation {
-    name = "cadence-blood-sound-library";
-    src = lib.fileset.toSource {
-      root = repo;
-      fileset = lib.fileset.fileFilter (file: file.hasExt "blood") (repo + "/blood/sound");
-    };
-    nativeBuildInputs = [ blood ];
-    buildPhase = ''
-      runHook preBuild
-      ${prepare}
-      mkdir $out
-      echo 'Workspace { members: ["std", "blood/sound"] }' > workspace.blood
-      blood build --release cadence_sound --emit staticlib \
-        --emit-header $out/cadence_sound.h -o $out/libcadence_sound.a
-      runHook postBuild
-    '';
-    dontInstall = true;
-  };
-
-  engine = (callPackage (repo + "/nix/package.nix") { }).overrideAttrs {
-    pname = "cadence-engine";
-    doCheck = false;
-  };
-
-  gridEngine = engine.overrideAttrs (old: {
-    pname = "cadence-engine-grid-blood";
-    cargoBuildFlags = old.cargoBuildFlags ++ [
-      "--features"
-      "cadence-grid/blood-sound"
-    ];
-    CADENCE_BLOOD_SOUND = sound;
-  });
 
   shell = mkShell.override { inherit (llvmPackages) stdenv; } {
     packages = [
@@ -190,69 +147,5 @@ let
       ${compiler}
     '';
   };
-
-  notation = lib.optionalString hasScore "--set-default CADENCE_NOTATION ${desk}/libexec/cadence-notation";
-
-  package =
-    name: engine:
-    runCommand "${name}-${engine.version}"
-      {
-        nativeBuildInputs = [ makeBinaryWrapper ];
-        passthru = {
-          inherit
-            blood
-            desk
-            engine
-            fonts
-            licenses
-            shell
-            source
-            compiler
-            ;
-        }
-        // lib.optionalAttrs hasSound {
-          bloodSound = package "cadence-blood-sound" gridEngine;
-        };
-        meta = {
-          description = "Cadence with the Blood desktop and the Rust audio engine";
-          mainProgram = "cadence-blood";
-          platforms = [ "x86_64-linux" ];
-        };
-      }
-      ''
-        mkdir -p $out/bin $out/share/applications $out/share/doc
-        ${lib.optionalString hasScore ''
-          ln -s ${desk}/libexec/cadence-notation $out/bin/cadence-notation
-        ''}
-        ${lib.optionalString (builtins.pathExists example) ''
-          install -Dm444 ${example} $out/share/cadence/Example.score
-        ''}
-        makeBinaryWrapper ${engine}/bin/cadence-studio $out/bin/cadence \
-          ${notation}
-        makeBinaryWrapper ${desk}/libexec/cadence-blood $out/bin/cadence-blood \
-          --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ vulkan-loader ]} \
-          --set-default CADENCE_ENGINE ${engine}/bin/cadence-studio \
-          ${notation} \
-          --set-default BLOOD_UI_FONTS ${fonts} \
-          --set-default FONTCONFIG_FILE ${makeFontsConf { fontDirectories = [ dejavu_fonts.minimal ]; }}
-        cp -r ${blood}/share/doc/blood $out/share/doc/blood
-        ln -s ${engine}/share/doc/cadence $out/share/doc/cadence
-        ln -s ${licenses} $out/share/doc/licenses
-        ln -s ${engine}/share/icons $out/share/icons
-        cat > $out/share/applications/cadence-blood.desktop <<EOF
-        [Desktop Entry]
-        Type=Application
-        Name=Cadence Blood
-        GenericName=Digital Audio Workstation
-        Exec=$out/bin/cadence-blood
-        Icon=dev.cadence.Studio
-        StartupWMClass=cadence-blood
-        Terminal=false
-        Categories=AudioVideo;Audio;Music;
-        EOF
-      '';
 in
-if sdkOnly then
-  { inherit blood desk fonts licenses shell source compiler; }
-else
-  package "cadence-blood" engine
+{ inherit blood desk fonts licenses shell source compiler; }

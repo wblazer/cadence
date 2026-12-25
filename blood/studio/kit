@@ -38,11 +38,11 @@ def shared(stage):
     shutil.copytree(sdk / "fonts", stage / "fonts")
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
         shutil.copyfile(sdk / "tool" / name, notices / f"Blood-{name}")
-    vendor = root / "crates/stretch/vendor"
+    vendor = root / "vendor/signalsmith"
     shutil.copyfile(vendor / "LICENSE.txt", notices / "Signalsmith-Stretch.txt")
     shutil.copyfile(vendor / "signalsmith-linear/LICENSE.txt", notices / "Signalsmith-Linear.txt")
     shutil.copyfile(blood / "plugins/worker/clap/LICENSE", notices / "CLAP.txt")
-    shutil.copyfile(root / "crates/clap/vst3/pluginterfaces/LICENSE.txt", notices / "Steinberg.txt")
+    shutil.copyfile(root / "vendor/vst3/pluginterfaces/LICENSE.txt", notices / "Steinberg.txt")
     shutil.copyfile(sdk / "libs/lib/libwgpu_native.so", lib / "libwgpu_native.so")
     versions = ["wgpu-native 29.0.1.1"]
     for name in libraries:
@@ -105,7 +105,7 @@ def pack(tmp, out, label):
     shutil.copy2(studio / "launch", stage / "cadence-native")
     shutil.copytree(root / "skills/cadence", stage / "skills/cadence")
     shutil.copyfile(blood / "score/Example.score", stage / "Example.score")
-    shutil.copyfile(root / "crates/studio/assets/cadence.png", stage / "Cadence.png")
+    shutil.copyfile(root / "assets/cadence.png", stage / "Cadence.png")
     catalog = blood / "catalog/assets"
     if catalog.is_dir():
         shutil.copytree(catalog, stage / "catalog")

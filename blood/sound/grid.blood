@@ -1,5 +1,4 @@
 /// Cadence's Grid: the scheduled module graph behind Grid instruments and track effects.
-/// A port of `VoiceState::run` in `crates/grid/src/dsp.rs`, kept bit-identical to it.
 namespace cadence_sound
 
 pub const MAX_OPS: u64 = 32

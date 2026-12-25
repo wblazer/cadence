@@ -7,11 +7,10 @@ catalog. Verify the installed contents against this source manifest with
 
 These are data, not build outputs. The musical sources are the Cadence 0.2.0
 factory library at `9d1b870c68be128dc3e0370bca89885b7bb6fcc7` (unchanged from
-`ce23c3e` in `crates/core/src/library` and `crates/grid/src/presets*`).
+the `v0.2.0` tag).
 No generator or reference executable is needed to build or run Cadence.
 
-* `songs.json` lists native v1 projects in the original Studio order
-  (`crates/studio/src/studio.rs`: `library::songs()` followed by `kite_string()`).
+* `songs.json` lists native v1 projects in the original Studio order.
   Apricot Radio is the opening project. The first four projects were serialized
   directly from their reference documents once. Six Forty-Six and Kite String
   are byte-for-byte copies of the embedded native files.

@@ -9,17 +9,25 @@ song you see in the piano roll.
 You need x86-64-v3 Linux, Vulkan and ALSA. With Nix flakes enabled:
 
 ```sh
-nix run 'github:wblazer/cadence/native-production?dir=blood/platform#native'
+nix run github:wblazer/cadence
 ```
 
-From a checkout of `native-production`, `./cadence-native` runs the same
-Nix package. The first build downloads the toolchain. Without Nix, follow
+From a checkout, `nix build` builds Cadence Native and `./cadence-native`
+runs it. The first build downloads the toolchain. Without Nix, follow
 the [Ubuntu build instructions](blood/studio/README.md#build) or run
 `./cadence-native` inside an extracted Linux binary kit.
 
 Press **Space** to play *Apricot Radio*. Use **Ctrl+P** to find a command
 or start from a template. **Ctrl+Z** undoes an edit; **Ctrl+5** opens
 the history tree.
+
+## NixOS
+
+Add `inputs.cadence.url = "github:wblazer/cadence";` to your flake. Pass
+`inputs` to your configuration and include
+`inputs.cadence.packages.x86_64-linux.default` in `environment.systemPackages`.
+The installed command is `cadence-native`. The `native` package alias and
+the `?dir=blood/platform#native` entry point select the same build.
 
 ## Connect an agent
 
@@ -35,4 +43,8 @@ This is a development build tested with virtual audio. It’s not a drop-in
 replacement for a live tracking rig or a vendor plug-in host. Work on
 copies and keep each `.cadence.media` folder beside its project.
 
-[Native guide](blood/studio/README.md) · [Earlier desktops](docs/earlier-desktops.md)
+[Editing guide](blood/README.md) · [Build and test](blood/studio/README.md)
+
+The earlier [Rust desktop](https://github.com/wblazer/cadence/tree/rust-legacy)
+and [Blood desktop with Rust host](https://github.com/wblazer/cadence/tree/blood-studio)
+are preserved on separate branches.

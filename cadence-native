@@ -10,4 +10,4 @@ root=${root//%/%25}
 root=${root// /%20}
 root=${root//\?/%3F}
 root=${root//#/%23}
-exec nix run "$scheme$root?dir=blood/platform#native" -- "$@"
+exec nix run "$scheme$root" -- "$@"
