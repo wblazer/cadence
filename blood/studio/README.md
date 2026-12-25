@@ -194,6 +194,7 @@ blood/studio/build --host-only --test "$out"
 python3 -B blood/agent/check.py "$exe"
 python3 -B blood/agent/check.py "$exe" --production
 python3 -B blood/agent/check_windows.py "$exe"
+python3 -B blood/agent/check_transport.py "$exe"
 python3 -B blood/imports/check.py "$exe"
 python3 -B blood/imports/check_movie.py "$exe"
 python3 -B blood/studio/check/production.py "$exe"

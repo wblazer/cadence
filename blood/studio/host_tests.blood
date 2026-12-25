@@ -155,3 +155,29 @@ test "describe patch lists exactly the accepted patch fields and add_bus its sen
     let bus = j_get(agent_describe_edit("add_bus",true).data,"properties")
     assert j_f64(j_get(bus,"send_db"),"default") == -12.0 && j_get(j_get(bus,"send_pre"),"default") == "false"
 }
+
+test "long agent calls wait an hour and name what to check when a reply is lost" {
+    assert agent_long("{\"op\":\"export\",\"format\":\"wav\"}")
+    assert agent_long("{\"op\":\"listen\",\"master_only\":true}")
+    assert !agent_long("{\"op\":\"export\",\"preview\":true}")
+    assert !agent_long("{\"op\":\"edit\",\"edits\":[]}")
+    assert AGENT_LONG_WAIT == 3600000 && AGENT_REPLY_WAIT == 185000
+    let wav = agent_lost_reason("{\"op\":\"export\",\"name\":\"On Purpose\"}",false)
+    assert wav == "Export reply lost. Check files → exports for On Purpose.wav before printing again; it may still be finishing."
+    let zip = agent_lost_reason("{\"op\":\"export\",\"format\":\"stems\",\"name\":\"Mix.zip\"}",true)
+    assert zip.starts_with("No export reply within 60 minutes.") && zip.contains("for Mix.zip ")
+    assert agent_lost_reason("{\"op\":\"export\",\"format\":\"midi\"}",false).contains("the song name + .mid")
+    assert agent_lost_reason("{\"op\":\"listen\"}",false).starts_with("Listen reply lost. Listen changes nothing")
+    assert agent_lost_reason("{\"op\":\"edit\"}",false) == AGENT_LOST
+    assert agent_lost_reason("",true) == AGENT_LOST
+    assert agent_lost_reason("{\"op\":\"export\",\"preview\":true}",false) == AGENT_LOST
+}
+
+test "oversized agent requests fail before sending with their size" {
+    let notes = ""
+    for _ in 0u64..600000u64 { notes.push("1,") }
+    let big = agent_prepare("{\"op\":\"edit\",\"label\":\"Big\",\"if_revision\":1,\"edits\":[{\"op\":\"tempo\",\"bpm\":120,\"pad\":[${notes}1]}]}")
+    assert big.error.starts_with("Request is ") && big.error.contains("over the 1 MiB limit; nothing was sent")
+    let small = agent_prepare("{\"op\":\"edit\",\"label\":\"Tempo\",\"if_revision\":1,\"edits\":[{\"op\":\"tempo\",\"bpm\":120}]}")
+    assert small.error == ""
+}

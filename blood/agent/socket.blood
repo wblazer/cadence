@@ -38,6 +38,9 @@ const AGENT_INPUT: u64 = 1048576
 const AGENT_OUTPUT: u64 = 8388608
 const AGENT_BUSY: str = "Studio busy; wait for an outstanding call"
 const AGENT_LOST: str = "Studio reply lost; check the live revision before retrying any edit"
+const AGENT_UNSENT: str = "Studio busy; request not sent, nothing changed. Retry."
+const AGENT_REPLY_WAIT: u64 = 185000
+const AGENT_LONG_WAIT: u64 = 3600000
 
 struct AgentSocket {
     fd: i32
@@ -157,11 +160,11 @@ priv fn agent_export_receipt(h: Host, data: str) -> str needs { StorageOS } {
     result
 }
 
-fn agent_dispatch(mut h: Host, line: str, fd: i32, deadline: u64) -> str needs { HostIO } {
+fn agent_dispatch(mut h: Host, line: str, fd: i32) -> str needs { HostIO } {
     if !j_valid(line) { return agent_wire_error("Invalid JSON request") }
     let problem = agent_check_request(line)
     if !problem.is_empty() { return agent_wire_error(problem) }
-    if AgentIO.now() >= deadline || AgentIO.connected(fd) != 1 { return "" }
+    if AgentIO.connected(fd) != 1 { return "" }
     let revision = j_get(line, "if_revision")
     let cmd = j_get(line,"command")
     let op = j_str(cmd,"op")
@@ -246,13 +249,15 @@ pub fn agent_tick(mut h: Host) needs { HostIO } {
                 c.output = agent_frame(reply)
                 c.deadline = AgentIO.now()+5000
             }
-            if AgentIO.now() >= c.deadline { AgentIO.close(c.fd); continue }
             if c.output.is_empty() {
                 let state = agent_receive(mut c, AGENT_INPUT)
-                if state == 0 { h.agent.clients.push(move c); continue }
+                if state == 0 {
+                    if AgentIO.now() >= c.deadline { AgentIO.close(c.fd) } else { h.agent.clients.push(move c) }
+                    continue
+                }
                 if state == -1 || state == -3 { AgentIO.close(c.fd); continue }
                 let result = if state == -2 { agent_wire_error("Message exceeds 1 MiB") }
-                    else { agent_dispatch(mut h, c.input.to_str() ?? "", c.fd, c.deadline) }
+                    else { agent_dispatch(mut h, c.input.to_str() ?? "", c.fd) }
                 if h.agent.launched != 0 {
                     c.worker = h.agent.launched
                     h.agent.launched = 0
@@ -265,6 +270,7 @@ pub fn agent_tick(mut h: Host) needs { HostIO } {
                 c.output = agent_frame(result)
                 c.deadline = AgentIO.now()+5000
             }
+            if AgentIO.now() >= c.deadline { AgentIO.close(c.fd); continue }
             if agent_transmit(mut c) == 0 { h.agent.clients.push(move c) }
             else { AgentIO.close(c.fd) }
         }

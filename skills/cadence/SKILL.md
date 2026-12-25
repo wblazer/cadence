@@ -38,7 +38,7 @@ For example, to transpose the selected clip and pan its track, substitute live I
 {"label":"Lower reply","if_revision":123,"edits":[{"op":"transpose","clip":42,"semitones":-12},{"op":"track","track":9,"pan":0.2}]}
 ```
 
-The batch applies in order, all or nothing. Check `data.committed`, `data.undo`, `data.created` and the new `revision`. New parts can take focus. Use `data.next_id` from `inspect` when you need to refer to a newly added track in the same batch. Grid node IDs are local to each `graph` or `fx_graph`. Patches affect a whole track; `inserts` replaces the chain. For a local answer, see [Five Past](references/five-past.md).
+The batch applies in order, all or nothing. Each call is limited to 1024 edits and 1 MiB of JSON; larger requests fail with their size before anything is sent, so split them into labelled batches. Check `data.committed`, `data.undo`, `data.created` and the new `revision`. New parts can take focus. Use `data.next_id` from `inspect` when you need to refer to a newly added track in the same batch. Grid node IDs are local to each `graph` or `fx_graph`. Patches affect a whole track; `inserts` replaces the chain. For a local answer, see [Five Past](references/five-past.md).
 
 ## Return to an earlier sound
 
@@ -78,7 +78,7 @@ Prefer timed `preview` for single notes. `record` captures notes and MIDI expres
 
 **Slice to Chop:** For an ordinary forward 1× audio clip use `cadence_slice {clip:42,pads:8,if_revision:123}` directly, not inside `edit`. Pass the clip ID. This selects a new Chop strip with an empty clip, leaving the original unchanged. Pads start at C4; 2–8 is a maximum (default 8). Check `data.pads` and `mix {track:data.track}`. One Undo. See [sampling](references/production.md#put-a-local-sample-under-the-controls) for trim and cut units.
 
-**Export:** `export {range:"loop",format:"stems",preview:true,if_revision:123}` checks timing and size without writing. Preview ignores `overwrite`; supply `max_zip_bytes` only when writing. Read `data.bounce`; selection means clip bounds, not solo. To pin that window, use `range:"custom",start,end` (zero-based quarter beats, end excluded) with `if_revision`. Excerpts default to `tail:"exact"`; a full song adds release tails unless set to exact. MIDI has no audio tail. Verify the returned bounds and rendered revision.
+**Export:** `export {range:"loop",format:"stems",preview:true,if_revision:123}` checks timing and size without writing. Preview ignores `overwrite`; supply `max_zip_bytes` only when writing. Read `data.bounce`; selection means clip bounds, not solo. To pin that window, use `range:"custom",start,end` (zero-based quarter beats, end excluded) with `if_revision`. Excerpts default to `tail:"exact"`; a full song adds release tails unless set to exact. MIDI has no audio tail. Verify the returned bounds and rendered revision. A print or `listen` waits up to 60 minutes for its reply (other calls 185 s). Give your MCP client a tool timeout at least as long as the print. "Export reply lost" means the file may still be finishing: check `files` → `exports` for it before printing again.
 
 **Listening copy:** `cadence_export {format:"mp3",name:"Radio",sample_rate:48000,range:"song",tail:"natural",if_revision:123}` prints the audible master as stereo 320 kb/s CBR. Use 44100 or 48000 Hz. Check `data.bounce.bitrate_kbps` and `data.rendered_revision`. Leave headroom: MP3 playback can peak higher. Keep WAV or FLAC for mastering.
 

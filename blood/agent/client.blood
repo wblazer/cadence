@@ -3,6 +3,7 @@ namespace host
 struct AgentCall {
     channel: AgentSocket
     id: str = ""
+    long: str = ""
     modern: bool = false
     audio: bool = false
     inspect: str = ""
@@ -113,7 +114,7 @@ fn agent_prepare(input: str) -> Reply {
         }
         line = "{\"if_revision\":$rev,\"command\":$cmd}"
     }
-    if line.len() > AGENT_INPUT { return Reply { error: "Message exceeds 1 MiB" } }
+    if line.len() > AGENT_INPUT { return Reply { error: agent_too_large(line.len()) } }
     Reply { error: agent_check_request(line), data: line, message: inspect }
 }
 
@@ -121,27 +122,56 @@ fn agent_connection_problem(path: str) -> str {
     "Cannot reach the live studio at $path. Launch Cadence first and use the same CADENCE_SOCKET in both processes (private directory, mode 0700)."
 }
 
+fn agent_too_large(bytes: u64) -> str {
+    "Request is $bytes bytes, over the 1 MiB limit; nothing was sent. Split the edits into smaller batches."
+}
+
+fn agent_long(cmd: str) -> bool {
+    let op = j_str(cmd,"op")
+    op == "listen" || (op == "export" && !j_bool(cmd,"preview"))
+}
+
+fn agent_lost_reason(cmd: str, waited: bool) -> str {
+    let op = j_str(cmd,"op")
+    if op == "listen" {
+        let lead = if waited { "No listen reply within ${AGENT_LONG_WAIT/60000} minutes" } else { "Listen reply lost" }
+        return "$lead. Listen changes nothing; retry, or measure a shorter range."
+    }
+    if op != "export" || j_bool(cmd,"preview") { return AGENT_LOST.clone() }
+    let format = if j_str(cmd,"format").is_empty() { "wav" } else { j_str(cmd,"format") }
+    let suffix = match format { "midi" => ".mid", "stems" => ".zip", _ => ".$format" }
+    let name = j_str(cmd,"name")
+    let file = if name.is_empty() { "the song name + $suffix" } else if name.ends_with(suffix) { name.clone() } else { "$name$suffix" }
+    let lead = if waited { "No export reply within ${AGENT_LONG_WAIT/60000} minutes" } else { "Export reply lost" }
+    "$lead. Check files → exports for $file before printing again; it may still be finishing."
+}
+
 fn agent_connect(path: str, prepared: Reply, id: str, modern: bool) -> AgentCall needs { AgentIO } {
     let fd = AgentIO.connect(path)
     let cmd = j_get(prepared.data,"command")
     let channel = AgentSocket { fd, deadline: AgentIO.now()+5000, output: agent_frame(prepared.data) }
-    AgentCall { channel, id: id.clone(), modern, audio: j_str(cmd,"op") == "listen" && j_bool(cmd,"audio"), inspect: prepared.message.clone() }
+    let long = if agent_long(cmd) { cmd.clone() } else { "" }
+    AgentCall { channel, id: id.clone(), modern, long, audio: j_str(cmd,"op") == "listen" && j_bool(cmd,"audio"), inspect: prepared.message.clone() }
 }
 
 fn agent_pump(mut call: AgentCall) -> Reply needs { AgentIO } {
-    if AgentIO.now() >= call.channel.deadline { return Reply { error: AGENT_LOST } }
-    if !call.channel.output.is_empty() {
+    let sending = !call.channel.output.is_empty()
+    if AgentIO.now() >= call.channel.deadline {
+        if sending { return Reply { error: AGENT_UNSENT } }
+        return Reply { error: agent_lost_reason(call.long,true) }
+    }
+    if sending {
         let n = agent_transmit(mut call.channel)
-        if n < 0 { return Reply { error: AGENT_LOST } }
+        if n < 0 { return Reply { error: AGENT_UNSENT } }
         if n == 0 { return Reply {} }
         call.channel.output = ""
-        call.channel.deadline = AgentIO.now()+185000
+        call.channel.deadline = AgentIO.now()+(if call.long.is_empty() { AGENT_REPLY_WAIT } else { AGENT_LONG_WAIT })
     }
     let n = agent_receive(mut call.channel, AGENT_OUTPUT)
     if n == 0 { return Reply {} }
-    if n < 0 { return Reply { error: AGENT_LOST } }
+    if n < 0 { return Reply { error: agent_lost_reason(call.long,false) } }
     let frame = call.channel.input.to_str() ?? ""
-    if !j_valid(frame) { return Reply { error: AGENT_LOST } }
+    if !j_valid(frame) { return Reply { error: agent_lost_reason(call.long,false) } }
     let reason = j_str(frame,"Err")
     if !reason.is_empty() { return Reply { error: reason } }
     let value = j_get(frame,"Ok")

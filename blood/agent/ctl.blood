@@ -7,17 +7,19 @@ priv fn agent_cli_fail(msg: str) -> i32 needs { AgentIO } {
     1
 }
 
-priv fn agent_cli_value(token: str) -> str needs { AgentIO } {
-    if token != "-" { return token.trim() }
+priv fn agent_cli_value(token: str) -> Reply needs { AgentIO } {
+    if token != "-" { return Reply { data: token.trim() } }
     let input = std.bytes.Bytes.new()
     let buf: [u8; 16384] = [0u8; 16384]
+    let total: u64 = 0
     loop {
         let n = AgentIO.read(0,mut buf)
         if n < 0 { break }
-        if input.len()+n.to_u64() > AGENT_INPUT { return "" }
-        input.push_bytes(buf[0..n.to_u64()])
+        total += n.to_u64()
+        if total <= AGENT_INPUT { input.push_bytes(buf[0..n.to_u64()]) }
     }
-    (input.to_str() ?? "").trim()
+    if total > AGENT_INPUT { return Reply { error: agent_too_large(total) } }
+    Reply { data: (input.to_str() ?? "").trim() }
 }
 
 priv fn agent_assign(obj: str, key: str, value: str) -> str {
@@ -32,14 +34,18 @@ priv fn agent_parse_words(words: Vec<str>, flags: str) -> Reply needs { AgentIO 
     let cmd = "{\"op\":${j_quote(op)}}"
     if op == "-" || op.starts_with("{") {
         if words.len() != 1 { return Reply { error: "Unexpected arguments after JSON command" } }
-        cmd = agent_cli_value(op)
+        let value = agent_cli_value(op)
+        if !value.error.is_empty() { return value }
+        cmd = value.data
         if !cmd.starts_with("{") || !j_valid(cmd) { return Reply { error: "Expected one JSON command object up to 1 MiB" } }
     } else if words.len() > 1 {
         let head = words[1].trim()
         let batch = op == "edit"
         if words.len() == 2 && (head == "-" || head.starts_with("[") || head.starts_with("{")) {
-            let data = agent_cli_value(head)
-            if !j_valid(data) { return Reply { error: "Invalid JSON or message exceeds 1 MiB" } }
+            let value = agent_cli_value(head)
+            if !value.error.is_empty() { return value }
+            let data = value.data
+            if !j_valid(data) { return Reply { error: "Invalid JSON" } }
             if batch && data.starts_with("[") { cmd = j_set(cmd,"edits",data) }
             else if data.starts_with("{") {
                 for k in j_keys(data) { cmd = agent_assign(cmd,k,j_get(data,k)) }

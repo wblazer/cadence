@@ -123,6 +123,11 @@ priv fn agent_rpc(mut s: AgentRpc, line: str) -> str needs { AgentIO } {
     ""
 }
 
+fn agent_oversize(line: str, size: u64) -> str {
+    let id = if size <= AGENT_OUTPUT && j_valid(line) { agent_id(j_get(line,"id")) } else { "" }
+    agent_error(if id.is_empty() { "null" } else { id },-32600,agent_too_large(size))
+}
+
 priv fn agent_write_rpc(text: str) -> bool needs { AgentIO } {
     text.is_empty() || AgentIO.write(1,agent_frame(text)) == 0
 }
@@ -131,7 +136,7 @@ fn agent_mcp(path: str) -> i32 needs { AgentIO } {
     let rpc = AgentRpc { path: path.clone() }
     let input = std.bytes.Bytes.new()
     let buf: [u8; 16384] = [0u8; 16384]
-    let oversize = false
+    let size: u64 = 0
     let eof = false
     while !eof || !rpc.live.is_empty() {
         let delay: i32 = if rpc.live.is_empty() { -1 } else { 2 }
@@ -143,14 +148,14 @@ fn agent_mcp(path: str) -> i32 needs { AgentIO } {
             let i: u64 = 0
             while i < len || eof {
                 let end = std.bytes.find_byte(buf,i,len,10u8)
-                if input.len()+end-i > AGENT_INPUT { oversize = true }
-                if !oversize { input.push_bytes(buf[i..end]) }
+                size += end-i
+                if size <= AGENT_OUTPUT { input.push_bytes(buf[i..end]) }
                 if !eof && end == len { break }
-                let text = if oversize { agent_error("null",-32600,"Message exceeds 1 MiB") }
+                let text = if size > AGENT_INPUT { agent_oversize(input.to_str() ?? "",size) }
                     else { agent_rpc(mut rpc,input.to_str() ?? "?") }
                 if !agent_write_rpc(text) { return 1 }
                 input.clear()
-                oversize = false
+                size = 0
                 if eof { break }
                 i = end+1
             }
