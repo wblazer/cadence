@@ -110,14 +110,16 @@ fn exports_stem_plan(mut stems: ExportsStems, project: str, plan: str, request: 
         write_seconds_at_100_mib_s: (upper+104857599)/104857600, fits_zip: issue == "", candidate_tracks: candidates,
     }
     if limit >= 0 { estimate.file_limit_bytes = .Some(limit.to_u64()) }
-    let scope = if stems.picked { "Selected tracks only, post-fader; a routed track is printed before its bus. Not a mix to sum." }
-        else { "Final outputs and shared FX before mastering; play the master reference separately." }
+    let scope = if stems.picked { "Selected post-fader tracks, before any downstream bus. Not a mix to sum." }
+        else { "Final outputs before mastering." }
+    if returns { scope.push(" Shared FX include sends from all tracks.") }
+    if reference { scope.push(" Play Reference.wav separately.") }
     let info = j_set(plan,"scope",j_quote(scope))
     info = j_set(info,"stem_encoding",j_quote(if stems.pcm { "pcm24" } else { "float32" }))
     info = j_set(info,"reference","$reference")
     info = j_set(info,"returns","$returns")
     let tail = j_str(plan,"tail")
-    let matching = if tail == "release" { "Same frames as WAV, FLAC or MP3 with this range and tail \"release\". A Natural print is shorter; the receipt's manifest.natural_frames gives its length." }
+    let matching = if tail == "release" { "Same frames as WAV, FLAC or MP3 with this range and tail \"release\". For Natural length see manifest.natural_frames." }
         else { "Same frames as WAV, FLAC or MP3 with this range and tail \"exact\"." }
     info = j_set(info,"duration_matches",j_quote(matching))
     let fields = std.json.encode(estimate)

@@ -104,6 +104,7 @@ def check(exe, root, desk):
         assert len(wave) == 68 + 6*frames and wave[34:36] == b"\x18\x00" and wave[44:46] == b"\x01\x00"
     info = result["manifest"]
     assert info["reference"] is None and info["returns"] == [] and info["stem_encoding"] == "pcm24"
+    assert b"Reference.wav" not in small["Import.txt"] and "excluded" in info["routing"]
     assert all(t["clipped_samples"] == 0 for t in info["tracks"])
     assert result["bytes"] <= preview["zip_upper_bytes"] and result["bytes"]*2 < Path(receipt["path"]).stat().st_size
     bus = pcm24(small["Stems/10 Breaks Steel.wav"])

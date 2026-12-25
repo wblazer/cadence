@@ -9,8 +9,8 @@ priv fn exports_levels(wave: ExportsWave, frames: u64) -> str {
     "{\"file\":${j_quote(wave.path)},\"peak_dbfs\":${std.json.encode(peak)},\"rms_dbfs\":${std.json.encode(rms)},\"silent\":${wave.peak == 0.0}$clipped}"
 }
 
-priv const EXPORTS_ROUTING: str = "Only channels feeding Master directly are printed, including buses and parallel returns. Bus members and sidechains are already applied. Sum tracks and shared returns once at unity for the pre-master mix. Reference.wav includes the master chain; listen to it separately."
-priv const EXPORTS_PICKED: str = "Selected tracks only, so these files do not sum to the mix. Each is the channel's post-fader output. A track routed to a bus is printed before that bus, and the bus's own stem already contains it. Shared returns carry the sends of every track."
+priv const EXPORTS_ROUTING: str = "Only channels feeding Master directly are printed, including buses and parallel returns. Bus members and sidechains are already applied."
+priv const EXPORTS_PICKED: str = "Selected tracks only, so these files do not sum to the mix. Each is the channel's post-fader output. A track routed to a bus is printed before that bus, and the bus's own stem already contains it."
 
 fn exports_manifest(mut zip: ExportsZip, stems: ExportsStems, plan: str, waves: Vec<ExportsWave>, natural: str) -> Reply needs { ExportsIO } {
     let frames = j_u64(plan,"frames")
@@ -56,6 +56,10 @@ fn exports_manifest(mut zip: ExportsZip, stems: ExportsStems, plan: str, waves: 
     let duration = j_get(plan,"duration_seconds")
     let manifest = "{\"version\":1,\"song\":${j_quote(title)},\"bpm\":$bpm,\"time_signature\":\"$signature\""
     let routing = if stems.picked { EXPORTS_PICKED } else { EXPORTS_ROUTING }
+    if !stems.returns { routing.push(" Shared returns are excluded.") }
+    else if stems.picked { routing.push(" Shared returns carry the sends of every track.") }
+    else { routing.push(" Sum tracks and shared returns once at unity for the pre-master mix.") }
+    if stems.reference { routing.push(" Reference.wav includes the master chain; listen to it separately.") }
     let encoding = if stems.pcm { "pcm24" } else { "float32" }
     manifest.push(",\"sample_rate\":$rate,\"channels\":2,\"start_frame\":$source,\"frames\":$frames,\"beats\":$beats,\"tail_frames\":$tail,\"duration_seconds\":$duration$natural")
     manifest.push(",\"stem_encoding\":\"$encoding\",\"reference_encoding\":\"pcm24\",\"routing\":${j_quote(routing)}")
