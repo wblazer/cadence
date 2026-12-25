@@ -211,6 +211,7 @@ priv fn agent_render_range(handle: u64, payload: str, cursor: u64) -> Reply need
     let until = (AgentIO.seconds(handle,end)*48000.0).round().to_u64()
     if until <= from { return Reply { error: "Listen range must include at least one frame" } }
     let maximum = (bound*48000.0).to_u64()
+    if maximum == 0 { return Reply { error: "max_seconds must include at least one frame" } }
     let count = if until-from > maximum { maximum } else { until-from }
     let tail = j_u64(payload,"tail_frames")
     if tail > 0 {

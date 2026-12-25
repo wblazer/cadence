@@ -47,6 +47,7 @@ def check(exe, root):
         for opts in (dict(audio=True), dict(exact=False), dict(start=1), dict(tail="release")):
             call("listen", False, ranges=spans, **opts)
         call("listen", False, max_seconds=601)
+        call("listen", False, max_seconds=.000015)
         call("listen", False, max_seconds=17, audio=True)
         multi = call("listen", ranges=spans, section_beats=2)["data"]
         assert multi["resumed_frame"] == 0 and len(multi["analyses"]) == len(spans)
