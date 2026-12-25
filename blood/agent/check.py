@@ -417,6 +417,7 @@ def studio_tools(mcp):
     bus, = take["data"]["created"]["tracks"]
     assert mcp.call("track", track=bus)["data"]["inserts"][0]["kind"] == "tape"
     assert mcp.call("track", track=1)["data"]["routing"]["sends"][0]["target"] == bus
+    assert take["data"]["created"]["sends"] == [{"target": bus, "db": -12.0, "pre": False, "track": 1}]
     patch_schema = mcp.call("describe", operation="patch")["schema"]["properties"]["patch"]
     assert {"graph", "mods", "wave_a", "wave_b", "lfo_rate"} <= set(patch_schema["properties"]) and patch_schema["additionalProperties"] is False
     opts = dict(range="custom", start=0, end=.5, sample_rate=24000, if_revision=rev)

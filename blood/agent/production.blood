@@ -102,6 +102,12 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     if op == "duck" && key == "sidechain" {
         return "{\"type\":\"object\",\"required\":[\"source\"],\"properties\":{\"source\":{\"type\":\"integer\",\"minimum\":1},\"pre\":{\"type\":\"boolean\",\"default\":true},\"threshold_db\":{\"type\":\"number\",\"minimum\":-72,\"maximum\":0,\"default\":-30},\"ratio\":{\"type\":\"number\",\"minimum\":1,\"maximum\":40,\"default\":6},\"depth_db\":{\"type\":\"number\",\"minimum\":0,\"maximum\":48,\"default\":9},\"attack_ms\":{\"type\":\"number\",\"minimum\":0.1,\"maximum\":200,\"default\":3},\"release_ms\":{\"type\":\"number\",\"minimum\":5,\"maximum\":3000,\"default\":160}}}"
     }
+    if op == "add_bus" {
+        if key == "tracks" { return "{\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0},\"description\":\"Track IDs. Group: at least one; their outputs move. Return: each gets a send; [] for none.\"}" }
+        if key == "return_fx" { return "{\"type\":\"string\",\"description\":\"Effect kind for a 100% wet parallel return (describe effects or production). Omit to group.\"}" }
+        if key == "send_db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12,\"default\":-12,\"description\":\"With return_fx: level of each seeded send.\"}" }
+        if key == "send_pre" { return "{\"type\":\"boolean\",\"default\":false,\"description\":\"With return_fx: seeded sends tap pre-fader.\"}" }
+    }
     if op == "send" && key == "db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12}" }
     if op == "track" && key == "trim_db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12,\"description\":\"Post-fader offset on a track or bus, including an automated fader. Set 0 for unity, -90 for silence. Pre sends and keys unaffected.\"}" }
     if op == "track" && key == "gain" { return "{\"type\":\"number\",\"minimum\":0,\"maximum\":2,\"description\":\"Static linear amplitude. A gain lane overrides this; use trim_db to offset the lane.\"}" }

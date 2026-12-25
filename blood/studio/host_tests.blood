@@ -137,7 +137,7 @@ test "expression only takes use a performance edit without empty note additions"
     }
 }
 
-test "describe patch lists exactly the accepted patch fields" {
+test "describe patch lists exactly the accepted patch fields and add_bus its send controls" {
     let schema = agent_describe_edit("patch",true).data
     let patch = j_get(j_get(schema,"properties"),"patch")
     assert j_get(patch,"additionalProperties") == "false"
@@ -152,4 +152,6 @@ test "describe patch lists exactly the accepted patch fields" {
     for row in j_items(STOCK_DEVICES) {
         if j_str(row,"type") == "instrument" { assert j_items(kinds).contains(j_get(row,"kind")) }
     }
+    let bus = j_get(agent_describe_edit("add_bus",true).data,"properties")
+    assert j_f64(j_get(bus,"send_db"),"default") == -12.0 && j_get(j_get(bus,"send_pre"),"default") == "false"
 }

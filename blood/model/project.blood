@@ -25,7 +25,7 @@ priv struct ModelDoc {
 
 @derive(std.Json)
 priv struct ModelCreated { tracks: Vec<u64> = [], clips: Vec<u64> = [], notes: Vec<u64> = [] }
-priv struct ModelIds { next: u64 = 1, created: ModelCreated = ModelCreated {} }
+priv struct ModelIds { next: u64 = 1, created: ModelCreated = ModelCreated {}, sends: Vec<str> = [] }
 
 priv fn model_assert(ok: bool, reason: str) fails { ModelError } {
     if !ok { fail ModelError { reason: reason.clone() } }

@@ -71,10 +71,19 @@ priv fn model_words(text: str) -> str {
 
 priv fn model_bus(mut doc: ModelDoc, mut ids: ModelIds, edit: str) fails { ModelError } {
     let members = model_selection(j_get(edit,"tracks"))?
-    model_assert(!members.is_empty(),"Choose at least one track")?
+    let wet = model_some(edit,"return_fx")
+    model_assert(wet || !members.is_empty(),"Choose at least one track")?
+    model_assert(wet || (j_get(edit,"send_db") == "" && j_get(edit,"send_pre") == ""),"send_db and send_pre need return_fx")?
     let id = model_id(mut ids,edit,"track")?
+    let send = "{\"target\":$id,\"db\":-12.0}"
+    if j_get(edit,"send_db") != "" || j_get(edit,"send_pre") != "" {
+        if j_get(edit,"send_db") != "" { model_range(edit,"send_db",-90.0,12.0)? }
+        if j_get(edit,"send_pre") != "" { model_bool(edit,"send_pre")? }
+        let db = if j_get(edit,"send_db") == "" { "-12.0" } else { j_get(edit,"send_db") }
+        send = "{\"target\":$id,\"db\":$db,\"pre\":${j_bool(edit,"send_pre")}}"
+    }
     let fx = j_str(edit,"return_fx")
-    if model_some(edit,"return_fx") { model_assert(model_in(fx,MODEL_FX) || model_stock(fx,"effect"),"Unknown return effect")? }
+    if wet { model_assert(model_in(fx,MODEL_FX) || model_stock(fx,"effect"),"Unknown return effect")? }
     let name = if model_some(edit,"name") { j_str(edit,"name") } else if model_some(edit,"return_fx") { "${model_words(fx)} return" } else { "Bus" }
     let bus = model_track_body(id,name,doc.tracks.len()%10,"keys")
     bus = j_set(j_set(bus,"gain","1.0"),"reverb","0.0")
@@ -88,7 +97,11 @@ priv fn model_bus(mut doc: ModelDoc, mut ids: ModelIds, edit: str) fails { Model
         if !members.contains(doc.tracks[i].id) { continue }
         let body = doc.tracks[i].body
         if !fx.is_empty() {
-            doc.tracks[i].body = model_route(body,"{\"target\":$id,\"db\":-12.0}","send")?
+            doc.tracks[i].body = model_route(body,send,"send")?
+            let routed = model_or(j_get(doc.tracks[i].body,"routing"),"sends","[]")
+            for s in j_items(routed) {
+                if j_u64(s,"target") == id { ids.sends.push(j_set(s,"track","${doc.tracks[i].id}")) }
+            }
         } else {
             let old = model_or(j_get(body,"routing"),"output","")
             if count == 0 { parent = old.clone() }

@@ -37,3 +37,32 @@ test "patch edits and changing an automation lane preserve unaddressed fields" {
         assert sends.len() == 1 && j_f64(sends[0],"db") == -12.0
     }
 }
+
+test "return sends keep the legacy default, take explicit level and tap, and are reported" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_edit(model_new("Returns"),3,"[{\"op\":\"add_track\",\"id\":3}]")
+        assert p.error.is_empty()
+        let legacy = model_apply(p.data,4,"[{\"op\":\"add_bus\",\"id\":5,\"tracks\":[1,3],\"return_fx\":\"reverb\"}]")
+        assert legacy.error.is_empty()
+        for id in [1u64,3u64] {
+            let sends = j_items(j_get(j_get(j_find(j_get(legacy.data,"tracks"),id),"routing"),"sends"))
+            assert sends.len() == 1 && sends[0] == "{\"target\":5,\"db\":-12.0,\"pre\":false}"
+        }
+        let seeded = j_items(j_get(legacy.created,"sends"))
+        assert seeded.len() == 2 && j_u64(seeded[0],"track") == 1 && j_u64(seeded[1],"track") == 3 && j_f64(seeded[1],"db") == -12.0
+        let explicit = model_apply(p.data,4,"[{\"op\":\"add_bus\",\"id\":5,\"tracks\":[3],\"return_fx\":\"delay\",\"send_db\":-20,\"send_pre\":true}]")
+        assert explicit.error.is_empty()
+        let send = j_items(j_get(j_get(j_find(j_get(explicit.data,"tracks"),3),"routing"),"sends"))[0]
+        assert j_f64(send,"db") == -20.0 && j_bool(send,"pre")
+        assert j_get(j_find(j_get(explicit.data,"tracks"),1),"routing") == ""
+        let empty = model_apply(p.data,4,"[{\"op\":\"add_bus\",\"id\":5,\"tracks\":[],\"return_fx\":\"reverb\"}]")
+        assert empty.error.is_empty() && j_get(empty.created,"sends") == ""
+        assert empty.created == "{\"tracks\":[5],\"clips\":[],\"notes\":[]}"
+        for bad in ["{\"op\":\"add_bus\",\"tracks\":[1],\"send_db\":-6}","{\"op\":\"add_bus\",\"tracks\":[1],\"send_pre\":true}","{\"op\":\"add_bus\",\"tracks\":[]}","{\"op\":\"add_bus\",\"tracks\":[1],\"return_fx\":\"reverb\",\"send_db\":13}","{\"op\":\"add_bus\",\"tracks\":[1],\"return_fx\":\"reverb\",\"send_pre\":1}"] {
+            let r = model_apply(p.data,4,"[$bad]")
+            assert !r.error.is_empty() && r.data == "null"
+        }
+        let group = model_apply(p.data,4,"[{\"op\":\"add_bus\",\"id\":5,\"tracks\":[1,3]}]")
+        assert group.error.is_empty() && j_get(group.created,"sends") == ""
+    }
+}

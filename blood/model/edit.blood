@@ -44,7 +44,7 @@ priv fn model_schema(op: str) -> str fails { ModelError } {
         "remove_track" => "track",
         "move_track" => "track index",
         "duplicate_track" => "track id",
-        "add_bus" => "id name tracks return_fx",
+        "add_bus" => "id name tracks return_fx send_db send_pre",
         "output" => "track target",
         "send" => "track target db pre",
         "duck" => "track sidechain",
@@ -249,7 +249,9 @@ priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>)
         model_sort(mut doc)
         model_reconcile(mut doc,pins)
         let _ = model_check(doc)?
-        ModelChange { data: model_pack(doc), created: std.json.encode(ids.created) }
+        let created = std.json.encode(ids.created)
+        if !ids.sends.is_empty() { created = j_set(created,"sends",j_array(ids.sends)) }
+        ModelChange { data: model_pack(doc), created }
     } catch {
         ModelError { reason } => ModelChange { error: if index == 0 { reason } else { "Edit $index: $reason" } },
     }

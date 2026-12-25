@@ -119,7 +119,7 @@ fn agent_example(op: str) -> str {
         "add_track" => "{\"name\":\"Answer\",\"instrument\":\"bell\"}",
         "remove_track" | "duplicate_track" => "{\"track\":1}",
         "move_track" => "{\"track\":4,\"index\":0}",
-        "add_bus" => "{\"name\":\"Room\",\"tracks\":[1],\"return_fx\":\"reverb\"}",
+        "add_bus" => "{\"name\":\"Room\",\"tracks\":[1],\"return_fx\":\"reverb\",\"send_db\":-18}",
         "output" => "{\"track\":1,\"target\":5}",
         "send" => "{\"track\":1,\"target\":5,\"db\":-16,\"pre\":false}",
         "duck" => "{\"track\":3,\"sidechain\":{\"source\":1,\"depth_db\":6}}",
