@@ -408,7 +408,10 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let small = foot-y < 72.0
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, y, w, foot - (if short { 4.0 } else { 16.0 }) - y), c: BG, size: 8.0 })
     let b = f.preview
-    let duration = if b.pending_tail { "Up to ${files_clock(b.max_seconds)}" } else { files_clock(b.seconds) }
+    let duration = if b.pending_tail { "Up to ${files_clock(b.max_seconds)}" }
+        else if f.format == 3 { files_clock(b.seconds) }
+        else if f.exact { "Cut · ${files_clock(b.seconds)}" }
+        else { "Release · ${files_clock(b.seconds)}" }
     let ix = x + 16.0
     let iw = w - 32.0
     if narrow && (f.error != "" || busy) { files_status(s,mut o,ix,y+3.0,iw,if small { 1 } else { 2 }) }

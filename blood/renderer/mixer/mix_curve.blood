@@ -97,7 +97,6 @@ priv fn mix_apply_motion(mut e: MixEffect, curves: [f32], beat: f64, sr: f32) ne
     else if e.kind == SPACE_RELAY { e.fx.feedback = v }
     else if e.motion_band > 0 {
         if v != e.motion_hz {
-            let poles = e.tone_stack.bands[e.motion_stage].poles
             let state = e.tone_stack.bands[e.motion_stage].state
             e.tone_stack.bands[e.motion_stage] = mix_gain_stage(e.motion_band, e.motion_g, v, e.motion_q)
             e.tone_stack.bands[e.motion_stage].state = state
