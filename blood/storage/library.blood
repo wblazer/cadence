@@ -156,7 +156,11 @@ priv fn storage_release(fd: i32) needs { StorageOS } {
     if fd >= 0 { StorageOS.close(fd) }
 }
 
-priv fn storage_lease(mut s: StorageState) -> bool needs { StorageOS } {
+priv fn storage_lease(mut s: StorageState, avoid: u64) -> bool needs { StorageOS } {
+    if s.lease >= 0 && s.slot == avoid {
+        storage_release(s.lease)
+        s.lease = -1
+    }
     if s.lease >= 0 { return true }
     let slots = j_items(storage_slots(s.root))
     let order: Vec<u64> = []
@@ -167,6 +171,7 @@ priv fn storage_lease(mut s: StorageState) -> bool needs { StorageOS } {
     }
     for i in 0..slots.len() { order.push(j_u64(slots[slots.len() - i - 1],"slot")) }
     for slot in order {
+        if slot == avoid { continue }
         let fd = storage_lock(s.root,".recovery-$slot.lock")
         if fd < 0 { continue }
         s.lease = fd
@@ -178,7 +183,7 @@ priv fn storage_lease(mut s: StorageState) -> bool needs { StorageOS } {
 }
 
 priv fn storage_backup(mut h: Host) -> str needs { StorageOS } {
-    if !storage_lease(mut h.storage) { return "Recovery slots unavailable. Save your song with Ctrl S." }
+    if !storage_lease(mut h.storage,0) { return "Recovery slots unavailable. Save your song with Ctrl S." }
     let file = storage_recovery(h.storage.root,h.storage.slot)
     let check = storage_gather(h,h.project,file)
     if check.error != "" { return check.error.clone() }

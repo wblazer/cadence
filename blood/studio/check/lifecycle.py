@@ -100,6 +100,21 @@ def check(env, catalog):
         print("song accepts discard:true")
     print("discard:true on a clean song is a plain switch")
 
+    rev = ctl(env, "new", name="Draft", if_revision=ctl(env, "inspect")["revision"])["revision"]
+    rev = edit(env, rev, dict(op="tempo", bpm=80))["revision"]
+    for _ in range(80):
+        backups = ctl(env, "files")["data"]["recovery_slots"]
+        source = next((s["slot"] for s in backups if s["name"] == "Draft"), None)
+        if source:
+            break
+        time.sleep(.05)
+    assert source
+    rev = edit(env, rev, dict(op="tempo", bpm=81))["revision"]
+    reply = ctl(env, "recover", slot=source, discard=True, if_revision=rev)
+    assert project(env)["bpm"] == 80
+    assert reply["data"]["discarded"]["recovery_slot"] != source
+    print("Recovering the current autosave did not overwrite it with the discarded edit")
+
     for op in ("new", "song", "open", "recover"):
         spec = json.loads(sp.run([EXE, "ctl", "describe", op], env=env, capture_output=True, check=True, timeout=10).stdout)
         assert spec["schema"]["properties"]["discard"] == {"type": "boolean"}, spec

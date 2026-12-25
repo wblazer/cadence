@@ -44,6 +44,7 @@ A full-wet, unautomated, active `peak_limit` in the final master slot can add a 
 `cadence_renderer_reductions(r, NULL, 0)` arms offline, non-isolated insert metering and returns the number of slots. Call before rendering any samples. Repeat with NULL after discarding any pre-roll to clear earlier peaks, retaining detector and alignment history. `cadence_renderer_reductions(r, gains, slots)` reads the minimum linear gain of each insert across **all** output frames since the last reset. Every call clears all minima, even if the output array is short. Order: concatenate track insert arrays in project order, then append master inserts. Disabled by default; unsupported handles return zero.
 
 Values are -1 for no reading (including bypass, fully dry, listen or unsupported), 1 for active with no reduction, or 0…1 for the effective reduction after wet blend relative to the same makeup path. Convert to positive dB with `-20 log10(gain)` and a finite display floor. Dynamic EQ gain describes the affected band unless set to full signal. Strip ducking remains a separate tap in `cadence_renderer_last`.
+
 ## Offline run-in
 
 After any release planning, use `cadence_renderer_begin_pass` **instead of** play on a fresh offline renderer. Pass the first output frame wanted. Render and discard only the difference between that frame and the returned frame. Zero means no reuse. This mode is for uninterrupted forward renders only, without live commands, isolation or seeks.
