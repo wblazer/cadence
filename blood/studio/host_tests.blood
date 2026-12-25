@@ -136,3 +136,20 @@ test "expression only takes use a performance edit without empty note additions"
         assert j_items(j_get(clip,"performance")).len() == 1
     }
 }
+
+test "describe patch lists exactly the accepted patch fields" {
+    let schema = agent_describe_edit("patch",true).data
+    let patch = j_get(j_get(schema,"properties"),"patch")
+    assert j_get(patch,"additionalProperties") == "false"
+    let described = j_keys(j_get(patch,"properties"))
+    let accepted = std.text.split_whitespace(MODEL_PATCH_FIELDS)
+    assert described.len() == accepted.len()
+    for key in accepted {
+        assert described.contains(key)
+        assert j_get(j_get(patch,"properties"),key).starts_with("{")
+    }
+    let kinds = j_get(j_get(j_get(patch,"properties"),"instrument"),"enum")
+    for row in j_items(STOCK_DEVICES) {
+        if j_str(row,"type") == "instrument" { assert j_items(kinds).contains(j_get(row,"kind")) }
+    }
+}

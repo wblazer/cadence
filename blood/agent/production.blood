@@ -23,6 +23,55 @@ priv fn agent_param_curve_schema() -> str {
     "{\"type\":\"object\",\"required\":[\"key\",\"points\"],\"additionalProperties\":false,\"properties\":{\"key\":{\"type\":\"string\"},\"points\":{\"type\":\"array\"}},\"oneOf\":${j_array(options)},\"description\":\"One absolute parameter lane per slot. Increasing song beats, native units, endpoint hold. Empty points clear this lane only. Omit to preserve.\"}"
 }
 
+priv fn agent_patch_schema(params: str) -> str {
+    let unit = "{\"type\":\"number\",\"minimum\":0,\"maximum\":1"
+    let flag = "{\"type\":\"boolean\",\"description\":"
+    let kinds: Vec<str> = []
+    for name in std.text.split_whitespace(MODEL_INSTRUMENTS) { kinds.push(j_quote(name)) }
+    let voices = j_array(kinds)
+    for device in j_items(STOCK_DEVICES) {
+        if j_str(device,"type") == "instrument" { kinds.push(j_get(device,"kind")) }
+    }
+    let waves = "[\"sine\",\"triangle\",\"saw\",\"pulse\",\"noise\"]"
+    let semis = "{\"type\":\"integer\",\"minimum\":-24,\"maximum\":24,\"description\":"
+    let seconds = "{\"type\":\"number\",\"minimum\":0,\"maximum\":12,\"description\":"
+    let graph = "{\"type\":\"object\",\"required\":[\"nodes\"],\"description\":"
+    let modulation = "{\"type\":\"object\",\"required\":[\"source\",\"target\",\"amount\"],\"additionalProperties\":false,\"properties\":{\"source\":{\"enum\":[\"lfo\",\"velocity\",\"envelope\",\"key\",\"random\"]},\"target\":{\"enum\":[\"tone\",\"tune\",\"pan\",\"amplitude\",\"morph\"]},\"amount\":{\"type\":\"number\",\"minimum\":-1,\"maximum\":1}}}"
+    let props: Vec<str> = [
+        "\"instrument\":{\"enum\":${j_array(kinds)},\"description\":\"Voice engine. Changing it resets params and clears graph; other fields persist.\"}",
+        "\"params\":$params",
+        "\"graph\":$graph\"Modular instrument replacing the primary source: {name?,nodes:[{id,unit}],left,right?}, 1–32 acyclic nodes. See describe graph and library.graphs.\"}",
+        "\"clear_graph\":$flag\"true removes graph; not with graph.\"}",
+        "\"fx_graph\":$graph\"Modular effect on the strip before inserts, same shape as graph. See describe graph and library.fx_graphs.\"}",
+        "\"clear_fx_graph\":$flag\"true removes fx_graph; not with fx_graph.\"}",
+        "\"fx_wet\":$unit,\"description\":\"fx_graph wet; 0 bypasses it, default 1.\"}",
+        "\"layer\":{\"enum\":$voices,\"description\":\"Second built-in voice played with the first.\"}",
+        "\"clear_layer\":$flag\"true removes layer; not with layer.\"}",
+        "\"layer_mix\":$unit,\"description\":\"Layer level; default 0.35.\"}",
+        "\"layer_semitones\":$semis\"Layer transpose; default 0.\"}",
+        "\"wave_a\":{\"enum\":$waves,\"description\":\"Oscillator A for synth and lead; default saw.\"}",
+        "\"wave_b\":{\"enum\":$waves,\"description\":\"Oscillator B for synth and lead; default triangle.\"}",
+        "\"detune\":{\"type\":\"number\",\"minimum\":-100,\"maximum\":100,\"description\":\"Oscillator B offset in cents; default 7.\"}",
+        "\"interval\":$semis\"Oscillator B offset in semitones; default 0.\"}",
+        "\"morph\":$unit,\"description\":\"Timbre blend per voice; default 0.3. Automatable.\"}",
+        "\"fm\":$unit,\"description\":\"Phase modulation depth; default 0.08.\"}",
+        "\"tone\":$unit,\"description\":\"Brightness; default 0.65. Automatable.\"}",
+        "\"resonance\":$unit,\"description\":\"Filter resonance; default 0.12. Automatable.\"}",
+        "\"motion\":$unit,\"description\":\"LFO movement depth; default 0.15. Automatable.\"}",
+        "\"width\":$unit,\"description\":\"Stereo width; default 0.35. Automatable.\"}",
+        "\"attack\":{\"type\":\"number\",\"minimum\":0,\"maximum\":10,\"description\":\"Seconds; default 0.004.\"}",
+        "\"decay\":$seconds\"Seconds; default 0.35.\"}",
+        "\"sustain\":$unit,\"description\":\"Level; default 0.6.\"}",
+        "\"release\":$seconds\"Seconds; default 0.32.\"}",
+        "\"lfo_rate\":{\"type\":\"number\",\"minimum\":0.01,\"maximum\":30,\"description\":\"Hz; default 2. Drives motion and lfo mods.\"}",
+        "\"mods\":{\"type\":\"array\",\"maxItems\":8,\"items\":$modulation,\"description\":\"Replaces the whole modulation list; [] clears.\"}",
+        "\"sample_source\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"For sampler or chop: audio source ID from this track, not clip ID. Omit for an embedded sample.\"}",
+        "\"sample_start\":$unit,\"description\":\"Key sample trim start, below sample_end.\"}",
+        "\"sample_end\":$unit,\"description\":\"Key sample trim end; default 1.\"}",
+    ]
+    "{\"type\":\"object\",\"additionalProperties\":false,\"description\":\"Sparse: only supplied fields change. Every accepted field is listed.\",\"properties\":{${std.text.join(props,",")}}}"
+}
+
 fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     if op == "listen" {
         if key == "ranges" { return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"description\":\"Ordered non-overlapping beat windows. Returns analyses in order, exact from origin, up to 600 s total timeline. No audio, release or other range options.\",\"items\":{\"type\":\"object\",\"required\":[\"start\",\"end\"],\"additionalProperties\":false,\"properties\":{\"start\":{\"type\":\"number\",\"minimum\":0},\"end\":{\"type\":\"number\",\"exclusiveMinimum\":0}}}}" }
@@ -48,10 +97,7 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
             return "{\"type\":\"array\",\"maxItems\":6,\"items\":{\"type\":\"object\",\"required\":[\"kind\"],\"additionalProperties\":false,\"properties\":{\"kind\":{\"type\":\"string\"},\"mix\":$unit,\"bypass\":{\"type\":\"boolean\"},\"params\":$params,\"mix_curve\":$curve,\"param_curve\":${agent_param_curve_schema()},\"amount\":$unit,\"tone\":$unit,\"time\":$unit}}}"
         }
     }
-    if op == "patch" && key == "patch" {
-        let seconds = "{\"type\":\"number\",\"minimum\":0,\"maximum\":12,\"description\":\"Seconds\"}"
-        return "{\"type\":\"object\",\"properties\":{\"instrument\":{\"type\":\"string\"},\"params\":$params,\"tone\":$unit,\"resonance\":$unit,\"motion\":$unit,\"morph\":$unit,\"width\":$unit,\"attack\":{\"type\":\"number\",\"minimum\":0,\"maximum\":10,\"description\":\"Seconds\"},\"decay\":$seconds,\"sustain\":$unit,\"release\":$seconds,\"sample_source\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"For sampler or chop: audio source ID from this track, not clip ID. Omit for an embedded sample.\"},\"sample_start\":$unit,\"sample_end\":$unit}}"
-    }
+    if op == "patch" && key == "patch" { return agent_patch_schema(params) }
     if op == "automate" && key == "param" { return "{\"enum\":[\"gain\",\"pan\",\"tone\",\"resonance\",\"morph\",\"motion\",\"width\",\"reverb\",\"delay\"]}" }
     if op == "duck" && key == "sidechain" {
         return "{\"type\":\"object\",\"required\":[\"source\"],\"properties\":{\"source\":{\"type\":\"integer\",\"minimum\":1},\"pre\":{\"type\":\"boolean\",\"default\":true},\"threshold_db\":{\"type\":\"number\",\"minimum\":-72,\"maximum\":0,\"default\":-30},\"ratio\":{\"type\":\"number\",\"minimum\":1,\"maximum\":40,\"default\":6},\"depth_db\":{\"type\":\"number\",\"minimum\":0,\"maximum\":48,\"default\":9},\"attack_ms\":{\"type\":\"number\",\"minimum\":0.1,\"maximum\":200,\"default\":3},\"release_ms\":{\"type\":\"number\",\"minimum\":5,\"maximum\":3000,\"default\":160}}}"
