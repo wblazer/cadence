@@ -15,7 +15,7 @@ priv fn agent_spec(name: str, fields: str, help: str, read: bool) -> AgentSpec {
 
 fn agent_catalog() -> Vec<AgentSpec> {
     [
-        agent_spec("inspect", "track:u clip:u offset:u limit:limit", "Start here: revision, selection, transport and undo. Pass one track for its sound and clip index, or one clip for paged note rows. Default 48 rows. Use next_offset and performance_next_offset independently.", true),
+        agent_spec("inspect", "track:u clip:u offset:u limit:limit", "Start here: revision, selection, transport and undo. selected_clip is null when no clip is selected. Pass one track for its sound and clip index, or one clip for paged note rows. Default 48 rows. Use next_offset and performance_next_offset independently.", true),
         agent_spec("describe", "operation:s", "Offline reference. Pass an edit name, cadence_<command>, tune, meters, mixing, graph, graph.<unit>, effects or recipes for explanations and examples.", true),
         agent_spec("status", "", "Current song, transport, IDs and selection, including up to 16 clips per track plus the selected clip.", true),
         agent_spec("tracks", "offset:u limit:limit", "Page channels, IDs, routing and levels. Continue from next_offset, pinning if_revision.", true),
@@ -46,7 +46,7 @@ fn agent_catalog() -> Vec<AgentSpec> {
         agent_spec("melody", "clip:u snap:b", "Transcribe a solo vocal, whistle or monophonic lead from an existing 0.1–30 s audio clip as editable notes and mute only that clip. No input capture or autoplay. The result’s analysis.uncertain contains zero-based note indices to check by ear.", false),
         agent_spec("new", "name:s discard:b", "Start a blank project with the loop off. Unsaved work blocks this; discard:true replaces it, keeps a recovery copy and reports discarded.recovery_slot and discarded.version.", false),
         agent_spec("song", "!name:s discard:b", "Open an original, produced mix or empty template by exact catalog name into a detached document. Replaces the current song: save dirty work first, or pass discard:true as for new.", false),
-        agent_spec("open", "!name:s discard:b", "Open a managed project by name. Unsaved work blocks this unless discard:true, as for new.", false),
+        agent_spec("open", "!name:s discard:b", "Open a managed project by name. Unsaved work blocks this unless discard:true, as for new. Check track and clip IDs in validation errors. Insert positions in errors count from 1; edit indices start at 0.", false),
         agent_spec("save", "name:s overwrite:b", "Save the committed project by managed name. Set overwrite:true to replace an existing file.", false),
         agent_spec("save_patch", "!name:s !track:u overwrite:b", "Save a track sound including inserts, reverb and delay under a managed name. Set overwrite:true to replace an existing patch.", false),
         agent_spec("recall_patch", "!name:s !track:u", "Replace a track sound, inserts, reverb and delay from files.patches in one undo step. Check sidechain routing separately.", false),

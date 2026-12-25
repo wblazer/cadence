@@ -51,7 +51,10 @@ class Peer:
                 self.request += chunk
             if self.script[0] == "reply":
                 time.sleep(self.script[1])
-                conn.sendall(json.dumps({"Ok": {"ok": True, "revision": 7, "data": {"late": True}, "error": None}}).encode() + b"\n")
+                try:
+                    conn.sendall(json.dumps({"Ok": {"ok": True, "revision": 7, "data": {"late": True}, "error": None}}).encode() + b"\n")
+                except BrokenPipeError:
+                    pass
 
     def close(self):
         self.thread.join(timeout=5)

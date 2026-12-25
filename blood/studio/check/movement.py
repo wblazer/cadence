@@ -16,8 +16,10 @@ def check(desk, root):
     devices = desk.command("production")["devices"]
     lanes = {(d["kind"], p["key"]): (p["automation"], p.get("requires"))
              for d in devices for p in d["params"] if p.get("automation")}
+    bands = ("low_db", "bell1_db", "bell2_db", "bell3_db", "high_db")
     assert lanes == {("relay", "feedback"): ("linear", None), ("stereo_field", "width_pct"): ("linear", None),
-                     ("precision_eq", "hp_hz"): ("log", "hp_slope"), ("precision_eq", "lp_hz"): ("log", "lp_slope")}
+                     ("precision_eq", "hp_hz"): ("log", "hp_slope"), ("precision_eq", "lp_hz"): ("log", "lp_slope"),
+                     **{("precision_eq", key): ("linear", None) for key in bands}}
 
     def lane(key, *values):
         return dict(key=key, points=[dict(beat=beat, value=v) for beat, v in enumerate(values)])
@@ -75,11 +77,18 @@ def check(desk, root):
     long = [dict(beat=i / 1024, value=.25) for i in range(4097)]
     edit(change(0, param_curve=dict(key="feedback", points=long)), ok=False)
     edit(change(0, param_curve=dict(key="feedback", points=long[:-1])))
+    for key in bands:
+        bound = 18 if key.startswith("bell") else 15
+        edit(change(1, param_curve=lane(key, -bound, 0, bound), mix_curve=wet))
+        edit(change(1, param_curve=lane(key, bound + .01)), ok=False)
+        eq = slots(desk.command("project"))[1]
+        assert eq["param_curve"] == lane(key, -bound, 0, bound) and eq["mix_curve"] == wet
     target = root / "Ride.cadence"
     desk.send("save_as", path=str(target))
     desk.send("open", path=str(target))
     assert slots(desk.command("project"))[0]["param_curve"]["points"] == long[:-1]
-    print("Four targets, native units, slope guards, 4096 points, wet coexistence, reorder, clear, Undo, static chain and reopen")
+    assert slots(desk.command("project"))[1] == eq
+    print("Nine targets, native units, slope guards, 4096 points, wet coexistence, reorder, clear, Undo, static chain and reopen")
 
 
 if __name__ == "__main__":
