@@ -693,7 +693,7 @@ def motion(mcp, track):
     schema = ctl("describe", "insert")["schema"]["properties"]["param_curve"]
     assert schema == ctl("describe", "inserts")["schema"]["properties"]["effects"]["items"]["properties"]["param_curve"]
     supported = {row["properties"]["key"]["const"] for row in schema["oneOf"]}
-    assert supported == {"feedback", "width_pct", "hp_hz", "lp_hz"}
+    assert supported == {"feedback", "width_pct", "hp_hz", "lp_hz", "low_db", "bell1_db", "bell2_db", "bell3_db", "high_db"}
     snapshot = mcp.call("project")
     rev = snapshot["revision"]
     ride = dict(key="feedback", points=[dict(beat=0, value=.18), dict(beat=2, value=.48), dict(beat=3, value=.18)])

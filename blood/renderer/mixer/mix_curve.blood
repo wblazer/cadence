@@ -69,7 +69,14 @@ priv fn mix_motion_prepare(mut e: MixEffect, node: std.json.DocNode, length: f64
     let hi = 0.0f64
     if e.kind == MIX_FIELD && key == "width_pct" { hi = 200.0 }
     else if e.kind == SPACE_RELAY && key == "feedback" { hi = 0.9 }
-    else if e.kind == MIX_EQ && (key == "hp_hz" || key == "lp_hz") {
+    else if e.kind == MIX_EQ && mix_gain_band(key) > 0 {
+        hi = if key == "low_db" || key == "high_db" { 15.0f64 } else { 18.0f64 }
+        lo = -hi
+        if points.len() > 0 {
+            e.motion_band = mix_gain_band(key)
+            e.motion_hz = MIX_GAIN_UNSET
+        }
+    } else if e.kind == MIX_EQ && (key == "hp_hz" || key == "lp_hz") {
         let hp = key == "hp_hz"
         lo = if hp { 20.0f64 } else { 500.0f64 }
         hi = if hp { 2000.0f64 } else { 22000.0f64 }
@@ -84,10 +91,19 @@ priv fn mix_motion_prepare(mut e: MixEffect, node: std.json.DocNode, length: f64
     mix_curve_prepare(mut e.motion, points, length, lo, hi, mut mem, mut pos, bypass)
 }
 
-priv fn mix_apply_motion(mut e: MixEffect, curves: [f32], beat: f64, sr: f32) needs { MixMath } {
-    let v = mix_curve_value(mut e.motion, curves, beat, e.kind == MIX_EQ)
+priv fn mix_apply_motion(mut e: MixEffect, curves: [f32], beat: f64, sr: f32) needs { Math, MixMath } {
+    let v = mix_curve_value(mut e.motion, curves, beat, e.kind == MIX_EQ && e.motion_band == 0)
     if e.kind == MIX_FIELD { e.tone_stack.width = v * 0.01 }
     else if e.kind == SPACE_RELAY { e.fx.feedback = v }
+    else if e.motion_band > 0 {
+        if v != e.motion_hz {
+            let poles = e.tone_stack.bands[e.motion_stage].poles
+            let state = e.tone_stack.bands[e.motion_stage].state
+            e.tone_stack.bands[e.motion_stage] = mix_gain_stage(e.motion_band, e.motion_g, v, e.motion_q)
+            e.tone_stack.bands[e.motion_stage].state = state
+            e.motion_hz = v
+        }
+    }
     else if v != e.motion_hz {
         let n = e.motion_stages.to_u64()
         let start = if e.motion_hp { 0u64 } else { e.tone_stack.active - n }

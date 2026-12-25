@@ -133,7 +133,9 @@ priv fn mix_load_rack(node: std.json.DocNode, sr: f32, length: f64, mut effects:
                 if kind == MIX_AMP {
                     amp_init(mut effects[count], params, sr)
                 } else if kind == MIX_EQ || kind == MIX_FIELD {
-                    mix_tone_init(mut effects[count].tone_stack, kind, params, sr)
+                    let keep = if kind == MIX_EQ { effects[count].motion_band } else { 0u8 }
+                    effects[count].motion_stage = mix_tone_init(mut effects[count].tone_stack, kind, params, sr, keep)
+                    if keep > 0 { mix_gain_lane(mut effects[count], params, sr) }
                 } else {
                     mix_dynamics_init(mut effects[count].dynamics, kind, params, sr)
                 }

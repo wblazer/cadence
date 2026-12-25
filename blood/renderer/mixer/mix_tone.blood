@@ -57,33 +57,69 @@ priv fn mix_add_cut(mut t: MixTone, hz: f32, slope: u8, highpass: bool, sr: f32)
     }
 }
 
-priv fn mix_add_shelf(mut t: MixTone, hz: f32, db: f32, high: bool, sr: f32) needs { Math, MixMath } {
-    if db == 0.0 { return }
+priv const MIX_GAIN_UNSET: f32 = -1000.0
+
+priv fn mix_gain_band(key: str) -> u8 {
+    match key {
+        "low_db" => 1u8,
+        "bell1_db" => 2u8,
+        "bell2_db" => 3u8,
+        "bell3_db" => 4u8,
+        "high_db" => 5u8,
+        _ => 0u8,
+    }
+}
+
+priv fn mix_shelf_stage(g: f32, db: f32, high: bool) -> MixBand needs { Math } {
     let a = mix_db(0.5 * db)
     let k = 1.41421356f32
-    let g = mix_warp(hz, sr)
-    let stage = if high {
+    if high {
         MixBand { poles: mix_poles(g * a.sqrt(), k), dry: a * a, band: a * k * (1.0 - a), low: 1.0 - a * a }
     } else {
         MixBand { poles: mix_poles(g / a.sqrt(), k), dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
     }
-    t.bands[t.active] = stage
-    t.active += 1
 }
 
-priv fn mix_add_bell(mut t: MixTone, p: std.json.DocNode, freq: str, level: str, width: str, center: f32, sr: f32) needs { Math, MixMath } {
-    let db = mix_param(p, level, 0.0, -18.0, 18.0)
-    if db == 0.0 { return }
-    let hz = mix_param(p, freq, center, 20.0, 22000.0)
-    let q = mix_param(p, width, 1.0, 0.15, 24.0)
+priv fn mix_bell_stage(g: f32, db: f32, q: f32) -> MixBand needs { Math } {
     let a = mix_db(db * 0.5)
     let k = 1.0 / (a * q)
-    let c = mix_poles(mix_warp(hz, sr), k)
-    t.bands[t.active] = MixBand { poles: c, dry: 1.0, band: k * (a * a - 1.0) }
+    MixBand { poles: mix_poles(g, k), dry: 1.0, band: k * (a * a - 1.0) }
+}
+
+priv fn mix_gain_stage(band: u8, g: f32, db: f32, q: f32) -> MixBand needs { Math } {
+    if band == 1 || band == 5 { mix_shelf_stage(g, db, band == 5) } else { mix_bell_stage(g, db, q) }
+}
+
+priv fn mix_add_shelf(mut t: MixTone, hz: f32, db: f32, high: bool, sr: f32, keep: bool) needs { Math, MixMath } {
+    if db == 0.0 && !keep { return }
+    t.bands[t.active] = mix_shelf_stage(mix_warp(hz, sr), db, high)
     t.active += 1
 }
 
-priv fn mix_tone_init(mut t: MixTone, kind: u8, p: std.json.DocNode, sr: f32) needs { Math, MixMath } {
+priv fn mix_add_bell(mut t: MixTone, p: std.json.DocNode, freq: str, level: str, width: str, center: f32, sr: f32, keep: bool) needs { Math, MixMath } {
+    let db = mix_param(p, level, 0.0, -18.0, 18.0)
+    if db == 0.0 && !keep { return }
+    let hz = mix_param(p, freq, center, 20.0, 22000.0)
+    let q = mix_param(p, width, 1.0, 0.15, 24.0)
+    t.bands[t.active] = mix_bell_stage(mix_warp(hz, sr), db, q)
+    t.active += 1
+}
+
+priv fn mix_gain_lane(mut e: MixEffect, p: std.json.DocNode, sr: f32) needs { MixMath } {
+    let b = e.motion_band
+    let hz = if b == 1 { mix_param(p, "low_hz", 120.0, 30.0, 1000.0) }
+        else if b == 2 { mix_param(p, "bell1_hz", 250.0, 20.0, 22000.0) }
+        else if b == 3 { mix_param(p, "bell2_hz", 1200.0, 20.0, 22000.0) }
+        else if b == 4 { mix_param(p, "bell3_hz", 4500.0, 20.0, 22000.0) }
+        else { mix_param(p, "high_hz", 10000.0, 1000.0, 22000.0) }
+    e.motion_g = mix_warp(hz, sr)
+    e.motion_q = if b == 2 { mix_param(p, "bell1_q", 1.0, 0.15, 24.0) }
+        else if b == 3 { mix_param(p, "bell2_q", 1.0, 0.15, 24.0) }
+        else if b == 4 { mix_param(p, "bell3_q", 1.0, 0.15, 24.0) }
+        else { 1.0 }
+}
+
+priv fn mix_tone_init(mut t: MixTone, kind: u8, p: std.json.DocNode, sr: f32, keep: u8) -> u64 needs { Math, MixMath } {
     t.trim = mix_db(mix_param(p, "trim_db", 0.0, -18.0, 18.0))
     if kind == MIX_FIELD {
         t.channel = mix_param(p, "mode", 0.0, 0.0, 3.0).round().to_u8()
@@ -91,16 +127,23 @@ priv fn mix_tone_init(mut t: MixTone, kind: u8, p: std.json.DocNode, sr: f32) ne
         if mix_param(p, "bass_mono", 0.0, 0.0, 1.0) >= 0.5 {
             mix_add_cut(mut t, mix_param(p, "mono_hz", 110.0, 30.0, 500.0), 1, true, sr)
         }
-        return
+        return 0
     }
     t.channel = mix_param(p, "channel", 0.0, 0.0, 2.0).round().to_u8()
     mix_add_cut(mut t, mix_param(p, "hp_hz", 80.0, 20.0, 2000.0), mix_param(p, "hp_slope", 0.0, 0.0, 2.0).round().to_u8(), true, sr)
-    mix_add_shelf(mut t, mix_param(p, "low_hz", 120.0, 30.0, 1000.0), mix_param(p, "low_db", 0.0, -15.0, 15.0), false, sr)
-    mix_add_bell(mut t, p, "bell1_hz", "bell1_db", "bell1_q", 250.0, sr)
-    mix_add_bell(mut t, p, "bell2_hz", "bell2_db", "bell2_q", 1200.0, sr)
-    mix_add_bell(mut t, p, "bell3_hz", "bell3_db", "bell3_q", 4500.0, sr)
-    mix_add_shelf(mut t, mix_param(p, "high_hz", 10000.0, 1000.0, 22000.0), mix_param(p, "high_db", 0.0, -15.0, 15.0), true, sr)
+    let stages = [0u64; 6]
+    stages[1] = t.active
+    mix_add_shelf(mut t, mix_param(p, "low_hz", 120.0, 30.0, 1000.0), mix_param(p, "low_db", 0.0, -15.0, 15.0), false, sr, keep == 1)
+    stages[2] = t.active
+    mix_add_bell(mut t, p, "bell1_hz", "bell1_db", "bell1_q", 250.0, sr, keep == 2)
+    stages[3] = t.active
+    mix_add_bell(mut t, p, "bell2_hz", "bell2_db", "bell2_q", 1200.0, sr, keep == 3)
+    stages[4] = t.active
+    mix_add_bell(mut t, p, "bell3_hz", "bell3_db", "bell3_q", 4500.0, sr, keep == 4)
+    stages[5] = t.active
+    mix_add_shelf(mut t, mix_param(p, "high_hz", 10000.0, 1000.0, 22000.0), mix_param(p, "high_db", 0.0, -15.0, 15.0), true, sr, keep == 5)
     mix_add_cut(mut t, mix_param(p, "lp_hz", 16000.0, 500.0, 22000.0), mix_param(p, "lp_slope", 0.0, 0.0, 2.0).round().to_u8(), false, sr)
+    stages[keep.to_u64() % 6]
 }
 
 @inline

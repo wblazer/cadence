@@ -450,6 +450,26 @@ test "one named insert lane uses real units, separate wet points, exact endpoint
     assert wet.len() == 1u64 && wet[0].value == 0.22
 }
 
+test "EQ band gain lanes are named by band and ride in decibels" {
+    let s = stock_fixture()
+    let hp = StockParam { key: "hp_hz", name: "Freq", gate: "hp_slope", low: 20.0, high: 2000.0, automation: "log", unit: "Hz", group: "Low cut" }
+    let slope = StockParam { key: "hp_slope", name: "Slope", high: 2.0 }
+    let bell = StockParam { key: "bell1_db", name: "Gain", low: -18.0, high: 18.0, automation: "linear", unit: "dB", group: "Bell 1" }
+    s.mix.devices.push(StockDevice { kind: "precision_eq", role: "effect", name: "Precision EQ", params: [hp,slope,bell] })
+    s.mix.master = true
+    s.song.inserts = "[{\"kind\":\"precision_eq\",\"params\":{\"bell1_db\":-2},\"param_curve\":{\"key\":\"bell1_db\",\"points\":[{\"beat\":0,\"value\":0},{\"beat\":8,\"value\":-6}]}}]"
+    let effect = mix_effects(s,0u64)[0]
+    let lanes = stock_lanes(s,effect)
+    assert lanes.len() == 3u64 && lanes[1].name == "High pass" && lanes[2].name == "Bell 1 gain"
+    assert stock_lane_short(lanes[2]) == "B1" && stock_lane_short(lanes[1]) == "HP"
+    stock_lane_open(mut s,effect,3u64)
+    let k = stock_lane(s,effect)
+    assert k.key == "bell1_db" && k.scale == "linear" && stock_lane_value(k,effect) == -2.0
+    assert stock_lane_block(s,effect,k) == "" && stock_lane_block(s,effect,lanes[1]) == "Clear Bell 1 gain first"
+    let points = stock_edit_points(s,0u64,0u64,effect)
+    assert points.len() == 2u64 && (stock_mix_at(points,4.0,-2.0,false)+3.0).abs() < 0.001
+}
+
 test "templates are separate from starter songs and local video enters import" {
     let s = Studio {}
     s.files.songs = [FilesSong { name: "Demo", bpm: 100.0, tracks: 4, beats: 8.0 },FilesSong { name: "Ready", bpm: 90.0, tracks: 8, beats: 16.0, template: true }]

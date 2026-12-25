@@ -97,6 +97,10 @@ pub struct MixEffect {
     motion_hz: f32 = 0.0
     motion_stages: u8 = 0
     motion_hp: bool = false
+    motion_band: u8 = 0
+    motion_stage: u64 = 0
+    motion_g: f32 = 0.0
+    motion_q: f32 = 0.0
     tone_stack: MixTone = MixTone {}
     dynamics: MixDynamics = MixDynamics {}
     amp: MixAmp = MixAmp {}
@@ -207,7 +211,7 @@ priv fn mix_clear(mut e: MixEffect) {
     e.h = MixHistory {}
     e.curve.cursor = 0
     e.motion.cursor = 0
-    e.motion_hz = 0.0
+    e.motion_hz = if e.motion_band > 0 { MIX_GAIN_UNSET } else { 0.0 }
     e.tap_gain = -1.0
     e.tap_wet = 0.0
     e.delay = e.target

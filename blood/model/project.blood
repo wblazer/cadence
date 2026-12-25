@@ -77,7 +77,7 @@ priv fn model_number(obj: str, key: str) -> f64 fails { ModelError } {
 
 priv fn model_range(obj: str, key: str, lo: f64, hi: f64) fails { ModelError } {
     let v = model_number(obj,key)?
-    if v < lo || v > hi { fail ModelError { reason: "$key must be between $lo and $hi" } }
+    if v < lo || v > hi { fail ModelError { reason: "$key must be between $lo and $hi (got $v)" } }
 }
 
 priv fn model_integer(obj: str, key: str) -> u64 fails { ModelError } {
@@ -288,8 +288,12 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
     model_bool(p,"metronome")?
     model_range(p,"swing",0.0,1.0)?
     model_range(p,"master",0.0,2.0)?
-    let _ = model_inserts(p,"inserts",false)?
-    model_mix_curves(p,length,true)?
+    try {
+        let _ = model_inserts(p,"inserts",false)?
+        model_mix_curves(p,length,true)?
+    } catch {
+        ModelError { reason } => { fail ModelError { reason: "Master: $reason" } },
+    }
     model_midi_check(doc)?
     let budget = ModelBudget { score: 16*model_count(j_get(j_get(p,"midi"),"mappings")) }
     model_master_cost(mut budget,j_get(p,"inserts"),doc.tracks.len())
@@ -305,66 +309,71 @@ priv fn model_check(doc: ModelDoc) -> u64 fails { ModelError } {
         if !sample.linked { frames += sample.frames }
     }
     for t in doc.tracks {
-        model_register(mut seen,mut next,t.id)?
-        model_name(j_str(t.body,"name"))?
-        model_assert(model_integer(t.body,"color")? < 10,"Choose a color between 0 and 9")?
-        model_range(t.body,"gain",0.0,2.0)?
-        if j_get(t.body,"trim_db") != "" { model_range(t.body,"trim_db",-90.0,12.0)? }
-        model_range(t.body,"pan",-1.0,1.0)?
-        model_range(t.body,"delay",0.0,1.0)?
-        model_range(t.body,"reverb",0.0,1.0)?
-        model_bool(t.body,"muted")?
-        model_bool(t.body,"solo")?
-        let _ = model_inserts(t.body,"inserts",false)?
-        model_mix_curves(t.body,length,false)?
-        if j_get(t.body,"plugins") != "" { let _ = model_rack(j_get(t.body,"plugins"),false)? }
-        model_automation_check(t.body,length)?
-        let patch = j_get(t.body,"patch")
-        model_patch_check(patch)?
-        model_track_cost(mut budget,t,patch)
-        if model_some(patch,"sample") {
-            let sample = model_sample(j_get(patch,"sample"))?
-            if !sample.linked { frames += sample.frames }
-        }
-        if model_some(t.body,"sample_source") {
-            let id = j_u64(t.body,"sample_source")
-            model_assert(model_sampler(t.body) && doc.samples.contains(id),"Invalid sampler source")?
-            used.insert(id)
-        }
-        clips += t.clips.len()
-        model_assert(clips <= 4096,"Up to 4096 clips per song")?
-        for clip in t.clips {
-            model_register(mut seen,mut next,j_u64(clip,"id"))?
-            model_name(j_str(clip,"name"))?
-            model_bool(clip,"muted")?
-            model_performance_check(clip)?
-            let start = model_number(clip,"start")?
-            let span = model_number(clip,"length")?
-            model_assert(start >= 0.0 && span >= MODEL_MIN_BEAT && start+span <= length+1e-8,"Clip must fit the song")?
-            if model_some(clip,"takes") { model_stack_check(doc.samples,clip)? }
-            if model_some(clip,"audio") {
-                let audio = j_get(clip,"audio")
-                model_audio_check(audio,model_duration(p,start,span),doc.samples)?
-                if model_some(audio,"original") {
-                    let original = j_get(audio,"original")
-                    model_assert(j_u64(original,"source") != j_u64(audio,"source"),"Stretch cannot reference itself")?
-                    model_audio_check(original,model_number(original,"seconds")?,doc.samples)?
-                    if model_some(original,"linear_pitch") { model_range(original,"linear_pitch",-24.0,24.0)? }
+        try {
+            model_register(mut seen,mut next,t.id)?
+            model_name(j_str(t.body,"name"))?
+            model_assert(model_integer(t.body,"color")? < 10,"Choose a color between 0 and 9")?
+            model_range(t.body,"gain",0.0,2.0)?
+            if j_get(t.body,"trim_db") != "" { model_range(t.body,"trim_db",-90.0,12.0)? }
+            model_range(t.body,"pan",-1.0,1.0)?
+            model_range(t.body,"delay",0.0,1.0)?
+            model_range(t.body,"reverb",0.0,1.0)?
+            model_bool(t.body,"muted")?
+            model_bool(t.body,"solo")?
+            let _ = model_inserts(t.body,"inserts",false)?
+            model_mix_curves(t.body,length,false)?
+            if j_get(t.body,"plugins") != "" { let _ = model_rack(j_get(t.body,"plugins"),false)? }
+            model_automation_check(t.body,length)?
+            let patch = j_get(t.body,"patch")
+            model_patch_check(patch)?
+            model_track_cost(mut budget,t,patch)
+            if model_some(patch,"sample") {
+                let sample = model_sample(j_get(patch,"sample"))?
+                if !sample.linked { frames += sample.frames }
+            }
+            if model_some(t.body,"sample_source") {
+                let id = j_u64(t.body,"sample_source")
+                model_assert(model_sampler(t.body) && doc.samples.contains(id),"Invalid sampler source")?
+                used.insert(id)
+            }
+            clips += t.clips.len()
+            model_assert(clips <= 4096,"Up to 4096 clips per song")?
+            for clip in t.clips {
+                let at = "clip '${j_str(clip,"name")}' (ID ${j_u64(clip,"id")})"
+                model_register(mut seen,mut next,j_u64(clip,"id"))?
+                model_name(j_str(clip,"name"))?
+                model_bool(clip,"muted")?
+                model_performance_check(clip)?
+                let start = model_number(clip,"start")?
+                let span = model_number(clip,"length")?
+                model_assert(start >= 0.0 && span >= MODEL_MIN_BEAT && start+span <= length+1e-8,"Clip must fit the song")?
+                if model_some(clip,"takes") { model_stack_check(doc.samples,clip)? }
+                if model_some(clip,"audio") {
+                    let audio = j_get(clip,"audio")
+                    model_audio_check(audio,model_duration(p,start,span),doc.samples)?
+                    if model_some(audio,"original") {
+                        let original = j_get(audio,"original")
+                        model_assert(j_u64(original,"source") != j_u64(audio,"source"),"Stretch cannot reference itself")?
+                        model_audio_check(original,model_number(original,"seconds")?,doc.samples)?
+                        if model_some(original,"linear_pitch") { model_range(original,"linear_pitch",-24.0,24.0)? }
+                    }
+                    model_sources(clip,mut used)
                 }
-                model_sources(clip,mut used)
+                let ns = std.json.decode<Vec<ModelNote>>(j_get(clip,"notes")) catch {
+                    std.json.Bad { .. } => { fail ModelError { reason: "Malformed notes" } },
+                }
+                notes += ns.len()
+                model_clip_cost(mut budget,clip,ns.len())
+                model_assert(notes <= 65536,"Up to 65536 notes per song")?
+                model_assert(ns.is_empty() || !model_some(clip,"audio"),"Draw notes in a separate MIDI clip")?
+                for n in ns {
+                    model_register(mut seen,mut next,n.id)?
+                    model_assert(n.pitch <= 127 && n.velocity >= 0.0 && n.velocity <= 1.0,"$at: Invalid pitch or velocity. Note ID ${n.id} has pitch ${n.pitch}, velocity ${n.velocity}")?
+                    model_assert(n.start >= 0.0 && n.length >= MODEL_MIN_BEAT && n.start+n.length <= span+1e-8,"$at: Notes must fit the clip. Note ID ${n.id} starts at beat ${n.start} with length ${n.length}; the clip is ${span} beats")?
+                }
             }
-            let ns = std.json.decode<Vec<ModelNote>>(j_get(clip,"notes")) catch {
-                std.json.Bad { .. } => { fail ModelError { reason: "Malformed notes" } },
-            }
-            notes += ns.len()
-            model_clip_cost(mut budget,clip,ns.len())
-            model_assert(notes <= 65536,"Up to 65536 notes per song")?
-            model_assert(ns.is_empty() || !model_some(clip,"audio"),"Draw notes in a separate MIDI clip")?
-            for n in ns {
-                model_register(mut seen,mut next,n.id)?
-                model_assert(n.pitch <= 127 && n.velocity >= 0.0 && n.velocity <= 1.0,"Invalid pitch or velocity")?
-                model_assert(n.start >= 0.0 && n.length >= MODEL_MIN_BEAT && n.start+n.length <= span+1e-8,"Notes must fit the clip")?
-            }
+        } catch {
+            ModelError { reason } => { fail ModelError { reason: "Track '${j_str(t.body,"name")}' (ID ${t.id}): $reason" } },
         }
     }
     if budget.aligned { budget.fx += doc.tracks.len()*6400 }

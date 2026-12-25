@@ -11,7 +11,8 @@ priv fn agent_param_curve_schema() -> str {
         for param in j_items(j_get(device,"params")) {
             let interpolation = j_str(param,"automation")
             if interpolation == "" { continue }
-            let hint = "${j_str(device,"name")} · $interpolation"
+            let group = j_str(param,"group")
+            let hint = if j_str(param,"unit") == "dB" && group != "" { "${j_str(device,"name")} ${group} gain · $interpolation" } else { "${j_str(device,"name")} · $interpolation" }
             let required = j_str(param,"requires")
             if required != "" { hint.push("; enable $required first") }
             let value = "{\"type\":\"number\",\"minimum\":${j_get(param,"min")},\"maximum\":${j_get(param,"max")}}"

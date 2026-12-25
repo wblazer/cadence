@@ -40,6 +40,8 @@ def validation(lib):
         ("lp_hz", 1000, {"lp_slope": 0}), ("lp_hz", 22001, {"lp_slope": 2}),
     ):
         reject(lib, moving("precision_eq", key, points((0, value)), **params))
+    for key, value in (("bell1_db", 18.01), ("bell3_db", -18.01), ("low_db", 15.01), ("high_db", -15.01), ("trim_db", 0)):
+        reject(lib, moving("precision_eq", key, points((0, value))))
     reject(lib, moving("relay", "feedback", points((0, 0.9001))))
     reject(lib, moving("drive", "feedback", points((0, 0.2))))
 
@@ -85,6 +87,51 @@ def filters(lib, rate, source):
             fx = moving("precision_eq", key, points((1, hi)), **params)
             static = {"kind": "precision_eq", "params": {**params, key: hi}}
             assert samples(lib, rate, source, fx) == samples(lib, rate, source, static)
+
+
+GAINS = (("low_db", "low_hz", 120, None, 15), ("bell1_db", "bell1_hz", 250, "bell1_q", 18),
+         ("bell2_db", "bell2_hz", 1200, "bell2_q", 18), ("bell3_db", "bell3_hz", 4500, "bell3_q", 18),
+         ("high_db", "high_hz", 10000, None, 15))
+
+
+def gains(lib, rate, source):
+    base = {"hp_slope": 1, "bell1_hz": 400, "bell1_q": 2.5, "bell2_db": 2, "bell3_q": 0.7, "high_db": -1.5, "lp_slope": 2}
+    for key, freq, center, width, top in GAINS:
+        for held in (0, -6, top):
+            fx = moving("precision_eq", key, points((0.5, held)), **base)
+            static = {"kind": "precision_eq", "params": {**base, key: held}}
+            assert samples(lib, rate, source, fx) == samples(lib, rate, source, static), (key, held)
+        cleared = moving("precision_eq", key, [], **base)
+        assert samples(lib, rate, source, cleared) == samples(lib, rate, source, {"kind": "precision_eq", "params": base})
+        off = dict(moving("precision_eq", key, points((0, -top), (0.1, top))), bypass=True)
+        assert samples(lib, rate, source, off) == samples(lib, rate, source)
+        hz = center if key in ("low_db", "high_db") else 700
+        q = 3.0
+        params = {freq: hz, key: 4}
+        if width:
+            params[width] = q
+        fx = moving("precision_eq", key, points((0.025, -top), (0.125, top)), **params)
+        taps = samples(lib, rate, source, fx)
+        g = math.tan(math.pi * min(hz / rate, 0.475))
+        bp = lp = 0.0
+        worst = 0
+        for i, (left, _) in enumerate(taps):
+            t = min(1, max(0, (2 * i / rate - 0.025) / 0.1))
+            db = -top + 2 * top * t
+            a = 2 ** (0.5 * db * 0.1660964047443681)
+            x = source[2 * i]
+            if key == "low_db":
+                w, k, dry, band, low = g / math.sqrt(a), math.sqrt(2), 1, math.sqrt(2) * (a - 1), a * a - 1
+            elif key == "high_db":
+                w, k, dry, band, low = g * math.sqrt(a), math.sqrt(2), a * a, a * math.sqrt(2) * (1 - a), 1 - a * a
+            else:
+                k = 1 / (a * q)
+                w, dry, band, low = g, 1, k * (a * a - 1), 0
+            v1 = (bp + w * (x - lp)) / (1 + w * (w + k))
+            v0 = lp + w * v1
+            bp, lp = 2 * v1 - bp, 2 * v0 - lp
+            worst = max(worst, abs(left - (dry * x + band * v1 + low * v0)))
+        assert worst < 5e-5, (key, rate, worst)
 
 
 def width(lib, rate, source):
@@ -173,7 +220,8 @@ if __name__ == "__main__":
                 source = run(lib, r, rate // 8)[0]
             assert max(map(abs, source)) > 0.01
             filters(lib, rate, source)
+            gains(lib, rate, source)
             width(lib, rate, source)
             relay(lib, rate, source)
             section(lib, rate)
-            print(rate, "Hz: geometric cuts, stereo/wet, delay feedback, 4096 points, seek, loop and split OK")
+            print(rate, "Hz: geometric cuts, band gains, stereo/wet, delay feedback, 4096 points, seek, loop and split OK")

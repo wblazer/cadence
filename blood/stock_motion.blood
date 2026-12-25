@@ -27,6 +27,7 @@ fn stock_lanes(s: Studio, e: MixFx) -> Vec<StockParam> {
         k.scale = k.automation.clone()
         if k.key == "hp_hz" { k.name = "High pass" }
         if k.key == "lp_hz" { k.name = "Low pass" }
+        if k.unit == "dB" && k.group != "" { k.name = "${k.group} gain" }
         lanes.push(move k)
     }
     lanes
@@ -88,6 +89,19 @@ fn stock_lane_open(mut s: Studio, e: MixFx, pick: u64) {
     if pick <= d.params.len() && d.params[pick-1].automation != "" { s.mix.wet.key = d.params[pick-1].key.clone() }
 }
 
+fn stock_lane_short(k: StockParam) -> str {
+    match k.key {
+        "hp_hz" => "HP",
+        "lp_hz" => "LP",
+        "low_db" => "LS",
+        "bell1_db" => "B1",
+        "bell2_db" => "B2",
+        "bell3_db" => "B3",
+        "high_db" => "HS",
+        _ => k.name.clone(),
+    }
+}
+
 fn stock_lane_tabs(mut p: Paint, mut h: Vec<MixHit>, s: Studio, e: MixFx, a: ui.Rect) {
     let lanes = stock_lanes(s,e)
     let d = s.mix.devices[stock_find(s,e.kind)]
@@ -99,7 +113,7 @@ fn stock_lane_tabs(mut p: Paint, mut h: Vec<MixHit>, s: Studio, e: MixFx, a: ui.
         let has = if i == 0u64 { stock_has_curve(e) } else { lane.key == named }
         let pick = if i == 0u64 { 0u64 } else { stock_index(d,lane.key)+1 }
         let on = s.mix.wet.key == lane.key
-        let label = if width < 74.0 && lane.key == "hp_hz" { "HP" } else if width < 74.0 && lane.key == "lp_hz" { "LP" } else { lane.name.clone() }
+        let label = if width < 74.0 { stock_lane_short(lane) } else { lane.name.clone() }
         mix_chip(mut p,mut h,b,label,MA_LANE,0u64,pick,on,LILAC)
         if has { fill(mut p,r(b.x+6.0,b.y+b.h-2.0,b.w-12.0,2.0),LILAC,1.0) }
     }

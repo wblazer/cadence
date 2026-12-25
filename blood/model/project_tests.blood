@@ -45,3 +45,40 @@ test "piano-roll shift uses the clip mask in displayed order without allocating 
         assert !model_shift(p,202,j_set(raw,"mask","\"1\"")).error.is_empty()
     }
 }
+
+test "open validation names the track, clip, note and offending value" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_edit(model_new("Context"),60,"[{\"op\":\"add_notes\",\"clip\":2,\"notes\":[{\"id\":50,\"start\":0,\"length\":1,\"pitch\":60}]}]").data
+        let t = j_find(j_get(p,"tracks"),1)
+        let named = "Track '${j_str(t,"name")}' (ID 1): "
+        let trim = model_validate(j_set(p,"tracks","[${j_set(t,"trim_db","-95")}]")).error
+        assert trim == "${named}trim_db must be between -90.0 and 12.0 (got -95.0)"
+        let clip = j_find(j_get(t,"clips"),2)
+        let long = j_set(clip,"notes","[{\"id\":50,\"start\":0.5,\"length\":99,\"pitch\":60,\"velocity\":0.8}]")
+        let note = model_validate(j_set(p,"tracks","[${j_set(t,"clips","[$long]")}]")).error
+        assert note.starts_with("${named}clip '${j_str(clip,"name")}' (ID 2): Notes must fit the clip. Note ID 50 starts at beat 0.5 with length 99.0; the clip is ")
+        let keyed = j_set(t,"inserts","[{\"kind\":\"precision_eq\"},{\"kind\":\"bus_comp\",\"params\":{\"external\":1}}]")
+        let duck = model_validate(j_set(p,"tracks","[$keyed]")).error
+        assert duck == "${named}insert 2 (bus_comp): External key is on with no duck source. Choose a sidechain source first. Set duck depth to 0 dB for a key only."
+        assert model_validate(j_set(p,"master","3")).error == "master must be between 0.0 and 2.0 (got 3.0)"
+    }
+}
+
+test "precision EQ band gains accept one absolute lane in decibels" {
+    provide { StorageOS, std.sys.SystemEnv } {
+        let p = model_new("Bands")
+        for key in ["low_db","bell1_db","bell2_db","bell3_db","high_db"] {
+            let lane = "{\"key\":\"$key\",\"points\":[{\"beat\":0,\"value\":0},{\"beat\":4,\"value\":-6}]}"
+            let ok = model_edit(p,9,"[{\"op\":\"inserts\",\"track\":1,\"effects\":[{\"kind\":\"precision_eq\",\"params\":{\"bell1_hz\":400},\"param_curve\":$lane}]}]")
+            assert ok.error == "" && model_validate(ok.data).error == ""
+            let slot = j_items(j_get(j_find(j_get(ok.data,"tracks"),1),"inserts"))[0]
+            assert j_get(slot,"param_curve") == lane
+            let cleared = model_edit(ok.data,9,"[{\"op\":\"insert\",\"track\":1,\"index\":0,\"param_curve\":{\"key\":\"$key\",\"points\":[]}}]")
+            assert cleared.error == "" && j_get(j_items(j_get(j_find(j_get(cleared.data,"tracks"),1),"inserts"))[0],"param_curve") == ""
+        }
+        let loud = model_edit(p,9,"[{\"op\":\"inserts\",\"track\":1,\"effects\":[{\"kind\":\"precision_eq\",\"param_curve\":{\"key\":\"high_db\",\"points\":[{\"beat\":0,\"value\":15.5}]}}]}]")
+        assert loud.error.contains("15.5") && loud.data == "null"
+        let other = model_edit(p,9,"[{\"op\":\"inserts\",\"track\":1,\"effects\":[{\"kind\":\"precision_eq\",\"param_curve\":{\"key\":\"bell1_q\",\"points\":[{\"beat\":0,\"value\":2}]}}]}]")
+        assert other.error.contains("Cannot automate precision_eq.bell1_q")
+    }
+}

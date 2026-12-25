@@ -196,22 +196,28 @@ priv fn model_insert_points(raw: str, length: f64, lo: f64, hi: f64) fails { Mod
 priv fn model_mix_curves(body: str, length: f64, master: bool) fails { ModelError } {
     let rack = j_get(body,"inserts")
     if rack == "[]" { return }
-    for effect in j_items(rack) {
-        if model_external_key(effect) {
-            model_assert(!master,"Master has no external key. Put this chain on a track or bus.")?
-            model_assert(j_bool(effect,"bypass") || model_some(j_get(body,"routing"),"duck"),"Choose a sidechain source first. Set duck depth to 0 dB for a key only.")?
-        }
-        let wet = j_get(effect,"mix_curve")
-        if wet != "" { model_insert_points(wet,length,0.0,1.0)? }
-        let lane = j_get(effect,"param_curve")
-        if lane != "" {
-            model_keys(lane,"key points")?
-            let control = model_curve_control(j_str(effect,"kind"),j_str(lane,"key"))?
-            let points = j_get(lane,"points")
-            model_insert_points(points,length,control.min,control.max)?
-            if control.gate != "" && model_count(points) > 0 {
-                model_assert(j_f64(j_get(effect,"params"),control.gate) > 0.0,"Enable ${control.gate} to automate ${control.key}")?
+    let slots = j_items(rack)
+    for i in 0..slots.len() {
+        let effect = slots[i].clone()
+        try {
+            if model_external_key(effect) {
+                model_assert(!master,"Master has no external key. Put this chain on a track or bus.")?
+                model_assert(j_bool(effect,"bypass") || model_some(j_get(body,"routing"),"duck"),"External key is on with no duck source. Choose a sidechain source first. Set duck depth to 0 dB for a key only.")?
             }
+            let wet = j_get(effect,"mix_curve")
+            if wet != "" { model_insert_points(wet,length,0.0,1.0)? }
+            let lane = j_get(effect,"param_curve")
+            if lane != "" {
+                model_keys(lane,"key points")?
+                let control = model_curve_control(j_str(effect,"kind"),j_str(lane,"key"))?
+                let points = j_get(lane,"points")
+                model_insert_points(points,length,control.min,control.max)?
+                if control.gate != "" && model_count(points) > 0 {
+                    model_assert(j_f64(j_get(effect,"params"),control.gate) > 0.0,"Enable ${control.gate} to automate ${control.key}")?
+                }
+            }
+        } catch {
+            ModelError { reason } => { fail ModelError { reason: "insert ${i+1} (${j_str(effect,"kind")}): $reason" } },
         }
     }
 }
