@@ -1,5 +1,16 @@
 namespace host
 
+test "sidechain routing errors identify the track and missing source" {
+    let p = model_new("Sidechain")
+    let t = j_find(j_get(p,"tracks"),1)
+    for key in ["{\"source\":543}","{\"depth_db\":3}","{\"source\":1,\"ratio\":500}"] {
+        let row = j_set(t,"routing","{\"duck\":$key}")
+        let err = model_validate(j_set(p,"tracks","[$row]")).error
+        assert err.contains("(ID 1), sidechain:")
+        if j_u64(key,"source") == 543 { assert err.contains("543") }
+    }
+}
+
 test "bus insertion preserves the shared parent and removal cleans sends and MIDI" {
     provide { StorageOS, std.sys.SystemEnv } {
         let req = "[{\"op\":\"duplicate_track\",\"track\":1,\"id\":3},{\"op\":\"add_bus\",\"tracks\":[1,3],\"id\":4},{\"op\":\"add_bus\",\"tracks\":[1,3],\"id\":5},{\"op\":\"midi_route\",\"track\":5},{\"op\":\"send\",\"track\":1,\"target\":4,\"db\":-12}]"

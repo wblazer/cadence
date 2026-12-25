@@ -197,14 +197,19 @@ priv fn model_routing_check(doc: ModelDoc) fails { ModelError } {
         }
         if model_some(route,"duck") {
             let duck = j_get(route,"duck")
-            let id = model_integer(duck,"source")?
-            if j_get(duck,"pre") != "" { model_bool(duck,"pre")? }
-            if j_get(duck,"threshold_db") != "" { model_range(duck,"threshold_db",-72.0,0.0)? }
-            if j_get(duck,"ratio") != "" { model_range(duck,"ratio",1.0,40.0)? }
-            if j_get(duck,"depth_db") != "" { model_range(duck,"depth_db",0.0,48.0)? }
-            if j_get(duck,"attack_ms") != "" { model_range(duck,"attack_ms",0.1,200.0)? }
-            if j_get(duck,"release_ms") != "" { model_range(duck,"release_ms",5.0,3000.0)? }
-            model_wire_edge(mut nodes,rows.lookup(id) ?? count,i,false)?
+            try {
+                let id = model_integer(duck,"source")?
+                if j_get(duck,"pre") != "" { model_bool(duck,"pre")? }
+                if j_get(duck,"threshold_db") != "" { model_range(duck,"threshold_db",-72.0,0.0)? }
+                if j_get(duck,"ratio") != "" { model_range(duck,"ratio",1.0,40.0)? }
+                if j_get(duck,"depth_db") != "" { model_range(duck,"depth_db",0.0,48.0)? }
+                if j_get(duck,"attack_ms") != "" { model_range(duck,"attack_ms",0.1,200.0)? }
+                if j_get(duck,"release_ms") != "" { model_range(duck,"release_ms",5.0,3000.0)? }
+                model_assert(rows.contains(id),"Unknown source track $id")?
+                model_wire_edge(mut nodes,rows.lookup(id) ?? count,i,false)?
+            } catch {
+                ModelError { reason } => { fail ModelError { reason: "Track '${j_str(body,"name")}' (ID ${doc.tracks[i].id}), sidechain: $reason" } },
+            }
         }
     }
     let ready: Vec<u64> = []
