@@ -65,7 +65,7 @@ Tune settings are flat fields used only with `mode:"tune"`. Leave out `bars`, `b
 
 | Need | Read or change |
 | --- | --- |
-| Find a session | `sounds {type:"template"}` lists empty setups. `type:"song"` lists originals. `type:"mix"` finds produced variants; `origin` names the original. `song {name,if_revision}` opens a detached document and replaces your current session. Save dirty work first. |
+| Find a session | `sounds {type:"template"}` lists empty setups. `type:"song"` lists originals. `type:"mix"` finds produced variants; `origin` names the original. `song {name,if_revision}` opens a detached document and replaces your current session. Save dirty work or use `discard:true` for scratch. Recovery slots rotate; save important versions as projects. |
 | Compare two mixes | Read the variant and its `origin` separately with `mix`, then `listen` over matching beats. Compare the racks, keys and automation. Use `preview_trim_db` to level-match, not a fader edit. Don’t assume track IDs or arrangement lengths match. |
 | Search by role or style | `sounds {query:"drums",type:"chain"}`, `sounds {query:"garage"}`, `sounds {type:"instrument"}`. Words match together; try one broader word if empty. Follow `next_offset` until null. |
 | Identify a control | `production {kind:…}` for one production device. `params[].key` is the wire name; use the stated units, min, max and step. Choices are **zero-based numbers**. `group` labels a panel, `common` lists standard patch fields. `describe effects` covers classic processors. |
