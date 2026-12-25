@@ -137,7 +137,9 @@ uint64_t cadence_exports_renderer(const uint8_t *project, size_t n, const uint8_
 }
 
 void cadence_exports_free(uint64_t r) { cadence_renderer_free((CadenceRenderer *)(uintptr_t)r); }
-void cadence_exports_play(uint64_t r) { cadence_renderer_play((CadenceRenderer *)(uintptr_t)r, 1); }
+uint64_t cadence_exports_play(uint64_t r, uint64_t skip) {
+    return cadence_renderer_begin_pass((CadenceRenderer *)(uintptr_t)r, skip);
+}
 uint64_t cadence_exports_release(uint64_t r, double end) {
     return cadence_renderer_release_at((CadenceRenderer *)(uintptr_t)r, end);
 }

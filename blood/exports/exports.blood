@@ -9,7 +9,7 @@ pub extern service ExportsIO {
     fn finish(file: u64, commit: i32, replace: i32) -> i64 = "cadence_exports_finish"
     fn renderer(project: [u8], media: [u8], cache: [u8], rate: u32) -> u64 = "cadence_exports_renderer"
     fn release(handle: u64, end: f64) -> u64 = "cadence_exports_release"
-    fn play(handle: u64) = "cadence_exports_play"
+    fn play(handle: u64, skip: u64) -> u64 = "cadence_exports_play"
     fn render(handle: u64, mut samples: [f32]) -> i32 = "cadence_exports_render"
     fn taps(handle: u64, mut samples: [f32], mut wet: [f32]) -> i32 = "cadence_exports_taps"
     fn failed(handle: u64) -> i32 = "cadence_exports_failed"
@@ -71,9 +71,8 @@ priv fn exports_audio(file: u64, render: u64, plan: str, stems: ExportsStems) ->
     if j_u64(plan,"tail_frames") > 0 && ExportsIO.release(render,j_f64(plan,"end")) != skip+frames {
         return Reply { error: "Renderer and export lengths disagree" }
     }
-    ExportsIO.play(render)
     let warm = [0.0f32; 4096]
-    let left = skip
+    let left = skip-ExportsIO.play(render,skip)
     while left > 0 {
         let n = if left > 2048 { 2048u64 } else { left }
         if ExportsIO.render(render,mut warm[0..2*n]) == 0 { return Reply { error: "Could not render the lead-in" } }

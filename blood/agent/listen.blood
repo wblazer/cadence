@@ -182,7 +182,7 @@ priv fn agent_gr_section(row: str, rack: str, tracks: Vec<str>, first: u64, last
     j_set(j_set(row,"insert_gr",agent_gr_read(rack,gains)),"track_gr",j_array(strips))
 }
 
-priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO } {
+priv fn agent_render_range(handle: u64, payload: str, cursor: u64) -> Reply needs { AgentIO } {
     let tracks = j_items(j_get(payload,"tracks"))
     let start = j_f64(payload,"start")
     let requested_end = j_f64(payload,"end")
@@ -206,6 +206,7 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     let seconds = AgentIO.seconds(handle,start)
     let from = (seconds*48000.0).round().to_u64()
     let bound = if audio { 6.0f64 } else if master_only { 600.0f64 } else { 12.0f64 }
+    if j_get(payload,"max_seconds") != "" { bound = j_f64(payload,"max_seconds") }
     let end = requested_end.min(length).min(AgentIO.beat(handle,seconds+bound))
     let until = (AgentIO.seconds(handle,end)*48000.0).round().to_u64()
     if until <= from { return Reply { error: "Listen range must include at least one frame" } }
@@ -231,10 +232,18 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
         return Reply { error: "Unexpected renderer insert count" }
     }
     let warm = if !exact && from > 576000 { 576000u64 } else { from }
-    if from > warm { AgentIO.seek(handle,AgentIO.beat(handle,(from-warm).to_f64()/48000.0)) }
-    AgentIO.play(handle)
+    let resumed = cursor
+    if cursor == 0 {
+        if from > warm {
+            AgentIO.seek(handle,AgentIO.beat(handle,(from-warm).to_f64()/48000.0))
+            AgentIO.play(handle)
+        } else {
+            resumed = AgentIO.begin_pass(handle,from)
+        }
+    }
+    if resumed > warm { return Reply { error: "Listen windows overlap" } }
     let scratch: [f32; 512] = [0.0; 512]
-    let remaining = warm
+    let remaining = warm-resumed
     while remaining > 0 {
         if (remaining&4095) < 256 && AgentIO.cancelled() != 0 { return Reply { error: "Scan cancelled" } }
         let frames = if remaining > 256 { 256u64 } else { remaining }
@@ -369,12 +378,28 @@ priv fn agent_render_range(handle: u64, payload: str) -> Reply needs { AgentIO }
     let overload = if master_only { "null" } else { "$hot" }
     analysis.push(",\"from_origin\":${warm == from},\"master_only\":$master_only,${agent_metrics(mut metrics,image,master.peak,from,count)}")
     analysis.push(",${agent_levels(master,count.to_f64())},\"silent\":${master.peak < 0.00001},\"clipped_samples\":$clipped,\"pre_limiter_peak_dbfs\":$pre,\"overload_frames\":$overload,\"stereo\":${agent_stereo(master,count.to_f64())},\"balance\":${agent_balance(power)},\"tracks\":${j_array(rows)},\"preview\":$preview}")
-    Reply { data: "{\"analysis\":$analysis$block}" }
+    Reply { data: "{\"analysis\":$analysis,\"resumed_frame\":$resumed$block}" }
 }
 
 priv fn agent_listen_result(handle: u64, payload: str) -> Reply needs { AgentIO } {
     defer { AgentIO.release(handle) }
-    let result = agent_render_range(handle,payload)
+    let ranges = j_items(j_get(payload,"ranges"))
+    if !ranges.is_empty() {
+        let cursor = 0u64
+        let rows: Vec<str> = []
+        let first = 0u64
+        for range in ranges {
+            let window = j_set(j_set(payload,"start",j_get(range,"start")),"end",j_get(range,"end"))
+            let result = agent_render_range(handle,window,cursor)
+            if !result.error.is_empty() { return result }
+            let analysis = j_get(result.data,"analysis")
+            if cursor == 0 { first = j_u64(result.data,"resumed_frame") }
+            cursor = j_u64(analysis,"end_frame")
+            rows.push(move analysis)
+        }
+        return Reply { data: "{\"revision\":${j_u64(payload,"revision")},\"resumed_frame\":$first,\"analyses\":${j_array(rows)}}" }
+    }
+    let result = agent_render_range(handle,payload,0)
     if !result.error.is_empty() { return result }
     result.data = j_set(result.data,"revision",j_get(payload,"revision"))
     result
@@ -446,7 +471,33 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, Impo
     }
     if preview_strip && focus == 0 { return Reply { error: "Choose a track ID for a strip preview" } }
     if !(trim >= -60.0 && trim <= 0.0) { return Reply { error: "Use preview_trim_db between -60 and 0 dB" } }
-    let exact = if j_get(cmd,"exact") == "" { master_only } else { j_bool(cmd,"exact") }
+    let many = j_get(cmd,"ranges") != ""
+    let exact = if j_get(cmd,"exact") == "" { master_only || many } else { j_bool(cmd,"exact") }
+    if j_get(cmd,"max_seconds") != "" {
+        let limit = j_f64(cmd,"max_seconds")
+        if !(limit > 0.0 && limit <= 600.0) || (j_bool(cmd,"audio") && limit > 16.0) {
+            return Reply { error: "Use up to 600 seconds for meters or 16 seconds with audio" }
+        }
+    }
+    if many {
+        for key in ["start","beats","end","range","max_seconds"] {
+            if j_get(cmd,key) != "" { return Reply { error: "Use ranges without $key" } }
+        }
+        if !exact || j_bool(cmd,"audio") || j_str(cmd,"tail") == "release" {
+            return Reply { error: "Ranges use exact analysis without audio or release" }
+        }
+        let ranges = j_items(j_get(cmd,"ranges"))
+        if ranges.is_empty() || ranges.len() > 16 { return Reply { error: "Choose 1–16 listen ranges" } }
+        let prior = 0.0f64
+        for range in ranges {
+            let a = j_f64(range,"start")
+            let b = j_f64(range,"end")
+            if j_keys(range).len() != 2 || !agent_type_ok(j_get(range,"start"),"n") || !agent_type_ok(j_get(range,"end"),"n") || a < prior || b <= a || b > length {
+                return Reply { error: "Use ordered, non-overlapping {start,end} beat ranges inside the song" }
+            }
+            prior = b
+        }
+    }
     let named = j_get(cmd,"range") != ""
     let release = j_str(cmd,"tail") == "release"
     if release && (!master_only || !exact || j_bool(cmd,"audio") || j_get(cmd,"section_beats") != "") {
@@ -454,7 +505,7 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, Impo
     }
     if named && j_get(cmd,"beats") != "" { return Reply { error: "Use range or beats, not both" } }
     if !named && j_get(cmd,"end") != "" { return Reply { error: "Use range:custom for start and end" } }
-    if !named && !master_only && j_get(cmd,"start").is_empty() {
+    if !many && !named && !master_only && j_get(cmd,"start").is_empty() {
         for t in j_items(j_get(h.project,"tracks")) {
             let clip = j_find(j_get(t,"clips"),h.clip)
             if !clip.is_empty() { start = j_f64(clip,"start"); break }
@@ -499,6 +550,16 @@ fn agent_listen(mut h: Host, cmd: str) -> Reply needs { AgentIO, StorageOS, Impo
     if !capture && rack == "[]" { slots = 0 }
     let payload = "{\"tracks\":${j_array(tracks)},\"start\":${agent_number(start)},\"end\":${agent_number(end)},\"length\":${agent_number(length)},\"audio\":${j_bool(cmd,"audio")},\"stereo\":$stereo,\"preview_strip\":$preview_strip,\"preview_trim_db\":${agent_number(trim)},\"revision\":${h.generation},\"master_only\":$master_only,\"exact\":$exact,\"tail_frames\":$tail,\"track\":$focus,\"section_beats\":${agent_get(cmd,"section_beats","0")}}"
     payload = j_set(j_set(payload,"gr",rack),"gr_slots","$slots")
+    if many {
+        let ranges = j_items(j_get(cmd,"ranges"))
+        if AgentIO.seconds(handle,j_f64(ranges[ranges.len()-1],"end")) > 600.0 {
+            AgentIO.release(handle)
+            return Reply { error: "Exact scans must end by 10 minutes" }
+        }
+        payload = j_set(j_set(payload,"ranges",j_get(cmd,"ranges")),"max_seconds","600")
+    } else if j_get(cmd,"max_seconds") != "" {
+        payload = j_set(payload,"max_seconds",j_get(cmd,"max_seconds"))
+    }
     if background {
         h.agent.meter = AgentIO.spawn(handle,payload,AGENT_OUTPUT.to_u32())
         if h.agent.meter == 0 {

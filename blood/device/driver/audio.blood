@@ -28,6 +28,7 @@ priv extern service Audio {
     fn copy(mut samples: [f32]) -> i32 = "cadence_device_copy"
     fn write(bytes: [u8]) -> i32 = "cadence_device_write"
     fn play(handle: u64, playing: i32) = "cadence_renderer_play"
+    fn begin_pass(handle: u64, skip: u64) -> u64 = "cadence_renderer_begin_pass"
     fn seek(handle: u64, beat: f64) = "cadence_renderer_seek"
     fn panic(handle: u64) = "cadence_renderer_panic"
     fn note(handle: u64, track: u64, key: u8, velocity: f32) = "cadence_renderer_note"
@@ -125,10 +126,9 @@ pub fn wave(handle: u64, rate: u32, frames: u64, skip: u64) -> i32 needs { Audio
     word(mut header,36,0x61746164)
     word(mut header,40,bytes)
     if Audio.write(header) == 0 { return 0 }
-    if handle != 0 { Audio.play(handle,1) }
     let samples: [f32; 512] = [0.0; 512]
     let packed: [u8; 1536] = [0; 1536]
-    let warm = skip
+    let warm = if handle == 0 { skip } else { skip-Audio.begin_pass(handle,skip) }
     while warm > 0 {
         let n = if warm > 256 { 256u64 } else { warm }
         if Audio.render(handle,mut samples[0..2*n]) != 1 { return 0 }

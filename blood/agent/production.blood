@@ -25,6 +25,8 @@ priv fn agent_param_curve_schema() -> str {
 
 fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
     if op == "listen" {
+        if key == "ranges" { return "{\"type\":\"array\",\"minItems\":1,\"maxItems\":16,\"description\":\"Ordered non-overlapping beat windows. Returns analyses in order, exact from origin, up to 600 s total timeline. No audio, release or other range options.\",\"items\":{\"type\":\"object\",\"required\":[\"start\",\"end\"],\"additionalProperties\":false,\"properties\":{\"start\":{\"type\":\"number\",\"minimum\":0},\"end\":{\"type\":\"number\",\"exclusiveMinimum\":0}}}}" }
+        if key == "max_seconds" { return "{\"type\":\"number\",\"exclusiveMinimum\":0,\"maximum\":600,\"description\":\"Override the single-window cap. Up to 600 seconds of meters or 16 seconds with audio.\"}" }
         if key == "preview_strip" { return "{\"type\":\"boolean\",\"description\":\"With audio and track, audition that post-fader strip in context instead of Master. Does not change solo or measurements.\"}" }
         if key == "preview_trim_db" { return "{\"type\":\"number\",\"minimum\":-60,\"maximum\":0,\"description\":\"Attenuate the audio preview only for level comparison, never the mix or measurements.\"}" }
         if key == "section_beats" { return "{\"type\":\"number\",\"exclusiveMinimum\":0,\"description\":\"Split the measured mix into up to 64 equal beat spans for comparing sections; short last span allowed.\"}" }

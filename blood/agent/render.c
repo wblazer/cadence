@@ -23,6 +23,9 @@ void cadence_agent_free(uintptr_t r) { cadence_renderer_free((CadenceRenderer *)
 size_t cadence_agent_tracks(uintptr_t r) { return cadence_renderer_tracks((CadenceRenderer *)r); }
 void cadence_agent_seek(uintptr_t r, double beat) { cadence_renderer_seek((CadenceRenderer *)r, beat); }
 void cadence_agent_play(uintptr_t r) { cadence_renderer_play((CadenceRenderer *)r, 1); }
+uint64_t cadence_agent_begin_pass(uintptr_t r, uint64_t skip) {
+    return cadence_renderer_begin_pass((CadenceRenderer *)r, skip);
+}
 uint64_t cadence_agent_release_at(uintptr_t r, double end) {
     return cadence_renderer_release_at((CadenceRenderer *)r, end);
 }

@@ -19,6 +19,7 @@ pub extern service AgentIO {
     fn tracks(handle: u64) -> u64 = "cadence_agent_tracks"
     fn seek(handle: u64, beat: f64) = "cadence_agent_seek"
     fn play(handle: u64) = "cadence_agent_play"
+    fn begin_pass(handle: u64, skip: u64) -> u64 = "cadence_agent_begin_pass"
     fn release_at(handle: u64, end: f64) -> u64 = "cadence_agent_release_at"
     fn seconds(handle: u64, beat: f64) -> f64 = "cadence_agent_seconds"
     fn beat(handle: u64, seconds: f64) -> f64 = "cadence_agent_beat"
