@@ -153,6 +153,10 @@ priv fn host_run(args: Vec<str>) -> u8 needs { HostIO, StudioIO } {
     let storage = storage_start(mut h)
     if storage.error != "" { std.sys.Stdio.eprintln(storage.error); return 1 }
     defer { storage_stop(mut h) }
+    if !headless {
+        let hints = storage_status_hints(h.storage.root)
+        host_send(mut h,"{\"kind\":\"preferences\",\"status_hints\":$hints}")
+    }
     let plugins = plugins_start(mut h)
     if plugins.error != "" { std.sys.Stdio.eprintln(plugins.error); return 1 }
     defer { plugins_stop(mut h) }

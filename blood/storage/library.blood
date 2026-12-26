@@ -55,6 +55,26 @@ pub fn storage_start(mut h: Host) -> Reply needs { StorageOS, std.sys.Env } {
     Reply {}
 }
 
+priv fn storage_preferences(root: str) -> StorageFile needs { StorageOS } {
+    let prefs = storage_read("$root/preferences.json",16384)
+    if !prefs.text.trim().starts_with("{") || !j_valid(prefs.text) { prefs.text = "{}" }
+    prefs
+}
+
+pub fn storage_status_hints(root: str) -> bool needs { StorageOS } {
+    j_get(storage_preferences(root).text,"status_hints") != "false"
+}
+
+pub fn storage_set_hints(root: str, enabled: str) -> Reply needs { StorageOS } {
+    if enabled != "true" && enabled != "false" { return Reply { error: "Choose On or Off for status hints" } }
+    let prefs = storage_preferences(root)
+    let data = j_set(prefs.text,"status_hints",enabled)
+    if data.len() > 16384 || storage_atomic("$root/preferences.json",data,prefs.stamp).error != "" {
+        return Reply { error: "Could not save status hints. This change applies only to this session." }
+    }
+    Reply {}
+}
+
 priv fn storage_simple(name: str) -> bool {
     if name.trim() != name || name.is_empty() || name.starts_with(".") || name.ends_with(".") || std.text.char_count(name) > 64 { return false }
     for bad in ["/","\\",":","*","?","\"","<",">","|"] { if name.contains(bad) { return false } }

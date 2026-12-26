@@ -147,7 +147,7 @@ pub struct Pulse {
 pub struct TakeNote { start: f32 = 0.0, length: f32 = 0.0, pitch: u64 = 60, velocity: f32 = 0.8 }
 
 @derive(std.Json)
-struct Packet { kind: str = "", generation: u64 = 0, id: u64 = 0, ok: bool = true, text: str = "" }
+struct Packet { kind: str = "", generation: u64 = 0, id: u64 = 0, ok: bool = true, text: str = "", status_hints: bool = true }
 
 pub fn track_index(s: Studio) -> u64 {
     for i in 0u64..s.song.tracks.len() {
@@ -177,7 +177,7 @@ pub fn toast(mut s: Studio, message: str) {
 /// Transport and focus may pass a pending edit. Everything else waits its turn.
 fn passes(body: str) -> bool {
     if body.contains("\"op\":\"preview\"") || body.contains("\"op\":\"launcher\"") || body.contains("\"op\":\"versions\"") || body.contains("\"op\":\"view\"") || body.contains("\"op\":\"form_chart\"") { return true }
-    for name in ["play","pause","stop","seek","select","audition","snapshot","preview","preview_end","device"] {
+    for name in ["play","pause","stop","seek","select","audition","snapshot","preview","preview_end","device","status_hints"] {
         if body.contains("\"action\":\"${name}\"") { return true }
     }
     false
@@ -300,6 +300,8 @@ fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
         if !choosing && s.sh.pending == 0u64 { s.track = s.live.track; s.clip = s.live.clip }
         roll_file_ask(mut s)
         if s.live.view_serial != s.sh.view_serial { s.sh.view_serial = s.live.view_serial; if s.live.view_serial != 0u64 { return VIEW } }
+    } else if packet.kind == "preferences" {
+        if !s.sh.hints_changed { s.sh.hints = packet.status_hints }
     } else if packet.kind == "snapshot" {
         try {
             let next = std.json.decode_bytes<Song>(bytes)?

@@ -15,6 +15,11 @@ automation or history. **Tab** and **Shift+Tab** move focus between controls.
 or leaves keyboard focus. Drag the horizontal
 divider to give one side more space.
 
+**Help → Status hints** turns the hover descriptions at the bottom of the
+window on or off without changing tooltips. Hints start on. Cadence remembers
+your choice in `preferences.json` in your [profile](studio/README.md#run-on-linux)
+(`$CADENCE_HOME`), not in the song.
+
 Scroll over clips to move in time or over names to move through tracks.
 **Middle-drag** pans both ways. **Ctrl+scroll** zooms at the pointer;
 **Ctrl+Shift+scroll** changes track height. Select a clip and press **Z**

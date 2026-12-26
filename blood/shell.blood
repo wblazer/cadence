@@ -78,6 +78,7 @@ pub struct Shell {
     tempo_beat: f32 = 0.0
     help: bool = false
     hints: bool = true
+    hints_changed: bool = false
     tip: Tip = Tip {}
     field: Field = Field {}
     palette: bool = false

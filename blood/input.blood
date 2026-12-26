@@ -163,7 +163,12 @@ fn clip_menu(mut s: Studio, x: f32, y: f32, beat: f32) {
 
 /// Runs one shell command, whether it came from a control, a menu, a key or the palette.
 fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
-    if id == A_HINTS { s.sh.hints = arg == 0u64; return }
+    if id == A_HINTS {
+        s.sh.hints = arg == 0u64
+        s.sh.hints_changed = true
+        send(mut s,"{\"action\":\"status_hints\",\"enabled\":${s.sh.hints}}")
+        return
+    }
     let keep = id == A_TEMPO_ADD || id == A_TEMPO_DEL || id == A_TEMPO_RAMP || id == A_METER_NUM || id == A_METER_DEN || id == A_METER_DEL || id == A_NOOP || id == A_FIELD
     let at = play_beat(s)
     if !keep { dismiss(mut s) }

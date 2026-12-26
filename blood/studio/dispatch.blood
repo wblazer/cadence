@@ -119,6 +119,7 @@ pub fn host_command(mut h: Host, command: str, agent: bool) -> Reply needs { Hos
 }
 
 fn host_window(mut h: Host, action: str, request: str) -> Reply needs { HostIO } {
+    if action == "status_hints" { return storage_set_hints(h.storage.root,j_get(request,"enabled")) }
     if action == "snapshot" { h.refresh = true; return Reply {} }
     if action == "match" { return host_match(mut h,request) }
     if h.pair.playing && (host_one_of(action,["take","comp","audition","gesture","preview","record"]) ||

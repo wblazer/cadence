@@ -125,3 +125,17 @@ test "The status row keeps only what the tooltip does not say, and Help turns it
     act(mut s,layout(s),A_HINTS,0,0.0,0.0)
     assert s.sh.hints
 }
+
+test "Help restores profile hints once and sends changes outside the song edit queue" {
+    let s = Studio { connected: true }
+    let prefs: [u8] = "{\"kind\":\"preferences\",\"status_hints\":false}"
+    let _ = incoming(mut s,prefs)
+    assert !s.sh.hints && s.outbox.is_empty()
+    act(mut s,layout(s),A_HINTS,0,0.0,0.0)
+    assert s.sh.hints && s.outbox.len() == 1
+    assert s.outbox[0] == "{\"action\":\"status_hints\",\"enabled\":true}" && passes(s.outbox[0])
+    let _ = incoming(mut s,prefs)
+    assert s.sh.hints
+    act(mut s,layout(s),A_HINTS,1,0.0,0.0)
+    assert !s.sh.hints && s.outbox[1] == "{\"action\":\"status_hints\",\"enabled\":false}"
+}
