@@ -180,6 +180,8 @@ three-file checksum manifest. The bundle includes earlier editions in Git histor
 
 The controller tests use the complete host package. Only use `--host-only`
 to reuse unchanged device and renderer archives and the isolated plug-in worker in the same output folder.
+`build --test` and `blood/platform/dev test` first run `blood/design_lint.py`
+and stop if it finds colours, text sizes or radii outside the shared tokens.
 The other checks use private temporary libraries and socket pairs or Unix
 sockets. Tests that exercise playback and recording use virtual ALSA
 devices, not speakers or a microphone.
@@ -188,7 +190,6 @@ devices, not speakers or a microphone.
 export CADENCE_CATALOG="$PWD/blood/catalog/assets"
 exe="$out/cadence-studio"
 blood/studio/build --host-only --test "$out"
-python3 -B blood/design_lint.py
 python3 -B blood/agent/check.py "$exe"
 python3 -B blood/agent/check.py "$exe" --production
 python3 -B blood/agent/check_windows.py "$exe"

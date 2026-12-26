@@ -1,6 +1,7 @@
 """Flags off-system colours, text sizes and radii in the window's draw code.
 
-Run from the repository root: python3 -B blood/design_lint.py
+Runs before the tests in platform/dev test and studio/build --test.
+On its own, from the repository root: python3 -B blood/design_lint.py
 Tokens live in paint.blood and controls.blood. Radii under 3px draw glyph geometry (dots, ticks) and a radius of half
 the rectangle's height draws a pill or circle; neither is checked. Each entry in KEEP is a
 deliberate exception with its reason.

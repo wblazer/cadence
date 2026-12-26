@@ -91,6 +91,8 @@ def main():
     args = p.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if args.test:
+        sdk["lint"]()
     if not args.host_only:
         for name in ("renderer", "device", "plugins"):
             subprocess.run([blood / name / "build", out], check=True)

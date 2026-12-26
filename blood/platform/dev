@@ -138,6 +138,10 @@ def environment():
     return env
 
 
+def lint():
+    run(sys.executable, "-B", source / "design_lint.py")
+
+
 def xvfb(args, env):
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("WAYLAND_SOCKET", None)
@@ -223,6 +227,8 @@ def main(args):
         if action == "input":
             check_input(env)
             return
+        if action == "test":
+            lint()
         stage_sources(action == "smoke")
         if action == "smoke":
             for name in ("probe", "ui.smoke"):
