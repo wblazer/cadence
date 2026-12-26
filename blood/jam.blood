@@ -266,7 +266,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
                 fill(mut p,box,state_color(p,box,WELL,hot(p,box)),6.0)
                 if hot(p,box) { fill(mut p,r(x+w*0.5-4.0,y+s.sh.row*0.5-4.0,8.0,8.0),MUTED,1.5) }
                 if cursor { outline(mut p,box,0x85849a,6.0,1.4) }
-                hit(mut p,box,A_JAM_PAD,"Stop ${t.name} on the grid · Shift-click for now",i*1024u64+k)
+                hit(mut p,box,A_JAM_PAD,"Stop ${t.name} on the grid",i*1024u64+k,"Shift-click for now")
                 continue
             }
             let m = t.clips[index]
@@ -290,7 +290,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             if soon { outline(mut p,box,blend(c,WHITE,0.35+0.65*pulse),6.0,2.4) }
             else if on { outline(mut p,box,if stopping || next != 0u64 { blend(c,BG,0.6*pulse) } else { blend(c,WHITE,0.6) },6.0,1.6) }
             if cursor { outline(mut p,r(box.x-2.0,box.y-2.0,box.w+4.0,box.h+4.0),WHITE,8.0,1.2) }
-            hit(mut p,box,A_JAM_PAD,if soon { "Queued · click again to call it off" } else { "Launch ${m.name} · Shift-click for now" },i*1024u64+k)
+            hit(mut p,box,A_JAM_PAD,if soon { "Queued" } else { "Launch ${m.name}" },i*1024u64+k,if soon { "Click again to call it off" } else { "Shift-click for now" })
         }
         fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x24242b)
     }
@@ -311,7 +311,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         if q.start is .Some(b) { name = "Bar ${bar_at(s.song,b).index+1}" }
         text(mut p,r(box.x+24.0,box.y,box.w-46.0,box.h),name,WHITE,12.0,2)
         if w > 100.0 { text(mut p,r(box.x,box.y,box.w-9.0,box.h),if k < 9u64 { "${k+1}" } else { "" },MUTED,11.0,1,2) }
-        hit(mut p,box,A_JAM_SCENE,"Launch the whole scene · keys 1 to 9 · Shift-click for now",k)
+        hit(mut p,box,A_JAM_SCENE,"Launch the whole scene",k,"1 to 9, Shift-click for now")
     }
     p.clip = whole
 }
@@ -322,52 +322,53 @@ pub fn draw_jam_bar(mut p: Paint, s: Studio, l: Layout) {
     if a.h <= 0.0 { return }
     fill(mut p,a,0x1f1f25)
     fill(mut p,r(0.0,a.y,a.w,1.0),0x34343e)
-    let y = a.y+3.0
-    let h = minf(23.0,a.h-5.0)
+    let h = minf(COMPACT_HEIGHT,a.h)
+    let y = a.y+(a.h-h)*0.5
     let x: f32 = 8.0
     let phase = s.jam.state.phase
     if s.jam.leaving {
         text(mut p,r(x+4.0,y,a.w-230.0,h),if a.w > 560.0 { "Leave without keeping this jam?" } else { "Leave this jam?" },WHITE,12.5,2)
-        small(mut p,r(a.w-216.0,y,96.0,h),"Keep playing",false,A_JAM_STAY,"Stay in the launcher · Esc")
-        small(mut p,r(a.w-114.0,y,106.0,h),"Back to song",true,A_JAM_BACK,"Drop the jam and return to where the song was paused · Enter")
+        small(mut p,r(a.w-216.0,y,96.0,h),"Keep playing",false,A_JAM_STAY,"Stay in the launcher",0,"Esc")
+        small(mut p,r(a.w-114.0,y,106.0,h),"Back to song",true,A_JAM_BACK,"Drop the jam and return to where the song was paused",0,"Enter")
         return
     }
-    small(mut p,r(x,y,58.0,h),"‹ Song",false,A_JAM_BACK,"Back to the timeline, exactly where you paused · Esc")
+    small(mut p,r(x,y,58.0,h),"‹ Song",false,A_JAM_BACK,"Back to the timeline, exactly where you paused",0,"Esc")
     x += 66.0
     if a.w > 760.0 {
         let labels: [str; 5] = ["Now","½","Beat","Bar","2 bars"]
         let names: [str; 5] = ["now","half_pulse","pulse","bar","two_bars"]
+        segment_track(mut p,r(x,y,216.0,h))
         for i in 0u64..5u64 {
-            let w: f32 = if i == 1u64 { 28.0 } else { 46.0 }
-            small(mut p,r(x,y,w,h),labels[i],s.jam.state.grid == names[i],A_JAM_GRID,"Launches land on this grid · Q steps through",i)
-            x += w+3.0
+            let w: f32 = if i == 1u64 { 32.0 } else { 46.0 }
+            segment_cell(mut p,r(x,y,w,h),labels[i],s.jam.state.grid == names[i])
+            hit(mut p,r(x,y,w,h),A_JAM_GRID,"Launches land on this grid",i,"Q steps through")
+            x += w
         }
-        x += 6.0
+        x += 14.0
     } else {
-        small(mut p,r(x,y,58.0,h),title(s.jam.state.grid),true,A_JAM_GRID,"Launch grid · Q",3)
+        small(mut p,r(x,y,58.0,h),title(s.jam.state.grid),true,A_JAM_GRID,"Launch grid",3,"Q")
         x += 66.0
     }
-    small(mut p,r(x,y,48.0,h),"Once",s.jam.once,A_JAM_ONCE,"Play each clip once instead of looping it · O")
+    small(mut p,r(x,y,48.0,h),"Once",s.jam.once,A_JAM_ONCE,"Play each clip once instead of looping it",0,"O")
     x += 52.0
     if a.w > 560.0 {
-        small(mut p,r(x,y,58.0,h),"Stop all",false,A_JAM_ALL,"Stop every track on the grid · 0")
+        small(mut p,r(x,y,58.0,h),"Stop all",false,A_JAM_ALL,"Stop every track on the grid",0,"0")
         x += 62.0
-        small(mut p,r(x,y,62.0,h),"Pin mix",false,A_JAM_PIN,"Keep what is playing as a new scene · P")
+        small(mut p,r(x,y,62.0,h),"Pin mix",false,A_JAM_PIN,"Keep what is playing as a new scene",0,"P")
         x += 70.0
     }
     let status = if phase == "performing" { "Live" } else if phase == "finishing" { "Ending on the grid" } else if phase == "review" { "Performance ready" } else { "Launch a pad or a scene" }
     let agent = (s.jam.state.owner ?? "") == "agent"
-    let shown = if agent { "Agent · ${status}" } else { status }
     let right: f32 = if phase == "review" { 190.0 } else if phase == "performing" || phase == "finishing" { 92.0 } else { 0.0 }
     if a.w-right-x > 80.0 {
         circle(mut p,x+8.0,y+h*0.5,3.5,if agent { LILAC } else if phase == "performing" { MINT } else { MUTED })
-        text(mut p,r(x+18.0,y,a.w-right-x-24.0,h),shown,DIM,12.0,1)
+        text_pair(mut p,r(x+18.0,y,a.w-right-x-24.0,h),if agent { "Agent" } else { "" },status,LILAC,DIM,12.0,1)
     }
     if phase == "performing" || phase == "finishing" {
-        small(mut p,r(a.w-90.0,y,82.0,h),if phase == "finishing" { "End now" } else { "Finish" },true,A_JAM_FINISH,"End on the grid and write to the timeline · Space")
+        small(mut p,r(a.w-90.0,y,82.0,h),if phase == "finishing" { "End now" } else { "Finish" },true,A_JAM_FINISH,"End on the grid and write to the timeline",0,"Space")
     }
     if phase == "review" {
         small(mut p,r(a.w-188.0,y,72.0,h),"Again",false,A_JAM_AGAIN,"Clear this performance and start over")
-        small(mut p,r(a.w-110.0,y,102.0,h),"Add to song",true,A_JAM_TAKE,"Write the jam to the timeline · Space")
+        small(mut p,r(a.w-110.0,y,102.0,h),"Add to song",true,A_JAM_TAKE,"Write the jam to the timeline",0,"Space")
     }
 }

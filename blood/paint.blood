@@ -24,37 +24,39 @@ pub struct Paint {
     down_y: f32 = -1.0
     hits: Vec<Hit> = []
     stops: Vec<FocusStop> = []
+    grid_focus: FocusStop = FocusStop {}
     scope: u32 = 0
     first_hit: u64 = 0
     group: u32 = 0
     segment_bounds: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
-    segment_selected: bool = false
+    segment_selected: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
     inter: bool = false
     clip_at: ui.Rect = ui.Rect.new(-1.0,-1.0,0.0,0.0)
     clip_ix: u32 = 0
 }
 
 /// A control the shell drew this frame. Pointer input resolves against exactly what was painted.
-pub struct Hit { a: ui.Rect, id: u32, arg: u64, tip: str }
+pub struct Hit { a: ui.Rect, id: u32, arg: u64, tip: str, keys: str = "" }
 
 fn begin(mut p: Paint, w: f32, h: f32) {
     p.fb.clear()
     p.fb.text.clear()
     p.hits.clear()
     p.stops.clear()
+    p.grid_focus = FocusStop {}
     p.scope = 0
     p.first_hit = 0
     p.group = 0
     p.segment_bounds = r(0.0,0.0,0.0,0.0)
-    p.segment_selected = false
+    p.segment_selected = r(0.0,0.0,0.0,0.0)
     p.clip = r(0.0,0.0,w,h)
     p.clip_at = r(-1.0,-1.0,0.0,0.0)
     p.overlay = false
 }
 
-pub fn hit(mut p: Paint, a: ui.Rect, id: u32, tip: str = "", arg: u64 = 0) {
+pub fn hit(mut p: Paint, a: ui.Rect, id: u32, tip: str = "", arg: u64 = 0, keys: str = "") {
     let at = intersect(a,p.clip)
-    if at.w > 0.0 && at.h > 0.0 { p.hits.push(Hit { a: at, id, arg, tip: tip.clone() }) }
+    if at.w > 0.0 && at.h > 0.0 { p.hits.push(Hit { a: at, id, arg, tip: tip.clone(), keys: keys.clone() }) }
     if shell_stop(id) { add_stop(mut p,at,STOP_SHELL,id,arg) }
 }
 
@@ -196,6 +198,59 @@ pub fn text(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32 = 12.0, face
     let box = r(a.x,a.y+(a.h-h)*0.5,a.w,h)
     p.fb.runs.push(ui.engine.text_run(box, p.clip, off.to_u32(), label.len.to_u32(), size, slot, flags,
         (c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 255))
+}
+
+/// A lead and a quieter second part on one line, spaced instead of punctuated.
+pub fn text_pair(mut p: Paint, a: ui.Rect, lead: str, rest: str, c: u32, quiet: u32, size: f32 = 12.0, face: u8 = 0, align: u8 = 0, rest_face: u8 = 0) {
+    if rest == "" { text(mut p,a,lead,c,size,face,align); return }
+    let gap: f32 = if size >= 14.0 { 16.0 } else { 12.0 }
+    let rw = minf(spaced_width(rest,size,gap),if lead == "" { a.w } else { a.w*0.6 })
+    if lead == "" {
+        let x = if align == 2u8 { a.x+a.w-rw } else if align == 1u8 { a.x+(a.w-rw)*0.5 } else { a.x }
+        spaced(mut p,r(x,a.y,a.x+a.w-x,a.h),rest,quiet,size,rest_face,gap,align == 2u8)
+        return
+    }
+    if align == 2u8 {
+        spaced(mut p,r(a.x+a.w-rw,a.y,rw,a.h),rest,quiet,size,rest_face,gap,true)
+        text(mut p,r(a.x,a.y,maxf(0.0,a.w-rw-gap),a.h),lead,c,size,face,2)
+        return
+    }
+    let lw = minf(tw(lead,size),a.w)
+    let x = if align == 1u8 { a.x+maxf(0.0,(a.w-lw-gap-rw)*0.5) } else { a.x }
+    let w = a.w-(x-a.x)
+    text(mut p,r(x,a.y,minf(w,lw+gap),a.h),lead,c,size,face)
+    spaced(mut p,r(x+lw+gap,a.y,maxf(0.0,w-lw-gap),a.h),rest,quiet,size,rest_face,gap)
+}
+
+/// Readout fields written with two spaces between them, drawn with a real gap.
+fn spaced_width(label: str, size: f32, gap: f32) -> f32 {
+    let w: f32 = 0.0
+    let n: u64 = 0
+    for part in label.split("  ") { if part != "" { w += tw(part,size); n += 1 } }
+    if n > 1u64 { w+gap*0.75*(n-1u64).to_f32() } else { w }
+}
+
+fn spaced(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32, face: u8, gap: f32, right: bool = false) {
+    if right {
+        let parts: Vec<str> = []
+        for part in label.split("  ") { if part != "" { parts.push(part.clone()) } }
+        let end = a.x+a.w
+        let i = parts.len()
+        while i > 0u64 {
+            i -= 1
+            text(mut p,r(a.x,a.y,maxf(0.0,end-a.x),a.h),parts[i],c,size,face,2)
+            end -= tw(parts[i],size)+gap*0.75
+        }
+        return
+    }
+    let x = a.x
+    for part in label.split("  ") {
+        if part == "" { continue }
+        let w = tw(part,size)
+        text(mut p,r(x,a.y,maxf(0.0,a.x+a.w-x),a.h),part,c,size,face)
+        x += w+gap*0.75
+        if x >= a.x+a.w { break }
+    }
 }
 
 pub fn db(v: f32) -> str {

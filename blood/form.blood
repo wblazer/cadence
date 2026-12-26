@@ -176,11 +176,10 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         }
     }
     p.clip = whole
-    primary(mut p,r(x,a.y+a.h-46.0,w,34.0),"Apply form · ${time_words(at)}",A_FORM_TRY,"Arrange the song in this order")
+    primary(mut p,r(x,a.y+a.h-46.0,w,34.0),"Apply the ${std.f32.round(at).to_u64()}-beat form",A_FORM_TRY,"Arrange the song in this order")
 }
 
 fn track_at(s: Studio, id: u64) -> Option<u64> {
     for i in 0u64..s.song.tracks.len() { if s.song.tracks[i].id == id { return .Some(i) } }
     .None
 }
-fn time_words(beats: f32) -> str { "${std.f32.round(beats).to_u64()} beats" }

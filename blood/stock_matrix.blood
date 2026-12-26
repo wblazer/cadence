@@ -121,8 +121,7 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
         fill(mut p,a,state_color(p,a,blend(PANEL,LILAC,0.08),lit),control_radius(a))
         stock_knob(mut p,cx,cy,dial,at,0.0,LILAC,lit)
         let align = if wide { 1u8 } else { 0u8 }
-        let title = "${k.name} · Auto"
-        text(mut p,r(x,y,w,16.0),if mix_width(title,11.0) <= w { title } else { "Auto" },LILAC,11.0,2,align)
+        if mix_width("${k.name}  Auto",11.0) <= w { text_pair(mut p,r(x,y,w,16.0),k.name,"Auto",LILAC,DIM,11.0,2,align) } else { text(mut p,r(x,y,w,16.0),"Auto",LILAC,11.0,2,align) }
         text(mut p,r(x,y+16.0,w,18.0),stock_format(k,value),WHITE,11.5,2,align)
         return
     }

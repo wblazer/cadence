@@ -102,38 +102,49 @@ fn select_face(mut p: Paint, a: ui.Rect, label: str, c: u32, on: bool = false) {
 }
 
 fn segment_track(mut p: Paint, a: ui.Rect) {
-    let b = control_box(a)
+    let b = if a.h > DIALOG_HEIGHT { pixels(a) } else { control_box(a) }
     p.segment_bounds = b
-    p.segment_selected = false
+    p.segment_selected = r(0.0,0.0,0.0,0.0)
     fill(mut p,b,WELL,control_radius(b))
     outline(mut p,b,EDGE,control_radius(b))
 }
 
-fn segment_surface(mut p: Paint, a: ui.Rect, c: u32, left: bool, right: bool, d: f32) {
+fn segment_surface(mut p: Paint, a: ui.Rect, c: u32, left: bool, right: bool, d: f32, top: bool = true, bottom: bool = true) {
     let radius = control_radius(a)-d
     let keep = p.clip
     p.clip = intersect(keep,inset(a,d))
     let l = if left { d } else { -radius }
     let rgt = if right { d } else { -radius }
-    fill(mut p,r(a.x+l,a.y+d,a.w-l-rgt,a.h-2.0*d),c,radius)
+    let t = if top { d } else { -radius }
+    let bot = if bottom { d } else { -radius }
+    fill(mut p,r(a.x+l,a.y+t,a.w-l-rgt,a.h-t-bot),c,radius)
     p.clip = keep
 }
 
 fn segment_cell(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32 = PEACH, enabled: bool = true) {
-    let b = control_box(a)
     let bounds = p.segment_bounds
+    let b = if bounds.h > DIALOG_HEIGHT { pixels(a) } else { control_box(a) }
     let first = bounds.w <= 0.0 || b.x <= bounds.x
     let last = bounds.w <= 0.0 || b.x+b.w >= bounds.x+bounds.w
+    let top = bounds.h <= 0.0 || b.y <= bounds.y
+    let bottom = bounds.h <= 0.0 || b.y+b.h >= bounds.y+bounds.h
     let over = enabled && hot(p,a)
     let selected = on && enabled
     if selected {
-        segment_surface(mut p,b,blend(PANEL,c,0.74),first,last,0.0)
-        segment_surface(mut p,b,state_color(p,a,blend(PANEL,c,0.16),over),first,last,1.0)
+        segment_surface(mut p,b,blend(PANEL,c,0.74),first,last,0.0,top,bottom)
+        segment_surface(mut p,b,state_color(p,a,blend(PANEL,c,0.16),over),first,last,1.0,top,bottom)
+        p.segment_selected = b
     } else {
-        if !first && !p.segment_selected { fill(mut p,r(b.x,b.y+1.0,1.0,b.h-2.0),EDGE) }
-        if over { segment_surface(mut p,b,state_color(p,a,WELL,true),first,last,1.0) }
+        let active = p.segment_selected
+        if !first && !(active.y == b.y && active.x+active.w == b.x) { fill(mut p,r(b.x,b.y,1.0,b.h),EDGE) }
+        if !top {
+            if active.y+active.h == b.y && active.x < b.x+b.w && active.x+active.w > b.x {
+                if active.x > b.x { fill(mut p,r(b.x,b.y,active.x-b.x,1.0),EDGE) }
+                if active.x+active.w < b.x+b.w { fill(mut p,r(active.x+active.w,b.y,b.x+b.w-active.x-active.w,1.0),EDGE) }
+            } else { fill(mut p,r(b.x,b.y,b.w,1.0),EDGE) }
+        }
+        if over { segment_surface(mut p,b,state_color(p,a,WELL,true),first,last,1.0,top,bottom) }
     }
-    p.segment_selected = selected
     text(mut p,inset(b,2.0),label,if !enabled { MUTED } else if on { c } else if over { WHITE } else { 0xc6c6d0 },control_size(b),if on { 2 } else { 1 },1)
 }
 

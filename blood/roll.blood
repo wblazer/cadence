@@ -121,6 +121,9 @@ const ROLL_RETUNE: u32 = 28
 const ROLL_VIBRATO: u32 = 29
 
 const ROLL_MIN: f32 = 0.00026041668
+const ROLL_CONTROL: f32 = 28.0
+const ROLL_RULER: f32 = 24.0
+const ROLL_STRIP: f32 = 36.0
 
 pub struct RollView {
     kind: u32
@@ -353,12 +356,13 @@ fn roll_view(s: Studio, a: ui.Rect) -> RollView {
     let steps = kit && s.roll.steps && kind == 1u32
     let side: f32 = if kit { 72.0 } else { 54.0 }
     let foot: f32 = 12.0
-    let room = maxf(24.0,a.h - 36.0 - 22.0 - 28.0 - foot)
+    let head = roll_bar_height(roll_lay_tools(s,a,kit),a)
+    let room = maxf(24.0,a.h - head - ROLL_RULER - ROLL_STRIP - foot)
     let lane_h = if s.roll.lane_h > 0.0 { s.roll.lane_h }
         else { clamp(room * 0.34,34.0,150.0) }
     lane_h = clamp(lane_h,0.0,maxf(0.0,room - 48.0))
-    let grid = r(a.x + side,a.y + 58.0,maxf(1.0,a.w - side),maxf(1.0,room - lane_h))
-    let tabs = r(a.x,grid.y + grid.h,a.w,28.0)
+    let grid = r(a.x + side,a.y + head + ROLL_RULER,maxf(1.0,a.w - side),maxf(1.0,room - lane_h))
+    let tabs = r(a.x,grid.y + grid.h,a.w,ROLL_STRIP)
     let lane = r(grid.x,tabs.y + tabs.h,grid.w,lane_h)
 
     let rows: Vec<u64> = []
@@ -430,8 +434,8 @@ fn roll_view(s: Studio, a: ui.Rect) -> RollView {
     RollView {
         kind, t, c, kit, steps, length, offset, start, span, top, count,
         row: grid.h / count
-        bar: r(a.x,a.y,a.w,36.0)
-        ruler: r(grid.x,a.y + 36.0,grid.w,22.0)
+        bar: r(a.x,a.y,a.w,head)
+        ruler: r(grid.x,a.y + head,grid.w,ROLL_RULER)
         keys: r(a.x,grid.y,side,grid.h)
         grid, tabs, lane
         axis: r(a.x,lane.y,side,lane.h)
@@ -581,29 +585,29 @@ fn roll_missing(s: Studio) -> u64 {
     if count > have { count - have } else { 0u64 }
 }
 
-fn roll_status(s: Studio, v: RollView) -> str {
-    if v.kind != 1u32 { return "" }
+fn roll_status(s: Studio, v: RollView) -> (str,str) {
+    if v.kind != 1u32 { return ("","") }
     let g = s.roll.g
-    if g.kind == ROLL_BOX { return "${s.roll.sel.len()} selected" }
+    if g.kind == ROLL_BOX { return ("${s.roll.sel.len()} selected","") }
     if roll_drafting(s) && s.roll.draft.len() > 0u64 {
         let pick: u64 = 0
         for i in 0u64..s.roll.draft.len() { if s.roll.draft[i].id == g.note { pick = i } }
         let n = s.roll.draft[pick]
-        let more = if s.roll.draft.len() > 1u64 { " · ${s.roll.draft.len()} notes" } else { "" }
-        return "${roll_describe(s,v,n)}${more}"
+        let (name,rest) = roll_describe(s,v,n)
+        return (if s.roll.draft.len() > 1u64 { "${s.roll.draft.len()} notes from ${name}" } else { name },rest)
     }
     if s.roll.sel.len() == 1u64 {
         for n in s.song.tracks[v.t].clips[v.c].notes {
             if n.id == s.roll.sel[0u64] { return roll_describe(s,v,n) }
         }
     }
-    if s.roll.sel.len() > 1u64 { return "${s.roll.sel.len()} notes selected" }
-    "${s.song.tracks[v.t].clips[v.c].notes.len()} notes"
+    if s.roll.sel.len() > 1u64 { return ("${s.roll.sel.len()} notes selected","") }
+    ("${s.song.tracks[v.t].clips[v.c].notes.len()} notes","")
 }
 
-fn roll_describe(s: Studio, v: RollView, n: Note) -> str {
+fn roll_describe(s: Studio, v: RollView, n: Note) -> (str,str) {
     let name = if v.kit { roll_drum(n.pitch) } else { roll_name(n.pitch) }
-    "${name} · ${roll_stamp(s,v.offset + n.start)} · ${roll_round(n.length,2u64)} beats · ${(n.velocity * 100.0).round().to_u64()}%"
+    (name,"${roll_stamp(s,v.offset + n.start)}  ${roll_round(n.length,2u64)} beats  ${(n.velocity * 100.0).round().to_u64()}%")
 }
 
 pub fn roll_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {

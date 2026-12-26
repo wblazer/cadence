@@ -24,7 +24,8 @@ pub fn grid_plan(s: Studio, a: ui.Rect) -> GridPlan {
 /// Everything between the top bar and the status bar.
 pub fn grid_area(l: Layout) -> ui.Rect { r(0.0,l.top.h,l.top.w,maxf(0.0,l.status.y-l.top.h)) }
 
-const GRID_HINT: str = "Drag between sockets to wire  ·  Right-click a socket to unplug  ·  Drag empty space to move, Ctrl+wheel to zoom"
+const GRID_HINT: str = "Drag between sockets to wire"
+const GRID_HINT_MORE: str = "Right-click a socket to unplug, drag empty space to move, Ctrl+wheel to zoom"
 
 // ---- depth ----
 
@@ -182,7 +183,7 @@ fn grid_foot(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, whole: 
     if c.wire.side != GJ_NONE {
         let aim = if c.tail { GridJack {} } else { c.aim }
         circle(mut p,a.x+18.0,a.y+a.h*0.5,4.0,WHITE)
-        text(mut p,r(a.x+30.0,a.y,a.w-110.0,a.h),if aim.side != GJ_NONE { "${grid_jack_name(g,c.wire)} to ${grid_jack_name(g,aim)}  ·  Enter connects" } else { "${grid_jack_name(g,c.wire)}  ·  Choose a bright socket" },WHITE,12.5,1)
+        text_pair(mut p,r(a.x+30.0,a.y,a.w-110.0,a.h),if aim.side != GJ_NONE { "${grid_jack_name(g,c.wire)} to ${grid_jack_name(g,aim)}" } else { grid_jack_name(g,c.wire) },if aim.side != GJ_NONE { "Enter connects" } else { "Choose a bright socket" },WHITE,DIM,12.5,1)
         grid_key(mut p,mut h,r(a.x+a.w-78.0,a.y+a.h*0.5-12.0,66.0,24.0),"Cancel",GA_CANCEL)
         p.clip = keep
         return
@@ -220,14 +221,14 @@ fn grid_foot(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, whole: 
         p.clip = keep
         return
     }
-    let tip = if !c.active && g.nodes.len() == 0u64 { "Starting points come from your studio library" }
-        else if !c.active { if c.effect { "Preview  ·  Nothing on this track has changed" } else { "Preview  ·  Use ${g.name} to play and edit it" } }
-        else if a.w < 680.0 { "Tap a module to edit  ·  Drag a socket to wire" }
-        else if c.effect { "Track audio  →  Grid FX  →  Inserts  ·  Drag sockets to wire" }
-        else { "Select a module to edit  ·  Drag between sockets to wire" }
+    let (lead,tip) = if !c.active && g.nodes.len() == 0u64 { ("","Starting points come from your studio library") }
+        else if !c.active { ("Preview",if c.effect { "Nothing on this track has changed" } else { "Use ${g.name} to play and edit it" }) }
+        else if a.w < 680.0 { ("","Tap a module to edit") }
+        else if c.effect { ("Track audio  →  Grid FX  →  Inserts","Drag sockets to wire") }
+        else { ("","Select a module to edit") }
     let more = a.w > 600.0 && g.nodes.len() > 0u64
-    text(mut p,r(x,a.y,a.w-(if more { 200.0 } else { 20.0 }),a.h),tip,DIM,12.5,1)
-    if more { text(mut p,r(a.x+a.w-190.0,a.y,178.0,a.h),"${if c.effect { "Chord" } else { "C4" }} probe  ·  ${g.nodes.len()} modules",MUTED,12.0,1,2) }
+    text_pair(mut p,r(x,a.y,a.w-(if more { 200.0 } else { 20.0 }),a.h),lead,tip,LABEL,DIM,12.5,1)
+    if more { text(mut p,r(a.x+a.w-190.0,a.y,178.0,a.h),"${g.nodes.len()} modules",MUTED,12.0,1,2) }
     p.clip = keep
 }
 
@@ -258,6 +259,7 @@ fn grid_ui(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) -> f32 {
         let list = grid_controls(h,first)
         if s.circuit.focus <= list.len() {
             let b = list[s.circuit.focus-1u64]
+            p.grid_focus = FocusStop { kind: STOP_GRID, id: b.act, arg: b.n, a: b.a }
             if b.side {
                 let head: f32 = if q.side.h < 300.0 { 40.0 } else { 50.0 }
                 p.clip = intersect(p.clip,r(q.side.x,q.side.y+head,q.side.w,q.side.h-head))
@@ -272,6 +274,7 @@ fn grid_ui(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) -> f32 {
 pub fn grid_draw(mut p: Paint, s: Studio, a: ui.Rect) {
     let h: Vec<GridHit> = []
     let _ = grid_ui(mut p,mut h,s,a)
+    for k in h { if k.act == GA_CLOSE || k.act == GA_BACK || k.act == GA_FIT || k.act == GA_COUNT_BY || k.a.w <= 34.0 && (k.act == GA_PLAY || k.act == GA_DOCK && k.n == GD_ADD.to_u64()) { add_stop(mut p,k.a,STOP_GRID,k.act,k.n) } }
 }
 
 // ---- input ----
@@ -298,38 +301,38 @@ fn grid_find(s: Studio, a: ui.Rect, x: f32, y: f32) -> GridHit {
     GridHit {}
 }
 
-fn grid_tip(s: Studio, h: GridHit) -> str {
+fn grid_tip(s: Studio, h: GridHit) -> (str,str) {
     let g = s.circuit.graph.clone()
     let u = grid_unit_of(g,h.id)
     match h.act {
-        GA_NODE => "${grid_two(h.id)} ${grid_title(u)}  ·  ${grid_hint(u,s.circuit.effect)}"
+        GA_NODE => ("${grid_two(h.id)} ${grid_title(u)}",grid_hint(u,s.circuit.effect))
         GA_JACK => {
             let src = grid_source(g,h.jack)
-            if h.jack.side == GJ_SEND { "${grid_jack_name(g,h.jack)}  ·  Drag to an input, or click both ends" }
-            else if src != 0u64 { "${grid_jack_name(g,h.jack)}  ·  From ${grid_two(src)} ${grid_title(grid_unit_of(g,src))}. Drag to another output, or right-click to unplug" }
-            else { "${grid_jack_name(g,h.jack)}  ·  Open. Drag to any lit output" }
+            if h.jack.side == GJ_SEND { (grid_jack_name(g,h.jack),"Drag to an input, or click both ends") }
+            else if src != 0u64 { ("${grid_jack_name(g,h.jack)} from ${grid_two(src)} ${grid_title(grid_unit_of(g,src))}","Drag to another output, or right-click to unplug") }
+            else { ("${grid_jack_name(g,h.jack)} is open","Drag to any lit output") }
         }
-        GA_OUTPUT => "Stereo output  ·  Drop a cable on L or R"
-        GA_FIT => "Show every module  ·  0  ·  Ctrl+wheel zooms"
-        GA_BACK => "Back to Sound  ·  Esc"
-        GA_MODE => if h.n == 0u64 { "Design how each note sounds" } else { "Process both channels after the instrument" }
-        GA_DOCK => if h.n == GD_ADD.to_u64() { "Add a module after ${grid_two(grid_chosen(s,g))}" } else if h.n == GD_TWIST.to_u64() { "Add a new route" } else { "Choose a circuit" }
-        GA_PLAY => if grid_rhythmic(g) { "Hold to hear the pattern  ·  A to K play notes, Z and X change octave" } else { "Hold to hear middle C  ·  A to K play notes, Z and X change octave" }
-        GA_BYPASS => "Compare the dry track without removing your wiring"
-        GA_WET => "Drag to blend the effect  ·  Double-click for fully wet"
-        GA_PARAM => "${grid_name(s,h)}  ·  Drag, Shift for fine, double-click to reset"
-        GA_MACRO => "${grid_name(s,h)}  ·  Moves the track control everywhere it is used"
-        GA_STEP => "Step ${h.n+1u64}  ·  Drag across to draw the row, double-click for zero"
-        GA_COUNT => "${grid_name(s,h)}  ·  Drag, or use − and +"
-        GA_ROTATE => "Start on step ${h.n+1u64}  ·  Pattern before Fill"
-        GA_RANGE => "Drawing range only. The sound stays the same"
-        GA_FOLLOW => "Keep these values and cables, and step with the song"
-        GA_RATE => "Set the rate from ${brief(tempo_at(s.song,play_beat(s)))} BPM  ·  Fixed afterwards"
-        GA_LISTEN => "Sends only this module to both sides while you hold"
-        GA_REMOVE => "Its input keeps feeding whatever it fed  ·  Delete"
-        GA_ADD => { let list = grid_palette(1u64,s.circuit.effect); if h.n < list.len() { grid_hint(list[h.n],s.circuit.effect) } else { "" } }
-        GA_NONE => ""
-        _ => GRID_HINT
+        GA_OUTPUT => ("Stereo output","Drop a cable on L or R")
+        GA_FIT => ("Show every module","0")
+        GA_BACK => ("Back to Sound","Esc")
+        GA_MODE => (if h.n == 0u64 { "Design how each note sounds" } else { "Process both channels after the instrument" },"")
+        GA_DOCK => (if h.n == GD_ADD.to_u64() { "Add a module after ${grid_two(grid_chosen(s,g))}" } else if h.n == GD_TWIST.to_u64() { "Add a new route" } else { "Choose a circuit" },"")
+        GA_PLAY => (if grid_rhythmic(g) { "Hold to hear the pattern" } else { "Hold to hear middle C" },"A to K play notes, Z and X change octave")
+        GA_BYPASS => ("Compare the dry track without removing your wiring","")
+        GA_WET => ("Drag to blend the effect","Double-click for fully wet")
+        GA_PARAM => (grid_name(s,h),"Drag, Shift for fine, double-click to reset")
+        GA_MACRO => (grid_name(s,h),"Moves the track control everywhere it is used")
+        GA_STEP => ("Step ${h.n+1u64}","Drag across to draw the row, double-click for zero")
+        GA_COUNT => (grid_name(s,h),"Drag, or use − and +")
+        GA_ROTATE => ("Start on step ${h.n+1u64}","Pattern before Fill")
+        GA_RANGE => ("Drawing range only. The sound stays the same","")
+        GA_FOLLOW => ("Keep these values and cables, and step with the song","")
+        GA_RATE => ("Set the rate from ${brief(tempo_at(s.song,play_beat(s)))} BPM","Fixed afterwards")
+        GA_LISTEN => ("Sends only this module to both sides while you hold","")
+        GA_REMOVE => ("Its input keeps feeding whatever it fed","Delete")
+        GA_ADD => { let list = grid_palette(1u64,s.circuit.effect); (if h.n < list.len() { grid_hint(list[h.n],s.circuit.effect) } else { "" },"") }
+        GA_NONE => ("","")
+        _ => (GRID_HINT,GRID_HINT_MORE)
     }
 }
 
@@ -661,13 +664,15 @@ fn grid_move(mut s: Studio, a: ui.Rect, e: Input) {
     let act = s.circuit.drag
     if act == 0u32 {
         let h = grid_find(s,a,e.x,e.y)
-        s.hint = grid_tip(s,h)
-        if h.act == GA_BOARD { s.hint = GRID_HINT }
+        let (tip,aside) = grid_tip(s,h)
+        s.hint = tip
+        s.hint_keys = aside
+        if h.act == GA_BOARD { s.hint = GRID_HINT; s.hint_keys = GRID_HINT_MORE }
         if h.act == GA_BOARD && s.circuit.active {
             let q = grid_plan(s,a)
             let g = s.circuit.graph.clone()
             let j = grid_cable_at(g,grid_map(g,q.board,s.circuit.zoom,s.circuit.x,s.circuit.y),e.x,e.y)
-            if j.side != GJ_NONE { let src = grid_source(g,j); s.hint = "${grid_two(src)} ${grid_title(grid_unit_of(g,src))}  →  ${grid_jack_name(g,j)}  ·  Click to insert, reroute or unplug" }
+            if j.side != GJ_NONE { let src = grid_source(g,j); s.hint = "${grid_two(src)} ${grid_title(grid_unit_of(g,src))}  →  ${grid_jack_name(g,j)}"; s.hint_keys = "Click to insert, reroute or unplug" }
         }
         return
     }
@@ -695,7 +700,8 @@ fn grid_move(mut s: Studio, a: ui.Rect, e: Input) {
         if grid_changed(s,act) || s.circuit.previewed { grid_preview(mut s,act,h.n) }
         let u = grid_unit_of(s.circuit.graph,h.id)
         let list = grid_params(u.kind)
-        s.hint = if act == GA_PARAM && h.n < list.len() { "${grid_name(s,h)}  ${grid_show(list[h.n],u.v[h.n])}  ·  Esc puts it back" } else { "${grid_name(s,h)}  ·  Esc puts it back" }
+        s.hint = if act == GA_PARAM && h.n < list.len() { "${grid_name(s,h)}  ${grid_show(list[h.n],u.v[h.n])}" } else { grid_name(s,h) }
+        s.hint_keys = "Esc puts it back"
     }
 }
 

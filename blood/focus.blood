@@ -75,6 +75,15 @@ fn focus_step(mut s: Studio, p: Paint, back: bool) {
     for f in p.stops { if available(s,f) { stops.push(f) } }
     let n = stops.len()
     if n == 0u64 { s.sh.nav = FocusStop {}; return }
+    let resume = s.sh.resume
+    s.sh.resume = FocusStop {}
+    for f in stops {
+        if resume.kind != 0u32 && same_stop(f,resume) {
+            s.sh.nav = f
+            if p.scope == 0u32 { s.focus = f.group == 3u32 }
+            return
+        }
+    }
     stops.sort_by(|a: FocusStop, b: FocusStop| -> std.Ordering {
         if a.group != b.group { return a.group.cmp(b.group) }
         let ay = std.f32.round((a.a.y+a.a.h*0.5)/8.0)
@@ -106,7 +115,7 @@ fn focus_key(mut s: Studio, p: Paint, l: Layout, e: Input) -> bool {
         return leave
     }
     if s.sh.guard == "" {
-        if s.modal != "" && s.modal != "takes" || s.sh.palette || s.sh.menu.len() != 0u64 || s.sh.help { return false }
+        if s.modal != "" && s.modal != "takes" || s.sh.palette || s.sh.menu.len() != 0u64 { return false }
         if s.dev.open && !s.dev.midi.open && !popup_open(s) && !mix_modal(s) && s.modal == "" { return false }
         if grid_shown(s) && p.scope == 0u32 { return false }
         if s.sh.field.kind != F_NONE && s.sh.field.kind != F_SKETCH { return false }

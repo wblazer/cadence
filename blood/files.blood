@@ -101,6 +101,7 @@ pub struct Files {
     begin: bool = false
     copy: str = ""
     paste: bool = false
+    typed: bool = false
     score: Vec<str> = []
     score_seen: i64 = 0
     score_due: u64 = 0
@@ -488,7 +489,7 @@ fn files_take(mut s: Studio, path: str) {
     if s.files.missing.len() == 0 {
         if s.files.sampler { target = ",\"sampler\":true" }
         else if s.files.lane != 0u64 {
-            if mix_find(s,s.files.lane) >= s.song.tracks.len() { s.files.error = "Track unavailable · Choose New track"; return }
+            if mix_find(s,s.files.lane) >= s.song.tracks.len() { s.files.error = "That track is gone. Choose New track"; return }
             target = ",\"track\":${s.files.lane}"
         }
         let ext = files_ext(path)
@@ -737,6 +738,7 @@ fn files_focus_step(mut s: Studio, a: ui.Rect, back: bool) {
 
 fn files_edited(mut s: Studio, field: u64) {
     s.files.error = ""
+    if field != FILES_F_SEARCH { s.files.typed = true }
     if field == FILES_F_SEARCH { files_filter(mut s.files); s.files.cursor = 0; s.files.scroll = 0.0 }
     if field == FILES_F_FROM || field == FILES_F_TO { files_changed_export(mut s) }
 }

@@ -62,6 +62,7 @@ pub struct Mix {
     // Sounds loaded here. The engine names a Grid sound after its graph, and a saved one after its family.
     names: Vec<MixNamed> = []
     naming: str = ""
+    name_was: str = ""
     before: str = ""
     wanted: u32 = 0
     taken: bool = false
@@ -265,6 +266,12 @@ pub fn mix_control(p: Paint, mut h: Vec<MixHit>, a: ui.Rect, act: u32, ctl: MixC
 pub fn mix_chip(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act: u32, id: u64 = 0, n: u64 = 0, on: bool = false, accent: u32 = PEACH) {
     let _ = mix_target(p,mut h,a,act,id,n)
     button(mut p,a,label,on,accent)
+}
+
+/// One cell of a single-choice group; draw `segment_track` behind the whole group first.
+pub fn mix_cell(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act: u32, id: u64 = 0, n: u64 = 0, on: bool = false, accent: u32 = PEACH) {
+    let _ = mix_target(p,mut h,a,act,id,n)
+    segment_cell(mut p,a,label,on,accent)
 }
 
 pub fn mix_icon(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, act: u32, id: u64, n: u64) -> u32 {
@@ -743,7 +750,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         mix_move(mut s,e)
         s.mix.x = e.x
         s.mix.y = e.y
-        if s.mix.hit.act != MA_BANK { s.hint = mix_tip(s) }
+        if s.mix.hit.act != MA_BANK { let (tip,aside) = mix_tip(s); s.hint = tip; s.hint_keys = aside }
         return true
     }
     if e.kind == UP {
@@ -762,11 +769,12 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     s.mix.y = e.y
     let found = mix_hit(s,a,e)
     if e.kind == MOVE {
-        if found is .Some(h) { s.hint = mix_hint(s,h) }
+        if found is .Some(h) { let (tip,aside) = mix_hint(s,h); s.hint = tip; s.hint_keys = aside }
         return found is .Some(_)
     }
     if e.kind != DOWN { return false }
     s.hint = ""
+    s.hint_keys = ""
     s.mix.typing = false
     if !mix_modal(s) && found is .Some(k) && k.act != MA_SCRUB && k.act != MA_FADER { s.mix.focus = MixCtl {} }
     if found is .Some(h) {
@@ -789,89 +797,96 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     false
 }
 
-fn mix_tip(s: Studio) -> str {
+fn mix_tip(s: Studio) -> (str,str) {
     let c = s.mix.ctl
     let d = s.mix.also
-    if c.kind == MC_NONE { return "${mix_name(s,d)}  ${mix_format(s,d,s.mix.other)}" }
+    if c.kind == MC_NONE { return ("${mix_name(s,d)}  ${mix_format(s,d,s.mix.other)}","") }
     let first = "${mix_name(s,c)}  ${mix_format(s,c,s.mix.now)}"
-    if d.kind == MC_NONE { return first }
-    "${first}   ·   ${mix_name(s,d)}  ${mix_format(s,d,s.mix.other)}"
+    if d.kind == MC_NONE { return (first,"") }
+    (first,"${mix_name(s,d)}  ${mix_format(s,d,s.mix.other)}")
 }
 
 fn mix_module(s: Studio, c: MixCtl) -> str {
     if c.kind != MC_PLUG || c.field.to_u64() >= s.mix.rack.spec.params.len() { return "" }
     let v = s.mix.rack.spec.params[c.field.to_u64()].module
-    if v == "" { "" } else { "${v} · " }
+    if v == "" { "" } else { "${v} " }
 }
 
-fn mix_hint(s: Studio, h: MixHit) -> str {
+/// What the pointer is over, then how to work it.
+fn mix_hint(s: Studio, h: MixHit) -> (str,str) {
     if mix_trim(h.ctl) && (h.act == MA_FADER || h.act == MA_SCRUB) {
         let value = mix_format(s,h.ctl,mix_value(s,h.ctl))
-        return "Trim  $value · After Volume automation · Shift for fine · Double-click for 0 dB"
+        return ("Trim after Volume automation  $value","Shift for fine, double-click for 0 dB")
     }
     if h.act == MA_SCRUB && stock_control(h.ctl) {
         let k = stock_spec(s,h.ctl)
         let value = "${k.name}  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}"
         let action = if k.choices.len() > 0u64 || stock_toggle(k) { "Click to choose" } else { "Click value to type" }
-        if k.key.starts_with("cut_") { return if s.width < 560.0 { "$value · 0 = Off" } else { "$value · Replaces equal slices · 0 = Off" } }
-        if s.width < 620.0 { return "$value · $action" }
-        return "$value · $action · Shift for fine · Right-click to reset"
+        if k.key.starts_with("cut_") { return (value,if s.width < 560.0 { "0 is Off" } else { "Replaces equal slices, 0 is Off" }) }
+        if s.width < 620.0 { return (value,action) }
+        return (value,"${action}, Shift for fine, right-click to reset")
     }
     match h.act {
-        1 => "${mix_module(s,h.ctl)}${mix_name(s,h.ctl)}  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}   ·   Drag up or right · Shift for fine · Double-click to reset"
-        2 => "Volume  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}   ·   Drag up or down · Shift for fine · Double-click for unity"
-        3 => "${mix_name(s,h.ctl)} left to right   ·   ${mix_name(s,MixCtl { field: if h.ctl.kind == MC_FX { MX_AMOUNT } else { MP_TONE }, ..h.ctl })} up and down"
-        4 => if h.n == 1u64 { "Drag to set attack" } else if h.n == 2u64 { "Drag across for decay, up or down for sustain" } else { "Drag across for release, up or down for sustain" }
-        5 => "Drag either edge to trim what the keys play · Hold the middle to hear it"
-        6 => "Drag to move through the mixer · Scroll over channels to step"
-        7 => "${mix_name(s,h.ctl)} follows automation   ·   Click to open the curve"
-        10 => if h.id == 0u64 { "Click for master effects" } else { "Click to select · Double-click for its sound · Right-click to rename or recolor" }
-        11 => "Mute this channel · M"
-        12 => "Solo this channel · S"
+        1 => ("${mix_module(s,h.ctl)}${mix_name(s,h.ctl)}  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}","Drag up or right, Shift for fine, double-click to reset")
+        2 => ("Volume  ${mix_format(s,h.ctl,mix_value(s,h.ctl))}","Drag up or down, Shift for fine, double-click for unity")
+        3 => ("${mix_name(s,h.ctl)} left to right, ${mix_name(s,MixCtl { field: if h.ctl.kind == MC_FX { MX_AMOUNT } else { MP_TONE }, ..h.ctl })} up and down","")
+        4 => (if h.n == 1u64 { "Drag to set attack" } else if h.n == 2u64 { "Drag across for decay, up or down for sustain" } else { "Drag across for release, up or down for sustain" },"")
+        5 => ("Drag either edge to trim what the keys play","Hold the middle to hear it")
+        6 => ("Drag to move through the mixer","Scroll over channels to step")
+        7 => ("${mix_name(s,h.ctl)} follows automation","Click to open the curve")
+        10 => if h.id == 0u64 { ("Click for master effects","") } else { ("Click to select, double-click for its sound","Right-click to rename or recolor") }
+        11 => ("Mute this channel","M")
+        12 => ("Solo this channel","S")
+        18 => ("Edit this effect","Click its dot to bypass")
+        30 => (mix_pop_hint((h.n >> 32).to_u32()),"")
+        44 => ("Edit this device","Click its dot to bypass")
+        50 => ("Map to Motion: left value at 0, right value at 1","Draw the Motion lane in Automation")
+        61 => if h.n == 1u64 { ("Build this track's own effect in the Grid","") } else { ("Build this voice from blocks in the Grid","Ctrl+G") }
+        65 => ("Switch to Chop with eight equal slices from C2","")
+        66 => ("Use a track to drive the detector","Shared with strip ducking")
+        67 => ("Click to add, drag to move","Shift for free timing, right-click removes a point")
+        69 => ("Clear this curve and return to the static setting","")
+        78 => ("Monitor live output only","Exports and meters stay stereo")
+        71 => ("${eq_name(h.n)}","Drag for frequency${if h.n > 0u64 && h.n < 6u64 { " and gain" } else { "" }}, Shift for fine")
+        73 => ("Drag cut","Right-click to remove")
+        74 => match h.n {
+            0 => ("Measure 16 beats from the playhead","Up to 12 s")
+            1 => ("Measure the selection","Up to 12 s")
+            2 => ("Measure the loop","Up to 12 s")
+            _ => ("Measure the song including the release","Master only")
+        }
+        75 => if h.n == 1u64 { ("Post-fader, in the mix, not soloed","") } else { ("Master output","") }
+        _ => (mix_hint_line(s,h),"")
+    }
+}
+
+fn mix_hint_line(s: Studio, h: MixHit) -> str {
+    match h.act {
         13 => "Edit insert effects"
         14 => "Reset ${mix_name(s,h.ctl)} to 0 dB"
         15 => "Show the selected channel"
         16 => if h.n == 0u64 { "The sound itself: source, envelope, layer and color" } else if h.n == 1u64 { "Move the sound with its LFO, velocity, envelope or key" } else if h.n == 2u64 { "Built-in effects on this track or the master" } else { "CLAP and VST® 3 instruments and effects" }
         17 => if h.n == 0u64 { "Effects on the selected track" } else { "Effects on the whole song" }
-        18 => "Edit this effect · Click its dot to bypass"
         19 => "Turn this effect on or off"
         20 => if h.n == 0u64 { "Move earlier in the chain" } else { "Move later in the chain" }
         21 => "Remove this effect"
         22 => "Play one note with this sound"
         23 => "Add a modulation route"
         24 => "Remove this route"
-        30 => mix_pop_hint((h.n >> 32).to_u32())
-        44 => "Edit this device · Click its dot to bypass"
         45 => "Turn this device on or off"
         46 => if h.n < s.mix.rack.slot { "Move earlier in the chain" } else { "Move later in the chain" }
         47 => "Remove this plug-in"
         48 => "Choose a plug-in for this track"
         49 => "Insert on the selected track"
-        50 => "Map to Motion · Left value at 0, right value at 1 · Draw the Motion lane in Automation"
         52 => "Lists file names without opening them"
         53 => "Read what this file is before trusting it"
         55 => "Remove trust for this file"
-        61 => if h.n == 1u64 { "Build this track's own effect in the Grid" } else { "Build this voice from blocks in the Grid · Ctrl+G" }
         62 => "Switch between instrument controls and common voice controls"
         64 => "Hold to play ${roll_name(h.n)}"
-        65 => "Switch to Chop · Eight equal slices from C2"
-        66 => "Use a track to drive the detector · Shared with strip ducking"
-        67 => "Click to add · Drag to move · Shift for free timing · Right-click removes a point"
         68 => "Switch between controls and automation"
-        69 => "Clear this curve · Return to the static setting"
         70 => "Show the whole song or follow the arrangement view"
         77 => "Open this automation lane"
-        78 => "Monitor live output only · Exports and meters stay stereo"
-        71 => "${eq_name(h.n)} · Drag for frequency${if h.n > 0u64 && h.n < 6u64 { " and gain" } else { "" }} · Shift for fine"
         72 => "Edit ${eq_name(h.n)}"
-        73 => "Drag cut · Right-click to remove"
-        74 => match h.n {
-            0 => "Measure 16 beats from the playhead · Up to 12 s"
-            1 => "Measure the selection · Up to 12 s"
-            2 => "Measure the loop · Up to 12 s"
-            _ => "Measure the song including the release · Master only"
-        }
-        75 => if h.n == 1u64 { "Post-fader · In the mix, not soloed" } else { "Master output" }
         60 => "Hold to try this sound without loading it"
         43 => if h.n == 0u64 { "Previous sound" } else { "Next sound" }
         _ => ""
@@ -890,10 +905,10 @@ fn mix_pop_hint(pop: u32) -> str {
         8 => "Add an effect to the end of the chain"
         9 => "Outputs, sends, groups and ducking for this channel"
         15 => "Keep this sound for other songs"
-        17 => "Record this track to audio · The original is kept, muted"
+        17 => "Record this track to audio, keeping the original muted"
         21 => "Measure loudness, true peak and balance offline"
-        22 => "Recall a saved chain · Replaces inserts and their curves"
-        23 => "Save static inserts · No automation"
+        22 => "Recall a saved chain in place of the inserts and their curves"
+        23 => "Save the inserts without automation"
         _ => ""
     }
 }

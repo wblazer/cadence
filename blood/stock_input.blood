@@ -51,7 +51,7 @@ fn stock_key(mut s: Studio, e: Input) -> bool {
                 let op = stock_op_real(s,c,v)
                 if op != "" { mix_edit(mut s,"${stock_name(s,stock_kind(s,c))} · ${k.name}",op) }
             }
-        } else { toast(mut s,"${k.name}  ·  ${stock_format(k,k.low)} to ${stock_format(k,k.high)}"); s.mix.fresh = true }
+        } else { toast(mut s,"${k.name} goes from ${stock_format(k,k.low)} to ${stock_format(k,k.high)}"); s.mix.fresh = true }
         return true
     }
     if e.key == BACK || e.key == DELETE || digit || e.ch == 107u32 {

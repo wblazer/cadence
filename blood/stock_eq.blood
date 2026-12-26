@@ -89,7 +89,8 @@ fn eq_editor(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl,
     text(mut p,r(area.x+12.0,area.y+3.0,width-24.0,24.0),eq_name(selected),MINT,12.5,2)
     let output = if channel == 1.0 { "Mid" } else if channel == 2.0 { "Side" } else { "Stereo" }
     let label = if s.live.sample_rate == 0u64 { "48 kHz ref" } else { "${mix_fixed(rate*0.001,1)} kHz" }
-    text(mut p,r(area.x+80.0,area.y+3.0,width-91.0,24.0),"${output} · ${label}",DIM,11.5,0,2)
+    text_pair(mut p,r(area.x+80.0,area.y+3.0,width-91.0,24.0),output,label,DIM,MUTED,11.5,0,2)
+    segment_track(mut p,r(b.x+5.0,b.y+b.h-33.0,b.w-10.0,28.0))
     for n in 0u64..7u64 {
         let key = eq_key(n)
         let cut = n == 0u64 || n == 6u64
@@ -97,10 +98,10 @@ fn eq_editor(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl,
         let amount = stock_at(d,values,if cut { "${key}_slope" } else { "${key}_db" })
         eq_add(mut stages,n,eq_warp(hz,rate),amount,stock_at(d,values,"${key}_q"))
         let name = if b.w >= 552.0 { eq_name(n) } else { match n { 0 => "HP", 1 => "Low", 5 => "High", 6 => "LP", _ => "B${n-1}" } }
-        let w = (b.w-6.0)/7.0
-        let tab = r(b.x+5.0+n.to_f32()*w,b.y+b.h-33.0,w-4.0,28.0)
-        mix_chip(mut p,mut h,tab,name,MA_BAND,c.track,n,n == selected,MINT)
-        if amount != 0.0 { fill(mut p,r(tab.x+5.0,tab.y+24.0,tab.w-10.0,2.0),MINT,1.0) }
+        let w = (b.w-10.0)/7.0
+        let tab = r(b.x+5.0+n.to_f32()*w,b.y+b.h-33.0,w,28.0)
+        mix_cell(mut p,mut h,tab,name,MA_BAND,c.track,n,n == selected,MINT)
+        if amount != 0.0 { fill(mut p,r(tab.x+8.0,tab.y+24.0,tab.w-16.0,2.0),MINT,1.0) }
     }
     if !p.picking {
         for db in [-12.0f32,0.0,12.0] {

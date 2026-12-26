@@ -94,7 +94,7 @@ fn stock_nudge(k: StockParam, at: f32, steps: f32) -> f32 {
 fn stock_toggle(k: StockParam) -> bool { k.low == 0.0 && k.high == 1.0 && k.step == 1.0 }
 
 fn stock_format(k: StockParam, v: f32) -> str {
-    if k.key == "root" { return "${roll_name(v.to_u64())} · ${v.to_u64()}" }
+    if k.key == "root" { return roll_name(v.to_u64()) }
     if k.key.starts_with("cut_") && (v <= 0.0 || v >= 100.0) { return "Off" }
     if v >= 0.0 && v.to_u64() < k.choices.len() { return k.choices[v.to_u64()].clone() }
     if stock_toggle(k) { return if v >= 0.5 { "On" } else { "Off" } }
@@ -105,7 +105,7 @@ fn stock_format(k: StockParam, v: f32) -> str {
         return mix_hz(v)
     }
     if k.key == "q" || k.key.ends_with("_q") { return mix_fixed(v,2) }
-    if k.key == "root" && v >= 0.0 && v < 128.0 { return "${roll_name(v.to_u64())}  ·  ${v.to_u64()}" }
+    if k.key == "root" && v >= 0.0 && v < 128.0 { return roll_name(v.to_u64()) }
     if k.unit == "s" { return mix_time(v) }
     if k.unit == "ms" { return "${mix_fixed(v,if v < 10.0 { 2 } else if v < 100.0 { 1 } else { 0 })} ms" }
     if k.unit == "dB" { return "${if k.low < 0.0 && k.high > 0.0 { mix_signed(v,1) } else { mix_fixed(v,1) }} dB" }

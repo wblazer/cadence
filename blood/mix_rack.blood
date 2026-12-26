@@ -371,9 +371,9 @@ fn mix_rack_state(s: Studio, t: Track, slot: MixPlug) -> (str, u32) {
     for x in s.mix.rack.health {
         if x.track != t.id { continue }
         if x.status == "ready" {
-            if x.missed_blocks > 0u64 { return ("Live · ${x.missed_blocks} late blocks",PEACH) }
+            if x.missed_blocks > 0u64 { return ("Live with ${x.missed_blocks} late blocks",PEACH) }
             let ms = std.f32.round(x.aligned_frames.to_f32()*1000.0/maxf(1.0,s.mix.rack.rate.to_f32()))
-            return ("Live · ${mix_fixed(ms,0)} ms aligned",MINT)
+            return ("Live with ${mix_fixed(ms,0)} ms alignment",MINT)
         }
         return if x.status == "starting" { ("Starting…",MUTED) } else if x.status == "unavailable" { ("Could not start on this computer",RED) } else { ("Waiting for audio",MUTED) }
     }
@@ -452,9 +452,9 @@ fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: 
     }
     y += ((spec.params.len()+cols-1)/cols).to_f32()*36.0
     let from = ""
-    for e in s.mix.rack.shelf { if e.id == d.id { from = "${mix_format_name(e.format)}  ·  ${e.vendor}  ·  ${e.version}" } }
+    for e in s.mix.rack.shelf { if e.id == d.id { from = "${e.vendor} ${mix_format_name(e.format)} ${e.version}" } }
     let count = if spec.total == 1u64 { "1 control" } else { "${spec.total} controls" }
-    text(mut p,r(a.x,y+2.0,a.w,18.0),if from == "" { count } else { "${from}  ·  ${count}" },MUTED,11.5)
+    text_pair(mut p,r(a.x,y+2.0,a.w,18.0),from,count,DIM,MUTED,11.5)
 }
 
 fn mix_format_name(v: str) -> str { if v == "vst3" { "VST® 3" } else { "CLAP" } }
@@ -469,9 +469,10 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
     let names = ["Approved","My folder","Installed"]
     let widths = [82.0f32,84.0f32,76.0f32]
     let x = a.x
+    segment_track(mut p,r(a.x,a.y+1.0,widths[0u64]+widths[1u64]+widths[2u64],28.0))
     for n in 0u64..3u64 {
-        mix_chip(mut p,mut h,r(x,a.y+1.0,widths[n],28.0),names[n],MA_RACK_PLACE,0u64,n,q.place == n,MINT)
-        x += widths[n]+4.0
+        mix_cell(mut p,mut h,r(x,a.y+1.0,widths[n],28.0),names[n],MA_RACK_PLACE,0u64,n,q.place == n,MINT)
+        x += widths[n]
     }
     if a.w > 420.0 { text(mut p,r(x+10.0,a.y+1.0,a.w-(x-a.x)-10.0,28.0),if q.place == 0u64 { "Instruments and effects you trust" } else if q.place == 1u64 { q.folder.clone() } else { "User and system plug-in folders" },MUTED,12.0) }
     let y = a.y+40.0
@@ -492,7 +493,7 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
             fill(mut p,b,state_color(p,b,WELL,over),control_radius(b))
             fill(mut p,r(b.x,b.y+8.0,3.0,b.h-16.0),c,1.5)
             text(mut p,r(b.x+13.0,b.y+4.0,b.w-90.0,19.0),e.name,WHITE,13.0,2)
-            text(mut p,r(b.x+13.0,b.y+22.0,b.w-90.0,16.0),"${if e.kind == "instrument" { "Instrument" } else { "Effect" }}  ·  ${mix_format_name(e.format)}  ·  ${e.vendor}  ·  ${e.version}",DIM,11.5)
+            text(mut p,r(b.x+13.0,b.y+22.0,b.w-90.0,16.0),"${e.vendor} ${mix_format_name(e.format)} ${if e.kind == "instrument" { "instrument" } else { "effect" }} ${e.version}",DIM,11.5)
             text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),if taken && e.kind == "instrument" { "Replace" } else { "Insert" },c,12.0,2,2)
             let m = r(a.x+a.w-32.0,b.y,32.0,43.0)
             let ink = mix_icon(mut p,mut h,m,MA_RACK_FORGET,0u64,i)

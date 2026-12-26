@@ -96,7 +96,7 @@ fn stock_wet(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, e:
         let lit = mix_target(p,mut h,b,MA_LANE)
         fill(mut p,b,state_color(p,b,WELL,lit),control_radius(b))
         fill(mut p,r(b.x,b.y,b.w*wet,b.h),blend(BG,LILAC,0.24),5.0)
-        text(mut p,b,"Wet  ·  ${mix_percent(wet)}",LILAC,12.0,2,1)
+        text(mut p,b,"Wet ${mix_percent(wet)}",LILAC,12.0,2,1)
     } else { mix_bar(mut p,mut h,s,MixCtl { kind: MC_FX, track: id, index: slot, field: MX_MIX },b,c) }
     let named = stock_motion(e).key != ""
     let label = if s.mix.wet.show { "Controls" } else if named { if auto { "2 curves" } else { "Auto" } } else if auto { "Wet auto" } else if stock_lanes(s,e).len() > 1u64 { "Curves" } else { "Curve" }
@@ -132,12 +132,12 @@ fn stock_curve(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, 
     let manual = stock_lane_value(k,e)
     let log = k.automation == "log"
     let read = stock_lane_text(k,stock_mix_at(points,s.live.beat,manual,log))
-    let title = if dragging && s.mix.wet.picked < points.len() {
+    let (title,more) = if dragging && s.mix.wet.picked < points.len() {
         let pt = points[s.mix.wet.picked]
         let value = stock_lane_text(k,pt.value.to_f32())
-        if a.w < 354.0 { value } else { "${stamp(s.song,pt.beat.to_f32())}   ·   ${value}" }
-    } else if a.w < 380.0 { read } else if points.len() == 0u64 { "${k.name}   ·   Static $read" } else { "${k.name}   ·   $read   ·   ${points.len()} points" }
-    text(mut p,r(a.x+2.0,a.y,a.w-172.0,27.0),title,WHITE,12.5,2)
+        (value,if a.w < 354.0 { "" } else { stamp(s.song,pt.beat.to_f32()) })
+    } else if a.w < 380.0 { (read,"") } else if points.len() == 0u64 { (k.name.clone(),"Static $read") } else { (k.name.clone(),"$read  ${points.len()} points") }
+    text_pair(mut p,r(a.x+2.0,a.y,a.w-172.0,27.0),title,more,WHITE,DIM,12.5,2)
     mix_chip(mut p,mut h,r(a.x+a.w-163.0,a.y,101.0,27.0),if s.mix.wet.all { "Whole song" } else { "Arrangement" },MA_SPAN,0u64,0u64,true,LILAC)
     if points.len() > 0u64 { mix_chip(mut p,mut h,r(a.x+a.w-58.0,a.y,58.0,27.0),"Clear",MA_FLAT) }
     fill(mut p,r(q.x-7.0,q.y-7.0,q.w+14.0,q.h+14.0),BG,6.0)

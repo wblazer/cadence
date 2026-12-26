@@ -260,7 +260,7 @@ fn mix_source_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch:
         fill(mut p,r(pad.x,y,pad.w,1.0),0x4a4a54)
         mix_dot(mut p,x,y,if morph_auto || tone_auto { LILAC } else { accent },over || s.mix.drag && s.mix.hit.act == MA_PAD)
         if morph_auto || tone_auto {
-            text(mut p,r(pad.x+9.0,pad.y+5.0,pad.w-18.0,15.0),if morph_auto && tone_auto { "Auto · Morph and Tone" } else if morph_auto { "Auto · Morph" } else { "Auto · Tone" },LILAC,11.5,2)
+            text(mut p,r(pad.x+9.0,pad.y+5.0,pad.w-18.0,15.0),if morph_auto && tone_auto { "Morph and Tone automated" } else if morph_auto { "Morph automated" } else { "Tone automated" },LILAC,11.5,2)
         }
     }
     p.clip = keep
@@ -284,8 +284,10 @@ fn mix_sampler(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mix
     let to = mix_value(s,MixCtl { kind: MC_PATCH, track: t.id, field: MF_END })
     let _ = mix_control(p,mut h,a,MA_TRIM,MixCtl { kind: MC_PATCH, track: t.id })
     let label = "Playable range"
+    let detail = ""
     if mix_sample(t) is .Some(sample) {
-        label = if sample.seconds > 0.0 { "C4  ·  ${mix_fixed(sample.seconds*(to-from),2)} s  ·  ${sample.name}" } else { "C4  ·  ${sample.name}" }
+        label = sample.name.clone()
+        detail = if sample.seconds > 0.0 { "${mix_fixed(sample.seconds*(to-from),2)} s from C4" } else { "From C4" }
         let n = sample.peaks.len()
         if n > 0u64 {
             let bars = minf(a.w/3.0,n.to_f32()).to_u64()
@@ -300,7 +302,7 @@ fn mix_sampler(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mix
     fill(mut p,r(a.x+from*a.w,a.y+20.0,maxf(1.0,(to-from)*a.w),2.0),accent)
     fill(mut p,r(clamp(a.x+from*a.w,a.x,a.x+a.w-3.0),a.y+20.0,3.0,a.h-20.0),accent,1.0)
     fill(mut p,r(clamp(a.x+to*a.w-3.0,a.x,a.x+a.w-3.0),a.y+20.0,3.0,a.h-20.0),accent,1.0)
-    text(mut p,r(a.x+10.0,a.y+2.0,a.w-20.0,17.0),label,DIM,11.5)
+    text_pair(mut p,r(a.x+10.0,a.y+2.0,a.w-20.0,17.0),label,detail,DIM,MUTED,11.5)
 }
 
 fn mix_envelope_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect, accent: u32) {
@@ -493,10 +495,11 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let chain = mix_effects(s,id)
     let stacked = a.w < 518.0
     let rw = stock_rail_width(a.w)
-    let half = (rw-4.0)*0.5
+    let half = rw*0.5
     if some {
-        mix_chip(mut p,mut h,r(a.x,a.y,half,27.0),"Track",MA_CHAIN,0u64,0u64,id != 0u64,color(s.song.tracks[i].color))
-        mix_chip(mut p,mut h,r(a.x+half+4.0,a.y,half,27.0),"Master",MA_CHAIN,0u64,1u64,id == 0u64,MINT)
+        segment_track(mut p,r(a.x,a.y,rw,28.0))
+        mix_cell(mut p,mut h,r(a.x,a.y,half,28.0),"Track",MA_CHAIN,0u64,0u64,id != 0u64,color(s.song.tracks[i].color))
+        mix_cell(mut p,mut h,r(a.x+half,a.y,half,28.0),"Master",MA_CHAIN,0u64,1u64,id == 0u64,MINT)
     } else { text(mut p,r(a.x,a.y,rw,27.0),"Master effects",MINT,12.5,2) }
     let y = a.y+33.0
     let patch = if id != 0u64 { mix_patch(s.song.tracks[i]) } else { MixPatch {} }
@@ -528,7 +531,7 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     y += 34.0
     if id != 0u64 {
         let b = r(a.x,y,rw,28.0)
-        mix_chip(mut p,mut h,b,if patch.fx_graph is .Some(g) { "FX Grid · ${g.name}" } else { "FX Grid" },MA_GRID,0u64,1u64,wet,LILAC)
+        mix_chip(mut p,mut h,b,if patch.fx_graph is .Some(g) { "${g.name} in FX Grid" } else { "FX Grid" },MA_GRID,0u64,1u64,wet,LILAC)
         y = b.y+31.0
     }
     if wet {

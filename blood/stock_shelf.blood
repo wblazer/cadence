@@ -41,15 +41,15 @@ fn shelf_save_chain(mut s: Studio, overwrite: bool) {
     command(mut s,MIX_SAVE_CHAIN,"{\"op\":\"save_chain\",${stock_channel(s.mix.arg)}\"name\":${quote(name)},\"overwrite\":${overwrite},\"if_revision\":${s.song.generation}}")
 }
 
-fn shelf_title(s: Studio) -> str {
+fn shelf_title(s: Studio) -> (str,str) {
     let i = mix_find(s,mix_here(s))
     let track = if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "" }
-    if s.mix.shelf.new_track { return "New instrument track" }
-    if s.mix.pop == MO_RETURN { return "FX return   ·   $track" }
-    if s.mix.pop == MO_MY_CHAINS { return "My chains   ·   ${if s.mix.master { "Master" } else { track }}" }
-    if !shelf_fx(s.mix.pop) { return "Sounds   ·   ${track}" }
+    if s.mix.shelf.new_track { return ("New instrument track","") }
+    if s.mix.pop == MO_RETURN { return ("FX return",track) }
+    if s.mix.pop == MO_MY_CHAINS { return ("My chains",if s.mix.master { "Master" } else { track }) }
+    if !shelf_fx(s.mix.pop) { return ("Sounds",track) }
     let op = if s.mix.pop == MO_CHAINS { "Channel chain" } else if s.mix.shelf.swap { "Swap effect" } else { "Add effect" }
-    "${op}   ·   ${if s.mix.master { "Master" } else { track }}"
+    (op,if s.mix.master { "Master" } else { track })
 }
 
 fn shelf_add(mut shelf: StockShelf, row: StockRow) {
@@ -76,7 +76,7 @@ fn shelf_refresh(mut s: Studio) {
             let grid = p.grid_nodes is .Some(_) || p.fx_grid is .Some(_)
             let engine = stock_name(s,p.instrument)
             let group = if p.category != "" { p.category.clone() } else if grid { "Grid" } else { engine.clone() }
-            let detail = if p.fx_grid is .Some(_) { "${engine} · FX Grid" } else if p.grid_nodes is .Some(_) { "${engine} · Grid" } else if engine != group { "${group} · ${engine}" } else { engine.clone() }
+            let detail = if p.fx_grid is .Some(_) { "${engine} with Grid FX" } else if p.grid_nodes is .Some(_) { "${engine} built in the Grid" } else { engine.clone() }
             shelf_add(mut shelf,StockRow { name: p.name.clone(), group, detail, kind: p.instrument.clone(), index: n, tint: mix_family_color(p.instrument) })
         }
     } else if pop == MO_SAVED {
@@ -85,7 +85,7 @@ fn shelf_refresh(mut s: Studio) {
         }
     } else if pop == MO_MY_CHAINS {
         for file in s.mix.my_chains {
-            shelf_add(mut shelf,StockRow { name: shelf_chain_name(file), group: "", detail: "Static · Replaces rack and curves", tint: MINT })
+            shelf_add(mut shelf,StockRow { name: shelf_chain_name(file), group: "", detail: "Static inserts that replace the rack and curves", tint: MINT })
         }
     } else if pop == MO_CHAINS {
         for n in 0u64..s.mix.chains.len() {
@@ -201,7 +201,7 @@ fn shelf_pick(mut s: Studio, n: u64, listen: bool) {
         return
     }
     let op = if fx { shelf_effect_op(s,id,row) } else { shelf_voice_op(s,id,row) }
-    if op == "" { toast(mut s,"Not enough room · six effects per chain"); return }
+    if op == "" { toast(mut s,"Not enough room. A chain holds six effects"); return }
     s.mix.row = n
     if listen {
         if s.mix.pop == MO_SAVED || s.mix.drag { return }

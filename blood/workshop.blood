@@ -94,7 +94,7 @@ pub fn shop_take(mut s: Studio) {
             s.idea.scroll = 0.0
             command(mut s,9104,"{\"op\":\"extensions\",\"refresh\":false}")
             command(mut s,9105,"{\"op\":\"extension\",\"id\":${quote(d.id)}}")
-            toast(mut s,"Added · ${files_base(d.file)} reloads on save")
+            toast(mut s,"Added. ${files_base(d.file)} reloads on save")
         } else { s.shop.check.error = got.text.clone() }
     }
 }
@@ -222,22 +222,24 @@ fn draw_shop(mut p: Paint, s: Studio) {
     let c = s.shop.check
     let x = a.x+18.0
     let w = a.w-36.0
-    chip(mut p,r(a.x+a.w-44.0,a.y+12.0,30.0,30.0),A_SHOP_BACK,I_CLOSE,"Close without adding · Esc",DIM,false,12.0)
+    chip(mut p,r(a.x+a.w-44.0,a.y+12.0,30.0,30.0),A_SHOP_BACK,I_CLOSE,"Close without adding",DIM,false,12.0,true,"Esc")
     let bad = c.error != ""
     let title = "Reading…"
     let facts = s.shop.origin.clone()
+    let source = ""
     let about = ""
     if c.manifest is .Some(m) {
         title = m.name.clone()
         let on = if m.target == "clip" { "works on clips" } else if m.target == "midi" { "works on MIDI clips" } else { "works on notes" }
-        facts = "${m.id} · version ${m.version} · ${on}"
+        source = m.id.clone()
+        facts = "Version ${m.version} ${on}"
         if c.writes is .Some(list) {
             for q in list { facts.push(match q { "add_notes" => ", adds notes", "change_notes" => ", edits notes", "remove_notes" => ", removes notes", "clip_automation" => ", draws automation", "track_mix" => ", moves the mix", _ => "" }) }
         }
         about = m.about.clone()
     } else if !s.shop.busy { title = "This tool needs a fix" }
     text(mut p,r(x,a.y+14.0,w-50.0,26.0),title,WHITE,18.0,2)
-    text(mut p,r(x,a.y+42.0,w-20.0,20.0),facts,LILAC,12.0,1)
+    text_pair(mut p,r(x,a.y+42.0,w-20.0,20.0),source,facts,LILAC,DIM,12.0,1)
     let say = if s.shop.confirm { "Update this tool? Previous restores the old version." } else if bad { c.error.clone() } else { about }
     let rows = wrapped(say,w-8.0,12.5)
     for i in 0u64..std.num.min(2u64,rows.len()) { text(mut p,r(x,a.y+66.0+i.to_f32()*18.0,w+4.0,18.0),rows[i],if bad { RED } else if s.shop.confirm { PEACH } else { 0xd4d3db },12.5,1) }
@@ -283,7 +285,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
     if known && !bad && !s.shop.busy {
         if c.blocked == "" {
             primary(mut p,go,if s.shop.confirm { "Replace it" } else if same { "Use this tool" } else if update && s.shop.origin == "The version before" { "Go back…" } else if update { "Update…" } else { "Add tool" },A_SHOP_ADD,"Enter")
-        } else { text(mut p,r(a.x+a.w-18.0-300.0,y,300.0,36.0),if c.blocked == "builtin" { "Built in · make a copy to change it" } else { "Another tool uses this ID · make a copy" },PEACH,12.5,1,2) }
+        } else { text(mut p,r(a.x+a.w-18.0-300.0,y,300.0,36.0),if c.blocked == "builtin" { "Built in. Make a copy to change it" } else { "Another tool uses this ID. Make a copy" },PEACH,12.5,1,2) }
     }
     if s.shop.confirm {
         let stay = r(go.x-94.0,y,86.0,36.0)

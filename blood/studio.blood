@@ -66,6 +66,7 @@ pub struct Studio {
     mx: f32 = -1.0
     my: f32 = -1.0
     hint: str = ""
+    hint_keys: str = ""
     notice: str = ""
     notice_end: u64 = 0
     error: bool = false

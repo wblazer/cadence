@@ -68,7 +68,7 @@ fn mic_finished(mut s: Studio, reply: Packet) {
 }
 
 fn mic_place(mut s: Studio, generation: u64, track: u64) {
-    if track != 0u64 && mix_find(s,track) >= s.song.tracks.len() { toast(mut s,"Track unavailable · Choose New track"); return }
+    if track != 0u64 && mix_find(s,track) >= s.song.tracks.len() { toast(mut s,"That track is gone. Choose New track"); return }
     let dest = if track != 0u64 { ",\"track\":$track" } else { "" }
     send(mut s,"{\"generation\":${generation},\"action\":\"take\",\"step\":\"keep\",\"id\":9001${dest}}")
     s.sh.reveal = true
@@ -92,7 +92,7 @@ pub fn devices_take(mut s: Studio, bytes: [u8]) {
         s.dev.state = move d
         if s.dev.list != 0u64 { device_reveal(mut s) }
     } catch {
-        std.json.Bad { expected, .. } => { toast(mut s,"Unrecognized device data · ${expected}"); s.error = true }
+        std.json.Bad { expected, .. } => { toast(mut s,"Unrecognized device data. Expected ${expected}"); s.error = true }
     }
 }
 
@@ -308,7 +308,7 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
     if !compact { icon(mut p,I_SOUND,x+9.0,a.y+24.0,PEACH,18.0) }
     let left = x+(if compact { 0.0 } else { 28.0 })
     text(mut p,r(left,a.y+11.0,midi.x-left-4.0,26.0),"Sound and MIDI",WHITE,if compact { 14.0 } else { 16.0 },2)
-    midi_button(mut p,midi,"MIDI & Learn",A_MIDI,0,"Keyboard, controller mappings and MIDI output · Ctrl+I")
+    midi_button(mut p,midi,"MIDI & Learn",A_MIDI,0,"Keyboard, controller mappings and MIDI output",false,MINT,"Ctrl+I")
     chip(mut p,close,A_DEV_CLOSE,I_CLOSE,"Close",DIM,false,14.0)
     if focus == 9u64 { focus_ring(mut p,midi) }
     if focus == 10u64 { focus_ring(mut p,close) }
@@ -405,7 +405,7 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
         if selected {
             let b = r(x+size+6.0,y,a.x+a.w-x-size-16.0,32.0)
             button(mut p,b,s.song.tracks[i].name,true,color(s.song.tracks[i].color))
-            hit(mut p,b,act,"Add to ${s.song.tracks[i].name} · Keep existing clips",s.dev.mic_track)
+            hit(mut p,b,act,"Add to ${s.song.tracks[i].name}",s.dev.mic_track,"Existing clips stay")
         }
         p.overlay = false
         return true

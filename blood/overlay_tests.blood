@@ -1,0 +1,190 @@
+namespace cadence
+
+fn overlay_paint(s: Studio) -> Paint {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    hit(mut p,r(0.0,100.0,60.0,60.0),A_PANEL)
+    p
+}
+
+fn overlay_menu(mut s: Studio) {
+    let items: Vec<Item> = [item("Fit",A_FIT)]
+    menu(mut s,600.0,200.0,move items)
+}
+
+/// One of every transient layer the shell can open.
+fn overlay_case(mut s: Studio, layer: u32) {
+    match layer {
+        OV_ROLL_MENU => s.roll.menu = 1
+        OV_IDEAS => s.idea.open = true
+        OV_DEVICES => s.dev.open = true
+        OV_DEVICE_LIST => { s.dev.open = true; s.dev.list = 1 }
+        OV_MIDI => { s.dev.open = true; s.dev.midi.open = true }
+        OV_KEYS => s.keys.on = true
+        OV_SHOP => s.shop.open = true
+        OV_MIX => { s.mix.x = 640.0; s.mix.y = 300.0; mix_open(mut s,MO_INSERT,0) }
+        OV_MENU => overlay_menu(mut s)
+        OV_TEMPO => { s.sh.tempo = true; s.sh.menu_x = 900.0 }
+        OV_PALETTE => { s.sh.palette = true; field_open(mut s,F_FIND,0,"") }
+        OV_SKETCH => sketch_open(mut s)
+        OV_HELP => s.sh.help = true
+        OV_RENAME => field_open(mut s,F_LENGTH,0,"64")
+        OV_FILES => files_open(mut s,"export")
+        OV_TAKES => s.modal = "takes"
+        _ => {}
+    }
+}
+
+test "A press outside any transient layer closes it and reaches nothing beneath" {
+    for layer in OV_ROLL_MENU..OV_GUARD {
+        for button in [0u32,1u32,2u32] {
+            let s = Studio { width: 1280.0, height: 800.0 }
+            let p = overlay_paint(s)
+            overlay_case(mut s,layer)
+            let l = layout(s)
+            assert overlay_top(s,l) == layer
+            let open = s.sh.panel_open
+            input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0, button })
+            input(mut s,p,Input { kind: UP, x: 30.0, y: 130.0, button })
+            assert overlay_top(s,layout(s)) == OV_NONE
+            assert s.sh.panel_open == open && s.sh.drag.kind == D_NONE && s.sh.menu.len() == 0u64 && s.sh.eaten
+        }
+    }
+}
+
+test "A press inside a layer stays with it" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    let p = overlay_paint(s)
+    s.idea.open = true
+    let a = ideas_rect(s,layout(s))
+    input(mut s,p,Input { kind: DOWN, x: a.x+a.w*0.5, y: a.y+a.h-4.0 })
+    assert s.idea.open
+    overlay_menu(mut s)
+    let m = menu_rect(s)
+    input(mut s,p,Input { kind: DOWN, x: m.x+2.0, y: m.y+2.0, button: 1 })
+    assert s.sh.menu.len() == 1u64 && s.idea.open
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert s.sh.menu.len() == 0u64 && s.idea.open
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert !s.idea.open && s.sh.eaten
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0, double: true })
+    assert s.sh.panel_open != true && !s.sh.eaten
+    s.sh.help = true
+    let h = help_rect(s)
+    input(mut s,p,Input { kind: DOWN, x: h.x+h.w*0.5, y: h.y+h.h*0.5 })
+    assert s.sh.help
+    input(mut s,p,Input { kind: DOWN, x: h.x+h.w*0.5, y: h.y+h.h+4.0 })
+    assert !s.sh.help
+}
+
+test "Escape closes one layer at a time" {
+    for layer in OV_ROLL_MENU..OV_GUARD {
+        let s = Studio { width: 1280.0, height: 800.0 }
+        let p = overlay_paint(s)
+        overlay_case(mut s,layer)
+        input(mut s,p,Input { kind: KEY, key: ESC })
+        let left = overlay_top(s,layout(s))
+        assert left == OV_NONE || layer == OV_DEVICE_LIST && left == OV_DEVICES
+    }
+    let s = Studio { width: 1280.0, height: 800.0 }
+    let p = overlay_paint(s)
+    s.idea.open = true
+    overlay_menu(mut s)
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert s.sh.menu.len() == 0u64 && s.idea.open
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert !s.idea.open
+}
+
+test "Closing from the keyboard returns focus to the control that opened the layer" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    hit(mut p,r(10.0,8.0,32.0,32.0),A_MENU)
+    hit(mut p,r(1100.0,8.0,60.0,32.0),A_IDEAS)
+    let tab = Input { kind: KEY, key: TAB }
+    input(mut s,p,tab)
+    assert s.sh.nav.id == A_MENU
+    input(mut s,p,Input { kind: KEY, key: ENTER })
+    assert s.sh.menu.len() > 0u64
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert s.sh.menu.len() == 0u64 && s.sh.nav.id == A_MENU
+    input(mut s,p,tab)
+    assert s.sh.nav.id == A_IDEAS
+    input(mut s,p,Input { kind: KEY, key: ENTER })
+    assert s.idea.open
+    s.sh.nav = FocusStop {}
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert !s.idea.open && s.sh.nav.id == A_IDEAS && s.sh.openers.len() == 0u64
+    input(mut s,p,Input { kind: KEY, key: ENTER })
+    assert s.idea.open
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert !s.idea.open && s.sh.nav.kind == 0u32 && s.sh.resume.id == A_IDEAS
+    input(mut s,p,tab)
+    assert s.sh.nav.id == A_IDEAS && s.sh.resume.kind == 0u32
+    input(mut s,p,Input { kind: DOWN, x: 1120.0, y: 20.0 })
+    assert s.idea.open
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert !s.idea.open && s.sh.nav.kind == 0u32 && s.sh.resume.id == A_IDEAS
+    input(mut s,p,Input { kind: KEY, key: 32, ch: 32 })
+    assert !s.idea.open
+    input(mut s,p,Input { kind: KEY, key: TAB, shift: true })
+    assert s.sh.nav.id == A_IDEAS
+}
+
+test "Typed names, running work and the save question survive a stray press" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    let p = overlay_paint(s)
+    files_open(mut s,"save_as")
+    input(mut s,p,Input { kind: KEY, key: 120, ch: 120 })
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert s.modal == "save_as"
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert s.modal == ""
+    files_open(mut s,"open")
+    input(mut s,p,Input { kind: KEY, key: 120, ch: 120 })
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert s.modal == ""
+    s.mix.x = 640.0
+    s.mix.y = 300.0
+    mix_open(mut s,MO_CHAIN_SAVE,0)
+    input(mut s,p,Input { kind: KEY, key: 98, ch: 98 })
+    assert s.mix.pop == MO_CHAIN_SAVE
+    assert s.mix.name == "b"
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert s.mix.pop == MO_CHAIN_SAVE && s.mix.name == "b"
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert s.mix.pop == 0u32
+    s.sh.guard = "quit"
+    input(mut s,p,Input { kind: DOWN, x: 30.0, y: 130.0 })
+    assert s.sh.guard == "quit" && s.sh.panel_open
+}
+
+test "Wheels and hovers outside a card do not reach what lies beneath" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    s.song.length = 512.0
+    let p = overlay_paint(s)
+    s.sh.fit = false
+    s.idea.open = true
+    let start = s.sh.start
+    input(mut s,p,Input { kind: WHEEL, x: 500.0, y: 200.0, dy: 120.0 })
+    assert s.sh.start == start && s.idea.open
+    s.roll.menu = 1
+    s.idea.open = false
+    input(mut s,p,Input { kind: WHEEL, x: 500.0, y: 200.0, dy: 120.0 })
+    assert s.sh.start == start && s.roll.menu == 1u32
+}
+
+test "Shortcuts still work under a card while text layers keep their keys" {
+    let s = Studio { width: 1280.0, height: 800.0, connected: true }
+    let p = overlay_paint(s)
+    s.idea.open = true
+    input(mut s,p,Input { kind: KEY, key: 32, ch: 32 })
+    assert s.outbox.len() == 1u64 && s.outbox[0].contains("play") && s.idea.open
+    input(mut s,p,Input { kind: KEY, key: 50, ctrl: true })
+    assert s.tab == 1u32 && s.idea.open
+    input(mut s,p,Input { kind: KEY, key: 112, ctrl: true })
+    assert s.sh.palette
+    input(mut s,p,Input { kind: KEY, key: 109, ch: 109 })
+    assert s.sh.field.text == "m" && s.outbox.len() == 1u64
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert !s.sh.palette && s.idea.open
+}

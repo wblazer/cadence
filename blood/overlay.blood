@@ -1,0 +1,204 @@
+namespace cadence
+
+// Transient layers, bottom to top in paint order. Each one closes on Escape or on a press outside it.
+pub const OV_NONE: u32 = 0
+pub const OV_ROLL_MENU: u32 = 1
+pub const OV_IDEAS: u32 = 2
+pub const OV_DEVICES: u32 = 3
+pub const OV_DEVICE_LIST: u32 = 4
+pub const OV_MIDI: u32 = 5
+pub const OV_KEYS: u32 = 6
+pub const OV_SHOP: u32 = 7
+pub const OV_MIX: u32 = 8
+pub const OV_MENU: u32 = 9
+pub const OV_TEMPO: u32 = 10
+pub const OV_PALETTE: u32 = 11
+pub const OV_SKETCH: u32 = 12
+pub const OV_HELP: u32 = 13
+pub const OV_RENAME: u32 = 14
+pub const OV_FILES: u32 = 15
+pub const OV_TAKES: u32 = 16
+pub const OV_GUARD: u32 = 17
+
+/// The control that opened a layer, and whether the keyboard opened it.
+@derive(Copy)
+pub struct Opener { layer: u32 = 0, stop: FocusStop = FocusStop {}, keyboard: bool = false }
+
+fn roll_menu_shown(s: Studio, l: Layout) -> bool {
+    s.roll.menu != 0u32 && l.panel.h > 0.0 && (s.tab == 0u32 || s.tab == 3u32) && !grid_shown(s)
+}
+
+/// Whether one layer is open, whatever lies above it.
+fn overlay_open(s: Studio, l: Layout, layer: u32) -> bool {
+    match layer {
+        OV_ROLL_MENU => roll_menu_shown(s,l)
+        OV_IDEAS => s.idea.open && !grid_shown(s)
+        OV_DEVICES => s.dev.open && !s.dev.midi.open
+        OV_DEVICE_LIST => s.dev.open && !s.dev.midi.open && s.dev.list != 0u64
+        OV_MIDI => s.dev.open && s.dev.midi.open
+        OV_KEYS => keys_shown(s) && !s.dev.open
+        OV_SHOP => s.shop.open
+        OV_MIX => mix_modal(s)
+        OV_MENU => s.sh.menu.len() > 0u64
+        OV_TEMPO => s.sh.tempo
+        OV_PALETTE => s.sh.palette
+        OV_SKETCH => s.sh.field.kind == F_SKETCH
+        OV_HELP => s.sh.help
+        OV_RENAME => rename_card(s,l)
+        OV_FILES => s.modal != "" && s.modal != "takes"
+        OV_TAKES => s.modal == "takes"
+        OV_GUARD => s.sh.guard != ""
+        _ => false
+    }
+}
+
+/// The layer that takes the next press or Escape.
+fn overlay_top(s: Studio, l: Layout) -> u32 {
+    let k = OV_GUARD
+    while k > OV_NONE {
+        if overlay_open(s,l,k) { return k }
+        k -= 1
+    }
+    OV_NONE
+}
+
+/// Whether a point lies on the layer itself rather than outside it.
+fn overlay_inside(s: Studio, l: Layout, layer: u32, x: f32, y: f32) -> bool {
+    let whole = r(0.0,0.0,s.width,s.height)
+    match layer {
+        OV_ROLL_MENU => inside(edit_rect(s,l),x,y)
+        OV_IDEAS => inside(ideas_rect(s,l),x,y)
+        OV_DEVICES => inside(devices_rect(s,l),x,y)
+        OV_DEVICE_LIST => inside(device_options(s,devices_rect(s,l)).0,x,y)
+        OV_MIDI => inside(devices_rect(s,l),x,y)
+        OV_KEYS => inside(keys_rect(s,l),x,y)
+        OV_SHOP => inside(shop_rect(s),x,y)
+        OV_MIX => inside(mix_pop_rect(s,whole),x,y)
+        OV_MENU => inside(menu_rect(s),x,y)
+        OV_TEMPO => inside(tempo_rect(s,l),x,y)
+        OV_PALETTE => inside(palette_rect(s,std.num.min(results(s).len(),palette_room(s))),x,y)
+        OV_SKETCH => inside(sketch_rect(s),x,y)
+        OV_HELP => inside(help_rect(s),x,y)
+        OV_RENAME => inside(rename_rect(s),x,y)
+        OV_FILES => inside(files_panel(s,whole),x,y)
+        OV_TAKES => s.takes.sheet.open && inside(takes_plan(s,whole).card,x,y)
+        _ => false
+    }
+}
+
+/// A name typed into a popover that has not been made yet.
+fn mix_typed(s: Studio) -> bool {
+    let named = s.mix.pop == MO_GROUP || s.mix.pop == MO_CHANNEL || s.mix.pop == MO_SAVE || s.mix.pop == MO_CHAIN_SAVE
+    named && s.mix.name != s.mix.name_was
+}
+
+/// Unfinished work survives a stray press; Escape or Cancel still leaves.
+fn overlay_holds(s: Studio, layer: u32) -> bool {
+    match layer {
+        OV_GUARD => true
+        OV_FILES => s.files.typed || s.files.op != FILES_Q_NONE || s.files.ask != FILES_ASK_NONE
+        OV_TAKES => takes_recording(s) || s.takes.mode == TAKES_ASK || s.takes.mode == TAKES_PUNCH
+        OV_MIX => mix_typed(s)
+        OV_SHOP => s.shop.busy
+        OV_SKETCH => s.sketch.pending && s.connected
+        OV_KEYS => s.live.recording
+        _ => false
+    }
+}
+
+/// Closes exactly one layer, as its own Close or Cancel would.
+fn overlay_close(mut s: Studio, layer: u32) {
+    match layer {
+        OV_ROLL_MENU => s.roll.menu = 0
+        OV_IDEAS => s.idea.open = false
+        OV_DEVICES => { s.dev.open = false; s.dev.list = 0 }
+        OV_DEVICE_LIST => s.dev.list = 0
+        OV_MIDI => { s.dev.open = false; midi_close(mut s) }
+        OV_KEYS => { let _ = keys_act(mut s,A_KEYS,0) }
+        OV_SHOP => { let _ = shop_act(mut s,A_SHOP_BACK) }
+        OV_MIX => { s.mix.back = 0; mix_close(mut s) }
+        OV_SKETCH => { s.sketch.draft = s.sh.field.text.clone(); s.sh.clipboard = 0; dismiss(mut s) }
+        OV_RENAME => field_commit(mut s)
+        OV_FILES => files_do(mut s,r(0.0,0.0,s.width,s.height),FILES_A_CLOSE,0)
+        OV_TAKES => takes_close(mut s)
+        OV_GUARD => {}
+        _ => dismiss(mut s)
+    }
+}
+
+/// The front door for transient layers. A press outside the top layer closes it and goes no further;
+/// so does a wheel or hover over what lies beneath. Escape closes the top layer, except where the
+/// layer has its own steps to back out of first.
+fn overlay_input(mut s: Studio, l: Layout, e: Input) -> bool {
+    let top = overlay_top(s,l)
+    if top == OV_NONE || top == OV_GUARD { return false }
+    let held = s.sh.drag.kind != D_NONE && s.sh.drag.settle == 0u64 || s.roll.g.kind != 0u32 || s.mix.drag
+    if e.kind == DOWN {
+        if top == OV_ROLL_MENU && !held && s.roll.menu != 4u32 {
+            let v = roll_view(s,edit_rect(s,l))
+            for b in roll_menu(s,v) {
+                if b.id != 0u32 && inside(b.a,e.x,e.y) {
+                    if e.button == 0u32 { roll_press(mut s,v,b.id) }
+                    return true
+                }
+            }
+            s.roll.menu = 0
+            s.sh.eaten = true
+            return true
+        }
+        if held || overlay_inside(s,l,top,e.x,e.y) { return false }
+        if top == OV_DEVICE_LIST && !overlay_inside(s,l,OV_DEVICES,e.x,e.y) { top = OV_DEVICES }
+        if !overlay_holds(s,top) { overlay_close(mut s,top) }
+        s.sh.eaten = true
+        return true
+    }
+    if e.kind == WHEEL {
+        if top == OV_FILES || top == OV_TAKES || top == OV_MIX || top == OV_PALETTE { return false }
+        return !overlay_inside(s,l,top,e.x,e.y)
+    }
+    if e.kind == MOVE { return !held && (top == OV_IDEAS || top == OV_MIDI) && !overlay_inside(s,l,top,e.x,e.y) }
+    if e.kind == KEY && e.key == ESC && !e.repeat {
+        if held || top >= OV_RENAME || top == OV_MIX || top == OV_DEVICES || top == OV_DEVICE_LIST || top == OV_SKETCH || top == OV_KEYS { return false }
+        s.sh.nav = FocusStop {}
+        overlay_close(mut s,top)
+        return true
+    }
+    false
+}
+
+fn overlay_known(s: Studio, layer: u32) -> bool {
+    for o in s.sh.openers { if o.layer == layer { return true } }
+    false
+}
+
+/// The focus stop under the pointer: the control a click opened something from.
+fn stop_at(p: Paint, x: f32, y: f32) -> FocusStop {
+    let i = p.stops.len()
+    while i > 0u64 {
+        i -= 1
+        if inside(p.stops[i].a,x,y) { return p.stops[i] }
+    }
+    FocusStop {}
+}
+
+/// Remembers who opened each layer and hands focus back when it closes. Closing from the keyboard
+/// what the keyboard opened restores the focus ring at once; any other close waits for the next Tab.
+fn overlay_settle(mut s: Studio, p: Paint, l: Layout, was: u32, nav: FocusStop, e: Input) {
+    let closed = Opener {}
+    let kept: Vec<Opener> = []
+    for o in s.sh.openers {
+        if overlay_open(s,l,o.layer) { kept.push(o) } else { closed = o }
+    }
+    s.sh.openers = move kept
+    let top = overlay_top(s,l)
+    if top != OV_NONE && top != was && !overlay_known(s,top) {
+        s.sh.resume = FocusStop {}
+        let from = if e.kind == KEY && nav.kind != 0u32 { Opener { layer: top, stop: nav, keyboard: true } }
+            else if e.kind == DOWN { Opener { layer: top, stop: stop_at(p,e.x,e.y) } }
+            else { Opener { layer: top, stop: closed.stop, keyboard: closed.keyboard } }
+        s.sh.openers.push(from)
+        return
+    }
+    if closed.layer == OV_NONE || closed.stop.kind == 0u32 || s.sh.nav.kind != 0u32 { return }
+    if e.kind == KEY && closed.keyboard { s.sh.nav = closed.stop } else { s.sh.resume = closed.stop }
+}

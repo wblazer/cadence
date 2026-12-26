@@ -167,11 +167,11 @@ fn roll_wave(s: Studio, a: ui.Rect) -> RollWave {
         v0 = s.roll.trial.v0
         v1 = s.roll.trial.v1
     }
-    let deck: f32 = if !s.roll.deck { 0.0 } else if a.w >= 940.0 { 36.0 } else { 68.0 }
-    let top = a.y + 36.0 + deck
+    let deck: f32 = if !s.roll.deck { 0.0 } else if a.w >= 940.0 { 40.0 } else { 74.0 }
+    let top = a.y + 40.0 + deck
     RollWave {
-        t, c, bar: r(a.x,a.y,a.w,36.0), deck: r(a.x,a.y + 36.0,a.w,deck), ruler: r(a.x + 12.0,top,a.w - 24.0,22.0)
-        wave: r(a.x + 12.0,top + 26.0,a.w - 24.0,maxf(1.0,a.h - 74.0 - deck))
+        t, c, bar: r(a.x,a.y,a.w,40.0), deck: r(a.x,a.y + 40.0,a.w,deck), ruler: r(a.x + 12.0,top,a.w - 24.0,ROLL_RULER)
+        wave: r(a.x + 12.0,top + ROLL_RULER + 4.0,a.w - 24.0,maxf(1.0,a.h - 80.0 - deck))
         clip: info, start, length, begin, seconds, before, after, v0, v1, from, to, slip, known
     }
 }
@@ -306,33 +306,33 @@ fn roll_wave_hidden(v: RollWave) -> bool { v.before + v.after > 0.0 }
 fn roll_wave_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
     let x = v.bar.x + 8.0
-    let y = v.bar.y + 5.0
+    let y = v.bar.y + 6.0
     let tiny = v.bar.w < 392.0
     let compact = v.bar.w < 592.0
     let reverse = if tiny { 35.0 } else if compact { 41.0 } else { 66.0 }
-    out.push(RollButton { id: 90, a: r(x,y,reverse,26.0), label: if compact { "Rev" } else { "Reverse" }, on: v.clip.reverse })
+    out.push(RollButton { id: 90, a: r(x,y,reverse,ROLL_CONTROL), label: if compact { "Rev" } else { "Reverse" }, on: v.clip.reverse })
     x += reverse+4.0
     let speed = if s.roll.g.kind == ROLL_SPEED { s.roll.level.to_f64() } else { v.clip.speed }
     let speed_w = if tiny { 60.0 } else if compact { 72.0 } else { 104.0 }
-    out.push(RollButton { select: true, id: 91, a: r(x,y,speed_w,26.0), label: if compact { "${roll_speed_name(speed)}" } else { "Speed ${roll_speed_name(speed)}" }, on: s.roll.menu == 4u32 || speed != 1.0 })
+    out.push(RollButton { select: true, id: 91, a: r(x,y,speed_w,ROLL_CONTROL), label: if compact { "${roll_speed_name(speed)}" } else { "Speed ${roll_speed_name(speed)}" }, on: s.roll.menu == 4u32 || speed != 1.0 })
     x += speed_w+4.0
     let wide = v.bar.w >= 640.0
     let stretch = if wide { 112.0 } else if tiny { 53.0 } else { 64.0 }
-    out.push(RollButton { id: 96, a: r(x,y,stretch,26.0), label: if wide { "Stretch & pitch" } else { "Stretch" }, on: s.roll.deck && !s.roll.tune.open })
+    out.push(RollButton { id: 96, a: r(x,y,stretch,ROLL_CONTROL), label: if wide { "Stretch & pitch" } else { "Stretch" }, on: s.roll.deck && !s.roll.tune.open })
     x += stretch+4.0
     let tune = if tiny { 40.0 } else { 52.0 }
-    out.push(RollButton { id: 99, a: r(x,y,tune,26.0), label: "Tune", on: s.roll.deck && s.roll.tune.open })
+    out.push(RollButton { id: 99, a: r(x,y,tune,ROLL_CONTROL), label: "Tune", on: s.roll.deck && s.roll.tune.open })
     x += tune+4.0
     let slice = if tiny { 48.0 } else if compact { 60.0 } else { 96.0 }
-    out.push(RollButton { id: 100, a: r(x,y,slice,26.0), label: if compact { "Chop" } else { "Slice to Chop" } })
+    out.push(RollButton { id: 100, a: r(x,y,slice,ROLL_CONTROL), label: if compact { "Chop" } else { "Slice to Chop" } })
     x += slice+4.0
     let split = if tiny { 40.0 } else { 46.0 }
-    out.push(RollButton { id: 94, a: r(x,y,split,26.0), label: "Split" })
+    out.push(RollButton { id: 94, a: r(x,y,split,ROLL_CONTROL), label: "Split" })
     x += split+4.0
-    if v.bar.w >= 480.0 { let width = if compact { 50.0 } else { 62.0 }; out.push(RollButton { id: 95, a: r(x,y,width,26.0), label: "Reset" }); x += width+4.0 }
-    if ROLL_TAKES && v.bar.w >= 432.0 { out.push(RollButton { id: 98, a: r(x,y,54.0,26.0), label: "Takes" }); x += 58.0 }
+    if v.bar.w >= 480.0 { let width = if compact { 50.0 } else { 62.0 }; out.push(RollButton { id: 95, a: r(x,y,width,ROLL_CONTROL), label: "Reset" }); x += width+4.0 }
+    if ROLL_TAKES && v.bar.w >= 432.0 { out.push(RollButton { id: 98, a: r(x,y,54.0,ROLL_CONTROL), label: "Takes" }); x += 58.0 }
     if roll_wave_hidden(v) && !s.roll.deck && v.bar.x+v.bar.w-x >= 98.0 {
-        out.push(RollButton { id: 97, a: r(v.bar.x + v.bar.w - 98.0,y,90.0,26.0), label: "Whole file", on: s.roll.whole })
+        out.push(RollButton { id: 97, a: r(v.bar.x + v.bar.w - 98.0,y,90.0,ROLL_CONTROL), label: "Whole file", on: s.roll.whole })
     }
     out
 }
@@ -363,19 +363,20 @@ fn roll_wave_menu(s: Studio, v: RollWave) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
     if s.roll.menu != 4u32 { return out }
     let x = v.bar.x + minf(v.bar.w-260.0,if v.bar.w < 592.0 { 48.0 } else { 78.0 })
-    let y = v.bar.y + 34.0
-    out.push(RollButton { id: 0, a: r(x,y,252.0,69.0), label: "" })
+    let y = v.bar.y + 38.0
+    out.push(RollButton { id: 0, a: r(x,y,252.0,76.0), label: "" })
+    out.push(roll_group(r(x + 6.0,y + 6.0,240.0,28.0)))
     for i in 0u64..5u64 {
         let speed = match i { 0 => 0.25f64, 1 => 0.5f64, 2 => 1.0f64, 3 => 2.0f64, _ => 4.0f64 }
         let name = match i { 0 => "¼×", 1 => "½×", 2 => "1×", 3 => "2×", _ => "4×" }
-        out.push(RollButton { id: 110u32 + i.to_u32(), a: r(x + 6.0 + i.to_f32() * 48.5,y + 6.0,46.0,27.0), label: name, on: v.clip.speed == speed })
+        out.push(RollButton { id: 110u32 + i.to_u32(), a: r(x + 6.0 + i.to_f32() * 48.0,y + 6.0,48.0,28.0), label: name, on: v.clip.speed == speed })
     }
     let (name,speed) = roll_fit_bars(s,v)
     let there = (speed / v.clip.speed - 1.0).to_f32()
     let label = if roll_abs(there) < 0.0002 { "Already fits ${name}" }
         else if speed < 0.25 || speed > 4.0 { "Too far from ${name} to fit" }
-        else { "Tape fit to ${name} · ${roll_speed_name((speed * 1000.0).round() / 1000.0)}" }
-    out.push(RollButton { id: 115, a: r(x + 6.0,y + 36.0,240.0,27.0), label: move label })
+        else { "Tape fit to ${name} at ${roll_speed_name((speed * 1000.0).round() / 1000.0)}" }
+    out.push(RollButton { id: 115, a: r(x + 6.0,y + 42.0,240.0,28.0), label: move label })
     out
 }
 
@@ -628,54 +629,54 @@ fn roll_time_text(seconds: f32) -> str {
     if seconds < 1.0 { "${roll_round(seconds * 1000.0,0u64)} ms" } else { "${roll_round(seconds,2u64)} s" }
 }
 
-fn roll_audio_status(p: Paint, s: Studio, v: RollWave) -> str {
+fn roll_audio_status(p: Paint, s: Studio, v: RollWave) -> (str,str) {
     let g = s.roll.g.kind
     let long = roll_time_text((v.to - v.from).to_f32())
-    if g == ROLL_GAIN { return "Gain ${db(v.clip.gain)}" }
-    if g == ROLL_FADE_IN { return "Fade in ${roll_time_text(v.clip.fade_in)}" }
-    if g == ROLL_FADE_OUT { return "Fade out ${roll_time_text(v.clip.fade_out)}" }
+    if g == ROLL_GAIN { return ("Gain ${db(v.clip.gain)}","") }
+    if g == ROLL_FADE_IN { return ("Fade in ${roll_time_text(v.clip.fade_in)}","") }
+    if g == ROLL_FADE_OUT { return ("Fade out ${roll_time_text(v.clip.fade_out)}","") }
     if g == ROLL_IN || g == ROLL_OUT {
         let edge = roll_stamp(s,roll_secs_beat(s,v.begin + if g == ROLL_IN { v.from } else { v.to }).to_f32())
-        return "${if g == ROLL_IN { "Start" } else { "End" }} ${edge} · ${long} long"
+        return ("${if g == ROLL_IN { "Start" } else { "End" }} ${edge}","${long} long")
     }
-    if g == ROLL_SLIP { return "Slip ${if v.slip < 0.0 { "−" } else { "+" }}${roll_time_text(roll_abs(v.slip.to_f32()))}" }
-    if g == ROLL_SPEED { return "${roll_time_text((v.seconds * v.clip.speed / s.roll.level.to_f64()).to_f32())} long · pitch follows, like tape" }
+    if g == ROLL_SLIP { return ("Slip ${if v.slip < 0.0 { "−" } else { "+" }}${roll_time_text(roll_abs(v.slip.to_f32()))}","") }
+    if g == ROLL_SPEED { return ("${roll_time_text((v.seconds * v.clip.speed / s.roll.level.to_f64()).to_f32())} long","Pitch follows, like tape") }
     if s.roll.menu == 0u32 && g == 0u32 {
         for b in roll_wave_buttons(s,v) {
             if !hot(p,b.a) { continue }
             return match b.id {
-                90 => "Play the sound backwards"
-                91 => "Drag to change speed and pitch together · Click for choices"
-                94 => "Split at the playhead"
-                95 => "Full clip · Reset trims, speed, gain, fades and reverse"
-                96 => "Fit bars without changing pitch, or change pitch alone"
-                97 => "Show the trimmed-away parts of the recording"
-                98 => "Loop takes, punch in and combine phrases"
-                99 => if v.bar.w < 860.0 { "Solo pitch correction" } else { "Offline pitch correction · One voice or instrument" }
-                100 => "Slice the dry clip to a new Chop track · Up to 8 pads"
-                _ => ""
+                90 => ("Play the sound backwards","")
+                91 => ("Drag to change speed and pitch together","Click for choices")
+                94 => ("Split at the playhead","")
+                95 => ("Full clip","Reset trims, speed, gain, fades and reverse")
+                96 => ("Fit bars without changing pitch, or change pitch alone","")
+                97 => ("Show the trimmed-away parts of the recording","")
+                98 => ("Loop takes, punch in and combine phrases","")
+                99 => if v.bar.w < 860.0 { ("Solo pitch correction","") } else { ("Offline pitch correction","One voice or instrument") }
+                100 => ("Slice the dry clip to a new Chop track","Up to 8 pads")
+                _ => ("","")
             }
         }
-        if s.roll.deck && roll_deck_musical(s) && s.roll.pins.len() > 0u64 && hot(p,v.wave) { return "Double-click a pin to remove it · Ctrl ignores the grid" }
+        if s.roll.deck && roll_deck_musical(s) && s.roll.pins.len() > 0u64 && hot(p,v.wave) { return ("Double-click a pin to remove it","Ctrl ignores the grid") }
         let over = if s.roll.deck && roll_deck_musical(s) { 0u32 } else { roll_wave_grab(v,p.mx,p.my,false) }
-        if over == ROLL_IN || over == ROLL_OUT { return "Drag to trim · Ctrl ignores the grid · Double-click for all of it" }
-        if over == ROLL_FADE_IN || over == ROLL_FADE_OUT { return "Drag to fade · Double-click removes it" }
-        if over == ROLL_GAIN { return "Drag for gain · Double-click for 0 dB" }
-        if over == ROLL_SLIP { return "Drag to move the sound inside the clip" }
+        if over == ROLL_IN || over == ROLL_OUT { return ("Drag to trim","Ctrl ignores the grid, double-click for all of it") }
+        if over == ROLL_FADE_IN || over == ROLL_FADE_OUT { return ("Drag to fade","Double-click removes it") }
+        if over == ROLL_GAIN { return ("Drag for gain","Double-click for 0 dB") }
+        if over == ROLL_SLIP { return ("Drag to move the sound inside the clip","") }
     }
     if s.roll.tune.open {
-        if v.bar.w < 860.0 { return "One voice · Offline" }
-        if roll_tune_drag(g) { return "Shift for fine · Right-click to reset" }
+        if v.bar.w < 860.0 { return ("One voice","Offline") }
+        if roll_tune_drag(g) { return ("Shift for fine","Right-click to reset") }
         for b in roll_tune_buttons(s,v) {
             if !hot(p,b.a) { continue }
-            if b.id == 142u32 { return "Low 65–350 Hz · High 140–1000 Hz · Wide 65–1000 Hz" }
-            if b.id == 143u32 { return "100% corrects fully to the target" }
-            if b.id == 144u32 { return "Shorter times snap to pitch faster" }
-            if b.id == 145u32 { return "Keep the original pitch fluctuations" }
+            if b.id == 142u32 { return ("Low 65–350 Hz, High 140–1000 Hz, Wide 65–1000 Hz","") }
+            if b.id == 143u32 { return ("100% corrects fully to the target","") }
+            if b.id == 144u32 { return ("Shorter times snap to pitch faster","") }
+            if b.id == 145u32 { return ("Keep the original pitch fluctuations","") }
         }
-        return "Offline · One voice or instrument"
+        return ("Offline","One voice or instrument")
     }
-    "${s.song.tracks[v.t].clips[v.c].name} · ${long} · ${db(v.clip.gain)}"
+    (s.song.tracks[v.t].clips[v.c].name.clone(),"${long}  ${db(v.clip.gain)}")
 }
 
 fn draw_roll_audio(mut p: Paint, s: Studio, a: ui.Rect) {
@@ -686,14 +687,15 @@ fn draw_roll_audio(mut p: Paint, s: Studio, a: ui.Rect) {
     let left = v.bar.x + 8.0
     let right = v.bar.x + v.bar.w - 12.0
     for b in buttons { if b.id == 97u32 { right = b.a.x - 10.0 } else { left = maxf(left,b.a.x + b.a.w) } }
-    if right - left > 90.0 { text(mut p,r(left + 12.0,v.bar.y,right - left - 12.0,v.bar.h),roll_audio_status(p,s,v),DIM,12.0,0,2) }
+    if right - left > 90.0 { let (lead,rest) = roll_audio_status(p,s,v); text_pair(mut p,r(left + 12.0,v.bar.y,right - left - 12.0,v.bar.h),lead,rest,if rest == "" { DIM } else { LABEL },DIM,12.0,0,2) }
     roll_paint_buttons(mut p,buttons,tint)
     if s.roll.deck { draw_roll_deck(mut p,s,v,tint) }
     draw_roll_wave_ruler(mut p,s,v,a)
     fill(mut p,v.wave,0x1a1a1f,5.0)
     let n = s.song.tracks[v.t].clips[v.c].peaks.len()
     if s.roll.file.source == v.clip.source && !s.roll.file.online {
-        text(mut p,v.wave,"Missing audio · ${s.roll.file.name} · Import the original file to relink it",RED,13.0,0,1)
+        text(mut p,r(v.wave.x,v.wave.y,v.wave.w,v.wave.h*0.5-2.0),"Missing audio",RED,14.0,2,1)
+        text(mut p,r(v.wave.x,v.wave.y+v.wave.h*0.5+2.0,v.wave.w,20.0),"Import the original ${s.roll.file.name} to relink it",DIM,12.0,0,1)
         return
     }
     if n == 0u64 && !v.known { text(mut p,v.wave,"No waveform available for this clip",DIM,13.0,0,1); return }

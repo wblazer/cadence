@@ -74,7 +74,7 @@ fn draw_side(mut p: Paint, s: Studio, l: Layout) {
     control_face(mut p,b)
     icon(mut p,I_MIXER,b.x+b.w*0.5-42.0,b.y+15.0,0xd4d3db,13.0)
     text(mut p,r(b.x+b.w*0.5-28.0,b.y,90.0,30.0),"Edit sound",WHITE,13.0,2)
-    hit(mut p,b,A_TAB,"Shape this sound, its modulation and effects · Ctrl+3",2)
+    hit(mut p,b,A_TAB,"Shape this sound, its modulation and effects",2,"Ctrl+3")
     p.clip = r(l.panel.x,l.panel.y,l.panel.w,l.panel.h)
     fill(mut p,r(a.x+a.w,a.y,1.0,a.h),RULE)
 }

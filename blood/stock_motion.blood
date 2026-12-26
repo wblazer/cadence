@@ -106,16 +106,17 @@ fn stock_lane_tabs(mut p: Paint, mut h: Vec<MixHit>, s: Studio, e: MixFx, a: ui.
     let lanes = stock_lanes(s,e)
     let d = s.mix.devices[stock_find(s,e.kind)]
     let named = stock_motion(e).key
-    let width = minf(124.0,(a.w+4.0)/lanes.len().to_f32())
+    let width = minf(120.0,a.w/lanes.len().to_f32())
+    segment_track(mut p,r(a.x,a.y,width*lanes.len().to_f32(),28.0))
     for i in 0u64..lanes.len() {
         let lane = lanes[i]
-        let b = r(a.x+i.to_f32()*width,a.y,width-4.0,26.0)
+        let b = r(a.x+i.to_f32()*width,a.y,width,28.0)
         let has = if i == 0u64 { stock_has_curve(e) } else { lane.key == named }
         let pick = if i == 0u64 { 0u64 } else { stock_index(d,lane.key)+1 }
         let on = s.mix.wet.key == lane.key
         let label = if width < 74.0 { stock_lane_short(lane) } else { lane.name.clone() }
-        mix_chip(mut p,mut h,b,label,MA_LANE,0u64,pick,on,LILAC)
-        if has { fill(mut p,r(b.x+6.0,b.y+b.h-2.0,b.w-12.0,2.0),LILAC,1.0) }
+        mix_cell(mut p,mut h,b,label,MA_LANE,0u64,pick,on,LILAC)
+        if has { fill(mut p,r(b.x+8.0,b.y+b.h-4.0,b.w-16.0,2.0),LILAC,1.0) }
     }
 }
 
@@ -129,11 +130,11 @@ fn stock_curve_compact(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) 
     let id = if s.mix.master { 0u64 } else { s.track }
     let e = mix_effects(s,id)[s.mix.fx]
     let count = stock_lanes(s,e).len()
-    let bar = r(a.x+10.0,a.y+5.0,a.w-20.0,26.0)
+    let bar = r(a.x+10.0,a.y+4.0,a.w-20.0,28.0)
     mix_chip(mut p,mut h,r(bar.x,bar.y,84.0,bar.h),"‹ Controls",MA_CURVE)
-    let label = "${s.mix.fx+1} · ${stock_name(s,e.kind)}"
+
     let tabs = if count > 1u64 { minf(bar.w-90.0,109.0*count.to_f32()) } else { 0.0 }
-    if bar.w-tabs > 170.0 { text(mut p,r(bar.x+96.0,bar.y,bar.w-102.0-tabs,bar.h),label,if e.bypass { MUTED } else { WHITE },12.5,2) }
+    if bar.w-tabs > 170.0 { text_pair(mut p,r(bar.x+96.0,bar.y,bar.w-102.0-tabs,bar.h),"${s.mix.fx+1}",stock_name(s,e.kind),MUTED,if e.bypass { MUTED } else { WHITE },12.5,2,0,2) }
     if count > 1u64 { stock_lane_tabs(mut p,mut h,s,e,r(bar.x+bar.w-tabs,bar.y,tabs,bar.h)) }
     stock_curve(mut p,mut h,s,id,s.mix.fx,e,r(bar.x,a.y+35.0,bar.w,a.h-37.0),true)
 }

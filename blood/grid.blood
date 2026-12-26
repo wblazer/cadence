@@ -157,6 +157,7 @@ pub fn grid_close(mut s: Studio) {
     s.circuit.wire = GridJack {}
     s.circuit.dock = GD_BOARD
     s.hint = ""
+    s.hint_keys = ""
 }
 
 fn grid_mode(mut s: Studio, effect: bool) {
@@ -181,6 +182,7 @@ fn grid_fresh(mut s: Studio) {
     s.circuit.nudge = 0
     s.circuit.drag = 0
     s.hint = if s.circuit.open { GRID_HINT } else { "" }
+    s.hint_keys = if s.circuit.open { GRID_HINT_MORE } else { "" }
     grid_load(mut s)
 }
 

@@ -258,3 +258,65 @@ test "dragging a clip edge past the recording stops at its end" {
     let sent = roll_edits(s)
     assert sent.contains("Trim start") && sent.contains("\"offset\":0.0")
 }
+
+fn roll_overlap(a: ui.Rect, b: ui.Rect) -> bool { a.x < b.x+b.w && b.x < a.x+a.w && a.y < b.y+b.h && b.y < a.y+a.h }
+
+test "narrow note bars and lane strips keep whole controls inside the tile" {
+    let s = roll_case()
+    s.roll.lane = 3
+    for w in [320.0f32,420.0,560.0,760.0,1000.0] {
+        for h in [260.0f32,420.0] {
+            let a = r(0.0,400.0,w,h)
+            let v = roll_view(s,a)
+            let list = roll_tools(s,v)
+            list.append_move(roll_tabs(s,v))
+            for i in 0u64..list.len() {
+                let b = list[i].a
+                assert b.h == ROLL_CONTROL
+                assert b.x >= a.x && b.x+b.w <= a.x+a.w
+                assert b.y >= a.y && b.y+b.h <= v.ruler.y || (b.y >= v.tabs.y && b.y+b.h <= v.tabs.y+v.tabs.h)
+                for j in i+1..list.len() { assert !roll_overlap(b,list[j].a) }
+            }
+            assert roll_abs(v.tabs.y - list[list.len()-1].a.y) >= 4.0
+        }
+    }
+    let wide = roll_tabs(s,roll_view(s,r(0.0,400.0,1000.0,340.0)))
+    assert wide[0u64].id == 20u32 && wide[5u64].label == "Pressure"
+    let narrow = roll_tabs(s,roll_view(s,r(0.0,400.0,420.0,340.0)))
+    assert narrow[0u64].select && narrow[0u64].label == "Expression"
+}
+
+test "the lane chooser opens, picks a lane and closes" {
+    let s = roll_case()
+    let a = r(0.0,400.0,420.0,340.0)
+    let v = roll_view(s,a)
+    let pick = roll_tabs(s,v)[0u64].a
+    let _ = roll_input(mut s,a,Input { kind: DOWN, x: pick.x+10.0, y: pick.y+10.0 })
+    let _ = roll_input(mut s,a,Input { kind: UP, x: pick.x+10.0, y: pick.y+10.0 })
+    assert s.roll.menu == 5u32
+    let row = roll_menu(s,roll_view(s,a))[3u64].a
+    let _ = roll_input(mut s,a,Input { kind: DOWN, x: row.x+10.0, y: row.y+10.0 })
+    let _ = roll_input(mut s,a,Input { kind: UP, x: row.x+10.0, y: row.y+10.0 })
+    assert s.roll.lane == 2u32 && s.roll.menu == 0u32
+}
+
+test "roll menus can reach above a short editor without clicking the arrangement" {
+    let s = roll_case()
+    s.sh.drag = Drag {}
+    s.width = 320.0
+    s.height = 360.0
+    let l = layout(s)
+    let a = edit_rect(s,l)
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    for k in [1u32,2u32,3u32,5u32] {
+        s.roll.menu = k
+        let list = roll_menu(s,roll_view(s,a))
+        for b in list {
+            assert b.a.y >= 0.0 && b.a.y+b.a.h <= s.height && b.a.x >= 0.0 && b.a.x+b.a.w <= s.width
+        }
+    }
+    let b = roll_menu(s,roll_view(s,a))[2u64].a
+    assert b.y < a.y
+    input(mut s,p,Input { kind: DOWN, x: b.x+10.0, y: b.y+10.0 })
+    assert s.roll.menu == 0u32 && s.roll.lane == 1u32 && s.sh.drag.kind == D_NONE
+}

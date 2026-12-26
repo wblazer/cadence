@@ -84,7 +84,7 @@ fn history_checkpoint(s: Studio) -> str {
 }
 
 fn history_write(mut s: Studio, generation: u64, body: str) {
-    if generation != s.song.generation { toast(mut s,"Song changed · check History"); return }
+    if generation != s.song.generation { toast(mut s,"Song changed. Check History"); return }
     send(mut s,"{\"generation\":${generation},\"id\":${HISTORY_WRITE},\"action\":\"command\",\"command\":{${body}}}")
 }
 
@@ -167,7 +167,7 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
             let title = history_label(e)
             let fork = e.children.len() > 1u64
             let status = if current { "Current" } else if fork { "${e.children.len()} paths" } else if e.version == h.saved { "Saved" } else if e.children.len() == 0u64 { "Branch" } else if e.parent == h.current { "Next" } else { "" }
-            let name = if e.checkpoint == "" || narrow { title } else { "${title}   ·   ${e.label}" }
+            let edit = if e.checkpoint == "" || narrow { "" } else { e.label.clone() }
             row_fill(mut p,row,current,MINT,hot(p,row))
             let parent = history_parent(h,i)
             if s.sh.history_filter == 0u64 {
@@ -182,9 +182,9 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
             if !compact { text(mut p,r(x+32.0,at,42.0,36.0),"${history_order(h,i)}",if current { MINT } else { DIM },12.0,1) }
             let meta = if narrow { 144.0f32 } else { 360.0f32 }
             let inset: f32 = if compact { 28.0 } else { 74.0 }
-            text(mut p,r(x+inset,at,row.w-meta-inset-6.0,36.0),name,if e.checkpoint != "" { PEACH } else { WHITE },13.0,if current || e.checkpoint != "" { 2 } else { 1 })
+            text_pair(mut p,r(x+inset,at,row.w-meta-inset-6.0,36.0),title,edit,if e.checkpoint != "" { PEACH } else { WHITE },DIM,13.0,if current || e.checkpoint != "" { 2 } else { 1 })
             if !narrow && parent < h.versions.len() {
-                text(mut p,r(right-meta,at,206.0,36.0),"From ${history_order(h,parent)} · ${history_label(h.versions[parent])}",DIM,12.0,1)
+                text_pair(mut p,r(right-meta,at,206.0,36.0),"From ${history_order(h,parent)}",history_label(h.versions[parent]),DIM,MUTED,12.0,1)
             }
             text(mut p,r(right-144.0,at,76.0,36.0),status,if current { MINT } else { DIM },12.0,2,2)
             text(mut p,r(right-64.0,at,52.0,36.0),if agent { "Agent" } else { "You" },if agent { LILAC } else { DIM },12.0,1,2)

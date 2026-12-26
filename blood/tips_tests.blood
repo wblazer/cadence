@@ -1,0 +1,127 @@
+namespace cadence
+
+fn tip_frame(s: Studio) -> Paint {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height), mx: s.mx, my: s.my }
+    hit(mut p,r(10.0,8.0,32.0,32.0),A_ADD)
+    hit(mut p,r(50.0,8.0,32.0,32.0),A_LOOP)
+    hit(mut p,r(s.width-40.0,s.height-30.0,32.0,26.0),A_PANEL)
+    hit(mut p,r(100.0,8.0,80.0,32.0),A_POSITION)
+    p
+}
+
+test "A resting pointer shows the control's name and shortcut after a short delay" {
+    let s = Studio { width: 640.0, height: 480.0, mx: 20.0, my: 20.0, now: 1000000000 }
+    let p = tip_frame(s)
+    tip_track(mut s,p)
+    assert s.sh.tip.on.id == A_ADD && !tip_due(s)
+    s.sh.dirty = false
+    tip_track(mut s,p)
+    assert !s.sh.dirty
+    s.now += TIP_WAIT
+    tip_track(mut s,p)
+    assert tip_due(s) && s.sh.dirty && s.sh.tip.shown
+    let (name,keys) = tip_label(s,s.sh.tip.on)
+    assert name == "Add track" && keys == "Ctrl+T"
+    let before = p.fb.quads.len()
+    draw_tip(mut p,s)
+    assert p.fb.quads.len() == before+1u64
+    s.mx = 60.0
+    s.now += 50000000
+    tip_track(mut s,p)
+    assert s.sh.tip.on.id == A_LOOP && tip_due(s)
+    s.mx = 120.0
+    tip_track(mut s,p)
+    let (pos,_) = tip_label(s,s.sh.tip.on)
+    assert s.sh.tip.on.id == A_POSITION && pos == "Position"
+    s.mx = 300.0
+    tip_track(mut s,p)
+    assert s.sh.tip.on.kind == 0u32
+}
+
+test "A press puts the tooltip away until the pointer moves to another control" {
+    let s = Studio { width: 640.0, height: 480.0, mx: 20.0, my: 20.0, now: 1000000000 }
+    let p = tip_frame(s)
+    tip_track(mut s,p)
+    s.now += TIP_WAIT
+    tip_track(mut s,p)
+    assert tip_due(s)
+    tip_input(mut s,Input { kind: DOWN, x: 20.0, y: 20.0 })
+    assert !tip_due(s)
+    s.now += TIP_WAIT*3u64
+    tip_track(mut s,p)
+    assert !tip_due(s)
+    s.mx = 60.0
+    tip_track(mut s,p)
+    assert !tip_due(s)
+    s.now += TIP_WAIT
+    tip_track(mut s,p)
+    assert tip_due(s) && s.sh.tip.on.id == A_LOOP
+}
+
+test "Letting go of a press on the same control keeps its tooltip away" {
+    let s = Studio { width: 640.0, height: 480.0, mx: 120.0, my: 20.0, now: 1000000000 }
+    let p = tip_frame(s)
+    hit(mut p,r(200.0,8.0,32.0,32.0),A_PANEL)
+    s.mx = 210.0
+    tip_track(mut s,p)
+    s.now += TIP_WAIT
+    tip_track(mut s,p)
+    assert tip_due(s) && s.sh.tip.on.id == A_PANEL
+    input(mut s,p,Input { kind: DOWN, x: 210.0, y: 20.0 })
+    tip_track(mut s,p)
+    assert !tip_due(s) && s.sh.tip.on.id == A_PANEL
+    input(mut s,p,Input { kind: UP, x: 210.0, y: 20.0 })
+    s.now += TIP_WAIT*4u64
+    tip_track(mut s,p)
+    assert !tip_due(s) && s.sh.tip.on.id == A_PANEL
+}
+
+test "Exact repeats of a mixer tooltip leave the status row empty" {
+    let s = Studio { width: 640.0, height: 480.0 }
+    s.sh.tip.on = FocusStop { kind: STOP_MIX, id: MA_MUTE }
+    assert tip_trim(s,"Mute · M") == "" && tip_trim(s,"mute") == ""
+    assert tip_trim(s,"Mute this channel · M") == "Mute this channel"
+}
+
+test "Keyboard focus shows a tooltip for the focused control" {
+    let s = Studio { width: 640.0, height: 480.0, mx: -10.0, my: -10.0, now: 1000000000 }
+    let p = tip_frame(s)
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    assert s.sh.keyboard && s.sh.nav.id == A_ADD
+    tip_track(mut s,p)
+    s.now += TIP_WAIT
+    tip_track(mut s,p)
+    assert tip_due(s) && s.sh.tip.on.id == A_ADD
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    tip_track(mut s,p)
+    assert s.sh.tip.on.id == A_LOOP && tip_due(s)
+}
+
+test "Tooltips stay inside the window at its edges" {
+    let s = Studio { width: 400.0, height: 300.0, mx: 380.0, my: 285.0, now: 1000000000 }
+    let p = tip_frame(s)
+    tip_track(mut s,p)
+    s.now += TIP_WAIT
+    tip_track(mut s,p)
+    assert s.sh.tip.on.id == A_PANEL
+    let q = tip_place(s,s.sh.tip.on.a,120.0,24.0)
+    assert q.x >= 0.0 && q.y >= 0.0 && q.x+q.w <= s.width && q.y+q.h <= s.height && q.y+q.h <= s.sh.tip.on.a.y
+    let top = tip_place(s,r(2.0,2.0,32.0,32.0),120.0,24.0)
+    assert top.x >= 4.0 && top.y >= 34.0
+}
+
+test "The status row keeps only what the tooltip does not say, and Help turns it off" {
+    let s = Studio { width: 640.0, height: 480.0, mx: 60.0, my: 20.0 }
+    let p = tip_frame(s)
+    tip_track(mut s,p)
+    assert tip_trim(s,"Loop · L") == ""
+    assert tip_trim(s,"Loop the marked passage · L") == "Loop the marked passage"
+    s.mx = 120.0
+    tip_track(mut s,p)
+    assert tip_trim(s,"Bar, beat and sixteenth") == "Bar, beat and sixteenth"
+    assert s.sh.hints
+    act(mut s,layout(s),A_HINTS,1,0.0,0.0)
+    assert !s.sh.hints
+    act(mut s,layout(s),A_HINTS,0,0.0,0.0)
+    assert s.sh.hints
+}

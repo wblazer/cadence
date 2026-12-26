@@ -8,9 +8,9 @@ fn roll_paint_buttons(mut p: Paint, list: Vec<RollButton>, tint: u32) {
     for b in list {
         if b.id != 0u32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }
         if b.id == 0u32 {
-            card(mut p,b.a)
-        } else if menu && b.id >= 64u32 && b.id <= 75u32 {
-            button(mut p,b.a,b.label,b.on,tint)
+            if b.label == "group" { segment_track(mut p,b.a) } else { card(mut p,b.a) }
+        } else if menu && roll_cell(b.id) {
+            segment_cell(mut p,b.a,b.label,b.on,tint)
         } else if menu {
             row_fill(mut p,b.a,b.on,tint,hot(p,b.a))
             text(mut p,pixels(b.a),b.label,if b.on { tint } else { LABEL },12.0,if b.on { 2 } else { 1 },1)
@@ -21,6 +21,15 @@ fn roll_paint_buttons(mut p: Paint, list: Vec<RollButton>, tint: u32) {
             segment_cell(mut p,b.a,b.label,b.on,tint)
         } else { button(mut p,b.a,b.label,b.on,tint) }
     }
+}
+
+/// Menu entries that belong to a single-choice group.
+fn roll_cell(id: u32) -> bool { (id >= 60u32 && id <= 77u32 && id != 63u32) || (id >= 80u32 && id < 90u32) || (id >= 110u32 && id < 115u32) }
+
+fn roll_paint_brush(mut p: Paint, b: RollButton, tint: u32) {
+    if b.id == 30u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w * 4.0,b.a.h)) }
+    if b.id >= 30u32 && b.id <= 33u32 { segment_cell(mut p,b.a,b.label,b.on,LILAC) }
+    else { button(mut p,b.a,b.label,b.on,tint) }
 }
 
 pub fn draw_roll(mut p: Paint, s: Studio, a: ui.Rect) {
@@ -63,15 +72,15 @@ pub fn draw_roll(mut p: Paint, s: Studio, a: ui.Rect) {
     }
     fill(mut p,v.bar,PANEL)
     let tools = roll_tools(s,v)
-    let left = v.bar.x + 8.0
-    let right = v.bar.x + v.bar.w - 8.0
-    for b in tools {
-        if b.id <= 7u32 { left = maxf(left,b.a.x + b.a.w) } else { right = minf(right,b.a.x) }
-    }
+    let status = roll_status_box(v,tools)
     roll_paint_buttons(mut p,tools,tint)
-    text(mut p,r(left + 12.0,v.bar.y,right - left - 24.0,v.bar.h),roll_status(s,v),DIM,12.0,0,2)
+    if status.w >= 48.0 {
+        let (lead,rest) = roll_status(s,v)
+        text_pair(mut p,status,lead,rest,if rest == "" { DIM } else { LABEL },DIM,DENSE_SIZE,0,2)
+    }
     if s.roll.menu != 0u32 {
         p.overlay = true
+        p.clip = r(0.0,0.0,s.width,s.height)
         roll_paint_buttons(mut p,roll_menu(s,v),tint)
         p.overlay = false
     }
@@ -270,11 +279,15 @@ fn draw_roll_lane(mut p: Paint, s: Studio, v: RollView, tint: u32) {
     let tabs = roll_tabs(s,v)
     for b in tabs {
         add_stop(mut p,b.a,STOP_ROLL,b.id)
-        if b.id == 20u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w*6.0,b.a.h)) }
-        if b.id <= 25u32 { segment_cell(mut p,b.a,b.label,b.on,tint) }
-        else { button(mut p,b.a,b.label,b.on,if b.id < 34u32 { LILAC } else { tint }) }
-        if b.id > 20u32 && b.id < 26u32 && roll_lane_used(s,v,b.id - 20u32) { circle(mut p,b.a.x + b.a.w - 5.0,b.a.y + 5.0,2.0,tint) }
+        if b.select { select_face(mut p,b.a,b.label,tint,b.on) }
+        else if b.id >= 20u32 && b.id <= 25u32 {
+            if b.id == 20u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w * 6.0,b.a.h)) }
+            segment_cell(mut p,b.a,b.label,b.on,tint)
+            if b.id > 20u32 && roll_lane_used(s,v,b.id - 20u32) { circle(mut p,b.a.x + b.a.w - 10.0,b.a.y + 10.0,2.0,tint) }
+        } else { roll_paint_brush(mut p,b,tint) }
     }
+    let last = v.tabs.x + 8.0
+    for b in tabs { last = maxf(last,b.a.x + b.a.w) }
     if v.lane.h < 8.0 { return }
     fill(mut p,r(v.axis.x,v.axis.y,v.axis.w,v.axis.h),PANEL)
     fill(mut p,v.lane,0x1a1a1f)
@@ -282,7 +295,10 @@ fn draw_roll_lane(mut p: Paint, s: Studio, v: RollView, tint: u32) {
         draw_roll_curve(mut p,s,roll_lane_curve(s,v),tint,v.axis)
         return
     }
-    if v.tabs.w >= 760.0 { text(mut p,r(v.tabs.x,v.tabs.y,v.tabs.w - 12.0,v.tabs.h),roll_tip(p,s,v),MUTED,11.5,0,2) }
+    if v.tabs.x + v.tabs.w - last >= 340.0 {
+        let (tip,more) = roll_tip(p,s,v)
+        text_pair(mut p,r(last + 24.0,v.tabs.y,v.tabs.x + v.tabs.w - last - 36.0,v.tabs.h),tip,more,DIM,MUTED,CAPTION_SIZE,0,2)
+    }
     if v.axis.h >= 30.0 {
         text(mut p,r(v.axis.x,v.axis.y + 1.0,v.axis.w - 8.0,14.0),"100",MUTED,11.0,0,2)
         text(mut p,r(v.axis.x,v.axis.y + v.axis.h - 16.0,v.axis.w - 8.0,14.0),"0",MUTED,11.0,0,2)
@@ -309,17 +325,17 @@ fn draw_roll_lane(mut p: Paint, s: Studio, v: RollView, tint: u32) {
 }
 
 /// What the pointer can do where it is now.
-fn roll_tip(p: Paint, s: Studio, v: RollView) -> str {
+fn roll_tip(p: Paint, s: Studio, v: RollView) -> (str,str) {
     let g = s.roll.g.kind
-    if g == ROLL_MOVE || g == ROLL_SIZE || g == ROLL_TRIM || g == ROLL_DRAW { return "Ctrl ignores the grid · Esc cancels" }
-    if hot(p,v.keys) { return "Click to hear · Shift-click selects every note on that key" }
-    if hot(p,v.ruler) { return "Click to move the playhead" }
-    if !hot(p,v.grid) { return "Drag a stem, or draw across them · Shift draws a ramp" }
-    if s.roll.tool == 2u32 { return "Click or drag across notes to erase them" }
-    if v.steps && s.roll.tool == 0u32 { return "Drag to paint steps · Drag from a filled step to clear · Shift selects" }
-    if roll_hit(s,v,p.mx,p.my) < s.song.tracks[v.t].clips[v.c].notes.len() { return "Drag to move · Edges resize · Alt copies · Right-click erases" }
-    if s.roll.tool == 1u32 { "Drag a box to select · Shift adds to the selection" }
-    else { "Drag to draw a note · Shift-drag selects · Ctrl-wheel zooms" }
+    if g == ROLL_MOVE || g == ROLL_SIZE || g == ROLL_TRIM || g == ROLL_DRAW { return ("Ctrl ignores the grid","Esc cancels") }
+    if hot(p,v.keys) { return ("Click to hear","Shift-click selects every note on that key") }
+    if hot(p,v.ruler) { return ("Click to move the playhead","") }
+    if !hot(p,v.grid) { return ("Drag a stem, or draw across them","Shift draws a ramp") }
+    if s.roll.tool == 2u32 { return ("Click or drag across notes to erase them","") }
+    if v.steps && s.roll.tool == 0u32 { return ("Drag to paint steps, drag from a filled step to clear","Shift selects") }
+    if roll_hit(s,v,p.mx,p.my) < s.song.tracks[v.t].clips[v.c].notes.len() { return ("Drag to move, drag an edge to resize","Alt copies, right-click erases") }
+    if s.roll.tool == 1u32 { ("Drag a box to select","Shift adds to the selection") }
+    else { ("Drag to draw a note","Shift-drag selects, Ctrl-wheel zooms") }
 }
 
 /// One bar per screen column for clips with thousands of notes.

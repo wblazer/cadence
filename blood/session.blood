@@ -313,7 +313,7 @@ fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
             return SYNC
         } catch {
             std.json.Bad { expected, .. } => {
-                toast(mut s,"Unrecognized session data · ${expected}")
+                toast(mut s,"Unrecognized session data. Expected ${expected}")
                 s.error = true
             }
         }

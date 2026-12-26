@@ -82,6 +82,8 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
             }
             if translate(mut s,mut clicks,e) is .Some(got) {
                 input(mut s,p,got)
+                // A press that only closed a popover never pairs with the next one.
+                if got.kind == DOWN && s.sh.eaten { clicks = Clicks {} }
                 s.sh.dirty = true
                 // Hit regions follow the state the last press produced, not a stale frame.
                 if got.kind == DOWN || got.kind == UP || got.kind == KEY { draw(mut p,s) }
@@ -135,6 +137,7 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
         last = s.now
         if s.notice != "" && s.now >= s.notice_end { s.notice = ""; s.error = false; s.sh.dirty = true }
         if s.live.playing { s.sh.dirty = true }
+        tip_track(mut s,p)
         if s.sh.dirty {
             s.sh.dirty = false
             draw(mut p,s)

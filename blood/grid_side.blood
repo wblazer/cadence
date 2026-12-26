@@ -215,7 +215,7 @@ fn grid_inspect(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g:
         }
     }
     if u.kind == GU_LANE || u.kind == GU_STEPS { grid_bank(mut p,mut h,mut n,s,node) }
-    if u.kind == GU_STEPS && !effect { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Follow song · 16ths",GA_FOLLOW,id); n.y += 40.0 }
+    if u.kind == GU_STEPS && !effect { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Follow song in 16ths",GA_FOLLOW,id); n.y += 40.0 }
     if u.kind == GU_CONTROL && u.mode >= 4u64 && u.mode <= 8u64 {
         let k = u.mode-4u64
         if grid_automated(s,k) { grid_para(mut p,mut n,"${title(grid_macro_name(k))} follows its automation on this track.") }
@@ -252,7 +252,7 @@ fn grid_inspect(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g:
 }
 
 fn grid_sources(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g: GridGraph, j: GridJack) {
-    grid_para(mut p,mut n,"Sources · no feedback loops")
+    grid_para(mut p,mut n,"Sources without feedback loops")
     let src = grid_source(g,j)
     let (_,no) = grid_connect(g,j,0u64,s.circuit.effect)
     if src != 0u64 && no == "" {
@@ -296,7 +296,7 @@ fn grid_shelf(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g: G
         let now = grid_shelf_group(u,effect)
         if now != group {
             if group != 99u32 { n.y += 4.0 }
-            grid_section(mut p,mut n,if rhythm { "Rhythm · reads ${grid_two(after)}" } else if splices { if into.side != GJ_NONE { "Insert into this cable" } else { "Insert after ${grid_two(after)}" } } else { "Add, then wire" })
+            grid_section(mut p,mut n,if rhythm { "Rhythm from ${grid_two(after)}" } else if splices { if into.side != GJ_NONE { "Insert into this cable" } else { "Insert after ${grid_two(after)}" } } else { "Add, then wire" })
             group = now
         }
         let c = grid_tint(u.kind)
@@ -312,17 +312,17 @@ fn grid_shelf(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g: G
 
 fn grid_about(name: str) -> str {
     match name {
-        "Moon Tide" => "Twin filters · Four-beat sweep"
+        "Moon Tide" => "Twin filters on a four-beat sweep"
         "Hot Wax" => "Louder notes open the filter"
-        "Sidewinder" => "Stereo sway · Two beats"
+        "Sidewinder" => "Stereo sway over two beats"
         "Straight Through" => "Wire your own from L and R"
-        "Sea Glass" => "Glass keys · Morph adds shimmer"
-        "Latchkey" => "Reed pulse · A slow crossfade"
-        "Furnace" => "Folded bass · Motion adds bite"
+        "Sea Glass" => "Glass keys that shimmer with Morph"
+        "Latchkey" => "Reed pulse in a slow crossfade"
+        "Furnace" => "Folded bass that bites with Motion"
         "After Rain" => "Noise striking three tuned bells"
-        "Fireflies" => "Eight steps · Hold a note"
-        "Starling" => "Bell run · Wheel adds hits"
-        "Undertow" => "Key triplets · Press for fills"
+        "Fireflies" => "Hold a note for eight steps"
+        "Starling" => "Bell run with hits on the wheel"
+        "Undertow" => "Key triplets with fills on pressure"
         _ => ""
     }
 }
@@ -338,7 +338,7 @@ fn grid_presets(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio) {
     let beats = order.len()
     for i in 0u64..list.len() { if effect || !grid_rhythmic(list[i]) { order.push(i) } }
     for k in 0u64..order.len() {
-        if !effect && k == 0u64 && beats > 0u64 { grid_section(mut p,mut n,"Beat sync · hold a key") }
+        if !effect && k == 0u64 && beats > 0u64 { grid_section(mut p,mut n,"Beat sync while you hold a key") }
         if !effect && k == beats { grid_section(mut p,mut n,"Classic") }
         let g = list[order[k]].clone()
         let on = if active { grid_encode(g) == grid_encode(s.circuit.graph) } else { order[k] == s.circuit.preset }
@@ -393,8 +393,8 @@ fn grid_cable_page(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio,
     grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Change the source",GA_PIN,0,0,false,PEACH,j)
     n.y += 37.0
     let (_,no) = grid_connect(g,j,0u64,s.circuit.effect)
-    if no == "" { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),if j.side == GJ_RIGHT { "Disconnect · follow left" } else { "Disconnect" },GA_SOURCE,0,0,false,RED,j); n.y += 42.0 }
-    else { grid_para(mut p,mut n,"Required input · replace the cable to change it.") }
+    if no == "" { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),if j.side == GJ_RIGHT { "Follow left" } else { "Disconnect" },GA_SOURCE,0,0,false,RED,j); n.y += 42.0 }
+    else { grid_para(mut p,mut n,"Required input. Replace the cable to change it.") }
     if j.side == GJ_IN { grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Go to ${grid_two(j.node)} ${grid_title(grid_unit_of(g,j.node))}",GA_JUMP,j.node); n.y += 37.0 }
     grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Go to ${grid_two(src)} ${grid_title(u)}",GA_JUMP,src)
     n.y += 37.0
@@ -422,7 +422,7 @@ pub fn grid_side(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect, narro
         GD_SOURCE => grid_jack_name(g,s.circuit.at)
         GD_OUTPUT => "Stereo output"
         GD_CABLE => "Cable"
-        _ => if g.nodes.len() == 0u64 { "Grid" } else { "${grid_title(node.unit)}  ·  ${grid_two(node.id)}" }
+        _ => if g.nodes.len() == 0u64 { "Grid" } else { "${grid_two(node.id)} ${grid_title(node.unit)}" }
     }
     let shut = narrow && s.circuit.dock != GD_BOARD || s.circuit.active && page != GD_INSPECT
     text(mut p,r(a.x+16.0,a.y,a.w-(if shut { 60.0 } else { 26.0 }),head),name,WHITE,16.0,2)

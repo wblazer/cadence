@@ -85,7 +85,7 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let w = bar.w/(pages.len()+(if choices { 2u64 } else { 0u64 })).to_f32()
     segment_track(mut p,r(bar.x,bar.y,w*pages.len().to_f32(),bar.h))
     for i in 0u64..pages.len() {
-        let label = match pages[i] { 1 => "Presets", 2 => "Instruments", 8 => "Effects", 12 => "100% wet · Send −12 dB", 18 => "Chains", 22 => "My chains", _ => "Saved" }
+        let label = match pages[i] { 1 => "Presets", 2 => "Instruments", 8 => "Effects", 12 => "100% wet, sent at −12 dB", 18 => "Chains", 22 => "My chains", _ => "Saved" }
         let b = pixels(r(bar.x+i.to_f32()*w,bar.y,w,bar.h))
         let _ = mix_target(p,mut h,b,MA_SHELF,0u64,pages[i].to_u64())
         segment_cell(mut p,b,label,pop == pages[i],if fx { MINT } else { PEACH })
@@ -164,15 +164,19 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         if chain { mix_chip(mut p,mut h,r(foot.x,foot.y,96.0,foot.h),"My chains",MA_POP,0u64,MO_MY_CHAINS.to_u64() << 32,true,MINT) }
         if has { mix_chip(mut p,mut h,r(foot.x+if mine { 0.0 } else { 101.0 },foot.y,112.0,foot.h),"Save chain…",MA_POP,target,MO_CHAIN_SAVE.to_u64() << 32) }
         if mine || a.w >= 440.0 {
-            let action = if mine { "Enter · Replace" } else if s.mix.shelf.append && has { "Append" } else { "Replace" }
-            let cue = if !mine && a.w > 570.0 { if can_hear { "Hold ▶ to audition   ·   " } else { "Play to audition   ·   " } } else { "" }
-            text(mut p,r(foot.x+if mine { 116.0 } else { 216.0 },foot.y,foot.w-if mine { 120.0 } else { 220.0 },foot.h),"${cue}${action}",MINT,11.5,2,2)
+            let action = if s.mix.shelf.append && has && !mine { "Append" } else { "Replace" }
+            let cue = if mine { "Enter" } else if a.w > 570.0 { if can_hear { "Hold ▶ to audition" } else { "Play to audition" } } else { "" }
+            let room = foot.w-if mine { 120.0 } else { 220.0 }
+            let aw = tw(action,11.5)+4.0
+            text(mut p,r(foot.x+foot.w-4.0-aw,foot.y,aw,foot.h),action,MINT,11.5,2,2)
+            text(mut p,r(foot.x+foot.w-4.0-room,foot.y,maxf(0.0,room-aw-12.0),foot.h),cue,MUTED,11.5,0,2)
         }
         return
     }
     let cue = if can_hear { if a.w > 500.0 { "Hold ▶ or Shift+Space to audition" } else { "Hold ▶ to audition" } } else if pop == MO_RETURN { "Post-fader send" } else if fx && s.mix.master { "Play to audition" } else { "" }
     let verb = if fx && s.mix.shelf.swap { "Swap" } else if s.mix.shelf.new_track || fx { "Add" } else { "Load" }
-    let n = if a.w > 500.0 { "${count}   ·   " } else { "" }
-    text(mut p,r(foot.x+3.0,foot.y,foot.w-126.0,foot.h),"${n}${cue}",DIM,11.5)
-    text(mut p,r(foot.x+foot.w-136.0,foot.y,132.0,foot.h),"Enter  ·  ${verb}",if fx { MINT } else { PEACH },11.5,2,2)
+    text_pair(mut p,r(foot.x+3.0,foot.y,foot.w-126.0,foot.h),if a.w > 500.0 { "${count} found" } else { "" },cue,DIM,MUTED,11.5)
+    let vw = tw(verb,11.5)+4.0
+    text(mut p,r(foot.x+foot.w-4.0-vw,foot.y,vw,foot.h),verb,if fx { MINT } else { PEACH },11.5,2,2)
+    text(mut p,r(foot.x+foot.w-136.0,foot.y,132.0-vw-8.0,foot.h),"Enter",MUTED,11.5,0,2)
 }

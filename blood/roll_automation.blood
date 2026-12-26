@@ -20,9 +20,9 @@ fn roll_auto_view(s: Studio, a: ui.Rect) -> RollAuto {
     RollAuto {
         t: track_index(s)
         rail: r(a.x,a.y,rail,a.h)
-        bar: r(x,a.y,w,36.0)
-        ruler: r(x,a.y + 36.0,w,22.0)
-        graph: r(x,a.y + 58.0,w,maxf(1.0,a.h - 70.0))
+        bar: r(x,a.y,w,40.0)
+        ruler: r(x,a.y + 40.0,w,ROLL_RULER)
+        graph: r(x,a.y + 40.0 + ROLL_RULER,w,maxf(1.0,a.h - 52.0 - ROLL_RULER))
         scroll: r(x,a.y + a.h - 12.0,w,12.0)
         start: clamp(start,0.0,length - span), span, length
     }
@@ -35,19 +35,19 @@ fn roll_auto_curve(v: RollAuto) -> RollCurve {
 fn roll_auto_rail(s: Studio, v: RollAuto) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
     let compact = v.rail.w < 160.0
-    let pad: f32 = if compact { 4.0 } else { 10.0 }
-    let gap: f32 = if compact { 2.0 } else { 4.0 }
-    let room_w = v.rail.w - pad * 2.0 - gap
+    let pad: f32 = if compact { 4.0 } else { 8.0 }
+    let room_w = v.rail.w - pad * 2.0
     let right = maxf(72.0,room_w * 0.5)
     let left = room_w - right
-    let room = clamp((v.rail.h - 46.0) / 5.0,20.0,30.0)
+    let header = if v.rail.h < 168.0 { 4.0 } else { 40.0 }
+    let room = clamp((v.rail.h - header - 4.0) / 5.0,24.0,32.0)
     for i in 0u64..9u64 {
         let param = roll_param(i)
         let second = i % 2u64 == 1u64
-        let x = v.rail.x + pad + if second { left + gap } else { 0.0 }
+        let x = v.rail.x + pad + if second { left } else { 0.0 }
         out.push(RollButton {
             id: 100u32 + i.to_u32()
-            a: r(x,v.rail.y + 38.0 + (i / 2u64).to_f32() * room,if second { right } else { left },room - 3.0)
+            a: r(x,v.rail.y + header + (i / 2u64).to_f32() * room,if i == 8u64 { room_w } else if second { right } else { left },room)
             label: mix_param_name(param), on: s.param == param
         })
     }
@@ -106,7 +106,7 @@ fn roll_auto_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
             return true
         }
         for b in roll_auto_rail(s,v) { if inside(b.a,e.x,e.y) { s.param = roll_param((b.id - 100u32).to_u64()); break } }
-        for b in roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,24.0),s.roll.trace) {
+        for b in roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,ROLL_CONTROL),s.roll.trace) {
             if inside(b.a,e.x,e.y) {
                 if b.id >= 30u32 && b.id <= 33u32 { s.roll.trace = b.id - 30u32 }
                 if b.id == 34u32 { s.roll.free = !s.roll.free }
@@ -158,16 +158,16 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     draw_roll_curve(mut p,s,k,tint,r(0.0,0.0,0.0,0.0))
     text(mut p,r(v.graph.x + 8.0,v.graph.y + 3.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,11.0)
     text(mut p,r(v.graph.x + 8.0,v.graph.y + v.graph.h - 19.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,11.0)
-    let brushes = roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,24.0),s.roll.trace)
+    let brushes = roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,ROLL_CONTROL),s.roll.trace)
     let room = v.bar.w - 24.0
     for b in brushes {
         add_stop(mut p,b.a,STOP_ROLL,b.id)
-        room = minf(room,b.a.x - v.bar.x - 20.0)
-        button(mut p,b.a,b.label,b.on,if b.id < 34u32 { LILAC } else { tint })
+        room = minf(room,b.a.x - v.bar.x - 24.0)
+        roll_paint_brush(mut p,b,tint)
     }
     let count = roll_curve_points(s,k).len()
     let state = if count == 0u64 { "no automation yet" } else { "${count} ${if count == 1u64 { "point" } else { "points" }}" }
-    text(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),"${mix_param_name(s.param)} · ${state}",DIM,12.5)
+    text_pair(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),mix_param_name(s.param),if count == 0u64 { "No automation yet" } else { state },LABEL,DIM,12.5)
     let head = v.graph.x + (play_beat(s) - v.start) / v.span * v.graph.w
     if head >= v.graph.x && head < v.graph.x + v.graph.w {
         fill(mut p,r(head - 0.75,v.ruler.y + 12.0,1.5,v.scroll.y - v.ruler.y - 12.0),WHITE)
@@ -176,13 +176,18 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     draw_roll_bar(mut p,v.scroll,v.start,v.span,v.length,s.roll.g.kind == ROLL_BAR)
     fill(mut p,v.rail,PANEL)
     fill(mut p,r(v.rail.x + v.rail.w - 1.0,v.rail.y,1.0,v.rail.h),RULE)
-    text(mut p,r(v.rail.x + 12.0,v.rail.y + 8.0,v.rail.w - 24.0,22.0),s.song.tracks[v.t].name,tint,14.0,2)
-    for b in roll_auto_rail(s,v) {
+    if v.rail.h >= 168.0 { text(mut p,r(v.rail.x + 12.0,v.rail.y + 8.0,v.rail.w - 24.0,22.0),s.song.tracks[v.t].name,tint,14.0,2) }
+    let rail = roll_auto_rail(s,v)
+    if rail.len() > 1u64 {
+        let top = rail[0u64].a
+        segment_track(mut p,r(top.x,top.y,top.w + rail[1u64].a.w,rail[rail.len() - 1u64].a.y + top.h - top.y))
+    }
+    for b in rail {
         add_stop(mut p,b.a,STOP_ROLL,b.id)
-        button(mut p,b.a,b.label,b.on,tint)
+        segment_cell(mut p,b.a,b.label,b.on,tint)
         let param = roll_param((b.id - 100u32).to_u64())
         for m in s.song.tracks[v.t].automation {
-            if m.param == param && m.points.len() > 0u64 { circle(mut p,b.a.x + b.a.w - 6.0,b.a.y + 6.0,2.0,tint) }
+            if m.param == param && m.points.len() > 0u64 { circle(mut p,b.a.x + b.a.w - 10.0,b.a.y + 10.0,2.0,tint) }
         }
     }
     p.clip = old

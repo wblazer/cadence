@@ -112,6 +112,16 @@ fn menu_rect(s: Studio) -> ui.Rect {
     r(clamp(s.sh.menu_x,6.0,maxf(6.0,s.width-w-6.0)),y,w,h)
 }
 
+/// Renaming in a card rather than in place: clips, the song length, and tracks when the names are hidden.
+fn rename_card(s: Studio, l: Layout) -> bool {
+    s.sh.field.kind == F_CLIP || s.sh.field.kind == F_LENGTH || s.sh.field.kind == F_TRACK && l.header < 100.0
+}
+
+fn rename_rect(s: Studio) -> ui.Rect {
+    let w = minf(340.0,s.width-20.0)
+    r((s.width-w)*0.5,maxf(60.0,s.height*0.24),w,92.0)
+}
+
 fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     let whole = r(0.0,0.0,s.width,s.height)
     p.clip = whole
@@ -148,10 +158,10 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     if s.sh.palette { draw_palette(mut p,s) }
     if s.sh.field.kind == F_SKETCH { draw_sketch(mut p,s) }
     if s.sh.help { draw_help(mut p,s) }
-    if s.sh.field.kind == F_CLIP || s.sh.field.kind == F_LENGTH || s.sh.field.kind == F_TRACK && l.header < 100.0 {
+    if rename_card(s,l) {
         hit(mut p,whole,A_DISMISS)
-        let w = minf(340.0,s.width-20.0)
-        let a = r((s.width-w)*0.5,maxf(60.0,s.height*0.24),w,92.0)
+        let a = rename_rect(s)
+        let w = a.w
         card(mut p,a)
         hit(mut p,a,A_NOOP)
         text(mut p,r(a.x+16.0,a.y+8.0,w-32.0,26.0),if s.sh.field.kind == F_CLIP { "Rename clip" } else if s.sh.field.kind == F_TRACK { "Rename track" } else { "Song length in bars" },DIM,12.0,1)
@@ -173,16 +183,16 @@ fn draw_guard(mut p: Paint, s: Studio) {
     card(mut p,a)
     text(mut p,r(a.x+22.0,a.y+18.0,w-44.0,26.0),"Save “${s.song.name}” first?",WHITE,17.0,2)
     let after = if s.sh.guard == "quit" { "closing" } else if s.sh.guard.contains("\"action\":\"new\"") { "starting a new song" } else { "opening another song" }
-    text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "Recovered song · not saved yet" } else { "This song has unsaved changes." },DIM,13.0,0)
+    text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "This recovered song is not saved yet." } else { "This song has unsaved changes." },DIM,13.0,0)
     let save = r(a.x+w-138.0,a.y+102.0,116.0,36.0)
     action_face(mut p,save,"Save",PEACH,!s.sh.guard_save)
-    hit(mut p,save,A_GUARD_SAVE,"Save, then carry on ${after} · Enter")
+    hit(mut p,save,A_GUARD_SAVE,"Save, then carry on ${after}",0,"Enter")
     let drop = r(a.x+w-262.0,a.y+102.0,116.0,36.0)
     button(mut p,drop,"Don’t save",false,RED)
     hit(mut p,drop,A_GUARD_DROP,"Carry on ${after} without saving")
     let stay = r(a.x+22.0,a.y+102.0,84.0,36.0)
     button(mut p,stay,"Cancel")
-    hit(mut p,stay,A_GUARD_STAY,"Go back to this song · Esc")
+    hit(mut p,stay,A_GUARD_STAY,"Go back to this song",0,"Esc")
     p.overlay = false
 }
 
@@ -220,14 +230,20 @@ fn section_at(s: Studio) -> str {
     }
 }
 
+fn tempo_listed(s: Studio) -> u64 { std.num.min(s.song.tempos.len(),maxf(0.0,(s.height-332.0)/30.0).to_u64()) }
+
+fn tempo_rect(s: Studio, l: Layout) -> ui.Rect {
+    let w = minf(330.0,s.width-16.0)
+    r(clamp(s.sh.menu_x-w*0.5,8.0,maxf(8.0,s.width-w-8.0)),l.top.h+4.0,w,252.0+tempo_listed(s).to_f32()*30.0)
+}
+
 fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     let whole = p.clip
     hit(mut p,whole,A_DISMISS)
     let n = s.song.tempos.len()
-    let listed = std.num.min(n,maxf(0.0,(s.height-332.0)/30.0).to_u64())
-    let w = minf(330.0,s.width-16.0)
-    let h = 252.0+listed.to_f32()*30.0
-    let a = r(clamp(s.sh.menu_x-w*0.5,8.0,maxf(8.0,s.width-w-8.0)),l.top.h+4.0,w,h)
+    let listed = tempo_listed(s)
+    let a = tempo_rect(s,l)
+    let w = a.w
     card(mut p,a)
     hit(mut p,a,A_NOOP)
     let at = s.sh.tempo_beat
@@ -243,7 +259,7 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     let nums = r(a.x+138.0,a.y+40.0,48.0,46.0)
     field_face(mut p,nums,false)
     text(mut p,nums,"${b.numerator}",WHITE,21.0,2,1)
-    hit(mut p,nums,A_METER_NUM,"Beats per bar from ${stamp(s.song,b.start)} · right-click to decrease")
+    hit(mut p,nums,A_METER_NUM,"Beats per bar from ${stamp(s.song,b.start)}",0,"Right-click to decrease")
     text(mut p,r(a.x+186.0,a.y+40.0,18.0,46.0),"/",MUTED,20.0,1,1)
     let den = r(a.x+204.0,a.y+40.0,48.0,46.0)
     field_face(mut p,den,false)
@@ -260,7 +276,7 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     fill(mut p,r(swing.x+98.0,swing.y+14.0,width*amount,4.0),LILAC,2.0)
     circle(mut p,swing.x+98.0+width*amount,swing.y+16.0,5.0,LILAC)
     text(mut p,r(swing.x+swing.w-52.0,swing.y,42.0,32.0),"${std.f32.round(amount*100.0).to_u64()}%",WHITE,12.0,2,2)
-    hit(mut p,swing,A_SWING,"Swing · Shift for fine control · double-click for straight time")
+    hit(mut p,swing,A_SWING,"Song swing",0,"Shift for fine control, double-click for straight time")
     let add = r(a.x+14.0,a.y+140.0,w-28.0,32.0)
     button(mut p,add,"Add a tempo point at ${stamp(s.song,at)}",true)
     hit(mut p,add,A_TEMPO_ADD,"Tempo can jump here or ramp from the point before")
@@ -314,7 +330,7 @@ pub fn results(s: Studio) -> Vec<Item> {
     let number = std.num.parse_u64(std.text.strip_prefix(lower(q),"track ") ?? q) ?? 0u64
     if number > 0u64 && number <= s.song.tracks.len() {
         let t = s.song.tracks[number-1]
-        out.push(Item { label: "Track ${number} · ${t.name}", id: A_GOTO_TRACK, arg: number-1, tint: color(t.color) })
+        out.push(Item { label: t.name.clone(), keys: "Track ${number}", id: A_GOTO_TRACK, arg: number-1, tint: color(t.color) })
     }
     if q != "" {
         for i in 0u64..s.song.tracks.len() {
@@ -341,10 +357,10 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Save as", keys: "Ctrl+Shift+S", id: A_SAVE_AS, icon: I_SAVE },
         Item { label: "Import audio or MIDI", id: A_IMPORT, icon: I_SAMPLE },
         Item { label: "Export", keys: "Ctrl+E", id: A_EXPORT, icon: I_EXPORT },
-        Item { label: if files_linked(s) { "Live score file · Experimental" } else { "Link an editable score file · Experimental" }, id: A_SCORE, icon: I_LINK },
+        Item { label: if files_linked(s) { "Live score file" } else { "Link an editable score file" }, keys: "Experimental", id: A_SCORE, icon: I_LINK },
         Item { label: "Connect an agent", keys: "Ctrl+Shift+A", id: A_AGENT, icon: I_AGENT },
         Item { label: "Sound, microphone and MIDI devices", id: A_DEV, icon: I_SOUND },
-        Item { label: "MIDI & Learn · keyboard and controllers", id: A_MIDI, keys: "Ctrl+I", icon: I_KEYS },
+        Item { label: "MIDI & Learn for keyboards and controllers", id: A_MIDI, keys: "Ctrl+I", icon: I_KEYS },
         Item { label: "Record the microphone", id: A_MIC, icon: I_SAMPLE },
         Item { label: "Grid instrument", keys: "Ctrl+G", id: A_GRID, icon: I_SOUND },
         Item { label: "Grid effect", id: A_GRID, arg: 1, icon: I_SOUND },
@@ -352,16 +368,16 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Record notes", keys: "R", id: A_RECORD, icon: I_RECORD },
         Item { label: "Punch, loop takes and comp phrases", keys: "Ctrl+Shift+T", id: A_TAKES, icon: I_SAMPLE },
         Item { label: "Clip launcher", keys: "J", id: A_JAM, icon: I_LOOP },
-        Item { label: "Ideas · Write a part or find a melody", keys: "I", id: A_IDEA_PAGE, icon: I_SEARCH },
-        Item { label: "Sketch a phrase · Type or paste notes", id: A_SKETCH, icon: I_ROLL },
+        Item { label: "Ideas to write a part or find a melody", keys: "I", id: A_IDEA_PAGE, icon: I_SEARCH },
+        Item { label: "Sketch a phrase by typing or pasting notes", id: A_SKETCH, icon: I_ROLL },
         Item { label: "Chords", id: A_IDEA_PAGE, arg: 1, icon: I_ROLL },
         Item { label: "Cadenza tools", id: A_IDEA_PAGE, arg: 2, icon: I_SEARCH },
         Item { label: "Add a Cadenza tool", id: A_SHOP_FILE, icon: I_PLUS },
-        Item { label: "Song form · Arrange sections", id: A_IDEA_PAGE, arg: 3, icon: I_CURVE },
+        Item { label: "Song form for arranging sections", id: A_IDEA_PAGE, arg: 3, icon: I_CURVE },
         Item { label: "Piano roll and audio clip editor", keys: "Ctrl+1", id: A_TAB, icon: I_ROLL },
         Item { label: "Link phrase repeats", id: A_PHRASE, arg: 1, icon: I_ROLL },
         Item { label: "Mixer", keys: "Ctrl+2", id: A_TAB, arg: 1, icon: I_MIXER },
-        Item { label: "Analyze mix · Loudness and true peak", id: A_SOUND_POP, arg: MO_SCAN.to_u64(), icon: I_MIXER },
+        Item { label: "Analyze mix loudness and true peak", id: A_SOUND_POP, arg: MO_SCAN.to_u64(), icon: I_MIXER },
         Item { label: "Sound editor", keys: "Ctrl+3", id: A_SOUND_PAGE, icon: I_SOUND },
         Item { label: "Automation", keys: "Ctrl+4", id: A_TAB, arg: 3, icon: I_CURVE },
         Item { label: "History and checkpoints", keys: "Ctrl+5", id: A_TAB, arg: 4, icon: I_HISTORY },
@@ -371,11 +387,11 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Choose a channel chain", id: A_SOUND_POP, arg: MO_CHAINS.to_u64(), icon: I_MIXER },
         Item { label: "Add an effect", id: A_SOUND_POP, arg: MO_INSERT.to_u64(), icon: I_MIXER },
         Item { label: "Save sound", id: A_SOUND_POP, arg: MO_SAVE.to_u64(), icon: I_SAVE },
-        Item { label: "Route track · Bus, send or sidechain", id: A_SOUND_POP, arg: MO_ROUTE.to_u64(), icon: I_BUS },
+        Item { label: "Route track to a bus, send or sidechain", id: A_SOUND_POP, arg: MO_ROUTE.to_u64(), icon: I_BUS },
         Item { label: "Print track to audio", id: A_SOUND_POP, arg: MO_PRINT.to_u64(), icon: I_SAMPLE },
         Item { label: "Track effects", id: A_SOUND_PAGE, arg: 2, icon: I_SOUND },
         Item { label: "Master effects", id: A_SOUND_PAGE, arg: 4, icon: I_MIXER },
-        Item { label: "Plug-ins · CLAP and VST3", id: A_SOUND_PAGE, arg: 3, icon: I_SOUND },
+        Item { label: "Plug-ins for CLAP and VST3", id: A_SOUND_PAGE, arg: 3, icon: I_SOUND },
         Item { label: "Modulation", id: A_SOUND_PAGE, arg: 1, icon: I_CURVE },
         Item { label: "Rename song", id: A_RENAME_SONG, icon: I_ROLL },
         Item { label: "Rename track", keys: "F2", id: A_RENAME_TRACK, icon: I_ROLL },
@@ -389,7 +405,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Remove loop", id: A_TIME_REMOVE, icon: I_LOOP },
         Item { label: if s.sh.snap_clips { "Turn clip snap off" } else { "Turn clip snap on" }, id: A_TOGGLE_SNAP, icon: I_ROLL },
         Item { label: "Follow playhead", keys: "F", id: A_FOLLOW, icon: I_PLAY },
-        Item { label: "Stop stuck notes · Panic", id: A_PANIC, icon: I_STOP },
+        Item { label: "Stop stuck notes with Panic", id: A_PANIC, icon: I_STOP },
         Item { label: "Shortcuts", keys: "F1", id: A_HELP, icon: I_SEARCH },
         Item { label: "New song", id: A_NEW, icon: I_PLUS },
     ]
@@ -432,14 +448,19 @@ fn palette_wheel(mut s: Studio, e: Input) {
     s.sh.pick = (std.f32.round(s.sh.palette_scroll/PALETTE_ROW)+row).to_u64()
 }
 
+fn palette_rect(s: Studio, shown: u64) -> ui.Rect {
+    let w = minf(520.0,s.width-20.0)
+    r((s.width-w)*0.5,minf(72.0,s.height*0.1),w,66.0+maxf(1.0,shown.to_f32())*PALETTE_ROW)
+}
+
 fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let whole = p.clip
     alpha_fill(mut p,whole,0x0c0c0f,0.4)
     hit(mut p,whole,A_DISMISS)
     let list = results(s)
     let n = std.num.min(list.len(),palette_room(s))
-    let w = minf(520.0,s.width-20.0)
-    let a = r((s.width-w)*0.5,minf(72.0,s.height*0.1),w,66.0+maxf(1.0,n.to_f32())*PALETTE_ROW)
+    let a = palette_rect(s,n)
+    let w = a.w
     card(mut p,a)
     hit(mut p,a,A_NOOP)
     draw_field(mut p,s,r(a.x+10.0,a.y+10.0,w-20.0,38.0),15.0)
@@ -465,18 +486,26 @@ fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     p.clip = whole
 }
 
+fn help_rect(s: Studio) -> ui.Rect {
+    let two = s.width >= 760.0
+    let per: u64 = if two { 11 } else { 22 }
+    let w = minf(if two { 780.0 } else { 420.0 },s.width-16.0)
+    let h = 58.0+per.to_f32()*minf(28.0,(s.height-90.0)/per.to_f32())
+    r((s.width-w)*0.5,maxf(8.0,(s.height-h)*0.4),w,h)
+}
+
 fn draw_help(mut p: Paint, s: Studio) {
     let whole = p.clip
     alpha_fill(mut p,whole,0x0c0c0f,0.5)
     hit(mut p,whole,A_DISMISS)
     let rows: [str; 44] = [
         "Space","Play or pause",
-        "Ctrl+P","Find bars, tracks or commands",
-        "Ctrl+Z · Ctrl+Shift+Z","Undo · redo",
+        "Ctrl+P","Find or run a command",
+        "Ctrl+Z / Ctrl+Shift+Z","Undo / redo",
         "Tab / Shift+Tab","Move focus",
         "Ctrl+1–5","Switch editor",
-        "Scroll","Time over clips, tracks over names",
-        "Shift+scroll","Always time",
+        "Scroll","Scroll time or tracks",
+        "Shift+scroll","Scroll time",
         "Ctrl+scroll","Zoom at the pointer",
         "Ctrl+Shift+scroll","Track height",
         "Middle-drag","Pan both ways",
@@ -485,29 +514,32 @@ fn draw_help(mut p: Paint, s: Studio) {
         "Ctrl while dragging","Place off the grid",
         "Double-click lane","New clip",
         "Double-click clip","Edit its notes",
-        "Arrows","Tracks up and down, clips sideways",
-        "S · D · M","Split, duplicate, mute clips",
-        "Ctrl+C · Ctrl+V","Copy clips to the playhead",
-        "0 · + · −","Fit, zoom in, zoom out",
-        "K · R","Typing keys · record notes",
-        "L · C · F","Loop, metronome, follow",
-        "Right-click","Track, clip and ruler menus",
+        "Arrows","Select tracks or clips",
+        "S / D / M","Split, duplicate, mute",
+        "Ctrl+C / Ctrl+V","Copy / paste at playhead",
+        "0 / + / −","Fit, zoom in, zoom out",
+        "K / R","Typing keys / record",
+        "L / C / F","Loop, click, follow",
+        "Right-click","Context menu",
     ]
     let two = s.width >= 760.0
     let per: u64 = if two { 11 } else { 22 }
     let rh = minf(28.0,(s.height-90.0)/per.to_f32())
-    let w = minf(if two { 780.0 } else { 420.0 },s.width-16.0)
-    let h = 58.0+per.to_f32()*rh
-    let a = r((s.width-w)*0.5,maxf(8.0,(s.height-h)*0.4),w,h)
+    let a = help_rect(s)
+    let w = a.w
     card(mut p,a)
-    hit(mut p,a,A_DISMISS)
+    hit(mut p,a,A_NOOP)
     text(mut p,r(a.x+22.0,a.y+12.0,w-40.0,28.0),"Shortcuts",WHITE,16.0,2)
+    let hints = r(a.x+w-128.0,a.y+14.0,80.0,COMPACT_HEIGHT)
+    text(mut p,r(hints.x-84.0,hints.y,76.0,COMPACT_HEIGHT),if w < 360.0 { "Hints" } else { "Status hints" },DIM,DENSE_SIZE,1,2)
+    segment(mut p,hints,["On","Off"],if s.sh.hints { 0u64 } else { 1u64 },A_HINTS,"")
+    chip(mut p,r(a.x+w-40.0,a.y+12.0,DENSE_HEIGHT,DENSE_HEIGHT),A_CARD_CLOSE,I_CLOSE,"Close",DIM,false,12.0)
     for i in 0u64..22u64 {
         let col = if i >= per { 1.0 } else { 0.0 }
-        let cw = if two { (w-32.0)*0.5 } else { w-32.0 }
-        let x = a.x+22.0+col*cw
+        let cw = if two { (w-32.0)*0.5 } else { w-24.0 }
+        let x = a.x+(if two { 22.0 } else { 12.0 })+col*cw
         let y = a.y+46.0+(i%per).to_f32()*rh
         text(mut p,r(x,y,132.0,rh),rows[i*2],PEACH,12.0,2)
-        text(mut p,r(x+134.0,y,cw-142.0,rh),rows[i*2+1],0xd4d3db,12.5,1)
+        text(mut p,r(x+134.0,y,cw-134.0,rh),rows[i*2+1],0xd4d3db,if rh < 16.0 || w < 360.0 { CAPTION_SIZE } else { LABEL_SIZE },1)
     }
 }

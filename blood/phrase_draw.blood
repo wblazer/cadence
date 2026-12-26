@@ -4,10 +4,10 @@ fn phrase_setup(mut p: Paint, s: Studio, a: ui.Rect) {
     let x = a.x+12.0
     let y = a.y+7.0
     text(mut p,r(x,y,76.0,28.0),"First beats",DIM,12.0,1)
-    segment(mut p,r(x+76.0,y,198.0,28.0),["2","4","8","16","Clip"],s.phrase.size,A_PH_SIZE,"Start at the beginning · Clip looks for whole repeats on this track")
+    segment(mut p,r(x+76.0,y,198.0,28.0),["2","4","8","16","Clip"],s.phrase.size,A_PH_SIZE,"Start at the beginning, or let Clip look for whole repeats on this track")
     let link = r(x+286.0,y,108.0,28.0)
     button(mut p,link,"Link repeats",true,MINT)
-    hit(mut p,link,A_PH_LINK,"Find and link matching notes once · No notes change")
+    hit(mut p,link,A_PH_LINK,"Find and link matching notes once",0,"No notes change")
     let copy = r(x+404.0,y,94.0,28.0)
     button(mut p,copy,"Add copies",false)
     hit(mut p,copy,A_PH_COPY,"Add ${s.phrase.copies} linked copies")
@@ -15,7 +15,7 @@ fn phrase_setup(mut p: Paint, s: Studio, a: ui.Rect) {
     button(mut p,count,"×${s.phrase.copies}",true,LILAC)
     hit(mut p,count,A_PH_COUNT,"Pick 1, 3 or 7 new repeats")
     if a.w >= 708.0 {
-        text(mut p,r(x+564.0,y,a.w-590.0,28.0),if a.w >= 888.0 { "Links stay here · Notes travel with the song" } else { "Local links" },DIM,12.0,1)
+        text_pair(mut p,r(x+564.0,y,a.w-590.0,28.0),if a.w >= 888.0 { "Links stay here" } else { "Local links" },if a.w >= 888.0 { "Notes travel with the song" } else { "" },DIM,MUTED,12.0,1)
     }
 }
 
@@ -29,20 +29,21 @@ fn phrase_row(mut p: Paint, s: Studio, a: ui.Rect, link: PhraseLink, pick: u64) 
     let low = if pick < room { 0u64 } else { pick+1u64-room }
     text(mut p,r(x,y,74.0,28.0),"${n} linked",MINT,12.0,2)
     x += 74.0
+    if minu(low+room,n) > low { segment_track(mut p,r(x,y,(minu(low+room,n)-low).to_f32()*32.0,28.0)) }
     for k in low..minu(low+room,n) {
         let item = link.repeats[k]
-        let b = r(x,y,28.0,28.0)
+        let b = r(x,y,32.0,28.0)
         let live = item.state == "here"
         let own = item.different.len() > 0u64
         let c = if own { PEACH } else { MINT }
-        button(mut p,b,if live { "${item.repeat}" } else { "–" },k == pick,c)
-        if own { fill(mut p,r(x+8.0,y+24.0,12.0,2.0),c,1.0) }
-        if live { hit(mut p,b,A_PH_PICK,"${link.name} · ${item.at} · ${item.different.len()} local changes",k) }
+        segment_cell(mut p,b,if live { "${item.repeat}" } else { "–" },k == pick,c)
+        if own { fill(mut p,r(x+10.0,y+24.0,12.0,2.0),c,1.0) }
+        if live { hit(mut p,b,A_PH_PICK,"${link.name} at ${item.at}",k,"${item.different.len()} local changes") }
         x += 32.0
     }
     let unlink = r(end-64.0,y,64.0,28.0)
     button(mut p,unlink,"Unlink")
-    hit(mut p,unlink,A_PH_UNLINK,"Forget this link · Keep every note")
+    hit(mut p,unlink,A_PH_UNLINK,"Forget this link",0,"Every note stays")
     x += 10.0
     if q.different.len() == 0u64 {
         let msg = if q.state != "here" { "Pick an intact repeat" } else if end-x > 424.0 { "Edit a note here, then try it in the other repeats" } else { "Edit a note in this repeat" }
@@ -54,13 +55,13 @@ fn phrase_row(mut p: Paint, s: Studio, a: ui.Rect, link: PhraseLink, pick: u64) 
     let change = r(x,y,end-x-188.0,28.0)
     if q.different.len() > 1u64 {
         button(mut p,change,"${d.text}   ${k+1}/${q.different.len()} ›",true,PEACH)
-        hit(mut p,change,A_PH_CHANGE,"Next change · Only the one shown will travel")
+        hit(mut p,change,A_PH_CHANGE,"Next change",0,"Only the one shown will travel")
     } else {
         text(mut p,change,d.text,PEACH,13.0,2)
     }
     let go = r(end-180.0,y,110.0,28.0)
     button(mut p,go,"Apply to others",true,MINT)
-    hit(mut p,go,A_PH_TRY,"Apply this change to repeats · Keep local edits")
+    hit(mut p,go,A_PH_TRY,"Apply this change to repeats",0,"Local edits stay")
 }
 
 fn draw_phrase(mut p: Paint, s: Studio, a: ui.Rect) {

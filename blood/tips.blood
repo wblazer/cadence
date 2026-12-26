@@ -1,0 +1,260 @@
+namespace cadence
+
+const STOP_GRID: u32 = 6
+const STOP_FILES: u32 = 7
+const TIP_BAND: u32 = 255
+const TIP_WAIT: u64 = 450000000
+const TIP_WARM: u64 = 700000000
+const A_HINTS: u32 = 217
+const A_CARD_CLOSE: u32 = 218
+
+/// The control a tooltip belongs to, when it appeared to belong to it and whether a press has put it away.
+@derive(Copy)
+pub struct Tip {
+    on: FocusStop = FocusStop {}
+    since: u64 = 0
+    seen: u64 = 0
+    pressed: bool = false
+    shown: bool = false
+    keys: bool = false
+}
+
+fn same_tip(a: FocusStop, b: FocusStop) -> bool {
+    a.kind == b.kind && a.id == b.id && a.arg == b.arg && a.scope == b.scope && a.mix.n == b.mix.n
+}
+
+/// Name and shortcut for a control, keyed by the ids it already reports. Empty when its label says it all.
+fn tip_label(s: Studio, f: FocusStop) -> (str, str) {
+    if f.kind == STOP_SHELL {
+        return match f.id {
+            A_ADD => ("Add track","Ctrl+T")
+            A_PALETTE => ("Find","Ctrl+P")
+            A_UNDO => ("Undo","Ctrl+Z")
+            A_REDO => ("Redo","Ctrl+Shift+Z")
+            A_REWIND => ("Back to start","Home")
+            A_STOP => ("Stop","")
+            A_PLAY => (if s.live.playing { "Pause" } else { "Play" },"Space")
+            A_RECORD => (if s.live.recording { "Stop recording" } else { "Record" },"R")
+            A_LOOP => ("Loop","L")
+            A_METRO => ("Metronome","C")
+            A_TEMPO => ("Tempo and meter","")
+            A_MENU => ("Song menu","")
+            A_POSITION => ("Position","")
+            A_BPM => ("Tempo","")
+            A_MASTER => ("Master volume","")
+            A_SAVE => ("Save","Ctrl+S")
+            A_EXPORT => ("Export","Ctrl+E")
+            A_AGENT => ("Agent","Ctrl+Shift+A")
+            A_PANEL => (if s.sh.panel_open { "Hide editor" } else { "Show editor" },"")
+            A_TAB => (match f.arg { 0 => "Piano roll", 1 => "Mixer", 2 => "Sound", 3 => "Automation", _ => "History" },"Ctrl+${f.arg+1}")
+            A_JAM => ("Jam","J")
+            A_IDEAS => ("Ideas","I")
+            A_HELP => ("Help","F1")
+            A_CARD_CLOSE => ("Close","Esc")
+            A_DEV => ("Sound and MIDI","")
+            A_MIDI => ("MIDI & Learn","Ctrl+I")
+            A_MIDI_STEP => (match f.arg { 0 => "Previous channel", 1 => "Next channel", 2 => "CC down 10", 3 => "CC down", 4 => "CC up", _ => "CC up 10" },"")
+            A_FIT => ("Fit","0")
+            A_FOLLOW => ("Follow","F")
+            A_ZOOM_OUT => ("Zoom out","−")
+            A_ZOOM_IN => ("Zoom in","+")
+            A_ROW_UP => ("Track height","Ctrl+Shift+scroll")
+            A_MUTE => (if f.arg < s.song.tracks.len() && s.song.tracks[f.arg].muted { "Unmute" } else { "Mute" },"")
+            A_SOLO => (if f.arg < s.song.tracks.len() && s.song.tracks[f.arg].solo { "Clear solo" } else { "Solo" },"")
+            A_KEYS => ("Close keyboard","Esc")
+            A_KEYS_DOWN => ("Octave down","Z")
+            A_KEYS_UP => ("Octave up","X")
+            A_SHOP_BACK => ("Close","Esc")
+            A_IDEA_CLOSE => ("Close","Esc")
+            A_DEV_CLOSE => ("Close","Esc")
+            A_SHOP_VIEW => ("Source","")
+            A_FORM_HEAR => ("Hear section","")
+            A_TEMPO_DEL => ("Remove point","")
+            A_BAR_STEP => (if f.arg == 0u64 { "Bar earlier" } else { "Bar later" },"")
+            _ => ("","")
+        }
+    }
+    if f.kind == STOP_MIX {
+        return match f.id {
+            MA_MUTE => ("Mute","M")
+            MA_SOLO => ("Solo","S")
+            MA_HEAR => ("Play a note","")
+            MA_LISTEN => ("Preview sound","")
+            MA_STEP => (if f.mix.n == 0u64 { "Previous sound" } else { "Next sound" },"")
+            MA_CLOSE => (if s.mix.back != 0u32 { "Back" } else { "Close" },"Esc")
+            MA_FX_MOVE => (if f.mix.n == 0u64 { "Move earlier" } else { "Move later" },"")
+            MA_FX_REMOVE => ("Remove effect","")
+            MA_MOD_REMOVE => ("Remove route","")
+            MA_SEND_REMOVE => ("Remove send","")
+            MA_KEY_REMOVE => ("Remove ducking","")
+            MA_RACK_MOVE => (if f.mix.n < s.mix.rack.slot { "Move earlier" } else { "Move later" },"")
+            MA_RACK_REMOVE => ("Remove plug-in","")
+            MA_RACK_PAGE => (if f.mix.n == 0u64 { "Previous controls" } else { "Next controls" },"")
+            MA_RACK_FORGET => ("Forget file","")
+            _ => ("","")
+        }
+    }
+    if f.kind == STOP_ROLL {
+        return match f.id {
+            10 => ("Fit","0")
+            11 => ("Zoom out","")
+            12 => ("Zoom in","")
+            40 => ("Quantize","Q")
+            124 => ("Shorten","")
+            125 => ("Lengthen","")
+            126 => ("Lower pitch","")
+            128 => ("Raise pitch","")
+            _ => ("","")
+        }
+    }
+    if f.kind == STOP_TAKES {
+        return match f.id {
+            T_ADD => ("Add a clip","")
+            T_MIC => ("Microphone","")
+            T_UNDO => ("Undo","Ctrl+Z")
+            T_CLOSE => ("Close","Esc")
+            T_FADE => (match f.arg { 0 => "Shorter crossfade", 1 => "Longer crossfade", _ => "Crossfade" },"")
+            _ => ("","")
+        }
+    }
+    if f.kind == STOP_GRID {
+        return match f.id {
+            GA_CLOSE => ("Close","Esc")
+            GA_BACK => ("Back to Sound","Esc")
+            GA_FIT => ("Fit all","0")
+            GA_COUNT_BY => (if f.arg%2u64 == 0u64 { "Decrease" } else { "Increase" },"")
+            GA_PLAY => ("Play C4","")
+            GA_DOCK => ("Add module","")
+            _ => ("","")
+        }
+    }
+    if f.kind == STOP_FILES {
+        if f.id == FILES_A_UP { return ("Parent folder","Backspace") }
+        return ("Close","Esc")
+    }
+    ("","")
+}
+
+fn tip_named(s: Studio, f: FocusStop) -> bool { let (name,_) = tip_label(s,f); name != "" }
+
+/// What a tooltip would describe now: the keyboard focus, else the topmost named control under a resting pointer.
+fn tip_target(s: Studio, p: Paint) -> FocusStop {
+    let none = FocusStop {}
+    if s.sh.tip.keys && s.modal != "" && s.modal != "takes" && s.files.keys {
+        for f in p.stops { if f.kind == STOP_FILES && f.id == s.files.focus && f.arg == s.files.focus_arg { return f } }
+        return none
+    }
+    if s.sh.tip.keys && s.dev.open && !s.dev.midi.open && s.dev.keys && s.dev.list == 0u64 {
+        for f in p.stops { if f.kind == STOP_SHELL && (s.dev.focus == 10u64 && f.id == A_DEV_CLOSE || s.dev.focus == 9u64 && f.id == A_MIDI) { return f } }
+        return none
+    }
+    if s.sh.tip.keys && p.scope == 0u32 && grid_shown(s) && tip_named(s,p.grid_focus) { return p.grid_focus }
+    if s.sh.tip.keys && s.sh.nav.kind != 0u32 {
+        for f in p.stops { if same_stop(f,s.sh.nav) && available(s,f) && tip_named(s,f) { return f } }
+        return none
+    }
+    if s.sh.tip.keys { return none }
+    // Holding a press keeps the control it started on, so letting go does not bring its tooltip back.
+    if s.sh.down_x >= 0.0 { return if inside(s.sh.tip.on.a,s.mx,s.my) { s.sh.tip.on } else { none } }
+    if s.sh.drag.kind != D_NONE || s.mix.drag || s.sh.menu.len() > 0u64 || s.sh.palette { return none }
+    if p.mx < 0.0 || p.my < 0.0 { return none }
+    let i = p.hits.len()
+    while i > p.first_hit {
+        i -= 1
+        let h = p.hits[i]
+        if !inside(h.a,s.mx,s.my) { continue }
+        if h.id == A_NONE || h.id == A_NOOP || h.id == A_DISMISS || h.id == A_TRACK || h.id == A_LANE { break }
+        for f in p.stops { if f.kind == STOP_SHELL && f.id == h.id && f.arg == h.arg && inside(f.a,s.mx,s.my) { return if tip_named(s,f) { f } else { none } } }
+        break
+    }
+    let k = p.stops.len()
+    while k > 0u64 {
+        k -= 1
+        let f = p.stops[k]
+        if f.kind == STOP_SHELL || f.kind == STOP_TEXT || !inside(f.a,s.mx,s.my) { continue }
+        return if tip_named(s,f) { f } else { none }
+    }
+    none
+}
+
+fn tip_wait(s: Studio) -> u64 { if s.sh.tip.seen != 0u64 && s.now < s.sh.tip.seen+TIP_WARM { 0u64 } else { TIP_WAIT } }
+
+fn tip_due(s: Studio) -> bool {
+    s.sh.tip.on.kind != 0u32 && !s.sh.tip.pressed && s.now >= s.sh.tip.since+tip_wait(s)
+}
+
+/// After each pass through the loop: follow the control under the pointer and repaint when its tooltip should appear or go.
+fn tip_track(mut s: Studio, p: Paint) {
+    let f = tip_target(s,p)
+    if !same_tip(f,s.sh.tip.on) {
+        if s.sh.tip.shown { s.sh.dirty = true }
+        s.sh.tip.on = f
+        s.sh.tip.since = s.now
+        s.sh.tip.pressed = false
+    }
+    let due = tip_due(s)
+    if due { s.sh.tip.seen = s.now }
+    if due != s.sh.tip.shown { s.sh.tip.shown = due; s.sh.dirty = true }
+}
+
+/// A press, a wheel or a key puts the tooltip away until the pointer or the focus moves on.
+fn tip_input(mut s: Studio, e: Input) {
+    if e.kind == KEY { s.sh.tip.keys = true }
+    if e.kind == DOWN || e.kind == MOVE || e.kind == WHEEL || e.kind == CANCEL { s.sh.tip.keys = false }
+    if e.kind == DOWN || e.kind == WHEEL || e.kind == KEY && e.key != TAB {
+        s.sh.tip.pressed = true
+        s.sh.tip.seen = 0
+    }
+}
+
+/// Below the control, or above it where it would cover the status row or leave the window.
+fn tip_place(s: Studio, a: ui.Rect, w: f32, h: f32) -> ui.Rect {
+    let status = layout(s).status
+    let floor = if status.h > 0.0 && a.y < status.y { status.y-2.0 } else { s.height-4.0 }
+    let below = a.y+a.h+6.0
+    let y = if below+h <= floor { below } else { maxf(4.0,a.y-6.0-h) }
+    let x = clamp(a.x+a.w*0.5-w*0.5,4.0,maxf(4.0,s.width-4.0-w))
+    pixels(r(x,y,w,h))
+}
+
+fn draw_tip(mut p: Paint, s: Studio) {
+    if !tip_due(s) { return }
+    let f = tip_target(s,p)
+    if !same_tip(f,s.sh.tip.on) { return }
+    let (name,keys) = tip_label(s,f)
+    if name == "" { return }
+    let gap: f32 = 8.0
+    let nw = std.f32.round(tw(name,12.0)+0.5)
+    let kw = if keys == "" { 0.0 } else { std.f32.round(tw(keys,11.5)+0.5) }
+    let w = 16.0+nw+(if keys == "" { 0.0 } else { gap+kw })
+    let h: f32 = 24.0
+    let box = tip_place(s,f.a,w,h)
+    // The top overlay band: above dialogs and the text they draw.
+    p.fb.quads.push(ui.engine.quad(box,r(0.0,0.0,s.width,s.height),0,ui.engine.QUAD_OVERLAY | (TIP_BAND << ui.engine.QUAD_DRAW_BAND_SHIFT),6.0,1.0,ink(0x2b2b33),ink(0x4a4a55),10.0,3.0,0.5,1.0))
+    tip_text(mut p,r(box.x+8.0,box.y,nw+4.0,h),name,0xeeedf2,12.0)
+    if keys != "" { tip_text(mut p,r(box.x+8.0+nw+gap,box.y,kw+4.0,h),keys,MUTED,11.5) }
+}
+
+fn tip_text(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32) {
+    let off = p.fb.text.len()
+    p.fb.text.push_bytes(label)
+    let run = ui.engine.text_run(a,ui.Rect.zero(),off.to_u32(),label.len.to_u32(),size,if p.inter { 17u8 } else { 1u8 },128u8,
+        (c >> 16).to_u8(),((c >> 8) & 255).to_u8(),(c & 255).to_u8(),255)
+    p.fb.runs.push(ui.engine.TextRun {
+        align: run.align | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
+        clip: std.simd.f32x4.from_array([std.f32.from_bits(ui.engine.NO_CLIP),std.f32.from_bits(TIP_BAND),0.0,0.0])
+        ..run
+    })
+}
+
+/// What the status row may add to a tooltip: the description without the shortcut or name the tooltip already shows.
+fn tip_trim(s: Studio, label: str) -> str {
+    let f = s.sh.tip.on
+    if f.kind == 0u32 { return label.clone() }
+    let (name,keys) = tip_label(s,f)
+    let out = label.clone()
+    let tail = " · ${keys}"
+    if keys != "" && out.ends_with(tail) { out = out[0..out.len-tail.len].clone() }
+    if std.text.lower(std.text.trim(out)) == std.text.lower(name) { return "" }
+    out
+}

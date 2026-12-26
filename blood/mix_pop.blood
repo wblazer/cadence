@@ -122,6 +122,7 @@ pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
         s.mix.members.clear()
         if i < s.song.tracks.len() { s.mix.members.push(s.mix.strip) }
     }
+    s.mix.name_was = s.mix.name.clone()
 }
 
 pub fn mix_close(mut s: Studio) {
@@ -179,7 +180,7 @@ fn mix_pop_title(pop: u32) -> str {
         14 => "Group through a new bus"
         15 => "Save sound"
         17 => "Print to audio"
-        21 => "Mix analysis · Offline"
+        21 => "Offline mix analysis"
         23 => "Save chain"
         _ => "Channel"
     }
@@ -276,10 +277,13 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
         x += 30.0
     }
     if pop == MO_SCAN {
-        let label = if s.mix.compare.open { "Compare · Master" } else if a.w < 410.0 { "Analyze" } else { mix_pop_title(pop) }
-        text(mut p,r(x,a.y+9.0,a.w-163.0,30.0),label,WHITE,14.0,2)
+        let label = if s.mix.compare.open { "Compare" } else if a.w < 410.0 { "Analyze" } else { mix_pop_title(pop) }
+        text_pair(mut p,r(x,a.y+9.0,a.w-163.0,30.0),label,if s.mix.compare.open { "Master" } else { "" },WHITE,DIM,14.0,2)
         mix_chip(mut p,mut h,r(a.x+a.w-140.0,a.y+10.0,96.0,28.0),if s.mix.compare.open { "Measure" } else { "Compare" },MA_COMPARE,0u64,0u64,!s.mix.compare.open && s.live.pair is .Some(pair) && pair.pinned,MINT)
-    } else { text(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),if shelf_open(pop) { shelf_title(s) } else if pop == MO_KEY && s.mix.keying { "Detector key" } else { mix_pop_title(pop) },WHITE,14.0,2) }
+    } else {
+        let (title,whose) = if shelf_open(pop) { shelf_title(s) } else if pop == MO_KEY && s.mix.keying { ("Detector key","") } else { (mix_pop_title(pop),"") }
+        text_pair(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),title,whose,WHITE,DIM,14.0,2)
+    }
     let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
     h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
     let over = hot(p,b)
@@ -296,7 +300,7 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     else if pop == MO_CHAIN_SAVE {
         let exists = shelf_chain_exists(s)
         mix_field_box(mut p,s,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this chain")
-        text(mut p,r(body.x+2.0,body.y+37.0,body.w-4.0,22.0),"Stock inserts, wet and bypass · No curves",DIM,12.0)
+        text(mut p,r(body.x+2.0,body.y+37.0,body.w-4.0,22.0),"Stock inserts with wet and bypass, without curves",DIM,12.0)
         if exists { text(mut p,r(body.x+2.0,body.y+68.0,body.w-136.0,30.0),"Name in use",RED,12.0) }
         mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+68.0,130.0,30.0),if exists { "Replace saved" } else { "Save chain" },if exists { MA_REPLACE_CHAIN } else { MA_CREATE },0u64,0u64,true,if exists { RED } else { MINT })
     }
@@ -467,14 +471,14 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let y = a.y
     if pop == MO_GROUP {
         mix_field_box(mut p,s,r(a.x,y,a.w-146.0,31.0),s.mix.name,"Bus name")
-        mix_chip(mut p,mut h,r(a.x+a.w-138.0,y,138.0,31.0),"Create bus · ${s.mix.members.len()}",MA_CREATE,0u64,0u64,true,MINT)
+        mix_chip(mut p,mut h,r(a.x+a.w-138.0,y,138.0,31.0),"Create ${s.mix.members.len()}-track bus",MA_CREATE,0u64,0u64,true,MINT)
         y += 39.0
     } else {
         mix_field_box(mut p,s,r(a.x,y,a.w,31.0),s.mix.query,"Find by name or channel number")
         y += 39.0
     }
     if pop == MO_OUTPUT {
-        mix_chip(mut p,mut h,r(a.x,y,a.w,31.0),"Master · Direct",MA_PICK,0u64,0u64,true,MINT)
+        mix_chip(mut p,mut h,r(a.x,y,a.w,31.0),"Direct to Master",MA_PICK,0u64,0u64,true,MINT)
         y += 37.0
     }
     let list = r(a.x,y,a.w,a.y+a.h-y)
@@ -593,7 +597,7 @@ fn mix_print(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     text(mut p,r(a.x+2.0,a.y+44.0,a.w,17.0),"Records notes, audio clips, the instrument and plug-ins.",DIM,12.0)
     text(mut p,r(a.x+2.0,a.y+61.0,a.w,17.0),"Effects, sends and mix automation stay live on the print.",DIM,12.0)
     text(mut p,r(a.x+2.0,a.y+84.0,a.w,17.0),"The original is kept, muted, so you can switch back.",DIM,12.0)
-    if s.live.sample_rate > 0u64 { text(mut p,r(foot.x+2.0,foot.y,160.0,32.0),"Stereo · ${s.live.sample_rate} Hz",MUTED,12.0) }
+    if s.live.sample_rate > 0u64 { text(mut p,r(foot.x+2.0,foot.y,160.0,32.0),"${s.live.sample_rate} Hz stereo",MUTED,12.0) }
     mix_chip(mut p,mut h,r(foot.x+foot.w-110.0,foot.y,110.0,32.0),"Print audio",MA_PRINT,s.track,0u64,true,MINT)
 }
 

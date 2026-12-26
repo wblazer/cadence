@@ -195,11 +195,11 @@ pub fn grid_hint(u: GridUnit, effect: bool) -> str {
         GU_LANE => "One row per Phase cycle. Send to pitch or use as accents. Shift adds whole steps."
         GU_PULSE => "Space hits evenly. Send to Envelope gate. Fill samples each step: +1 adds every hit, −1 mutes."
         GU_CONTROL => match u.mode {
-            9 => "Mod wheel · CC1 · 0–1. Patch to Pulse fill to bring the missing hits back."
-            10 => "Channel pressure · 0–1. Try Pulse fill or filter cutoff. Use Slew for a softer touch."
-            11 => "Brightness · CC74 · 0–1. Starts at 64/127. Try controlling a mix."
-            12 => "Expression · CC11 · 0–1. Starts at full. Also sets the voice volume."
-            13 => "Pitch wheel · −1 to +1. Scale by 7 into Lane shift. Normal pitch bend still applies."
+            9 => "The CC1 mod wheel from 0 to 1. Patch to Pulse fill to bring the missing hits back."
+            10 => "Channel pressure from 0 to 1. Try Pulse fill or filter cutoff. Use Slew for a softer touch."
+            11 => "CC74 brightness from 0 to 1, starting at 64/127. Try controlling a mix."
+            12 => "CC11 expression from 0 to 1, starting at full. Also sets the voice volume."
+            13 => "Pitch wheel from −1 to +1. Scale by 7 into Lane shift. Normal pitch bend still applies."
             _ => "Tap note expression or a moving patch control."
         }
         GU_FOLLOWER => "Turn loudness into movement. Try the output on a filter’s cutoff."
@@ -459,7 +459,7 @@ pub fn grid_jack_name(g: GridGraph, j: GridJack) -> str {
         GJ_SEND => "${owner} out"
         GJ_IN => {
             let ports = grid_ports(grid_unit_of(g,j.node).kind)
-            if j.port < ports.len() { "${owner} · ${grid_port_name(ports[j.port].key)}" } else { owner }
+            if j.port < ports.len() { "${owner} ${grid_port_name(ports[j.port].key)} in" } else { owner }
         }
         GJ_LEFT => "Left out"
         GJ_RIGHT => "Right out"
@@ -795,7 +795,7 @@ pub fn grid_detail(u: GridUnit) -> str {
         GU_BEAT => if u.v[0] == 1.0 { "1 beat" } else { "${brief(u.v[0])} beats" }
         GU_PHASE => "${grid_mode_name(u)}  ${u.n[0]}:${u.n[1]}"
         GU_PULSE => "${u.n[1]}/${u.n[0]}  +${u.n[2]}"
-        GU_LANE => "${u.n[0]} · ${grid_mode_name(u)}"
+        GU_LANE => "${grid_mode_name(u)}  ${u.n[0]}"
         GU_FOLLOWER => grid_time(u.v[0])
         GU_OSC => "${if u.mode == 1u64 { "Tri" } else { grid_mode_name(u) }}  ×${places(u.v[0],2)}"
         GU_NOISE => grid_mode_name(u)

@@ -146,6 +146,6 @@ fn phrase_tab(mut p: Paint, s: Studio, a: ui.Rect, x: f32, end: f32) -> f32 {
     let box = r(x+GAP,a.y+8.0,80.0,DENSE_HEIGHT)
     ghost_face(mut p,box,s.phrase.open,MINT)
     text(mut p,box,"Repeats",if s.phrase.open { MINT } else if hot(p,box) { WHITE } else { LABEL },LABEL_SIZE,2,1)
-    hit(mut p,box,A_PHRASE,"Link a phrase · Edit across repeats")
+    hit(mut p,box,A_PHRASE,"Link a phrase to edit it across repeats")
     x+90.0
 }

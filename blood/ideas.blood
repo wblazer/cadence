@@ -217,9 +217,9 @@ pub fn ideas_rect(s: Studio, l: Layout) -> ui.Rect {
     r(s.width-w-8.0,l.top.h+8.0,w,h)
 }
 
-fn primary(mut p: Paint, a: ui.Rect, label: str, id: u32, tip: str, arg: u64 = 0) {
+fn primary(mut p: Paint, a: ui.Rect, label: str, id: u32, tip: str, arg: u64 = 0, keys: str = "") {
     action_face(mut p,a,label)
-    hit(mut p,a,id,tip,arg)
+    hit(mut p,a,id,tip,arg,keys)
 }
 
 /// Breaks a sentence at spaces to fit an estimated width.
@@ -262,10 +262,10 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
     p.clip = intersect(whole,r(a.x,a.y+84.0,a.w,a.h-92.0))
     match s.idea.page {
         0 => {
-            segment(mut p,r(x,y,w,32.0),["Pocket","Drive","Drift"],s.idea.style,A_IDEA_STYLE,"Pocket · loose 16ths     Drive · straight pulse     Drift · sparse")
+            segment(mut p,r(x,y,w,32.0),["Pocket","Drive","Drift"],s.idea.style,A_IDEA_STYLE,"Pocket plays loose 16ths, Drive a straight pulse, Drift sparsely")
             y += 44.0
             let names: [str; 3] = ["Start a song","Answer this clip","Write the next section"]
-            let help: [str; 3] = ["Four bars · hook, chords, bass, drums","Reply on a new track","Variation on this section"]
+            let help: [str; 3] = ["Four bars of hook, chords, bass and drums","Reply on a new track","Variation on this section"]
             let tint: [u32; 3] = [PEACH,LILAC,MINT]
             for i in 0u64..3u64 {
                 let row = r(x,y,w,64.0)
@@ -352,11 +352,12 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
                     y += 44.0
                 }
                 for q in s.idea.shelf.issues {
-                    let why = wrapped("${q.file} · ${q.error}",w-28.0,12.0)
-                    let k = std.num.min(3u64,why.len())
-                    let row = r(x,y,w,16.0+k.to_f32()*16.0)
+                    let why = wrapped(q.error,w-28.0,12.0)
+                    let k = std.num.min(2u64,why.len())
+                    let row = r(x,y,w,32.0+k.to_f32()*16.0)
                     fill(mut p,row,blend(PANEL,RED,0.16),8.0)
-                    for i in 0u64..k { text(mut p,r(x+14.0,y+8.0+i.to_f32()*16.0,w-22.0,16.0),why[i],RED,12.0,1) }
+                    text(mut p,r(x+14.0,y+8.0,w-22.0,16.0),q.file,WHITE,12.0,2)
+                    for i in 0u64..k { text(mut p,r(x+14.0,y+24.0+i.to_f32()*16.0,w-22.0,16.0),why[i],RED,12.0,1) }
                     hit(mut p,row,A_NOOP,q.error)
                     y += row.h+6.0
                 }

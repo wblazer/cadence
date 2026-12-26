@@ -441,12 +441,12 @@ fn draw_roll_curve(mut p: Paint, s: Studio, k: RollCurve, tint: u32, axis: ui.Re
             let i = roll_curve_near(s,k,points,p.mx,p.my)
             if i < points.len() { at = points[i]; outline(mut p,r(roll_curve_x(k,at.beat) - 6.0,roll_curve_y(s,k,at.value) - 6.0,12.0,12.0),WHITE,6.0,1.5) }
         }
-        let label = "${roll_stamp(s,offset + at.beat)} · ${roll_curve_text(s,k,at.value)}"
+        let stamp_text = roll_stamp(s,offset + at.beat)
         let tx = clamp(p.mx + 12.0,k.a.x,k.a.x + k.a.w - 146.0)
         let ty = if p.my - 30.0 < k.a.y { minf(p.my + 14.0,k.a.y + k.a.h - 22.0) } else { p.my - 28.0 }
         p.overlay = true
         fill(mut p,r(tx,ty,142.0,21.0),0x34343d,5.0)
-        text(mut p,r(tx + 4.0,ty,134.0,21.0),label,WHITE,12.0,0,1)
+        text_pair(mut p,r(tx + 8.0,ty,126.0,21.0),roll_curve_text(s,k,at.value),stamp_text,WHITE,DIM,12.0)
         p.overlay = false
     }
     p.clip = old

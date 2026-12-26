@@ -69,7 +69,7 @@ fn roll_tune_request(s: Studio) -> str {
 fn roll_tune_block(s: Studio, v: RollWave) -> str {
     if v.clip.original is .Some(_) {
         if s.roll.tune.clip == s.clip && s.roll.tune.revision == s.song.generation && s.roll.tune.voiced > 0.0 {
-            return "Tuned · ${roll_round(s.roll.tune.voiced,2)} s voiced"
+            return "${roll_round(s.roll.tune.voiced,2)} s voiced and tuned"
         }
         return "Restore before tuning"
     }
@@ -93,9 +93,9 @@ fn roll_tune_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
     let a = v.deck
     let x = a.x+8.0
-    let y = a.y+4.0
+    let y = a.y+6.0
     if v.clip.original is .Some(_) {
-        out.push(RollButton { id: 132, a: r(a.x+a.w-134.0,y,126.0,26.0), label: "Restore original" })
+        out.push(RollButton { id: 132, a: r(a.x+a.w-134.0,y,126.0,ROLL_CONTROL), label: "Restore original" })
         return out
     }
     if roll_tune_block(s,v) != "" { return out }
@@ -109,21 +109,21 @@ fn roll_tune_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     let roots = ["C","C♯","D","D♯","E","F","F♯","G","G♯","A","A♯","B"]
     let root = if t.scale == 0u64 { "All" } else { roots[t.root].clone() }
     let voice = if t.range == 1u64 { "Low" } else if t.range == 2u64 { "High" } else { "Wide" }
-    let hints = [scale,if tiny { root } else { "Root · $root" },if tiny { voice } else { "Range · $voice" }]
+    let hints = [scale,if tiny { root } else if t.scale == 0u64 { "Any root" } else { "Root $root" },if tiny { voice } else { "$voice range" }]
     let widths = [0.38f32,0.25,0.37]
     for i in 0u64..3u64 {
         let w = widths[i]*group
-        out.push(RollButton { id: 140u32+i.to_u32(), a: r(x,y,w-4.0,26.0), label: hints[i].clone(), on: i != 1u64 || t.scale != 0u64 })
+        out.push(RollButton { id: 140u32+i.to_u32(), a: r(x,y,w-4.0,ROLL_CONTROL), label: hints[i].clone(), on: i != 1u64 || t.scale != 0u64 })
         x += w
     }
-    out.push(RollButton { id: 146, a: r(a.x+a.w-action-8.0,y,action,26.0), label: if tiny { "Apply" } else { "Apply Tune" }, on: true })
-    if !one { x = a.x+8.0; y += 32.0 }
+    out.push(RollButton { id: 146, a: r(a.x+a.w-action-8.0,y,action,ROLL_CONTROL), label: if tiny { "Apply" } else { "Apply Tune" }, on: true })
+    if !one { x = a.x+8.0; y += 34.0 }
     let size = if one { (width-action-group)/3.0 } else { (width+4.0)/3.0 }
     let names = ["Amount",if tiny { "Time" } else { "Retune" },if tiny { "Vibrato" } else { "Keep vibrato" }]
     for i in 0u64..3u64 {
         let value = roll_tune_value(t,ROLL_AMOUNT+i.to_u32()).to_u64()
         let unit = if i == 1u64 { " ms" } else { "%" }
-        out.push(RollButton { id: 143u32+i.to_u32(), a: r(x,y,size-4.0,26.0), label: "${names[i]} $value$unit" })
+        out.push(RollButton { id: 143u32+i.to_u32(), a: r(x,y,size-4.0,ROLL_CONTROL), label: "${names[i]} $value$unit" })
         x += size
     }
     out
@@ -149,7 +149,7 @@ fn roll_tune_draw(mut p: Paint, s: Studio, v: RollWave) {
     let problem = roll_tune_block(s,v)
     if problem != "" {
         let w = v.deck.w-(if v.clip.original is .Some(_) { 152.0 } else { 24.0 })
-        text(mut p,r(v.deck.x+12.0,v.deck.y,w,34.0),problem,DIM,12.0,2)
+        text(mut p,r(v.deck.x+12.0,v.deck.y,w,40.0),problem,DIM,12.0,2)
     }
     for b in roll_tune_buttons(s,v) {
         if b.id < 143u32 || b.id > 145u32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }

@@ -47,35 +47,35 @@ fn roll_semis_name(v: f32) -> str {
 fn roll_deck_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
     if s.live.task == "stretch" {
-        out.push(RollButton { id: 139, a: r(v.deck.x + v.deck.w - 82.0,v.deck.y + 4.0,74.0,26.0), label: "Cancel" })
+        out.push(RollButton { id: 139, a: r(v.deck.x + v.deck.w - 82.0,v.deck.y + 6.0,74.0,ROLL_CONTROL), label: "Cancel" })
         return out
     }
     if s.roll.file.takes > 0u64 { return out }
     if s.roll.tune.open { return roll_tune_buttons(s,v) }
     let one = v.deck.h < 50.0
     let x = v.deck.x + 8.0
-    let y = v.deck.y + 4.0
+    let y = v.deck.y + 6.0
     for i in 0u64..4u64 {
         let name = match i { 0 => "As is", 1 => "Bars", 2 => "Beats", _ => "Secs" }
-        out.push(RollButton { id: 120u32 + i.to_u32(), a: r(x,y,48.0,26.0), label: name, on: s.roll.unit == i.to_u32() })
-        x += 50.0
+        out.push(RollButton { id: 120u32 + i.to_u32(), a: r(x,y,52.0,ROLL_CONTROL), label: name, on: s.roll.unit == i.to_u32() })
+        x += 52.0
     }
     if s.roll.unit != 0u32 {
         let value = if s.roll.unit == 1u32 { "${s.roll.amount.round().to_u64()}" } else { roll_round(s.roll.amount,2u64) }
-        out.push(RollButton { id: 124, a: r(x + 4.0,y,24.0,26.0), label: "−" })
-        out.push(RollButton { id: 0xffff, a: r(x + 30.0,y,50.0,26.0), label: move value })
-        out.push(RollButton { id: 125, a: r(x + 82.0,y,24.0,26.0), label: "+" })
+        out.push(RollButton { id: 124, a: r(x + 4.0,y,24.0,ROLL_CONTROL), label: "−" })
+        out.push(RollButton { id: 0xffff, a: r(x + 30.0,y,50.0,ROLL_CONTROL), label: move value })
+        out.push(RollButton { id: 125, a: r(x + 82.0,y,24.0,ROLL_CONTROL), label: "+" })
     }
     x = if one { x + 124.0 } else { v.deck.x + 8.0 }
-    if !one { y += 32.0 }
-    out.push(RollButton { id: 126, a: r(x,y,24.0,26.0), label: "−" })
-    out.push(RollButton { id: 127, a: r(x + 26.0,y,98.0,26.0), label: "Pitch ${roll_semis_name(s.roll.semis)}", on: s.roll.semis != 0.0 })
-    out.push(RollButton { id: 128, a: r(x + 126.0,y,24.0,26.0), label: "+" })
+    if !one { y += 34.0 }
+    out.push(RollButton { id: 126, a: r(x,y,24.0,ROLL_CONTROL), label: "−" })
+    out.push(RollButton { id: 127, a: r(x + 26.0,y,98.0,ROLL_CONTROL), label: "Pitch ${roll_semis_name(s.roll.semis)}", on: s.roll.semis != 0.0 })
+    out.push(RollButton { id: 128, a: r(x + 126.0,y,24.0,ROLL_CONTROL), label: "+" })
     x += 162.0
-    out.push(RollButton { id: 129, a: r(x,y,50.0,26.0), label: "Music", on: !s.roll.drums })
-    out.push(RollButton { id: 130, a: r(x + 52.0,y,54.0,26.0), label: "Drums", on: s.roll.drums })
-    out.push(RollButton { id: 131, a: r(v.deck.x + v.deck.w - 82.0,y,74.0,26.0), label: "Hear it", on: roll_deck_problem(s,v) == "" })
-    if v.clip.original is .Some(_) { out.push(RollButton { id: 132, a: r(v.deck.x + v.deck.w - 150.0,y,64.0,26.0), label: "Original" }) }
+    out.push(RollButton { id: 129, a: r(x,y,56.0,ROLL_CONTROL), label: "Music", on: !s.roll.drums })
+    out.push(RollButton { id: 130, a: r(x + 56.0,y,56.0,ROLL_CONTROL), label: "Drums", on: s.roll.drums })
+    out.push(RollButton { id: 131, a: r(v.deck.x + v.deck.w - 82.0,y,74.0,ROLL_CONTROL), label: "Hear it", on: roll_deck_problem(s,v) == "" })
+    if v.clip.original is .Some(_) { out.push(RollButton { id: 132, a: r(v.deck.x + v.deck.w - 150.0,y,64.0,ROLL_CONTROL), label: "Original" }) }
     out
 }
 
@@ -130,10 +130,10 @@ fn roll_deck_request(s: Studio, v: RollWave) -> str {
 fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     fill(mut p,v.deck,0x24242b)
     fill(mut p,r(v.deck.x,v.deck.y,v.deck.w,1.0),RULE)
-    let line = r(v.deck.x + 14.0,v.deck.y,v.deck.w - 110.0,34.0)
+    let line = r(v.deck.x + 14.0,v.deck.y,v.deck.w - 110.0,40.0)
     if s.live.task == "stretch" {
-        text(mut p,line,"${if s.roll.tune.job == s.live.task_id && s.roll.tune.job != 0u64 { "Tuning" } else { "Stretching" }} · ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
-        let track = r(v.deck.x + 220.0,v.deck.y + 15.0,maxf(0.0,v.deck.w - 320.0),5.0)
+        text(mut p,line,"${if s.roll.tune.job == s.live.task_id && s.roll.tune.job != 0u64 { "Tuning" } else { "Stretching" }} ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
+        let track = r(v.deck.x + 220.0,v.deck.y + 17.5,maxf(0.0,v.deck.w - 320.0),5.0)
         fill(mut p,track,BG,2.5)
         fill(mut p,r(track.x,track.y,track.w * clamp(s.live.percent / 100.0,0.0,1.0),5.0),MINT,2.5)
     }
@@ -148,24 +148,30 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
         if b.id == 0xffffu32 {
             fill(mut p,b.a,BG,4.0)
             text(mut p,b.a,b.label,WHITE,12.5,2,1)
+        } else if (b.id >= 120u32 && b.id <= 123u32) || b.id == 129u32 || b.id == 130u32 {
+            if b.id == 120u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w * 4.0,b.a.h)) }
+            if b.id == 129u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w * 2.0,b.a.h)) }
+            segment_cell(mut p,b.a,b.label,b.on,if b.id >= 129u32 { LILAC } else { tint })
         } else { button(mut p,b.a,b.label,b.on,if b.id == 131u32 { MINT } else if b.id >= 129u32 { LILAC } else { tint }) }
         // The summary shares the first row; the actions sit on the last one.
-        if b.a.y < v.deck.y + 30.0 { if b.id == 131u32 || b.id == 132u32 { right = minf(right,b.a.x) } else { left = maxf(left,b.a.x + b.a.w) } }
+        if b.a.y < v.deck.y + 34.0 { if b.id == 131u32 || b.id == 132u32 { right = minf(right,b.a.x) } else { left = maxf(left,b.a.x + b.a.w) } }
     }
     if list.len() < 3u64 || right - left < 130.0 { return }
     let (_,seconds) = roll_deck_target(s,v)
     let problem = roll_deck_problem(s,v)
-    let tip = "${roll_time_text(v.seconds.to_f32())} → ${roll_time_text(seconds.to_f32())} · ${roll_round((seconds / v.seconds * 100.0).to_f32(),1u64)}%"
+    let tip = "${roll_time_text(v.seconds.to_f32())} → ${roll_time_text(seconds.to_f32())}"
+    let more = "${roll_round((seconds / v.seconds * 100.0).to_f32(),1u64)}%"
     for b in list {
         if !hot(p,b.a) { continue }
-        if b.id == 127u32 { tip = "Drag for pitch · Shift for cents" }
-        if b.id == 126u32 || b.id == 128u32 { tip = "One semitone · Shift for an octave" }
+        more = ""
+        if b.id == 127u32 { tip = "Drag for pitch"; more = "Shift for cents" }
+        if b.id == 126u32 || b.id == 128u32 { tip = "One semitone"; more = "Shift for an octave" }
         if b.id == 129u32 { tip = "Smooth, for chords and voices" }
         if b.id == 130u32 { tip = "Keeps attacks sharp" }
         if b.id == 131u32 { tip = if problem != "" { problem.clone() } else { "Stretch the clip on the timeline" } }
         if b.id == 132u32 { tip = "Go back to before any stretch" }
     }
-    text(mut p,r(left + 10.0,row,right - left - 20.0,34.0),tip,DIM,12.0,0,2)
+    text_pair(mut p,r(left + 10.0,row,right - left - 20.0,40.0),tip,more,DIM,MUTED,12.0,0,2)
 }
 
 /// The lower part of the waveform shows where each pinned sound will land.

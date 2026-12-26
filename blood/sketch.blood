@@ -2,7 +2,7 @@ namespace cadence
 
 pub const A_SKETCH: u32 = 117
 priv const A_PASSES: u32 = 118
-priv const A_BAR_STEP: u32 = 119
+pub const A_BAR_STEP: u32 = 119
 pub const F_SKETCH: u32 = 7
 
 pub struct Sketch {
@@ -90,6 +90,7 @@ fn sketch_input(mut s: Studio, p: Paint, e: Input) {
             return
         }
     }
+    if id == A_CARD_CLOSE { id = A_DISMISS }
     match id {
         A_DISMISS => {
             s.sketch.draft = s.sh.field.text.clone()
@@ -107,21 +108,27 @@ fn sketch_input(mut s: Studio, p: Paint, e: Input) {
     }
 }
 
+fn sketch_rect(s: Studio) -> ui.Rect {
+    let w = minf(508.0,s.width-52.0)
+    let y = maxf(20.0,(s.height-276.0)*0.43)
+    r((s.width-w)*0.5-18.0,y-14.0,w+36.0,274.0)
+}
+
 fn draw_sketch(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     alpha_fill(mut p,p.clip,0x0c0c0f,0.44)
-    hit(mut p,p.clip,A_DISMISS,"Esc · Close without trying")
-    let w = minf(508.0,s.width-52.0)
-    let x = (s.width-w)*0.5
-    let y = maxf(20.0,(s.height-276.0)*0.43)
-    let a = r(x-18.0,y-14.0,w+36.0,274.0)
+    hit(mut p,p.clip,A_DISMISS,"Close without trying",0,"Esc")
+    let a = sketch_rect(s)
+    let w = a.w-36.0
+    let x = a.x+18.0
+    let y = a.y+14.0
     card(mut p,a)
-    hit(mut p,a,A_NOOP,"Type or paste one line of score cells · Enter to try · Esc to close")
+    hit(mut p,a,A_NOOP,"Type or paste one line of score cells",0,"Enter to try, Esc to close")
     text(mut p,r(x,y,w,24.0),"Sketch a phrase",WHITE,17.0,2)
-    chip(mut p,r(x+w-26.0,y-2.0,28.0,28.0),A_DISMISS,I_CLOSE,"Close · Esc",DIM,false,12.0)
+    chip(mut p,r(x+w-26.0,y-2.0,28.0,28.0),A_CARD_CLOSE,I_CLOSE,"Close",DIM,false,12.0,true,"Esc")
     circle(mut p,x+4.0,y+38.0,3.5,LILAC)
-    text(mut p,r(x+15.0,y+28.0,w-15.0,20.0),"New track · Linen Tines",LILAC,13.0,1)
+    text(mut p,r(x+15.0,y+28.0,w-15.0,20.0),"New Linen Tines track",LILAC,13.0,1)
     draw_field(mut p,s,r(x,y+60.0,w,40.0),16.0)
-    if s.sh.field.text == "" { text(mut p,r(x+10.0,y+60.0,w-18.0,40.0),"Type or paste · C4 . G4:2",MUTED,14.0) }
+    if s.sh.field.text == "" { text(mut p,r(x+10.0,y+60.0,w-18.0,40.0),"Type or paste notes like C4 . G4:2",MUTED,14.0) }
     let hint = if w < 408.0 { "C4+E4 chord    . rest    :1/2 half beat" } else { "C4+E4   chord       .   rest       :1/2   half beat       !0.7   velocity" }
     text(mut p,r(x,y+103.0,w,24.0),hint,DIM,12.0)
     let bar = bar_at(s.song,s.sketch.start)
@@ -141,5 +148,5 @@ fn draw_sketch(mut p: Paint, s: Studio) needs { ui.WindowHost } {
         for i in 0u64..minu(2,lines.len()) { text(mut p,r(x,y+178.0+i.to_f32()*16.0,w,16.0),lines[i],RED,12.5,1) }
     }
     text(mut p,r(x,y+212.0,w-130.0,32.0),"New track",DIM,12.5,1)
-    primary(mut p,r(x+w-126.0,y+210.0,126.0,36.0),if s.sketch.pending { "Reading…" } else { "Add clip  ↵" },A_SKETCH,"Add a clip on a new track · Enter")
+    primary(mut p,r(x+w-126.0,y+210.0,126.0,36.0),if s.sketch.pending { "Reading…" } else { "Add clip  ↵" },A_SKETCH,"Add a clip on a new track",0,"Enter")
 }

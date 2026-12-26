@@ -158,7 +158,7 @@ fn draw_clip(mut p: Paint, s: Studio, t: Track, c: Clip, x: f32, y: f32, w: f32,
     if title {
         // Keep the name readable while its clip is scrolled partly off screen.
         let tx = maxf(a.x,seen.x)+6.0
-        text(mut p,r(tx,a.y+1.0,a.x+a.w-tx-4.0,16.0),if c.muted { "${c.name} · muted" } else { c.name.clone() },if mute { 0xaaa9b2 } else { blend(tint,WHITE,0.35) },11.5,2)
+        text(mut p,r(tx,a.y+1.0,a.x+a.w-tx-4.0,16.0),c.name.clone(),if mute { 0xaaa9b2 } else { blend(tint,WHITE,0.35) },11.5,2)
     }
     p.clip = old
 }
@@ -172,7 +172,7 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
     fill(mut p,a,state_color(p,a,if focus { blend(PANEL,c,0.26) } else { PANEL },over))
     if focus { fill(mut p,r(0.0,y,3.0,h),c) }
     fill(mut p,r(0.0,y+h-1.0,w,1.0),0x2f2f38)
-    hit(mut p,a,A_TRACK,"Click to focus · drag to reorder · double-click to rename · right-click for more",i)
+    hit(mut p,a,A_TRACK,"Click to focus, drag to reorder",i,"Double-click to rename, right-click for more")
     let mid = y+h*0.5
     let level = if i < s.live.peaks.len() { meter_level(s.live.peaks[i]) } else { 0.0 }
     if w < 100.0 {
@@ -238,7 +238,7 @@ fn draw_corner(mut p: Paint, s: Studio, l: Layout) {
     ghost_face(mut p,add)
     icon(mut p,I_PLUS,if l.header > 100.0 { 20.0 } else { 32.0 },a.y+20.0,WHITE,13.0)
     if l.header > 100.0 { text(mut p,r(33.0,a.y,80.0,a.h),"Add track",WHITE,13.0,2) }
-    hit(mut p,add,A_ADD,"Add a track · instruments and buses")
+    hit(mut p,add,A_ADD,"Add an instrument track or a bus")
     if l.header > 200.0 && s.song.tracks.len() > 0u64 {
         let from = (s.sh.scroll/s.sh.row).to_u64()+1u64
         let to = std.num.min(s.song.tracks.len(),((s.sh.scroll+l.rows.h)/s.sh.row+0.4).to_u64())
@@ -255,7 +255,7 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
     let old = p.clip
     draw_corner(mut p,s,l)
     p.clip = a
-    hit(mut p,a,A_RULER,"Click or drag to move the playhead · right-click for tempo, meter and loop")
+    hit(mut p,a,A_RULER,"Click or drag to move the playhead",0,"Right-click for tempo, meter and loop")
     let strip = r(a.x,a.y,a.w,11.0)
     hit(mut p,strip,A_LOOPBAR,"Drag here to draw a loop")
     let d = s.sh.drag
@@ -269,7 +269,7 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
         fill(mut p,r(xa,a.y+3.0,xb-xa,4.0),lc,2.0)
         fill(mut p,r(xa,a.y+3.0,3.0,10.0),lc,1.0)
         fill(mut p,r(xb-3.0,a.y+3.0,3.0,10.0),lc,1.0)
-        hit(mut p,r(xa+6.0,a.y,maxf(0.0,xb-xa-12.0),11.0),A_LOOP_BODY,"Drag the loop · double-click to toggle it")
+        hit(mut p,r(xa+6.0,a.y,maxf(0.0,xb-xa-12.0),11.0),A_LOOP_BODY,"Drag the loop",0,"Double-click to toggle it")
         hit(mut p,r(xa-5.0,a.y,12.0,14.0),A_LOOP_A,"Drag the loop start")
         hit(mut p,r(xb-7.0,a.y,12.0,14.0),A_LOOP_B,"Drag the loop end")
     }
@@ -312,7 +312,7 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
         if mb <= beat+0.0005 {
             let m = s.song.meters[mi]
             let sign = "${m.numerator}/${m.denominator}"
-            label = if label == "" { sign } else { "${label} · ${sign}" }
+            label = if label == "" { sign } else { "${label}  ${sign}" }
             mi += 1
             if beat <= 0.0 && s.song.meters.len() == 1u64 && s.song.tempos.len() == 0u64 { continue }
         }
@@ -338,7 +338,7 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
         if m.count > 1u64 { fill(mut p,r(m.x,a.y+12.0,2.0,11.0),if over { WHITE } else { m.c },1.0) }
         if !shown { fill(mut p,r(m.last,a.y+12.0,5.0,5.0),if over { WHITE } else { m.c },2.5) }
         if shown { text(mut p,r(m.last+5.0,a.y+10.0,w+8.0,14.0),label,if over { WHITE } else { m.c },10.5,2) }
-        hit(mut p,area,A_MARK,"${m.full}   ·  click to edit",(m.beat*1000.0).to_u64())
+        hit(mut p,area,A_MARK,m.full,(m.beat*1000.0).to_u64(),"Click to edit")
         if over {
             let tip = minf(tw(m.full,12.0)+22.0,a.w-8.0)
             let box = r(clamp(m.x-12.0,a.x+4.0,maxf(a.x+4.0,a.x+a.w-tip-4.0)),a.y+26.0,tip,24.0)
@@ -433,7 +433,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
             alpha_fill(mut p,r(a.x,y,a.w,s.sh.row-1.0),if focus { color(t.color) } else { WHITE },if focus { if over { 0.1 } else { 0.07 } } else { 0.045 })
         }
         fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x2a2a32)
-        hit(mut p,r(a.x,y,a.w,s.sh.row),A_LANE,"Double-click for a new clip · Shift-drag to select · scroll for time · middle-drag to pan",i)
+        hit(mut p,r(a.x,y,a.w,s.sh.row),A_LANE,"Double-click for a new clip, Shift-drag to select",i,"Scroll for time, middle-drag to pan")
         let quiet = t.muted || solo && !t.solo
         for c in t.clips {
             let (start,length) = preview(s,c)
@@ -443,7 +443,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
             let w = length*s.sh.zoom
             if x > a.x+a.w || x+w < a.x { continue }
             draw_clip(mut p,s,t,c,x,y,w,s.sh.row,s.sh.zoom,sel,false,quiet || c.muted || s.sh.cutting && was_cut(s,c.id))
-            hit(mut p,r(x,y+1.0,w,s.sh.row-2.0),A_CLIP,"${c.name} · ${stamp(s.song,c.start)} · drag to move, Alt to copy, double-click to edit",c.id)
+            hit(mut p,r(x,y+1.0,w,s.sh.row-2.0),A_CLIP,"${c.name} at ${stamp(s.song,c.start)}",c.id,"Drag to move, Alt to copy, double-click to edit")
             if w >= 26.0 {
                 hit(mut p,r(x,y+1.0,7.0,s.sh.row-2.0),A_CLIP_L,"Drag to trim the start",c.id)
                 hit(mut p,r(x+w-7.0,y+1.0,7.0,s.sh.row-2.0),A_CLIP_R,"Drag to change the length",c.id)
@@ -524,18 +524,18 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     fill(mut p,r(0.0,a.y,s.width,1.0),0x34343e)
     let y = std.f32.round(a.y+(a.h-COMPACT_HEIGHT)*0.5)
     if l.header > 200.0 {
-        small(mut p,r(10.0,y,38.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were · 0")
-        small(mut p,r(52.0,y,58.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
-        small(mut p,r(116.0,y,26.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out · −")
-        small(mut p,r(146.0,y,26.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in · +")
-        chip(mut p,r(180.0,y,28.0,COMPACT_HEIGHT),A_ROW_UP,I_CHEVRON,"Taller or shorter tracks · Ctrl+Shift+scroll",DIM,false,11.0)
+        small(mut p,r(10.0,y,38.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were",0,"0")
+        small(mut p,r(52.0,y,58.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view",0,"F")
+        small(mut p,r(116.0,y,26.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out",0,"−")
+        small(mut p,r(146.0,y,26.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in",0,"+")
+        chip(mut p,r(180.0,y,28.0,COMPACT_HEIGHT),A_ROW_UP,I_CHEVRON,"Taller or shorter tracks",DIM,false,11.0,true,"Ctrl+Shift+scroll")
     } else if l.header > 100.0 {
-        small(mut p,r(8.0,y,36.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
-        small(mut p,r(48.0,y,54.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
+        small(mut p,r(8.0,y,36.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back",0,"0")
+        small(mut p,r(48.0,y,54.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view",0,"F")
         small(mut p,r(106.0,y,24.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out")
         small(mut p,r(134.0,y,24.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in")
     } else {
-        small(mut p,r(8.0,y,44.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
+        small(mut p,r(8.0,y,44.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back",0,"0")
     }
     p.clip = intersect(whole,a)
     let k = fit_zoom(s,l)
@@ -563,11 +563,11 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     fill(mut p,r(x-4.0,a.y+1.0,8.0,3.0),PEACH,1.0)
     triangle(mut p,x-4.0,a.y+3.0,x+4.0,a.y+3.0,x,a.y+8.0,PEACH)
     p.clip = intersect(whole,a)
-    hit(mut p,a,A_OVER,"Drag the window to travel, its edges to zoom · double-click to fit")
+    hit(mut p,a,A_OVER,"Drag the window to travel, its edges to zoom",0,"Double-click to fit")
     p.clip = whole
 }
 
-fn small(mut p: Paint, a: ui.Rect, label: str, on: bool, id: u32, tip: str, arg: u64 = 0) {
+fn small(mut p: Paint, a: ui.Rect, label: str, on: bool, id: u32, tip: str, arg: u64 = 0, keys: str = "") {
     button(mut p,a,label,on)
-    hit(mut p,a,id,tip,arg)
+    hit(mut p,a,id,tip,arg,keys)
 }

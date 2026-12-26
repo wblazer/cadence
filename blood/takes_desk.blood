@@ -17,6 +17,7 @@ pub struct TakesItem {
     a: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
     label: str = ""
     tip: str = ""
+    keys: str = ""
     look: u32 = 0
     icon: u32 = 0
     on: bool = false
@@ -163,7 +164,7 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
     {
         let left: Vec<TakesItem> = []
         if mode == TAKES_ADD {
-            left.push(takes_item(T_BACK,"Back","Back to the takes · Esc",TAKES_LOOK_BUTTON,false,0,0,0))
+            left.push(TakesItem { keys: "Esc", ..takes_item(T_BACK,"Back","Back to the takes",TAKES_LOOK_BUTTON,false,0,0,0) })
             left.push(takes_item(T_ALIGN,if small { "At mark" } else { "Start at the mark" },"Line the clip's first sound up with the start of your mark",TAKES_LOOK_BUTTON,s.takes.align,MINT,0,1))
             left.push(takes_item(T_ALIGN,if small { "In place" } else { "Keep its place in the song" },"Line the clip up where it already sits in the song",TAKES_LOOK_BUTTON,!s.takes.align,MINT,0,0))
             left.push(takes_item(T_MUTE,if small { "Mute original" } else { "Mute the original clip" },"Mute the clip you add from, so it doesn't play twice",TAKES_LOOK_BUTTON,s.takes.mute,MINT))
@@ -172,30 +173,30 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
             let ch = s.dev.state.audio.input.channels
             let on: u64 = if ch.contains("stereo") { 3 } else if ch.contains("mono") { if ch.contains("2") { 2 } else { 1 } } else { 0 }
             let names: [str; 4] = ["Auto","Left","Right","Stereo"]
-            left.push(takes_item(T_BACK,"Back","Back to the punch settings · Esc"))
+            left.push(TakesItem { keys: "Esc", ..takes_item(T_BACK,"Back","Back to the punch settings") })
             for i in 0u64..4u64 { left.push(takes_item(T_SIDE,names[i],"Which input channels to record",TAKES_LOOK_BUTTON,i == on,MINT,0,i)) }
             left.push(takes_item(T_SCAN,if s.dev.state.scanning { "Looking…" } else { "Look again" },"Find a microphone you just plugged in"))
             y = takes_row(mut items,left,5,x,y,w,h,gap)
         } else {
-            left.push(takes_item(T_HEAR,if playing { "Stop" } else { "Comp" },"Hear the comp loop over your mark · Space",TAKES_LOOK_BUTTON,true,MINT,if playing { I_STOP } else { I_PLAY },0,if tiny { 66.0 } else if small { 78.0 } else { 92.0 }))
-            left.push(takes_item(T_SOLO,if d.solo { "Solo" } else if small { "Mix" } else { "Full mix" },"Hear this track alone or with the song · S",TAKES_LOOK_BUTTON,d.solo,MINT,0,0,if tiny { 40.0 } else if small { 46.0 } else { 78.0 }))
-            left.push(takes_item(T_CONTEXT,if small { "± 1" } else { "± 1 beat" },"Loop an extra beat on both sides of the mark · C",TAKES_LOOK_BUTTON,d.context,MINT,0,0,if tiny { 36.0 } else { 0.0 }))
+            left.push(TakesItem { keys: "Space", ..takes_item(T_HEAR,if playing { "Stop" } else { "Comp" },"Hear the comp loop over your mark",TAKES_LOOK_BUTTON,true,MINT,if playing { I_STOP } else { I_PLAY },0,if tiny { 66.0 } else if small { 78.0 } else { 92.0 }) })
+            left.push(TakesItem { keys: "S", ..takes_item(T_SOLO,if d.solo { "Solo" } else if small { "Mix" } else { "Full mix" },"Hear this track alone or with the song",TAKES_LOOK_BUTTON,d.solo,MINT,0,0,if tiny { 40.0 } else if small { 46.0 } else { 78.0 }) })
+            left.push(TakesItem { keys: "C", ..takes_item(T_CONTEXT,if small { "± 1" } else { "± 1 beat" },"Loop an extra beat on both sides of the mark",TAKES_LOOK_BUTTON,d.context,MINT,0,0,if tiny { 36.0 } else { 0.0 }) })
             let split = left.len()
             left.push(takes_item(T_ADD,if tiny { "" } else { "Add a clip" },"Use another audio clip in the song as a take",if tiny { TAKES_LOOK_ICON } else { TAKES_LOOK_BUTTON },false,0,I_PLUS))
-            left.push(takes_item(T_PUNCH,"Punch…","Set up a recording over the mark · nothing listens until you press Start · P",TAKES_LOOK_BUTTON,true,RED,if tiny { 0u32 } else { I_RECORD },0,if tiny { 64.0 } else { 0.0 }))
+            left.push(TakesItem { keys: "P", ..takes_item(T_PUNCH,"Punch…","Set up a recording over the mark. Nothing listens until you press Start",TAKES_LOOK_BUTTON,true,RED,if tiny { 0u32 } else { I_RECORD },0,if tiny { 64.0 } else { 0.0 }) })
             y = takes_row(mut items,left,split,x,y,w,h,gap)+gap
             let (m0,m1) = takes_mark(s)
             let marks: Vec<TakesItem> = []
             let length = std.text.fmt_f32_fixed(takes_seconds(s,m0,m1).to_f32(),2)
             let stamps = "${stamp(s.song,m0.to_f32())}  →  ${stamp(s.song,m1.to_f32())}"
-            let words = if small { stamps } else { "${stamps}   ·   ${length} s" }
+            let words = if small { stamps } else { "${stamps}      ${length} s" }
             marks.push(takes_item(0,words,"The part you hear, punch into and fill",TAKES_LOOK_TEXT,false,PEACH,0,0,if tiny { 104.0 } else if small { 150.0 } else { 280.0 }))
             let l0 = takes_high(s.song.loop_start.to_f64(),d.bounds[0])
             let l1 = takes_low(s.song.loop_end.to_f64(),d.bounds[1])
-            if l1-l0 >= TAKES_MIN && !tiny { marks.push(takes_item(T_LOOP,if small { "Loop" } else { "Song loop" },"Mark the part inside the song's loop · L")) }
-            marks.push(takes_item(T_ALL,"All","Mark the whole clip · A"))
-            marks.push(takes_item(T_SNAP,if !s.takes.snap { "Free" } else if tiny { "Snap" } else { "Snap ${takes_grid_name(s)}" },"Snap to the piano roll's grid · hold Shift for free timing",TAKES_LOOK_BUTTON,s.takes.snap,MINT))
-            marks.push(takes_item(T_ZOOM,if takes_zoomed(s) { "Fit" } else { "Zoom" },"Fill the view with your mark, or show the whole clip · Z · Ctrl-scroll zooms anywhere",TAKES_LOOK_BUTTON,takes_zoomed(s),MINT))
+            if l1-l0 >= TAKES_MIN && !tiny { marks.push(TakesItem { keys: "L", ..takes_item(T_LOOP,if small { "Loop" } else { "Song loop" },"Mark the part inside the song's loop") }) }
+            marks.push(TakesItem { keys: "A", ..takes_item(T_ALL,"All","Mark the whole clip") })
+            marks.push(TakesItem { keys: "Hold Shift for free timing", ..takes_item(T_SNAP,if !s.takes.snap { "Free" } else if tiny { "Snap" } else { "Snap ${takes_grid_name(s)}" },"Snap to the piano roll's grid",TAKES_LOOK_BUTTON,s.takes.snap,MINT) })
+            marks.push(TakesItem { keys: "Z, Ctrl-scroll zooms anywhere", ..takes_item(T_ZOOM,if takes_zoomed(s) { "Fit" } else { "Zoom" },"Fill the view with your mark, or show the whole clip",TAKES_LOOK_BUTTON,takes_zoomed(s),MINT) })
             y = takes_row(mut items,marks,1,x,y,w,h,gap)
         }
         if still { for i in 0u64..items.len() { if items[i].id != 0u32 { items[i].off = true } } }
@@ -207,14 +208,14 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
     let f: f32 = 0.0
     if recording {
         let row: Vec<TakesItem> = [
-            takes_item(T_ASIDE,if small { "Set aside" } else { "Stop and set aside" },"Stop without adding takes · the WAV stays in Imports"),
-            takes_item(T_STOP,"Stop and keep passes","Stop and add what you recorded · Space",TAKES_LOOK_STOP,false,0,I_STOP),
+            takes_item(T_ASIDE,if small { "Set aside" } else { "Stop and set aside" },"Stop without adding takes. The WAV stays in Imports"),
+            TakesItem { keys: "Space", ..takes_item(T_STOP,"Stop and keep passes","Stop and add what you recorded",TAKES_LOOK_STOP,false,0,I_STOP) },
         ]
         f = takes_row(mut foot,row,if small { 1u64 } else { 0u64 },x,if small { 58.0 } else { 0.0 },w,h+4.0,gap)
     } else if mode == TAKES_ASK {
         let row: Vec<TakesItem> = [
-            takes_item(T_DROP,if small { "Discard" } else { "Discard changes" },"Close and leave the song as it was · recordings stay as WAVs in Imports",TAKES_LOOK_BUTTON,true,RED),
-            takes_item(T_STAY,"Keep editing","Back to the takes · Esc"),
+            takes_item(T_DROP,if small { "Discard" } else { "Discard changes" },"Close and leave the song as it was. Recordings stay as WAVs in Imports",TAKES_LOOK_BUTTON,true,RED),
+            TakesItem { keys: "Esc", ..takes_item(T_STAY,"Keep editing","Back to the takes") },
             takes_item(T_KEEP,"Keep","Keep the takes and phrases as one undo step",TAKES_LOOK_PRIMARY,false,0,0,0,if small { 72.0 } else { 104.0 }),
         ]
         f = takes_row(mut foot,row,if small { 1u64 } else { 0u64 },x,if small { 44.0 } else { 14.0 },w,h+4.0,gap)
@@ -230,9 +231,9 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
         f = takes_row(mut foot,row,2,x,0.0,w,h,gap)+(if small { 24.0 } else { gap })
         let port = s.dev.state.audio.input.selected ?? "System default"
         let go: Vec<TakesItem> = [
-            takes_item(T_BACK,"Back","Back to the takes · Esc"),
-            takes_item(T_MIC,if tiny { "" } else { port },"Microphone: ${port} · click to choose another",if tiny { TAKES_LOOK_ICON } else { TAKES_LOOK_BUTTON },false,0,I_SAMPLE,0,if tiny { 32.0 } else { minf(tw(port,12.5)+42.0,if small { 150.0 } else { 250.0 }) }),
-            takes_item(T_START,"Start recording","Opens the microphone now and records over the mark · Enter",TAKES_LOOK_STOP,false,0,I_RECORD),
+            TakesItem { keys: "Esc", ..takes_item(T_BACK,"Back","Back to the takes") },
+            takes_item(T_MIC,if tiny { "" } else { port },"Microphone: ${port}. Click to choose another",if tiny { TAKES_LOOK_ICON } else { TAKES_LOOK_BUTTON },false,0,I_SAMPLE,0,if tiny { 32.0 } else { minf(tw(port,12.5)+42.0,if small { 150.0 } else { 250.0 }) }),
+            TakesItem { keys: "Enter", ..takes_item(T_START,"Start recording","Opens the microphone now and records over the mark",TAKES_LOOK_STOP,false,0,I_RECORD) },
         ]
         f = takes_row(mut foot,go,1,x,f,w,h+4.0,gap)
     } else if listing {
@@ -244,25 +245,25 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
         if d.lane_count > 0u64 {
             let b: f32 = if tiny { 26.0 } else { 32.0 }
             row.push(takes_item(T_FADE,"−","Shorter crossfade at every cut",0,false,0,0,0,b))
-            row.push(takes_item(T_FADE,if small { "${d.blend_ms.round().to_u64()} ms" } else { "Fade ${d.blend_ms.round().to_u64()} ms" },"Crossfade at every cut · scroll here to change it",TAKES_LOOK_VALUE,false,0,0,2,if tiny { 44.0 } else if small { 52.0 } else { 86.0 }))
+            row.push(takes_item(T_FADE,if small { "${d.blend_ms.round().to_u64()} ms" } else { "Fade ${d.blend_ms.round().to_u64()} ms" },"Crossfade at every cut. Scroll here to change it",TAKES_LOOK_VALUE,false,0,0,2,if tiny { 44.0 } else if small { 52.0 } else { 86.0 }))
             row.push(takes_item(T_FADE,"+","Longer crossfade at every cut",0,false,0,0,1,b))
             if lane > 0u64 {
                 if !small { row.push(takes_item(0,"Move take ${lane}","",TAKES_LOOK_TEXT,false,takes_tint(lane),0,0,96.0)) }
                 let names: [str; 4] = ["−10","−1","+1","+10"]
-                for i in 0u64..4u64 { row.push(takes_item(T_NUDGE,names[i],"Move take ${lane} ${if i < 2u64 { "earlier" } else { "later" }} by ${if i == 0u64 || i == 3u64 { "10" } else { "1" }} ms · Left and Right · Alt-drag a take to slide it",0,false,0,0,i,if tiny { 30.0 } else { 40.0 })) }
+                for i in 0u64..4u64 { row.push(TakesItem { keys: "Left and Right, Alt-drag a take to slide it", ..takes_item(T_NUDGE,names[i],"Move take ${lane} ${if i < 2u64 { "earlier" } else { "later" }} by ${if i == 0u64 || i == 3u64 { "10" } else { "1" }} ms",0,false,0,0,i,if tiny { 30.0 } else { 40.0 }) }) }
                 if !small { row.push(takes_item(0,"ms","",TAKES_LOOK_TEXT,false,MUTED,0,0,26.0)) }
             }
             split = row.len()
-            row.push(takes_item(T_USE,if lane == 0u64 { if small { "Restore" } else { "Restore lead here" } } else if small { "Use" } else { "Use take ${lane} here" },if lane == 0u64 { "Put the lead back across the mark · Enter" } else { "Fill the mark with this take · Enter" },TAKES_LOOK_BUTTON,true,MINT))
+            row.push(TakesItem { keys: "Enter", ..takes_item(T_USE,if lane == 0u64 { if small { "Restore" } else { "Restore lead here" } } else if small { "Use" } else { "Use take ${lane} here" },if lane == 0u64 { "Put the lead back across the mark" } else { "Fill the mark with this take" },TAKES_LOOK_BUTTON,true,MINT) })
             f = takes_row(mut foot,row,split,x,0.0,w,h,gap)+gap
         }
         let end: Vec<TakesItem> = []
-        end.push(TakesItem { off: !d.can_undo, ..takes_item(T_UNDO,"",if d.can_undo { "Undo the last change to these takes · Ctrl+Z" } else { "Nothing to undo in these takes" },TAKES_LOOK_ICON,false,0,I_UNDO) })
+        end.push(TakesItem { off: !d.can_undo, keys: if d.can_undo { "Ctrl+Z" } else { "" }, ..takes_item(T_UNDO,"",if d.can_undo { "Undo the last change to these takes" } else { "Nothing to undo in these takes" },TAKES_LOOK_ICON,false,0,I_UNDO) })
         if d.lane_count > 0u64 && !d.changed { end.push(takes_item(T_PRINT,if small { "Print" } else { "Print to a clip" },"Bounce the comp to an ordinary audio clip and mute this one underneath")) }
         let right = end.len()
-        end.push(takes_item(T_CLOSE,if d.changed { "Cancel" } else { "Close" },if d.changed { "Close without keeping · asks first" } else { "Close · Esc" }))
+        end.push(TakesItem { keys: if d.changed { "" } else { "Esc" }, ..takes_item(T_CLOSE,if d.changed { "Cancel" } else { "Close" },if d.changed { "Close without keeping. Asks first" } else { "Close" }) })
         let painted = takes_count(d.regions,.None) > 0u64
-        if d.changed { end.push(takes_item(T_KEEP,if painted { "Keep comp" } else { "Keep takes" },if painted { "Keep takes and phrases as one undo step · Ctrl+Enter" } else { "Keep the takes for later. The lead still plays · Ctrl+Enter" },TAKES_LOOK_PRIMARY,false,0,0,0,if small { 96.0 } else { 122.0 })) }
+        if d.changed { end.push(TakesItem { keys: "Ctrl+Enter", ..takes_item(T_KEEP,if painted { "Keep comp" } else { "Keep takes" },if painted { "Keep takes and phrases as one undo step" } else { "Keep the takes for later. The lead still plays" },TAKES_LOOK_PRIMARY,false,0,0,0,if small { 96.0 } else { 122.0 }) }) }
         f = takes_row(mut foot,end,right,x,f,w,h+4.0,gap)
     }
 
@@ -290,7 +291,7 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
     for i in 0u64..items.len() { items[i].a.y += card.y }
     let base = card.y+top+bar+tall+hint
     for q in foot { items.push(TakesItem { a: r(q.a.x,q.a.y+base,q.a.w,q.a.h), ..q.clone() }) }
-    items.push(TakesItem { a: r(card.x+card.w-pad-30.0+(if small { 4.0 } else { 6.0 }),card.y+(head-30.0)*0.5,30.0,30.0), off: recording, ..takes_item(T_CLOSE,"",if recording { "Stop the recording first" } else { "Close · Esc" },TAKES_LOOK_ICON,false,0,I_CLOSE) })
+    items.push(TakesItem { a: r(card.x+card.w-pad-30.0+(if small { 4.0 } else { 6.0 }),card.y+(head-30.0)*0.5,30.0,30.0), off: recording, keys: if recording { "" } else { "Esc" }, ..takes_item(T_CLOSE,"",if recording { "Stop the recording first" } else { "Close" },TAKES_LOOK_ICON,false,0,I_CLOSE) })
 
     let label: f32 = if listing { 0.0 } else if tiny { 74.0 } else if small { 100.0 } else { 172.0 }
     let lanes = r(x+label,card.y+top+bar,w-label,tall)
@@ -316,12 +317,12 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
         for i in 0u64..(if rows > extra { rows-extra } else { rows }) {
             let arg = if i < 2u64 { i } else { first+i }
             if arg > d.lane_count+1u64 { break }
-            items.push(TakesItem { id: T_HEAR, arg, look: TAKES_LOOK_LANE, off: still, tip: if arg == 0u64 { "Hear the comp · Space" } else if arg == 1u64 { "Hear the original lead · 0" } else { "Hear take ${arg-1u64} in the mark${if arg < 11u64 { " · ${arg-1u64}" } else { "" }} · Up and Down step through takes" }, a: r(x,lanes.y+i.to_f32()*row,label-6.0,row-3.0) })
+            items.push(TakesItem { id: T_HEAR, arg, look: TAKES_LOOK_LANE, off: still, tip: if arg == 0u64 { "Hear the comp" } else if arg == 1u64 { "Hear the original lead" } else { "Hear take ${arg-1u64} in the mark" }, keys: if arg == 0u64 { "Space" } else if arg == 1u64 { "0" } else if arg < 11u64 { "${arg-1u64}, Up and Down step through takes" } else { "Up and Down step through takes" }, a: r(x,lanes.y+i.to_f32()*row,label-6.0,row-3.0) })
         }
         if d.lane_count > shown && shown > 0u64 {
             let end = first+shown
             let box = r(x,card.y+top,label-6.0,bar-4.0)
-            items.push(TakesItem { id: T_PAGE, label: if small { "${first+1u64}–${end}/${d.lane_count}" } else { "Takes ${first+1u64}–${end} of ${d.lane_count}" }, tip: "Click for the next takes · scroll over the lanes to move through them", look: TAKES_LOOK_VALUE, a: box })
+            items.push(TakesItem { id: T_PAGE, label: if small { "${first+1u64}–${end}/${d.lane_count}" } else { "Takes ${first+1u64}–${end} of ${d.lane_count}" }, tip: "Click for the next takes", keys: "Scroll over the lanes to move through them", look: TAKES_LOOK_VALUE, a: box })
         }
     }
     TakesPlan {
@@ -566,8 +567,8 @@ fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let length = s.song.tracks[t].clips[c].length.to_f64()
     let name = r(q.a.x+38.0,q.a.y+3.0,if v.small { q.a.w-46.0 } else { 230.0 },20.0)
     text(mut p,name,s.song.tracks[t].clips[c].name,WHITE,13.0,2)
-    let muted = if s.song.tracks[t].clips[c].muted { " · muted" } else { "" }
-    text(mut p,r(name.x,name.y+18.0,name.w,18.0),"${s.song.tracks[t].name} · ${stamp(s.song,start.to_f32())} · ${std.text.fmt_f32_fixed(takes_seconds(s,start,start+length).to_f32(),1)} s${muted}",DIM,11.5,1)
+    let muted = if s.song.tracks[t].clips[c].muted { "  Muted" } else { "" }
+    text_pair(mut p,r(name.x,name.y+18.0,name.w,18.0),s.song.tracks[t].name,"${stamp(s.song,start.to_f32())}  ${std.text.fmt_f32_fixed(takes_seconds(s,start,start+length).to_f32(),1)} s${muted}",DIM,MUTED,11.5,1)
     if !v.small {
         let box = r(name.x+name.w+14.0,q.a.y+4.0,q.a.x+q.a.w-name.x-name.w-24.0,q.a.h-8.0)
         let n = s.song.tracks[t].clips[c].peaks.len()
@@ -588,37 +589,37 @@ fn takes_head(s: Studio) -> f64 {
     at
 }
 
-fn takes_hint(s: Studio, v: TakesPlan, p: Paint) -> (str, u32) {
-    if !s.connected { return ("Engine stopped · Unkept changes lost · Esc to close",RED) }
-    if s.takes.error != "" && s.now < s.takes.error_end { return (s.takes.error.clone(),RED) }
-    if s.error && s.notice != "" && s.now < s.notice_end { return (s.notice.clone(),RED) }
+fn takes_hint(s: Studio, v: TakesPlan, p: Paint) -> (str, u32, str) {
+    if !s.connected { return ("Engine stopped. Unkept changes are lost",RED,"Esc to close") }
+    if s.takes.error != "" && s.now < s.takes.error_end { return (s.takes.error.clone(),RED,"") }
+    if s.error && s.notice != "" && s.now < s.notice_end { return (s.notice.clone(),RED,"") }
     let g = s.takes.g
     if g.moved {
         if takes_phrase(s) is .Some(q) {
-            if g.kind == TAKES_G_SEAM { return ("Cut at ${stamp(s.song,g.to.to_f32())}",WHITE) }
-            return ("${takes_name(s,q.lane)}   ${stamp(s.song,q.start.to_f32())}  →  ${stamp(s.song,q.end.to_f32())}",WHITE)
+            if g.kind == TAKES_G_SEAM { return ("Cut at ${stamp(s.song,g.to.to_f32())}",WHITE,"") }
+            return ("${takes_name(s,q.lane)}   ${stamp(s.song,q.start.to_f32())}  →  ${stamp(s.song,q.end.to_f32())}",WHITE,"")
         }
-        if g.kind == TAKES_G_PAINT { return ("Nothing recorded there in this take",DIM) }
-        if g.kind == TAKES_G_SLIDE { return ("Move take ${g.lane} by ${takes_ms(takes_shift(s))}",WHITE) }
-        if g.kind == TAKES_G_MARK { let (a,b) = takes_mark(s); return ("Mark ${stamp(s.song,a.to_f32())}  →  ${stamp(s.song,b.to_f32())}",WHITE) }
+        if g.kind == TAKES_G_PAINT { return ("Nothing recorded there in this take",DIM,"") }
+        if g.kind == TAKES_G_SLIDE { return ("Move take ${g.lane} by ${takes_ms(takes_shift(s))}",WHITE,"") }
+        if g.kind == TAKES_G_MARK { let (a,b) = takes_mark(s); return ("Mark ${stamp(s.song,a.to_f32())}  →  ${stamp(s.song,b.to_f32())}",WHITE,"") }
     }
-    if s.takes.note != "" && s.now < s.takes.note_end { return (s.takes.note.clone(),MINT) }
-    for q in v.items { if q.tip != "" && hot(p,q.a) { return (q.tip.clone(),DIM) } }
-    if takes_recording(s) { return (if v.small { "Recording to one WAV in Imports" } else { "Recording to one WAV in Imports. You won't hear yourself, so use headphones for the song." },DIM) }
-    if s.takes.mode == TAKES_ADD { return (if takes_donors(s).len() == 0u64 { "" } else { "To use a file, import it into the song first" },DIM) }
-    if s.takes.mode == TAKES_MIC { return (if s.dev.state.scanning { "Looking for microphones…" } else { (s.dev.state.problem ?? (if s.dev.state.inputs.len() == 0u64 { "No other microphones found. Plug one in, then look again." } else { "Choosing one does not open it" })).clone() },DIM) }
-    if s.takes.mode == TAKES_ASK || s.takes.mode == TAKES_PUNCH { return ("",DIM) }
-    if hot(p,v.ruler) { return ("Drag to mark a part · drag an edge to adjust it · click a bar to mark it",DIM) }
+    if s.takes.note != "" && s.now < s.takes.note_end { return (s.takes.note.clone(),MINT,"") }
+    for q in v.items { if q.tip != "" && hot(p,q.a) { return (q.tip.clone(),DIM,q.keys.clone()) } }
+    if takes_recording(s) { return (if v.small { "Recording to one WAV in Imports" } else { "Recording to one WAV in Imports. You won't hear yourself, so use headphones for the song." },DIM,"") }
+    if s.takes.mode == TAKES_ADD { return (if takes_donors(s).len() == 0u64 { "" } else { "To use a file, import it into the song first" },DIM,"") }
+    if s.takes.mode == TAKES_MIC { return (if s.dev.state.scanning { "Looking for microphones…" } else { (s.dev.state.problem ?? (if s.dev.state.inputs.len() == 0u64 { "No other microphones found. Plug one in, then look again." } else { "Choosing one does not open it" })).clone() },DIM,"") }
+    if s.takes.mode == TAKES_ASK || s.takes.mode == TAKES_PUNCH { return ("",DIM,"") }
+    if hot(p,v.ruler) { return ("Drag to mark a part",DIM,"Drag an edge to adjust it, click a bar to mark it") }
     if hot(p,v.lanes) {
         if takes_at(s,v,p.my) is .Some(arg) {
-            if s.takes.sheet.lane_count == 0u64 { return ("Click to hear it · drag the ruler to mark the part to fix, then punch in or add a clip",DIM) }
-            if arg == 0u64 { return (if takes_seam(s,v,p.mx) is .Some(_) { "Drag this cut earlier or later" } else { "Drag the white cuts to move them · double-click a phrase to mark and loop it" },DIM) }
-            if arg == 1u64 { return ("Drag to put the lead back · click to hear it",DIM) }
-            return ("Drag across a phrase to use it · click to hear this take · Alt-drag to slide it in time",DIM)
+            if s.takes.sheet.lane_count == 0u64 { return ("Click to hear it",DIM,"Drag the ruler to mark the part to fix, then punch in or add a clip") }
+            if arg == 0u64 { return (if takes_seam(s,v,p.mx) is .Some(_) { "Drag this cut earlier or later" } else { "Drag the white cuts to move them" },DIM,if takes_seam(s,v,p.mx) is .Some(_) { "" } else { "Double-click a phrase to mark and loop it" }) }
+            if arg == 1u64 { return ("Drag to put the lead back",DIM,"Click to hear it") }
+            return ("Drag across a phrase to use it",DIM,"Click to hear this take, Alt-drag to slide it in time")
         }
     }
-    if s.takes.sheet.lane_count == 0u64 { return ("Mark the part to fix, then punch in or add a clip",DIM) }
-    (if v.small { "Drag a take to use a phrase · click to hear it" } else { "Drag across a take to use that phrase · click a take to hear it · drag the ruler to choose the part" },DIM)
+    if s.takes.sheet.lane_count == 0u64 { return ("Mark the part to fix, then punch in or add a clip",DIM,"") }
+    (if v.small { "Drag a take to use a phrase" } else { "Drag across a take to use that phrase" },DIM,if v.small { "Click to hear it" } else { "Click a take to hear it, drag the ruler to choose the part" })
 }
 
 fn takes_foot(mut p: Paint, s: Studio, v: TakesPlan) {
@@ -630,7 +631,7 @@ fn takes_foot(mut p: Paint, s: Studio, v: TakesPlan) {
     if takes_recording(s) {
         if s.live.comp is .Some(c) {
             let phase = c.phase ?? ""
-            let title = if phase == "opening" { "Opening the microphone…" } else if phase != "recording" { "Finishing…" } else if c.count_left > 0u64 { "Count in · ${c.count_left}" } else if c.pass == 0u64 { "Pre-roll" } else if s.takes.sheet.cycle { "Pass ${takes_two(s.takes.sheet.lane_count+c.pass)}" } else { "Punching in" }
+            let title = if phase == "opening" { "Opening the microphone…" } else if phase != "recording" { "Finishing…" } else if c.count_left > 0u64 { "Count in ${c.count_left}" } else if c.pass == 0u64 { "Pre-roll" } else if s.takes.sheet.cycle { "Pass ${takes_two(s.takes.sheet.lane_count+c.pass)}" } else { "Punching in" }
             circle(mut p,a.x+8.0,a.y+16.0,6.0,if c.pass > 0u64 { RED } else { PEACH })
             text(mut p,r(a.x+24.0,a.y,w-180.0,32.0),title,WHITE,if v.small { 16.0 } else { 20.0 },2)
             text(mut p,r(a.x+w-170.0,a.y,170.0,32.0),"${stamp(s.song,takes_head(s).to_f32())}   ${std.text.fmt_f32_fixed(c.seconds,1)} s",DIM,13.5,1,2)
@@ -709,8 +710,8 @@ pub fn draw_takes(mut p: Paint, s: Studio, a: ui.Rect) {
         }
     }
     for q in v.items { takes_draw_item(mut p,s,v,q) }
-    let (words,c) = takes_hint(s,v,p)
-    text(mut p,v.hint,words,c,if v.small { 11.5 } else { 12.5 },1)
+    let (words,c,aside) = takes_hint(s,v,p)
+    text_pair(mut p,v.hint,words,aside,c,MUTED,if v.small { 11.5 } else { 12.5 },1)
     takes_foot(mut p,s,v)
     p.clip = whole
 }

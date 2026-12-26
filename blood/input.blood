@@ -163,6 +163,7 @@ fn clip_menu(mut s: Studio, x: f32, y: f32, beat: f32) {
 
 /// Runs one shell command, whether it came from a control, a menu, a key or the palette.
 fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
+    if id == A_HINTS { s.sh.hints = arg == 0u64; return }
     let keep = id == A_TEMPO_ADD || id == A_TEMPO_DEL || id == A_TEMPO_RAMP || id == A_METER_NUM || id == A_METER_DEN || id == A_METER_DEL || id == A_NOOP || id == A_FIELD
     let at = play_beat(s)
     if !keep { dismiss(mut s) }
@@ -278,7 +279,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         A_FOLLOW => { s.sh.follow = !s.sh.follow; if s.sh.follow { reveal_beat(mut s,l,at) } }
         A_TOGGLE_SNAP => {
             s.sh.snap_clips = !s.sh.snap_clips
-            toast(mut s,if s.sh.snap_clips { "Clip snap on · Ctrl-drag for finer placement" } else { "Clip snap off · fine placement" })
+            toast(mut s,if s.sh.snap_clips { "Clip snap on. Ctrl-drag for finer placement" } else { "Clip snap off for fine placement" })
         }
         A_FIT_CLIPS => {
             let (a,b) = span(s)
@@ -298,7 +299,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
             focus_clip(mut s,first)
             s.focus = false
             reveal_track(mut s,l)
-            toast(mut s,"${s.sh.marked.len()} selected · Z to zoom · Esc to clear")
+            toast(mut s,"${s.sh.marked.len()} selected. Z zooms to them, Esc clears")
         }
         A_ZOOM_IN => { let c = beat_x(s,l,at); zoom_at(mut s,l,if inside(l.rows,c,l.rows.y) { c } else { l.rows.x+l.rows.w*0.5 },1.35) }
         A_ZOOM_OUT => { let c = beat_x(s,l,at); zoom_at(mut s,l,if inside(l.rows,c,l.rows.y) { c } else { l.rows.x+l.rows.w*0.5 },0.74) }
@@ -347,7 +348,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         A_COPY_CLIP => {
             s.sh.cutting = false
             s.sh.copied = if s.sh.marked.len() > 0u64 { s.sh.marked.clone() } else if s.clip != 0u64 { [s.clip] } else { [] }
-            if s.sh.copied.len() > 0u64 { toast(mut s,"Copied · Ctrl+V pastes at the playhead") }
+            if s.sh.copied.len() > 0u64 { toast(mut s,"Copied. Ctrl+V pastes at the playhead") }
         }
         A_PASTE_CLIP => {
             if s.sh.copied.len() == 0u64 || s.track == 0u64 { toast(mut s,"Copy a clip first") }
@@ -374,7 +375,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         }
         A_CUT_CLIP => {
             act(mut s,l,A_COPY_CLIP,0,0.0,0.0)
-            if s.sh.copied.len() > 0u64 { s.sh.cutting = true; toast(mut s,"Cut · Ctrl+V moves it to the playhead · Esc keeps it here") }
+            if s.sh.copied.len() > 0u64 { s.sh.cutting = true; toast(mut s,"Cut. Ctrl+V moves it to the playhead, Esc keeps it here") }
         }
         A_TIME_ISOLATE => {
             let ids = ""
@@ -1088,7 +1089,7 @@ fn agent_view(mut s: Studio, l: Layout) {
         s.sh.follow = v.follow
         clamp_view(mut s,l)
         told(mut s,v.start,v.beats)
-        toast(mut s,"Agent · ${stamp(s.song,v.start)}")
+        toast(mut s,"Agent moved the view to ${stamp(s.song,v.start)}")
     }
 }
 fn told(mut s: Studio, start: f32, beats: f32) { s.sh.told_start = start; s.sh.told_beats = beats; s.sh.told_row = (s.sh.scroll/s.sh.row).to_u64() }
@@ -1115,14 +1116,23 @@ fn modal_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
 fn captured(k: u32) -> bool { k == D_PANEL || k == D_GRID || k == D_FILES || k == D_MIX_MODAL || k == D_SIDE }
 
 pub fn input(mut s: Studio, p: Paint, e: Input) {
+    let was = overlay_top(s,layout(s))
+    let nav = s.sh.nav
+    route(mut s,p,e)
+    overlay_settle(mut s,p,layout(s),was,nav,e)
+}
+
+fn route(mut s: Studio, p: Paint, e: Input) {
     let l = layout(s)
     let whole = r(0.0,0.0,s.width,s.height)
     if e.kind == MOVE || e.kind == DOWN || e.kind == UP || e.kind == WHEEL { s.mx = e.x; s.my = e.y }
     if e.kind == DOWN && e.button == 0u32 { s.sh.down_x = e.x; s.sh.down_y = e.y }
     if e.kind == UP || e.kind == CANCEL { s.sh.down_x = -1.0; s.sh.down_y = -1.0 }
     if e.kind == CANCEL && !s.dev.midi.open { s.dev.open = false }
-    if e.kind == DOWN || e.kind == CANCEL { s.sh.nav = FocusStop {}; s.sh.keyboard = false }
+    if e.kind == DOWN || e.kind == CANCEL { s.sh.nav = FocusStop {}; s.sh.keyboard = false; s.sh.resume = FocusStop {}; s.sh.eaten = false }
     if e.kind == KEY { s.sh.keyboard = true }
+    tip_input(mut s,e)
+    if overlay_input(mut s,l,e) { return }
     if e.kind == KEY && focus_key(mut s,p,l,e) { return }
     if e.kind == VIEW { agent_view(mut s,l); return }
     if e.kind == KEY_UP && keys_input(mut s,e) { return }
