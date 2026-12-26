@@ -6,7 +6,7 @@ fn ideas_page(mut s: Studio, page: u64) {
         s.idea.left = false
         if s.width > 840.0 && clip_of(s,s.clip) is .Some(at) {
             let start = s.song.tracks[at.0].clips[at.1].start
-            s.idea.left = beat_x(s,layout(s),start) > s.width-428.0
+            s.idea.left = beat_x(s,layout(s),start) > s.width*0.5
         }
     }
     s.idea.open = true

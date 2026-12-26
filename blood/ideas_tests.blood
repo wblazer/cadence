@@ -80,6 +80,22 @@ test "Short Ideas cards scroll to their last control without leaking hits" {
     assert idea_has(s,A_IDEA_WRITE,WRITE_SKETCH)
 }
 
+test "Ideas opens opposite the selected phrase, even just before the panel edge" {
+    let s = idea_fixture()
+    s.idea.open = false
+    s.sh.zoom = 52.0
+    s.song.tracks[0].clips[0].start = 12.0
+    s.song.tracks[0].clips[0].length = 4.0
+    let l = layout(s)
+    let _ = ideas_act(mut s,A_IDEAS,0)
+    let a = ideas_rect(s,l)
+    assert a.x+a.w <= beat_x(s,l,12.0)
+    let _ = ideas_act(mut s,A_IDEA_CLOSE,0)
+    s.song.tracks[0].clips[0].start = 0.0
+    let _ = ideas_act(mut s,A_IDEAS,0)
+    assert ideas_rect(s,l).x >= beat_x(s,l,4.0)
+}
+
 test "A new chord source clears the last progression and selection" {
     let s = idea_fixture()
     s.idea.degrees = [1,2,3,4]
