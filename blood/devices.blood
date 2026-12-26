@@ -182,7 +182,7 @@ fn device_choice(s: Studio, row: u64) -> u64 {
 
 fn device_box(a: ui.Rect, row: u64) -> ui.Rect {
     let compact = a.w < 380.0
-    let pad: f32 = if compact { 12.0 } else { 18.0 }
+    let pad = if compact { GUTTER } else { GROUP_GAP }
     let x = a.x+pad+(if compact { 84.0 } else { 104.0 })
     let step = minf(40.0,std.f32.floor((a.h-116.0)/6.0))
     let h = minf(CONTROL_HEIGHT,step-4.0)
@@ -260,7 +260,7 @@ fn device_list(mut p: Paint, s: Studio, a: ui.Rect, names: [str]) {
     let n = names.len()+1u64
     let first = std.num.min(s.dev.first,n-rows)
     let current = device_index(s,s.dev.list)
-    card(mut p,menu,8.0)
+    card(mut p,menu)
     hit(mut p,menu,A_NOOP)
     for i in first..first+rows {
         let row = r(menu.x+5.0,menu.y+5.0+(i-first).to_f32()*30.0,menu.w-10.0,30.0)
@@ -293,18 +293,18 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
     let d = s.dev.state
     let whole = p.clip
     p.overlay = true
-    card(mut p,a,12.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP)
     p.clip = intersect(whole,a)
     let panel = p.clip
     let compact = a.w < 380.0
-    let pad: f32 = if compact { 12.0 } else { 18.0 }
+    let pad = if compact { GUTTER } else { GROUP_GAP }
     let x = a.x+pad
     let w = a.w-2.0*pad
     let end = x+w
     let focus = if s.dev.keys && s.dev.list == 0u64 { s.dev.focus } else { 0u64 }
-    let midi = r(end-132.0,a.y+14.0,100.0,28.0)
-    let close = r(end-24.0,a.y+14.0,28.0,28.0)
+    let midi = r(end-132.0,a.y+GUTTER,100.0,DENSE_HEIGHT)
+    let close = r(end-DENSE_HEIGHT,a.y+GUTTER,DENSE_HEIGHT,DENSE_HEIGHT)
     if !compact { icon(mut p,I_SOUND,x+9.0,a.y+24.0,PEACH,18.0) }
     let left = x+(if compact { 0.0 } else { 28.0 })
     text(mut p,r(left,a.y+11.0,midi.x-left-4.0,26.0),"Sound and MIDI",WHITE,if compact { 14.0 } else { 16.0 },2)
@@ -345,9 +345,9 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
     let y = a.y+a.h-52.0
     fill(mut p,r(x,y-12.0,w,1.0),RULE)
     let step = (w+8.0)/3.0
-    let scan = pixels(r(x,y,step-8.0,34.0))
-    let free = pixels(r(x+step,y,step-8.0,34.0))
-    let record = pixels(r(x+2.0*step,y,step-8.0,34.0))
+    let scan = pixels(r(x,y,step-PAD,CONTROL_HEIGHT))
+    let free = pixels(r(x+step,y,step-PAD,CONTROL_HEIGHT))
+    let record = pixels(r(x+2.0*step,y,step-PAD,CONTROL_HEIGHT))
     button(mut p,scan,if d.scanning { "Looking…" } else { "Look again" },false,PEACH,!d.scanning)
     if !d.scanning { hit(mut p,scan,A_DEV_SCAN,"Find devices you just plugged in") }
     button(mut p,free,if d.audio.output.state == "released" || d.audio.output.state == "unavailable" { "Reconnect" } else { "Release" })
@@ -368,7 +368,7 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
         let w = minf(620.0,s.width-24.0)
         let a = r((s.width-w)*0.5,maxf(4.0,l.over.y-102.0),w,92.0)
         p.overlay = true
-        card(mut p,a,10.0)
+        card(mut p,a)
         hit(mut p,a,A_NOOP,"Microphone")
         let review = t.phase == "review"
         circle(mut p,a.x+18.0,a.y+26.0,5.0,if review { LILAC } else { RED })

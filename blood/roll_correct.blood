@@ -156,7 +156,7 @@ fn roll_tune_draw(mut p: Paint, s: Studio, v: RollWave) {
         if b.id >= 143u32 && b.id <= 145u32 {
             let kind = ROLL_AMOUNT+(b.id-143u32)
             let at = roll_tune_value(s.roll.tune,kind)/roll_tune_max(kind)
-            fill(mut p,b.a,if hot(p,b.a) || s.roll.g.kind == kind { RULE } else { BG },4.0)
+            fill(mut p,b.a,state_color(p,b.a,BG,hot(p,b.a) || s.roll.g.kind == kind),4.0)
             fill(mut p,r(b.a.x,b.a.y,b.a.w*at,b.a.h),blend(BG,LILAC,0.23),4.0)
             fill(mut p,r(b.a.x,b.a.y+b.a.h-2.0,b.a.w*at,2.0),LILAC,1.0)
             text(mut p,b.a,b.label,WHITE,if b.a.w < 107.0 { 11.0 } else { 12.0 },2,1)

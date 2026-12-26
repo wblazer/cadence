@@ -235,7 +235,7 @@ fn midi_bank(mut p: Paint, s: Studio, a: ui.Rect) {
         let tint = if active { PEACH } else if mapped != "" { MINT } else { LILAC }
         let b = r(a.x+(k%3u64).to_f32()*step,a.y+(k/3u64).to_f32()*58.0,step-6.0,52.0)
         let name = mix_name(s,ctl)
-        fill(mut p,b,if active { blend(RAISED,PEACH,0.15) } else if hot(p,b) { RULE } else { RAISED },6.0)
+        fill(mut p,b,state_color(p,b,if active { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,b)),6.0)
         text(mut p,r(b.x+8.0,b.y+4.0,b.w-16.0,17.0),name,WHITE,12.5,2)
         text(mut p,r(b.x+8.0,b.y+21.0,b.w-16.0,17.0),status,tint,11.5,1)
         fill(mut p,r(b.x+8.0,b.y+42.0,b.w-16.0,3.0),BG,1.5)
@@ -288,7 +288,7 @@ fn draw_midi(mut p: Paint, s: Studio, l: Layout) {
     let edge = x+w
     let whole = p.clip
     p.overlay = true
-    card(mut p,a,12.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP,"MIDI & Learn · Ctrl+I")
     text(mut p,r(x,a.y+8.0,w-164.0,30.0),"MIDI & Learn",WHITE,16.0,2)
     midi_button(mut p,r(edge-156.0,a.y+9.0,54.0,28.0),"Audio",A_DEV,0,"Back to sound settings")

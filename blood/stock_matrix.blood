@@ -118,7 +118,7 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
     let at = stock_position(k,value)
     if stock_bound(s,c,k) {
         let lit = mix_target(p,mut h,a,MA_LANE,0u64,c.field.to_u64()+1)
-        fill(mut p,a,blend(PANEL,LILAC,if lit { 0.19 } else { 0.08 }),5.0)
+        fill(mut p,a,state_color(p,a,blend(PANEL,LILAC,0.08),lit),control_radius(a))
         stock_knob(mut p,cx,cy,dial,at,0.0,LILAC,lit)
         let align = if wide { 1u8 } else { 0u8 }
         let title = "${k.name} · Auto"
@@ -132,7 +132,7 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
     let entry = focus && s.mix.typing
     let over = !off && mix_control(p,mut h,a,MA_SCRUB,c,166.0,if choice { 1u64 } else { 0u64 })
     let active = !s.mix.drag && over || mix_busy(s,c)
-    if active { fill(mut p,a,0x33333b,6.0) }
+    if active { fill(mut p,a,state_color(p,a,PANEL,true),CONTROL_RADIUS) }
     if focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,a,tint) }
     let align = if wide { 1u8 } else { 0u8 }
     let box = r(x,y+16.0,w,18.0)

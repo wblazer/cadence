@@ -490,7 +490,7 @@ fn takes_label(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let live = takes_listening(s) == .Some(q.arg)
     let chosen = q.arg > 0u64 && s.takes.sheet.selected == own && s.takes.sheet.lane_count > 0u64
     let over = hot(p,q.a) && !q.off
-    fill(mut p,q.a,blend(0x1b1b21,c,if live { 0.34 } else if chosen { 0.24 } else if over { 0.16 } else { 0.05 }),6.0)
+    fill(mut p,q.a,state_color(p,q.a,blend(0x1b1b21,c,if live { 0.34 } else if chosen { 0.24 } else { 0.05 }),over),6.0)
     if chosen { fill(mut p,r(q.a.x,q.a.y+5.0,3.0,q.a.h-10.0),c,1.5) }
     let ix = q.a.x+(if v.small { 14.0 } else { 20.0 })
     let two = q.a.h >= 44.0 && !v.small
@@ -529,7 +529,7 @@ fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
         TAKES_LOOK_TEXT => { text(mut p,q.a,q.label,if q.tint != 0u32 { q.tint } else { DIM },if v.small { 12.0 } else { 13.0 },2); return }
         TAKES_LOOK_VALUE => { field_face(mut p,q.a,false); text(mut p,q.a,q.label,WHITE,12.0,1,1); return }
         TAKES_LOOK_ICON => {
-            if over { control_face(mut p,q.a) }
+            if !q.off { ghost_face(mut p,q.a) }
             icon(mut p,q.icon,q.a.x+q.a.w*0.5,q.a.y+q.a.h*0.5,if q.off { 0x55545f } else if over { WHITE } else { DIM },if q.icon == I_CLOSE { 12.0 } else { 16.0 })
             return
         }
@@ -662,7 +662,7 @@ pub fn draw_takes(mut p: Paint, s: Studio, a: ui.Rect) {
     let whole = p.clip
     alpha_fill(mut p,a,0x0c0c0f,0.62)
     let v = takes_plan(s,a)
-    card(mut p,v.card,if v.small { 10.0 } else { 14.0 })
+    card(mut p,v.card)
     hit(mut p,a,A_NOOP)
     p.clip = intersect(whole,v.card)
     let d = s.takes.sheet

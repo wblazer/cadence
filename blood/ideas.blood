@@ -248,7 +248,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
     let a = ideas_rect(s,l)
     let whole = p.clip
     p.overlay = true
-    card(mut p,a,12.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP,"Ideas")
     let x = a.x+16.0
     let w = a.w-32.0
@@ -269,7 +269,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
             let tint: [u32; 3] = [PEACH,LILAC,MINT]
             for i in 0u64..3u64 {
                 let row = r(x,y,w,64.0)
-                fill(mut p,row,if hot(p,row) { 0x3a3a45 } else { 0x2d2d35 },9.0)
+                fill(mut p,row,state_color(p,row,RAISED,hot(p,row)),control_radius(row))
                 circle(mut p,x+22.0,y+32.0,6.0,tint[i])
                 text(mut p,r(x+42.0,y+11.0,w-52.0,22.0),names[i],WHITE,14.0,2)
                 text(mut p,r(x+42.0,y+32.0,w-52.0,20.0),help[i],DIM,12.0,0)
@@ -300,7 +300,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
             for m in 0u64..2u64 {
                 for i in 0u64..12u64 {
                     let box = r(x+i.to_f32()*kw+1.0,y,kw-2.0,24.0)
-                    if hot(p,box) { fill(mut p,box,0x3a3a45,4.0) } else { fill(mut p,box,0x2b2b33,4.0) }
+                    fill(mut p,box,state_color(p,box,RAISED,hot(p,box)),control_radius(box))
                     text(mut p,box,if m == 0u64 { names[i].clone() } else { "${names[i]}m" },if m == 0u64 { 0xd4d3db } else { DIM },10.5,2,1)
                     hit(mut p,box,A_CHORD_KEY,if m == 0u64 { "${names[i]} major" } else { "${names[i]} minor" },m*12u64+i)
                 }
@@ -313,7 +313,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
                 for i in 0u64..n {
                     let box = r(x+i.to_f32()*sw,y,sw-4.0,46.0)
                     let on = i == s.idea.slot
-                    fill(mut p,box,if on { blend(PANEL,PEACH,0.28) } else if hot(p,box) { 0x3a3a45 } else { 0x2d2d35 },6.0)
+                    fill(mut p,box,state_color(p,box,if on { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,box)),control_radius(box))
                     if on { outline(mut p,box,PEACH,6.0) }
                     let name = ""
                     for c in h.chords { if c.degree == s.idea.degrees[i] { name = c.name.clone() } }
@@ -328,7 +328,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
             let cw = w/4.0
             for i in 0u64..h.chords.len() {
                 let box = r(x+(i%4u64).to_f32()*cw+1.5,y+(i/4u64).to_f32()*56.0,cw-3.0,50.0)
-                fill(mut p,box,if hot(p,box) { 0x3a3a45 } else { 0x2d2d35 },7.0)
+                fill(mut p,box,state_color(p,box,RAISED,hot(p,box)),control_radius(box))
                 text(mut p,r(box.x,box.y+6.0,box.w,22.0),h.chords[i].name,WHITE,14.0,2,1)
                 text(mut p,r(box.x+2.0,box.y+27.0,box.w-4.0,16.0),h.chords[i].mood,DIM,10.5,1,1)
                 hit(mut p,box,A_CHORD,"Hear ${h.chords[i].name} and place it",i)
@@ -363,7 +363,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
                 for i in 0u64..s.idea.shelf.extensions.len() {
                     let t = s.idea.shelf.extensions[i]
                     let row = r(x,y,w,64.0)
-                    fill(mut p,row,if hot(p,row) { 0x3a3a45 } else { 0x2d2d35 },8.0)
+                    fill(mut p,row,state_color(p,row,RAISED,hot(p,row)),control_radius(row))
                     text(mut p,r(x+14.0,y+8.0,w-80.0,22.0),t.name,WHITE,13.5,2)
                     text(mut p,r(x+14.0,y+8.0,w-26.0,22.0),if t.builtin { "" } else { "Yours" },MINT,11.0,1,2)
                     let about = wrapped(t.about,w-28.0,12.0)

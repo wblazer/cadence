@@ -109,8 +109,8 @@ fn grid_head(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) {
         if ready {
             let w: f32 = if tiny { 30.0 } else if small { 58.0 } else { 90.0 }
             let b = r(right-w,y,w,32.0)
-            let lit = grid_hit(p,mut h,b,GA_PLAY)
-            fill(mut p,b,if lit || c.drag == GA_PLAY { 0xffae88 } else { PEACH },6.0)
+            let _ = grid_hit(p,mut h,b,GA_PLAY)
+            solid_face(mut p,b,PEACH)
             triangle(mut p,b.x+(if tiny { 11.0 } else { 13.0 }),y+10.5,b.x+(if tiny { 11.0 } else { 13.0 }),y+21.5,b.x+(if tiny { 20.0 } else { 22.0 }),y+16.0,GRID_INK)
             if !tiny { text(mut p,r(b.x+29.0,y,w-31.0,32.0),if small { "C4" } else { "Play C4" },GRID_INK,13.0,2) }
             right -= w+gap
@@ -125,7 +125,7 @@ fn grid_head(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) {
                 let w: f32 = if tiny { 74.0 } else if small { 89.0 } else { 124.0 }
                 let b = r(right-w,y-1.0,w,34.0)
                 let lit = grid_hit(p,mut h,b,GA_WET)
-                if lit || c.drag == GA_WET { fill(mut p,b,0x2a2a31,5.0) }
+                if lit || c.drag == GA_WET { ghost_face(mut p,b) }
                 text(mut p,r(b.x+6.0,b.y+3.0,w*0.5,16.0),"Wet",DIM,12.0,1)
                 text(mut p,r(b.x+w*0.4,b.y+3.0,w*0.6-6.0,16.0),"${std.text.fmt_f32_fixed(c.wet*100.0,0)}%",LILAC,12.0,2,2)
                 let t = r(b.x+8.0,b.y+24.0,w-16.0,4.0)
@@ -142,7 +142,7 @@ fn grid_head(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect) {
                 let w: f32 = if tiny { 34.0 } else if small { 62.0 } else { 82.0 }
                 let b = r(right-w,y,w,32.0)
                 let lit = grid_hit(p,mut h,b,GA_DOCK,0,GD_TWIST.to_u64())
-                fill(mut p,b,blend(PANEL,LILAC,if c.dock == GD_TWIST { 0.3 } else if lit { 0.22 } else { 0.12 }),6.0)
+                fill(mut p,b,state_color(p,b,blend(PANEL,LILAC,if c.dock == GD_TWIST { 0.24 } else { 0.12 }),lit),6.0)
                 if small { if tiny { grid_twine(mut p,b.x+17.0,y+16.0,LILAC) } else { text(mut p,b,"Twist",LILAC,13.0,2,1) } }
                 else { grid_twine(mut p,b.x+20.0,y+16.0,LILAC); text(mut p,r(b.x+37.0,y,w-38.0,32.0),"Twist",LILAC,13.0,2) }
                 right -= w+gap
@@ -212,7 +212,7 @@ fn grid_foot(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, whole: 
             let on = n.id == pick
             let b = r(x,y,w,t)
             let lit = grid_hit(p,mut h,b,GA_NODE,n.id)
-            fill(mut p,b,if on { blend(0x1c1c22,tone,0.2) } else if lit { RULE } else { RAISED },5.0)
+            fill(mut p,b,state_color(p,b,if on { blend(PANEL,tone,0.16) } else { RAISED },lit),control_radius(b))
             text(mut p,r(x+8.0,y,20.0,t),grid_two(n.id),tone,11.0,2)
             text(mut p,r(x+28.0,y,w-32.0,t),name,if on { tone } else { WHITE },12.0,1)
             x += w+5.0

@@ -114,7 +114,7 @@ fn draw_sketch(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let x = (s.width-w)*0.5
     let y = maxf(20.0,(s.height-276.0)*0.43)
     let a = r(x-18.0,y-14.0,w+36.0,274.0)
-    card(mut p,a,12.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP,"Type or paste one line of score cells · Enter to try · Esc to close")
     text(mut p,r(x,y,w,24.0),"Sketch a phrase",WHITE,17.0,2)
     chip(mut p,r(x+w-26.0,y-2.0,28.0,28.0),A_DISMISS,I_CLOSE,"Close · Esc",DIM,false,12.0)

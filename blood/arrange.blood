@@ -169,7 +169,7 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
     let w = l.header
     let c = color(t.color)
     let a = r(0.0,y,w,h)
-    fill(mut p,a,if focus { blend(0x202026,c,0.26) } else if over { 0x292930 } else { 0x202026 })
+    fill(mut p,a,state_color(p,a,if focus { blend(PANEL,c,0.26) } else { PANEL },over))
     if focus { fill(mut p,r(0.0,y,3.0,h),c) }
     fill(mut p,r(0.0,y+h-1.0,w,1.0),0x2f2f38)
     hit(mut p,a,A_TRACK,"Click to focus · drag to reorder · double-click to rename · right-click for more",i)
@@ -185,20 +185,20 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
     let wide = w > 200.0
     let tx: f32 = 14.0
     if wide {
-        let box = r(12.0,mid-15.0,30.0,30.0)
-        fill(mut p,box,blend(BG,c,0.3),7.0)
-        icon(mut p,instrument_icon(t.instrument),27.0,mid,c,15.0)
-        tx = 50.0
+        let box = r(GUTTER,mid-14.0,DENSE_HEIGHT,DENSE_HEIGHT)
+        fill(mut p,box,blend(BG,c,0.3),CONTROL_RADIUS)
+        icon(mut p,instrument_icon(t.instrument),26.0,mid,c,15.0)
+        tx = 48.0
     }
-    let bx = w-(if wide { 68.0 } else { 66.0 })
+    let bx = w-72.0
     if s.sh.field.kind == F_TRACK && s.sh.field.id == t.id {
-        draw_field(mut p,s,r(tx-4.0,mid-13.0,w-tx-10.0,26.0))
+        draw_field(mut p,s,r(tx-GAP,mid-14.0,w-tx-10.0,DENSE_HEIGHT))
     } else {
         let two = h >= 40.0
         text(mut p,r(tx,if two { mid-17.0 } else { mid-10.0 },bx-tx-4.0,19.0),t.name,if t.muted { 0x9d9ca5 } else { WHITE },13.0,2)
         if two { text(mut p,r(tx,mid+1.0,bx-tx-4.0,16.0),if t.voice != "" { t.voice.clone() } else { title(t.instrument) },DIM,11.0,0) }
-        switch(mut p,r(bx,mid-11.0,23.0,22.0),"M",t.muted,0xf1cb6e,A_MUTE,if t.muted { "Unmute ${t.name}" } else { "Mute ${t.name}" },i)
-        switch(mut p,r(bx+26.0,mid-11.0,23.0,22.0),"S",t.solo,MINT,A_SOLO,if t.solo { "Clear solo" } else { "Solo ${t.name}" },i)
+        switch(mut p,r(bx,mid-12.0,COMPACT_HEIGHT,COMPACT_HEIGHT),"M",t.muted,0xf1cb6e,A_MUTE,if t.muted { "Unmute ${t.name}" } else { "Mute ${t.name}" },i)
+        switch(mut p,r(bx+COMPACT_HEIGHT+GAP,mid-12.0,COMPACT_HEIGHT,COMPACT_HEIGHT),"S",t.solo,MINT,A_SOLO,if t.solo { "Clear solo" } else { "Solo ${t.name}" },i)
     }
     meter(mut p,r(w-13.0,y+7.0,5.0,h-14.0),level,c)
 }
@@ -234,8 +234,8 @@ fn draw_corner(mut p: Paint, s: Studio, l: Layout) {
     let a = l.ruler
     fill(mut p,r(0.0,a.y,s.width,a.h),0x1c1c22)
     // Track list corner
-    let add = r(6.0,a.y+5.0,if l.header > 100.0 { 104.0 } else { 52.0 },30.0)
-    if hot(p,add) { fill(mut p,add,RAISED,6.0) }
+    let add = r(6.0,a.y+GAP,if l.header > 100.0 { 104.0 } else { 52.0 },CONTROL_HEIGHT)
+    ghost_face(mut p,add)
     icon(mut p,I_PLUS,if l.header > 100.0 { 20.0 } else { 32.0 },a.y+20.0,WHITE,13.0)
     if l.header > 100.0 { text(mut p,r(33.0,a.y,80.0,a.h),"Add track",WHITE,13.0,2) }
     hit(mut p,add,A_ADD,"Add a track · instruments and buses")
@@ -522,20 +522,20 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     let whole = p.clip
     fill(mut p,r(0.0,a.y,s.width,a.h),0x1f1f25)
     fill(mut p,r(0.0,a.y,s.width,1.0),0x34343e)
+    let y = std.f32.round(a.y+(a.h-COMPACT_HEIGHT)*0.5)
     if l.header > 200.0 {
-        let y = a.y+4.0
-        small(mut p,r(10.0,y,38.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were · 0")
-        small(mut p,r(52.0,y,58.0,21.0),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
-        small(mut p,r(116.0,y,26.0,21.0),"−",false,A_ZOOM_OUT,"Zoom out · −")
-        small(mut p,r(146.0,y,26.0,21.0),"+",false,A_ZOOM_IN,"Zoom in · +")
-        chip(mut p,r(180.0,y,28.0,21.0),A_ROW_UP,I_CHEVRON,"Taller or shorter tracks · Ctrl+Shift+scroll",DIM,false,11.0)
+        small(mut p,r(10.0,y,38.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were · 0")
+        small(mut p,r(52.0,y,58.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
+        small(mut p,r(116.0,y,26.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out · −")
+        small(mut p,r(146.0,y,26.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in · +")
+        chip(mut p,r(180.0,y,28.0,COMPACT_HEIGHT),A_ROW_UP,I_CHEVRON,"Taller or shorter tracks · Ctrl+Shift+scroll",DIM,false,11.0)
     } else if l.header > 100.0 {
-        small(mut p,r(8.0,a.y+4.0,36.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
-        small(mut p,r(48.0,a.y+4.0,54.0,21.0),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
-        small(mut p,r(106.0,a.y+4.0,24.0,21.0),"−",false,A_ZOOM_OUT,"Zoom out")
-        small(mut p,r(134.0,a.y+4.0,24.0,21.0),"+",false,A_ZOOM_IN,"Zoom in")
+        small(mut p,r(8.0,y,36.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
+        small(mut p,r(48.0,y,54.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view · F")
+        small(mut p,r(106.0,y,24.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out")
+        small(mut p,r(134.0,y,24.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in")
     } else {
-        small(mut p,r(8.0,a.y+4.0,44.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
+        small(mut p,r(8.0,y,44.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
     }
     p.clip = intersect(whole,a)
     let k = fit_zoom(s,l)
@@ -558,6 +558,11 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     outline(mut p,box,if over { WHITE } else { 0xb3b2bd },3.0,1.0)
     let head = clamp(a.x+play_beat(s)*k-0.5,a.x,a.x+a.w-1.5)
     fill(mut p,r(head,a.y+1.0,1.5,a.h-2.0),PEACH)
+    let x = head+0.75
+    p.clip = whole
+    fill(mut p,r(x-4.0,a.y+1.0,8.0,3.0),PEACH,1.0)
+    triangle(mut p,x-4.0,a.y+3.0,x+4.0,a.y+3.0,x,a.y+8.0,PEACH)
+    p.clip = intersect(whole,a)
     hit(mut p,a,A_OVER,"Drag the window to travel, its edges to zoom · double-click to fit")
     p.clip = whole
 }

@@ -132,8 +132,8 @@ fn mix_fader(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect,
     let over = mix_control(p,mut h,hit,if auto { MA_AUTO } else { MA_FADER },c,tall)
     let active = over && !s.mix.drag || mix_busy(s,c)
     fill(mut p,r(x-17.0,y-8.0,34.0,18.0),0x101014,5.0)
-    fill(mut p,r(x-16.0,y-9.0,32.0,17.0),if active { 0x7a7a86 } else { 0x5e5e69 },4.0)
-    fill(mut p,r(x-15.0,y-1.0,30.0,8.0),if active { 0x5e5e69 } else { 0x484851 },3.0)
+    fill(mut p,r(x-16.0,y-9.0,32.0,17.0),state_color(p,a,0x5e5e69,active),SMALL_RADIUS)
+    fill(mut p,r(x-15.0,y-1.0,30.0,8.0),state_color(p,a,0x484851,active),3.0)
     fill(mut p,r(x-13.0,y-1.0,26.0,2.0),shade,1.0)
     if s.mix.focus == c && s.focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,r(x-19.0,y-11.0,38.0,21.0),shade) }
 }
@@ -156,7 +156,7 @@ fn mix_send_bar(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Re
     let (v,shade,auto) = mix_shown(s,c,tint)
     let over = mix_control(p,mut h,a,if auto { MA_AUTO } else { MA_SCRUB },c,110.0)
     let active = over && !s.mix.drag || mix_busy(s,c)
-    fill(mut p,a,if active { 0x25252c } else { BG },4.0)
+    fill(mut p,a,state_color(p,a,BG,active),4.0)
     fill(mut p,r(a.x+2.0,a.y+a.h-3.0,(a.w-4.0)*v,2.0),shade,1.0)
     let shown = if mix_busy(s,c) { mix_format(s,c,v) } else { mix_name(s,c) }
     text(mut p,r(a.x,a.y,a.w,a.h-2.0),shown,if auto { LILAC } else if v > 0.0 || active { WHITE } else { MUTED },11.0,0,1)
@@ -183,7 +183,7 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
     let bg = if on { blend(PANEL,c,0.09) } else { PANEL }
     // The whole strip selects; controls sit on top of it.
     let over = mix_target(p,mut h,a,MA_SELECT,t.id)
-    fill(mut p,a,if over && !on && !s.mix.drag { blend(PANEL,WHITE,0.02) } else { bg })
+    fill(mut p,a,state_color(p,a,bg,over && !on && !s.mix.drag && p.my < a.y+26.0))
     fill(mut p,r(a.x+a.w-1.0,a.y,1.0,a.h),0x303038)
     fill(mut p,r(a.x,a.y,a.w-1.0,if on { 3.0 } else { 2.0 }),if on { c } else { blend(PANEL,c,0.6) })
     let gain = MixCtl { kind: MC_TRACK, track: t.id, field: MP_GAIN }
@@ -195,7 +195,7 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
         let tag = r(a.x+a.w-42.0,a.y+if short { 5.0 } else { 30.0 },36.0,19.0)
         let lit = if ride { mix_control(p,mut h,tag,MA_AUTO,gain) } else { mix_target(p,mut h,tag,MA_POP,t.id,MO_ROUTE.to_u64() << 32) }
         let ink = if ride { LILAC } else { MINT }
-        fill(mut p,tag,blend(PANEL,ink,if lit { 0.27 } else { 0.12 }),4.0)
+        fill(mut p,tag,state_color(p,tag,blend(PANEL,ink,0.16),lit),4.0)
         text(mut p,tag,if ride { "Auto" } else { "Trim" },ink,10.5,2,1)
     }
     text(mut p,r(a.x+8.0,a.y+if short { 4.0 } else { 7.0 },a.w-if badge && short { 52.0 } else { 16.0 },20.0),t.name,tint,12.5,2)
@@ -219,7 +219,7 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
         let live = title != "Route"
         let b = r(x,y,w,21.0)
         let lit = mix_target(p,mut h,b,MA_POP,t.id,MO_ROUTE.to_u64() << 32)
-        fill(mut p,b,if live { blend(PANEL,MINT,if lit { 0.22 } else { 0.11 }) } else if lit { RULE } else { 0x1b1b21 },4.0)
+        fill(mut p,b,state_color(p,b,if live { blend(PANEL,MINT,0.16) } else { WELL },lit),4.0)
         let ink = if live { MINT } else if lit { WHITE } else { MUTED }
         mix_fork(mut p,b.x+12.0,b.y+10.5,ink)
         text(mut p,r(b.x+23.0,b.y,b.w-27.0,b.h),title,ink,11.5,2)
@@ -233,12 +233,12 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
             if k < chain.len() && !(k+1 == rows && chain.len() > rows) {
                 let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
                 let fc = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
-                fill(mut p,b,if lit { RULE } else { 0x1b1b21 },4.0)
+                fill(mut p,b,state_color(p,b,WELL,lit),4.0)
                 circle(mut p,b.x+10.0,b.y+10.0,3.0,fc)
                 text(mut p,r(b.x+19.0,b.y,b.w-22.0,b.h),stock_name(s,chain[k].kind),if chain[k].bypass { MUTED } else { 0xd4d3db },11.5)
             } else if k < chain.len() {
                 let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
-                fill(mut p,b,if lit { RULE } else { 0x1b1b21 },4.0)
+                fill(mut p,b,state_color(p,b,WELL,lit),4.0)
                 text(mut p,r(b.x+9.0,b.y,b.w-12.0,b.h),"${chain.len()-k} more",DIM,11.5)
             }
             y += 22.0
@@ -255,7 +255,7 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
     for e in chain { if !e.bypass { all_off = false } }
     let b = r(x,bottom,fx_w,24.0)
     let hovered = mix_target(p,mut h,b,MA_FX,t.id,0u64)
-    fill(mut p,b,if lit && !all_off { blend(PANEL,tint,if hovered { 0.28 } else { 0.15 }) } else if hovered { RULE } else { RAISED },5.0)
+    fill(mut p,b,state_color(p,b,if lit && !all_off { blend(PANEL,tint,0.16) } else { RAISED },hovered),control_radius(b))
     text(mut p,b,if lit { "FX ${chain.len()}" } else { "+ FX" },if lit && !all_off { tint } else if hovered { WHITE } else { DIM },11.5,2,1)
     mix_switch(mut p,mut h,r(x+w-48.0,bottom,23.0,24.0),"M",MA_MUTE,t.id,t.muted,MIX_YELLOW)
     mix_switch(mut p,mut h,r(x+w-23.0,bottom,23.0,24.0),"S",MA_SOLO,t.id,t.solo,MINT)
@@ -269,7 +269,7 @@ pub fn mix_switch(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act:
 fn mix_readout(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32) {
     let (v,_,auto) = mix_shown(s,c,tint)
     let over = mix_control(p,mut h,a,if auto { MA_AUTO } else { MA_UNITY },c)
-    if over && !s.mix.drag { fill(mut p,a,RULE,4.0) }
+    if over && !s.mix.drag { ghost_face(mut p,a) }
     let label = if mix_trim(c) { "Trim ${mix_format(s,c,v)}" } else if auto { "Auto" } else { mix_level(v) }
     text(mut p,a,label,if auto || mix_trim(c) { LILAC } else { WHITE },if mix_trim(c) && a.w < 100.0 { 10.5 } else { 12.0 },2,1)
 }

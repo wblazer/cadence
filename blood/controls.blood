@@ -2,10 +2,23 @@ namespace cadence
 
 const WELL: u32 = 0x16161b
 const EDGE: u32 = 0x42424d
-const HOVER: u32 = 0x393943
 const LABEL: u32 = 0xdedee6
+const GAP: f32 = 4.0
+const PAD: f32 = 8.0
+const GUTTER: f32 = 12.0
+const GROUP_GAP: f32 = 16.0
+const SMALL_RADIUS: f32 = 4.0
 const CONTROL_RADIUS: f32 = 6.0
+const CARD_RADIUS: f32 = 8.0
+const COMPACT_HEIGHT: f32 = 24.0
+const DENSE_HEIGHT: f32 = 28.0
 const CONTROL_HEIGHT: f32 = 32.0
+const DIALOG_HEIGHT: f32 = 36.0
+const CAPTION_SIZE: f32 = 11.5
+const DENSE_SIZE: f32 = 12.0
+const LABEL_SIZE: f32 = 12.5
+const TITLE_SIZE: f32 = 14.0
+const READOUT_SIZE: f32 = 16.0
 
 fn pixels(a: ui.Rect) -> ui.Rect {
     let x = std.f32.round(a.x)
@@ -15,11 +28,25 @@ fn pixels(a: ui.Rect) -> ui.Rect {
 
 fn inset(a: ui.Rect, d: f32) -> ui.Rect { r(a.x+d,a.y+d,a.w-d*2.0,a.h-d*2.0) }
 
+fn control_box(a: ui.Rect) -> ui.Rect {
+    let h = if a.h >= DIALOG_HEIGHT { DIALOG_HEIGHT } else if a.h >= CONTROL_HEIGHT { CONTROL_HEIGHT }
+        else if a.h >= DENSE_HEIGHT { DENSE_HEIGHT } else { minf(COMPACT_HEIGHT,a.h) }
+    pixels(r(a.x,a.y+(a.h-h)*0.5,a.w,h))
+}
+
 fn pressed(p: Paint, a: ui.Rect) -> bool { hot(p,a) && inside(a,p.down_x,p.down_y) }
 
-fn control_radius(a: ui.Rect) -> f32 { if a.h < 28.0 { 4.0 } else { CONTROL_RADIUS } }
+fn control_radius(a: ui.Rect) -> f32 { if a.h < DENSE_HEIGHT { SMALL_RADIUS } else { CONTROL_RADIUS } }
 
-fn control_size(a: ui.Rect) -> f32 { if a.h < 24.0 { 11.5 } else if a.h < 30.0 { 12.0 } else { 12.5 } }
+fn control_size(a: ui.Rect) -> f32 { if a.h < COMPACT_HEIGHT { CAPTION_SIZE } else if a.h <= DENSE_HEIGHT { DENSE_SIZE } else { LABEL_SIZE } }
+
+fn state_color(p: Paint, a: ui.Rect, base: u32, over: bool) -> u32 {
+    if !over { base } else { blend(base,WHITE,if pressed(p,a) { 0.15 } else { 0.085 }) }
+}
+
+fn ghost_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH) {
+    row_fill(mut p,a,on,c,hot(p,a))
+}
 
 fn focus_ink(c: u32) -> u32 { blend(MUTED,c,0.48) }
 
@@ -28,25 +55,22 @@ fn focus_ring(mut p: Paint, a: ui.Rect, c: u32 = PEACH) {
 }
 
 fn control_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH, enabled: bool = true) {
-    let b = pixels(a)
+    let b = control_box(a)
     let over = enabled && hot(p,a)
-    let down = over && pressed(p,a)
     let radius = control_radius(b)
-    let base = if !enabled { 0x292930 } else if on { blend(PANEL,c,if down { 0.12 } else if over { 0.28 } else { 0.18 }) }
-        else if down { WELL } else if over { HOVER } else { 0x303038 }
-    let edge = if !enabled { 0x33333b } else if on { blend(PANEL,c,if over { 0.66 } else { 0.4 }) }
-        else if over { 0x646471 } else { EDGE }
-    fill(mut p,b,base,radius)
+    let base = if !enabled { 0x292930 } else if on { blend(PANEL,c,0.16) } else { 0x2c2c34 }
+    let edge = if !enabled { 0x33333b } else if on { blend(PANEL,c,0.42) } else { EDGE }
+    fill(mut p,b,state_color(p,a,base,over),radius)
     outline(mut p,b,edge,radius)
 }
 
 fn solid_face(mut p: Paint, a: ui.Rect, c: u32) {
-    fill(mut p,pixels(a),if pressed(p,a) { blend(c,BG,0.18) } else if hot(p,a) { blend(c,WHITE,0.19) } else { c },control_radius(a))
+    fill(mut p,control_box(a),if pressed(p,a) { blend(c,BG,0.16) } else if hot(p,a) { blend(c,WHITE,0.16) } else { c },control_radius(a))
 }
 
 pub fn button(mut p: Paint, a: ui.Rect, label: str, on: bool = false, accent: u32 = PEACH, enabled: bool = true) {
     control_face(mut p,a,on,accent,enabled)
-    let b = pixels(a)
+    let b = control_box(a)
     let ink = if !enabled { MUTED } else if on { accent } else if hot(p,a) { if accent == RED { RED } else { WHITE } } else { LABEL }
     text(mut p,r(b.x+3.0,b.y,b.w-6.0,b.h),label,ink,control_size(b),if on || b.h >= 30.0 { 2 } else { 1 },1)
 }
@@ -54,47 +78,63 @@ pub fn button(mut p: Paint, a: ui.Rect, label: str, on: bool = false, accent: u3
 fn action_face(mut p: Paint, a: ui.Rect, label: str, c: u32 = PEACH, enabled: bool = true) {
     if !enabled { button(mut p,a,label,false,c,false); return }
     solid_face(mut p,a,c)
-    text(mut p,pixels(a),label,BG,if a.h >= 30.0 { 13.0 } else { 11.5 },2,1)
+    text(mut p,pixels(a),label,BG,control_size(a),2,1)
 }
 
 fn toggle_face(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32) {
     if on { solid_face(mut p,a,c) } else { control_face(mut p,a) }
-    text(mut p,pixels(a),label,if on { BG } else if hot(p,a) { WHITE } else { LABEL },11.5,2,1)
+    text(mut p,pixels(a),label,if on { BG } else if hot(p,a) { WHITE } else { LABEL },control_size(a),2,1)
 }
 
-fn field_face(mut p: Paint, a: ui.Rect, focus: bool) {
-    let b = pixels(a)
-    fill(mut p,b,WELL,control_radius(b))
-    outline(mut p,b,if focus && p.keyboard { focus_ink(PEACH) } else if hot(p,a) { MUTED } else { EDGE },control_radius(b))
+fn field_face(mut p: Paint, a: ui.Rect, focus: bool, enabled: bool = true) {
+    let b = control_box(a)
+    fill(mut p,b,state_color(p,a,WELL,enabled && hot(p,a)),control_radius(b))
+    outline(mut p,b,if focus && p.keyboard { focus_ink(PEACH) } else { EDGE },control_radius(b))
 }
 
 fn select_face(mut p: Paint, a: ui.Rect, label: str, c: u32, on: bool = false) {
     let b = pixels(a)
     let over = hot(p,a)
-    let pad: f32 = if b.h < 28.0 { 7.0 } else { 10.0 }
+    let pad = if b.h <= DENSE_HEIGHT { PAD } else { GUTTER }
     field_face(mut p,b,false)
-    if over { alpha_fill(mut p,b,WHITE,if pressed(p,a) { 0.03 } else { 0.075 },control_radius(b)) }
     text(mut p,r(b.x+pad,b.y,b.w-pad-21.0,b.h),label,if on { c } else if over { WHITE } else { LABEL },control_size(b),1)
     mix_chevron(mut p,b.x+b.w-13.0,b.y+b.h*0.5,if on { c } else if over { WHITE } else { DIM })
 }
 
 fn segment_track(mut p: Paint, a: ui.Rect) {
-    let b = pixels(a)
-    fill(mut p,b,WELL,control_radius(b)+1.0)
-    outline(mut p,b,0x383840,control_radius(b)+1.0)
+    let b = control_box(a)
+    p.segment_bounds = b
+    p.segment_selected = false
+    fill(mut p,b,WELL,control_radius(b))
+    outline(mut p,b,EDGE,control_radius(b))
+}
+
+fn segment_surface(mut p: Paint, a: ui.Rect, c: u32, left: bool, right: bool, d: f32) {
+    let radius = control_radius(a)-d
+    let keep = p.clip
+    p.clip = intersect(keep,inset(a,d))
+    let l = if left { d } else { -radius }
+    let rgt = if right { d } else { -radius }
+    fill(mut p,r(a.x+l,a.y+d,a.w-l-rgt,a.h-2.0*d),c,radius)
+    p.clip = keep
 }
 
 fn segment_cell(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32 = PEACH, enabled: bool = true) {
-    let b = pixels(a)
-    let box = inset(b,if b.h < 26.0 { 3.0 } else { 4.0 })
-    let radius = control_radius(b)-1.0
+    let b = control_box(a)
+    let bounds = p.segment_bounds
+    let first = bounds.w <= 0.0 || b.x <= bounds.x
+    let last = bounds.w <= 0.0 || b.x+b.w >= bounds.x+bounds.w
     let over = enabled && hot(p,a)
-    let down = over && pressed(p,a)
-    if on && enabled {
-        fill(mut p,box,blend(PANEL,c,if down { 0.14 } else if over { 0.29 } else { 0.20 }),radius)
-        outline(mut p,box,blend(PANEL,c,if over { 0.65 } else { 0.42 }),radius)
-    } else if over { fill(mut p,box,if down { RAISED } else { HOVER },radius) }
-    text(mut p,inset(b,2.0),label,if !enabled { MUTED } else if on { c } else if over { WHITE } else { 0xbdbdc9 },control_size(b),if on { 2 } else { 1 },1)
+    let selected = on && enabled
+    if selected {
+        segment_surface(mut p,b,blend(PANEL,c,0.74),first,last,0.0)
+        segment_surface(mut p,b,state_color(p,a,blend(PANEL,c,0.16),over),first,last,1.0)
+    } else {
+        if !first && !p.segment_selected { fill(mut p,r(b.x,b.y+1.0,1.0,b.h-2.0),EDGE) }
+        if over { segment_surface(mut p,b,state_color(p,a,WELL,true),first,last,1.0) }
+    }
+    p.segment_selected = selected
+    text(mut p,inset(b,2.0),label,if !enabled { MUTED } else if on { c } else if over { WHITE } else { 0xc6c6d0 },control_size(b),if on { 2 } else { 1 },1)
 }
 
 fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) {
@@ -110,8 +150,8 @@ fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) 
 
 fn row_fill(mut p: Paint, a: ui.Rect, on: bool, c: u32, over: bool) {
     if !on && !over { return }
-    let bg = if on { blend(PANEL,c,if over { 0.24 } else { 0.15 }) } else { HOVER }
-    fill(mut p,pixels(a),if over && pressed(p,a) { blend(bg,BG,0.45) } else { bg },control_radius(a))
+    let bg = if on { blend(PANEL,c,0.16) } else { PANEL }
+    fill(mut p,pixels(a),state_color(p,a,bg,over),control_radius(a))
 }
 
 fn scroll_mark(mut p: Paint, a: ui.Rect, active: bool = false) {

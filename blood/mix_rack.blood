@@ -332,7 +332,7 @@ fn mix_rack_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Re
     let y = top
     let add = r(a.x,y,w,30.0)
     let over = mix_target(p,mut h,add,MA_RACK_ADD)
-    fill(mut p,add,if browse { blend(PANEL,MINT,if over { 0.28 } else { 0.16 }) } else if over { RULE } else { RAISED },5.0)
+    fill(mut p,add,state_color(p,add,if browse { blend(PANEL,MINT,0.16) } else { RAISED },over),control_radius(add))
     let ink = if browse { MINT } else if over { WHITE } else { DIM }
     mix_plus(mut p,add.x+16.0,add.y+15.0,ink)
     text(mut p,r(add.x+30.0,add.y,add.w-34.0,add.h),"Add plug-in",ink,12.5,2)
@@ -344,7 +344,7 @@ fn mix_rack_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Re
         let b = r(a.x,y,w,MIX_ROW-4.0)
         let on = !browse && k == s.mix.rack.slot
         let lit = mix_target(p,mut h,b,MA_RACK_PICK,0u64,k)
-        fill(mut p,b,if on { blend(PANEL,c,0.17) } else if lit { RAISED } else { BG },6.0)
+        fill(mut p,b,state_color(p,b,if on { blend(PANEL,c,0.16) } else { WELL },lit),control_radius(b))
         let dot = r(b.x,b.y,28.0,b.h)
         let power = mix_target(p,mut h,dot,MA_RACK_TOGGLE,0u64,k)
         let cy = b.y+b.h*0.5
@@ -443,7 +443,7 @@ fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: 
         if spec.params[n].automatable {
             let m = r(b.x+b.w-30.0,b.y,30.0,30.0)
             let lit = mix_target(p,mut h,m,MA_RACK_MAP,0u64,n)
-            fill(mut p,m,if mapped { blend(PANEL,LILAC,if lit { 0.34 } else { 0.2 }) } else if lit { RULE } else { RAISED },5.0)
+            fill(mut p,m,state_color(p,m,if mapped { blend(PANEL,LILAC,0.16) } else { RAISED },lit),control_radius(m))
             let tint = if mapped { LILAC } else if lit { WHITE } else { MUTED }
             mix_line(mut p,m.x+8.0,m.y+19.0,m.x+13.0,m.y+11.0,tint,1.6)
             mix_line(mut p,m.x+13.0,m.y+11.0,m.x+17.0,m.y+18.0,tint,1.6)
@@ -489,7 +489,7 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
             let e = q.shelf[i]
             let c = if e.kind == "instrument" { PEACH } else { MINT }
             let over = mix_target(p,mut h,b,MA_RACK_INSERT,0u64,i)
-            fill(mut p,b,if over { RULE } else { BG },6.0)
+            fill(mut p,b,state_color(p,b,WELL,over),control_radius(b))
             fill(mut p,r(b.x,b.y+8.0,3.0,b.h-16.0),c,1.5)
             text(mut p,r(b.x+13.0,b.y+4.0,b.w-90.0,19.0),e.name,WHITE,13.0,2)
             text(mut p,r(b.x+13.0,b.y+22.0,b.w-90.0,16.0),"${if e.kind == "instrument" { "Instrument" } else { "Effect" }}  ·  ${mix_format_name(e.format)}  ·  ${e.vendor}  ·  ${e.version}",DIM,11.5)
@@ -509,7 +509,7 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
         let b = r(a.x,y+i.to_f32()*38.0,a.w,34.0)
         if b.y > p.clip.y+p.clip.h || b.y+b.h < p.clip.y { continue }
         let over = mix_target(p,mut h,b,MA_RACK_REVIEW,0u64,i)
-        fill(mut p,b,if over { RULE } else { BG },6.0)
+        fill(mut p,b,state_color(p,b,WELL,over),control_radius(b))
         text(mut p,r(b.x+12.0,b.y,b.w-90.0,b.h),mix_leaf(q.files[i]),WHITE,13.0,2)
         text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),"Review",MINT,12.0,2,2)
     }

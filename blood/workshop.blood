@@ -218,7 +218,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
     alpha_fill(mut p,whole,0x0c0c0f,0.5)
     hit(mut p,whole,A_NOOP)
     let a = shop_rect(s)
-    card(mut p,a,12.0)
+    card(mut p,a)
     let c = s.shop.check
     let x = a.x+18.0
     let w = a.w-36.0

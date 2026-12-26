@@ -304,8 +304,8 @@ pub fn mix_knob(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, x: f32, 
     let from: f32 = 2.3248
     let to: f32 = 7.1
     let angle = from+(to-from)*at
-    circle(mut p,x,cy,radius-5.5,if active { 0x4b4b54 } else { 0x3b3b43 })
-    circle(mut p,x,cy,radius-7.0,if active { 0x3f3f48 } else { 0x313138 })
+    circle(mut p,x,cy,radius-5.5,state_color(p,a,0x3b3b43,active))
+    circle(mut p,x,cy,radius-7.0,state_color(p,a,0x313138,active))
     mix_arc(mut p,x,cy,radius-1.6,from,to,0x45454e,2.8)
     let zero = mix_position(c,0.0)
     let (lo,_) = mix_bounds(c)
@@ -333,11 +333,12 @@ pub fn mix_bar(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rec
     let at = mix_position(c,v)
     let over = mix_control(p,mut h,a,if auto { MA_AUTO } else { MA_SCRUB },c,a.w)
     let active = over && !s.mix.drag || mix_busy(s,c)
-    fill(mut p,a,if active { 0x25252c } else { BG },5.0)
+    let base = state_color(p,a,BG,active)
+    fill(mut p,a,base,control_radius(a))
     let (lo,_) = mix_bounds(c)
     let zero = if lo < 0.0 && c.kind != MC_SEND && c.kind != MC_DUCK { mix_position(c,0.0) } else { 0.0 }
     let left = minf(at,zero)
-    fill(mut p,r(a.x+a.w*left,a.y,a.w*maxf(at,zero)-a.w*left,a.h),blend(if active { 0x25252c } else { BG },tint,0.2),minf(5.0,a.w*maxf(at,zero)-a.w*left))
+    fill(mut p,r(a.x+a.w*left,a.y,a.w*maxf(at,zero)-a.w*left,a.h),blend(base,tint,0.2),minf(5.0,a.w*maxf(at,zero)-a.w*left))
     fill(mut p,r(clamp(a.x+a.w*at-1.0,a.x,a.x+a.w-2.0),a.y+3.0,2.0,a.h-6.0),tint,1.0)
     let shown = if auto { "Auto" } else { mix_format(s,c,v) }
     let vw = mix_width(shown,12.0)+8.0

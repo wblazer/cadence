@@ -170,7 +170,7 @@ fn draw_guard(mut p: Paint, s: Studio) {
     hit(mut p,whole,A_NOOP)
     let w = minf(440.0,s.width-20.0)
     let a = r((s.width-w)*0.5,maxf(40.0,s.height*0.3),w,158.0)
-    card(mut p,a,12.0)
+    card(mut p,a)
     text(mut p,r(a.x+22.0,a.y+18.0,w-44.0,26.0),"Save “${s.song.name}” first?",WHITE,17.0,2)
     let after = if s.sh.guard == "quit" { "closing" } else if s.sh.guard.contains("\"action\":\"new\"") { "starting a new song" } else { "opening another song" }
     text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "Recovered song · not saved yet" } else { "This song has unsaved changes." },DIM,13.0,0)
@@ -274,7 +274,7 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
         let t = s.song.tempos[i]
         let row = r(a.x+8.0,y,w-16.0,30.0)
         if i == here && t.beat <= at+0.0005 { fill(mut p,row,0x2f2f38,6.0) }
-        if hot(p,row) { fill(mut p,row,0x34343e,6.0) }
+        ghost_face(mut p,row)
         text(mut p,r(a.x+18.0,y,62.0,30.0),stamp(s.song,t.beat),WHITE,12.5,2)
         text(mut p,r(a.x+84.0,y,60.0,30.0),brief(t.bpm),DIM,12.5,1)
         hit(mut p,row,A_GOTO_BEAT,"Move the playhead here",(t.beat*1000.0).to_u64())
@@ -440,7 +440,7 @@ fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let n = std.num.min(list.len(),palette_room(s))
     let w = minf(520.0,s.width-20.0)
     let a = r((s.width-w)*0.5,minf(72.0,s.height*0.1),w,66.0+maxf(1.0,n.to_f32())*PALETTE_ROW)
-    card(mut p,a,12.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP)
     draw_field(mut p,s,r(a.x+10.0,a.y+10.0,w-20.0,38.0),15.0)
     if s.sh.field.text == "" { text(mut p,r(a.x+46.0,a.y+10.0,w-64.0,38.0),"41.2, a track name, or a command",MUTED,14.0,1) }
@@ -499,7 +499,7 @@ fn draw_help(mut p: Paint, s: Studio) {
     let w = minf(if two { 780.0 } else { 420.0 },s.width-16.0)
     let h = 58.0+per.to_f32()*rh
     let a = r((s.width-w)*0.5,maxf(8.0,(s.height-h)*0.4),w,h)
-    card(mut p,a,12.0)
+    card(mut p,a)
     hit(mut p,a,A_DISMISS)
     text(mut p,r(a.x+22.0,a.y+12.0,w-40.0,28.0),"Shortcuts",WHITE,16.0,2)
     for i in 0u64..22u64 {

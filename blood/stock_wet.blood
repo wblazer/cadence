@@ -94,7 +94,7 @@ fn stock_wet(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, e:
     if auto {
         let wet = stock_mix_value(s,id,slot,e)
         let lit = mix_target(p,mut h,b,MA_LANE)
-        fill(mut p,b,if lit { RULE } else { BG },5.0)
+        fill(mut p,b,state_color(p,b,WELL,lit),control_radius(b))
         fill(mut p,r(b.x,b.y,b.w*wet,b.h),blend(BG,LILAC,0.24),5.0)
         text(mut p,b,"Wet  ·  ${mix_percent(wet)}",LILAC,12.0,2,1)
     } else { mix_bar(mut p,mut h,s,MixCtl { kind: MC_FX, track: id, index: slot, field: MX_MIX },b,c) }

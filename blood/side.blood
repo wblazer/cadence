@@ -32,7 +32,7 @@ fn mix_side(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let accent = color(t.color)
     let head = r(a.x+8.0,a.y+7.0,a.w-48.0,32.0)
     let over = mix_target(p,mut h,head,MA_POP,0u64,MO_PRESETS.to_u64() << 32)
-    if over { fill(mut p,head,RAISED,7.0) }
+    ghost_face(mut p,head)
     let name = if t.voice != "" { t.voice.clone() } else { mix_voice_name(s,t,patch) }
     text(mut p,r(head.x+8.0,head.y,head.w-28.0,head.h),name,WHITE,15.5,2)
     mix_chevron(mut p,head.x+head.w-13.0,head.y+16.0,if over { WHITE } else { DIM })

@@ -237,7 +237,7 @@ fn mix_source_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch:
             let q = r(pad.x+(half+8.0)*n.to_f32(),pad.y,half,pad.h)
             let over = mix_target(p,mut h,q,MA_POP,0u64,(if n == 0u64 { MO_WAVE_A } else { MO_WAVE_B }).to_u64() << 32)
             let tint = if n == 0u64 { accent } else { LILAC }
-            fill(mut p,q,if over { 0x202027 } else { BG },6.0)
+            fill(mut p,q,state_color(p,q,WELL,over),control_radius(q))
             if n == 0u64 { fill(mut p,r(q.x+q.w,q.y,8.0,q.h),MIX_CARD) }
             let shape = if n == 0u64 { patch.wave_a } else { patch.wave_b }
             text(mut p,r(q.x+9.0,q.y+4.0,16.0,16.0),if n == 0u64 { "A" } else { "B" },tint,11.5,2)
@@ -355,7 +355,7 @@ fn mix_color_card(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: 
     } else {
         let b = r(a.x+11.0,a.y+43.0,u,30.0)
         let over = mix_target(p,mut h,b,MA_POP,0u64,MO_LAYER.to_u64() << 32)
-        fill(mut p,b,if over { RULE } else { 0x1f1f25 },5.0)
+        fill(mut p,b,state_color(p,b,WELL,over),control_radius(b))
         let ink = if over { WHITE } else { DIM }
         let w = mix_width("Blend a second voice",12.0)
         mix_plus(mut p,b.x+(b.w-w)*0.5-10.0,b.y+15.0,ink)
@@ -507,7 +507,7 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let b = r(a.x,y,rw,row-2.0)
         let on = k == s.mix.fx
         let over = mix_target(p,mut h,b,MA_FX_PICK,0u64,k)
-        fill(mut p,b,if on { blend(PANEL,c,0.17) } else if over { RAISED } else { BG },5.0)
+        fill(mut p,b,state_color(p,b,if on { blend(PANEL,c,0.16) } else { WELL },over),control_radius(b))
         let dot = r(b.x,b.y,28.0,b.h)
         let lit = mix_target(p,mut h,dot,MA_FX_TOGGLE,0u64,k)
         let cy = b.y+b.h*0.5
@@ -519,7 +519,7 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     if chain.len() < 6u64 {
         let b = r(a.x,y+1.0,rw-72.0,28.0)
         let over = mix_target(p,mut h,b,MA_POP,0u64,MO_INSERT.to_u64() << 32)
-        fill(mut p,b,if over { RULE } else { RAISED },5.0)
+        fill(mut p,b,state_color(p,b,RAISED,over),control_radius(b))
         mix_plus(mut p,b.x+15.0,b.y+14.0,if over { WHITE } else { DIM })
         text(mut p,r(b.x+27.0,b.y,b.w-30.0,b.h),"Add effect",if over { WHITE } else { DIM },12.0,2)
     }
@@ -593,7 +593,7 @@ fn mix_fx_detail(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, chain: Ve
     let wide = a.w > 380.0
     let g = r(a.x,body.y,if wide { minf(a.w*0.4,420.0) } else { a.w },if wide { body.h-1.0 } else { maxf(44.0,body.h-86.0) })
     let over = mix_control(p,mut h,g,MA_PAD,ctl)
-    fill(mut p,g,if over { 0x1a1a20 } else { BG },7.0)
+    fill(mut p,g,state_color(p,g,BG,over),CONTROL_RADIUS)
     for n in 1u64..8u64 { fill(mut p,r(g.x+std.f32.round(g.w*n.to_f32()/8.0),g.y,1.0,g.h),0x23232a) }
     fill(mut p,r(g.x,g.y+std.f32.round(g.h*0.5),g.w,1.0),0x2d2d35)
     let keep = p.clip

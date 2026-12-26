@@ -149,3 +149,25 @@ at a time. Lists are limited to 128 files and 64 KiB; for other sources
 or larger selections use Open or Import.
 
 For building and testing, see [Cadence Native](studio/README.md).
+
+## Editor layout
+
+Use `controls.blood` for faces, sizing and interaction colors. Dimensions
+are logical pixels. Use 24 for compact strips, 28 for dense controls, 32
+for the transport and regular controls, and 36 for dialog actions. For
+fixed slots, `control_box` centers the largest fitting face and leaves
+the full hit area intact. The smallest slots shrink with their host row.
+The top bar keeps a 32 px baseline and sheds whole groups as it narrows;
+the status strip uses 24 px controls.
+
+Space within groups by 4, pad by 8, use 12 for gutters and 16 between
+groups. Radii are 4 for compact controls, 6 for regular controls and 8 for
+cards. Control type runs from 11.5 for captions through 12 and 12.5 for
+labels, 14 for titles and 16 for readouts. Musical scales and diagrams
+use their own geometry.
+
+Use a solid face for a primary action, a bordered button for a secondary
+action and a ghost for a toolbar action, with or without an icon. A ghost
+never gains a border on hover. Use `segment_track` followed by contiguous
+`segment_cell` calls in visual order for one-of-many choices. Selection
+owns the shared edges. Keyboard focus is separate from selection.

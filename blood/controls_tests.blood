@@ -1,0 +1,45 @@
+namespace cadence
+
+test "Transport groups stay ordered on a shared baseline through every tile breakpoint" {
+    for i in 640u64..3841u64 {
+        let width = i.to_f32()*0.5
+        let a = top_plan(r(0.0,0.0,width,56.0))
+        let end = a.title.x+a.title.w
+        assert a.title.w >= 64.0
+        if a.tools > 0u64 { end += PAD+a.tools.to_f32()*(CONTROL_HEIGHT+GAP)-GAP }
+        for b in [a.transport,a.clock,a.master,a.actions] {
+            if b.w == 0.0 { continue }
+            assert b.y == a.title.y && b.h == CONTROL_HEIGHT
+            assert b.x >= end+PAD
+            end = b.x+b.w
+        }
+        assert end <= width-PAD
+    }
+}
+
+test "Ghost feedback adds a fill, never a border, and uses the shared state steps" {
+    let a = r(4.0,4.0,32.0,32.0)
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,320.0,200.0) }
+    ghost_face(mut p,a)
+    assert p.fb.quads.len() == 0u64
+    p.mx = 20.0
+    p.my = 20.0
+    ghost_face(mut p,a)
+    let over = state_color(p,a,PANEL,true)
+    assert p.fb.quads.len() == 1u64 && over != PANEL
+    p.down_x = p.mx
+    p.down_y = p.my
+    ghost_face(mut p,a)
+    assert p.fb.quads.len() == 2u64 && state_color(p,a,PANEL,true) != over
+}
+
+test "Fractional segments share snapped edges and restore the parent clip" {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,320.0,200.0) }
+    segment(mut p,r(6.5,12.5,274.5,28.0),["Live","Normal","Mix"],1,A_DEV_FEEL,"")
+    assert p.hits.len() == 3u64
+    for i in 1u64..3u64 {
+        let b = p.hits[i-1].a
+        assert b.x+b.w == p.hits[i].a.x
+    }
+    assert p.clip.x == 0.0 && p.clip.w == 320.0
+}

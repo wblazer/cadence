@@ -91,7 +91,7 @@ pub fn draw_keys(mut p: Paint, s: Studio, l: Layout) {
     let tint = if i < s.song.tracks.len() { color(s.song.tracks[i].color) } else { PEACH }
     let a = keys_rect(s,l)
     p.overlay = true
-    card(mut p,a,10.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP,"Play the selected track from your keyboard · Shift plays harder · Esc closes")
     let x = a.x+12.0
     text(mut p,r(x,a.y+8.0,100.0,20.0),if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "Pick a track" },WHITE,13.0,2)

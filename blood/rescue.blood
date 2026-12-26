@@ -55,13 +55,13 @@ fn draw_rescue(mut p: Paint, s: Studio, l: Layout) {
     let a = r(left+(s.width-left-w)*0.5,l.over.y-58.0,w,48.0)
     let old = p.overlay
     p.overlay = true
-    card(mut p,a,10.0)
+    card(mut p,a)
     hit(mut p,a,A_NOOP,"The last window closed before this was saved")
     circle(mut p,a.x+18.0,a.y+24.0,4.0,PEACH)
     let name = if s.rescue.name == "" { "Your last session" } else { "“${s.rescue.name}”" }
     text(mut p,r(a.x+32.0,a.y,w-228.0,48.0),if w > 480.0 { "${name} had unsaved work" } else { name },WHITE,13.0,2)
     let go = r(a.x+w-186.0,a.y+9.0,90.0,30.0)
-    fill(mut p,go,if hot(p,go) { 0xffae88 } else { PEACH },6.0)
+    solid_face(mut p,go,PEACH)
     text(mut p,go,"Bring back",0x251a17,12.5,2,1)
     hit(mut p,go,A_RESCUE,"Open the unsaved copy. Your saved files stay as they are.")
     let no = r(a.x+w-88.0,a.y+9.0,78.0,30.0)

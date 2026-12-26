@@ -143,8 +143,9 @@ fn phrase_tab(mut p: Paint, s: Studio, a: ui.Rect, x: f32, end: f32) -> f32 {
     if s.tab != 0u32 || !s.sh.panel_open || end-x < 90.0 { return x }
     let room = editor_area(s,layout(s))
     if room.w < 640.0 || room.h < 188.0 { return x }
-    let box = r(x+4.0,a.y+7.0,80.0,29.0)
-    button(mut p,box,"Repeats",s.phrase.open,MINT)
+    let box = r(x+GAP,a.y+8.0,80.0,DENSE_HEIGHT)
+    ghost_face(mut p,box,s.phrase.open,MINT)
+    text(mut p,box,"Repeats",if s.phrase.open { MINT } else if hot(p,box) { WHITE } else { LABEL },LABEL_SIZE,2,1)
     hit(mut p,box,A_PHRASE,"Link a phrase · Edit across repeats")
     x+90.0
 }

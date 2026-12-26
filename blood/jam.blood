@@ -263,7 +263,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             for q in s.jam.pads { if q.row == i && q.scene == k { clip = q.clip; index = q.index } }
             let cursor = s.jam.row == i && s.jam.scene == k
             if clip == 0u64 || index >= t.clips.len() {
-                fill(mut p,box,if hot(p,box) { 0x26262e } else { 0x1a1a20 },6.0)
+                fill(mut p,box,state_color(p,box,WELL,hot(p,box)),6.0)
                 if hot(p,box) { fill(mut p,r(x+w*0.5-4.0,y+s.sh.row*0.5-4.0,8.0,8.0),MUTED,1.5) }
                 if cursor { outline(mut p,box,0x85849a,6.0,1.4) }
                 hit(mut p,box,A_JAM_PAD,"Stop ${t.name} on the grid · Shift-click for now",i*1024u64+k)
@@ -272,7 +272,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             let m = t.clips[index]
             let on = clip == now
             let soon = clip == next
-            fill(mut p,box,blend(BG,c,if on { 0.62 } else if hot(p,box) { 0.42 } else { 0.27 }),6.0)
+            fill(mut p,box,state_color(p,box,blend(BG,c,if on { 0.62 } else { 0.27 }),hot(p,box)),6.0)
             let old = p.clip
             p.clip = intersect(old,r(box.x+1.0,box.y+1.0,box.w-2.0,box.h-2.0))
             let ink = if on { blend(c,WHITE,0.7) } else { blend(c,WHITE,0.1) }
@@ -305,7 +305,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         let q = s.jam.state.scene_list[k]
         let live = false
         for t in s.jam.state.track_list { if t.playing is .Some(v) { if v.clip is .Some(c) { if q.clips.contains(c) { live = true } } } }
-        fill(mut p,box,if hot(p,box) { 0x3a3a45 } else if live { blend(BG,MINT,0.22) } else { 0x2a2a32 },6.0)
+        fill(mut p,box,state_color(p,box,if live { blend(BG,MINT,0.22) } else { RAISED },hot(p,box)),6.0)
         icon(mut p,I_PLAY,box.x+13.0,box.y+box.h*0.5,if live { MINT } else { DIM },10.0)
         let name = "Mix"
         if q.start is .Some(b) { name = "Bar ${bar_at(s.song,b).index+1}" }

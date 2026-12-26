@@ -27,6 +27,8 @@ pub struct Paint {
     scope: u32 = 0
     first_hit: u64 = 0
     group: u32 = 0
+    segment_bounds: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
+    segment_selected: bool = false
     inter: bool = false
     clip_at: ui.Rect = ui.Rect.new(-1.0,-1.0,0.0,0.0)
     clip_ix: u32 = 0
@@ -43,6 +45,8 @@ fn begin(mut p: Paint, w: f32, h: f32) {
     p.scope = 0
     p.first_hit = 0
     p.group = 0
+    p.segment_bounds = r(0.0,0.0,0.0,0.0)
+    p.segment_selected = false
     p.clip = r(0.0,0.0,w,h)
     p.clip_at = r(-1.0,-1.0,0.0,0.0)
     p.overlay = false
@@ -160,7 +164,7 @@ pub fn alpha_fill(mut p: Paint, a: ui.Rect, c: u32, alpha: f32, radius: f32 = 0.
     p.fb.quads.push(ui.engine.quad(a,p.clip,0,flags,radius,0.0,ink(c),ui.Color.clear(),0.0,0.0,0.0,alpha))
 }
 /// Raised overlay card with a soft shadow.
-pub fn card(mut p: Paint, a: ui.Rect, radius: f32 = 10.0) {
+pub fn card(mut p: Paint, a: ui.Rect, radius: f32 = CARD_RADIUS) {
     let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
     p.fb.quads.push(ui.engine.quad(pixels(a),p.clip,0,flags,radius,1.0,ink(0x24242b),ink(0x50505c),20.0,6.0,0.62,1.0))
 }

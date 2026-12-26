@@ -69,7 +69,7 @@ fn stock_drums(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect
         let over = stock_pad(p,mut h,b,t.id,pads[i],0.86)
         let on = s.mix.drag && s.mix.hit.act == MA_HOLD && s.mix.pitch == pads[i] && s.mix.hit.id == t.id
         let c = if i < 4u64 { color(3) } else if i < 8u64 { LILAC } else if i < 12u64 { MINT } else { accent }
-        fill(mut p,b,blend(BG,c,if on { 0.6 } else if over { 0.28 } else { 0.1 }),5.0)
+        fill(mut p,b,state_color(p,b,blend(BG,c,if on { 0.6 } else { 0.1 }),over),control_radius(b))
         let two = b.h >= 35.0
         let y = b.y+b.h*0.5
         text(mut p,r(b.x,y-(if two { 16.0 } else { 9.0 }),b.w,18.0),names[i],if on || over { WHITE } else { c },11.8,2,1)
@@ -161,7 +161,7 @@ fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
             let pitch = root+i
             let over = pitch <= 127u64 && stock_pad(p,mut h,b,t.id,pitch,0.82)
             let held = s.mix.drag && s.mix.hit.act == MA_HOLD && s.mix.pitch == pitch && s.mix.hit.id == t.id
-            fill(mut p,b,blend(BG,accent,if held { 0.62 } else if over { 0.28 } else { 0.12 }),4.0)
+            fill(mut p,b,state_color(p,b,blend(BG,accent,if held { 0.62 } else { 0.12 }),over),control_radius(b))
             text(mut p,b,if pitch <= 127u64 { roll_name(pitch) } else { "—" },if over || held { WHITE } else { accent },11.0,2,1)
         }
     }

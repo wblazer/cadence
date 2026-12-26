@@ -263,7 +263,7 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     let a = mix_pop_rect(s,w)
     h.push(MixHit { a: w, act: MA_CLOSE })
     h.push(MixHit { a, act: MA_BLOCK })
-    card(mut p,a,11.0)
+    card(mut p,a)
     let pop = s.mix.pop
     if pop == MO_CHOICE { stock_choices(mut p,mut h,s,a); return }
     let x = a.x+16.0
@@ -283,7 +283,7 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
     h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
     let over = hot(p,b)
-    if over { control_face(mut p,b) }
+    ghost_face(mut p,b)
     mix_cross(mut p,b.x+14.0,b.y+14.0,if over { WHITE } else { DIM })
     let body = r(a.x+14.0,a.y+46.0,a.w-28.0,a.h-58.0)
     if pop == MO_SCAN && s.mix.compare.open { compare_draw(mut p,mut h,s,body) }
@@ -424,7 +424,7 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
         let (target,tc) = mix_dest(s,.Some(x.target))
         let b = r(a.x,y,a.w*0.32,30.0)
         let over = mix_target(p,mut h,b,MA_POP,x.target,MO_ROUTE.to_u64() << 32)
-        fill(mut p,b,if over { RULE } else { PANEL },5.0)
+        row_fill(mut p,b,false,PEACH,over)
         circle(mut p,b.x+13.0,b.y+15.0,4.0,tc)
         text(mut p,r(b.x+24.0,b.y,b.w-28.0,b.h),target,if over { WHITE } else { 0xd4d3db },12.5,2)
         mix_bar(mut p,mut h,s,MixCtl { kind: MC_SEND, track: t.id, index: x.target },r(b.x+b.w+7.0,y,a.w-b.w-7.0-98.0,30.0),MINT)
@@ -525,7 +525,7 @@ fn mix_channel(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     for n in 0u64..10u64 {
         let b = r(a.x+step*n.to_f32(),a.y+43.0,step-4.0,24.0)
         let over = mix_target(p,mut h,b,MA_COLOR,t.id,n)
-        fill(mut p,b,if over { blend(color(n),WHITE,0.25) } else { color(n) },5.0)
+        fill(mut p,b,state_color(p,b,color(n),over),5.0)
         if t.color == n { mix_check(mut p,b.x+b.w*0.5,b.y+12.0,0x19181e) }
     }
     let half = (a.w-6.0)*0.5

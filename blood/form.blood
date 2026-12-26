@@ -140,7 +140,7 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         let y = list.y+i.to_f32()*38.0-f.scroll
         let row = r(x,y,w,34.0)
         let on = i == f.pick
-        fill(mut p,row,if on { blend(PANEL,PEACH,0.24) } else if hot(p,row) { 0x3a3a45 } else { 0x2d2d35 },7.0)
+        fill(mut p,row,state_color(p,row,if on { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,row)),CONTROL_RADIUS)
         text(mut p,r(x+10.0,y,22.0,34.0),"${i+1}",MUTED,11.5,2)
         text(mut p,r(x+32.0,y,w-190.0,34.0),q.name,WHITE,13.0,2)
         let thin = if q.mute.len() > 0u64 { "${f.chart.layers.len()-std.num.min(q.mute.len(),f.chart.layers.len())} of ${f.chart.layers.len()} tracks" } else { "all tracks" }
@@ -169,7 +169,7 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
             let box = r(x+(i%2u64).to_f32()*half,mine.y+(i/2u64).to_f32()*28.0-f.layers,half-4.0,25.0)
             let off = f.slots[f.pick].mute.contains(t.track)
             let c = if track_at(s,t.track) is .Some(k) { color(s.song.tracks[k].color) } else { DIM }
-            fill(mut p,box,if hot(p,box) { 0x3a3a45 } else if off { 0x1c1c22 } else { blend(PANEL,c,0.2) },5.0)
+            fill(mut p,box,state_color(p,box,if off { WELL } else { blend(PANEL,c,0.16) },hot(p,box)),control_radius(box))
             circle(mut p,box.x+11.0,box.y+12.5,3.5,if off { 0x4a4a55 } else { c })
             text(mut p,r(box.x+21.0,box.y,box.w-25.0,25.0),t.name,if off { MUTED } else { 0xd4d3db },11.5,1)
             hit(mut p,box,A_FORM_LAYER,if off { "Bring ${t.name} into this section" } else { "Leave ${t.name} out of this section" },i)

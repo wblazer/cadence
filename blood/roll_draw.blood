@@ -8,7 +8,7 @@ fn roll_paint_buttons(mut p: Paint, list: Vec<RollButton>, tint: u32) {
     for b in list {
         if b.id != 0u32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }
         if b.id == 0u32 {
-            card(mut p,b.a,8.0)
+            card(mut p,b.a)
         } else if menu && b.id >= 64u32 && b.id <= 75u32 {
             button(mut p,b.a,b.label,b.on,tint)
         } else if menu {

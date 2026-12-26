@@ -662,7 +662,7 @@ pub fn files_shift(f: Files, a: ui.Rect, i: u64) -> f32 {
 
 fn files_draw_field(mut p: Paint, f: Files, i: FilesItem, now: u64) {
     let focus = f.focus == FILES_A_FIELD && f.focus_arg == i.arg
-    field_face(mut p,i.r,focus && !i.off)
+    field_face(mut p,i.r,focus && !i.off,!i.off)
     if i.arg >= f.fields.len() { return }
     let one = f.fields[i.arg]
     let saved = p.clip
@@ -714,7 +714,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
     let box = files_panel(s, a)
     let whole = p.clip
     alpha_fill(mut p, a, 0x0b0b0e, 0.55)
-    card(mut p,box,12.0)
+    card(mut p,box)
     if f.ask == 0 && files_is_list(f.mode) && !files_narrow(s, a) { fill(mut p, r(box.x + 200.0, box.y + 64.0, 1.0, box.h - 140.0), RULE) }
     let list = files_list_rect(s, a)
     for i in files_items(s, a) {
@@ -725,7 +725,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         else if i.kind == FILES_K_BOX { fill(mut p, i.r, i.c, i.size) }
         else if i.kind == FILES_K_FIELD { files_draw_field(mut p, f, i, s.now) }
         else if i.kind == FILES_K_CROSS {
-            if over || focus { control_face(mut p,i.r) }
+            if !i.off { ghost_face(mut p,i.r) }
             let x = i.r.x + 17.0
             let y = i.r.y + 17.0
             let c = if over { WHITE } else { DIM }
