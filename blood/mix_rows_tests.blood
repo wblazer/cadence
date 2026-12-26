@@ -43,6 +43,24 @@ test "mixer row seams select one menu entry and respect the scroll clip" {
     mix_test_rows(s,MA_PICK)
 }
 
+test "pinned Master meets the first visible output even when the previous face just scrolled away" {
+    let s = stock_fixture()
+    let track = s.song.tracks[0].clone()
+    for i in 5u64..12u64 { s.song.tracks.push(Track { id: i, ..track.clone() }) }
+    mix_open(mut s,MO_ROUTE,4u64)
+    mix_open(mut s,MO_OUTPUT,0u64)
+    for off in [31.0f32,31.5f32,32.5f32,34.0f32] {
+        s.mix.offset = off
+        let area = r(0.0,0.0,360.0,200.0)
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), picking: true, clip: area }
+        let hits: Vec<MixHit> = []
+        mix_tracks(mut p,mut hits,s,area)
+        assert hits[0].id == 0u64 && hits[1].id == 6u64
+        assert hits[0].a.y+hits[0].a.h == hits[1].a.y
+        assert hits[1].a.y+hits[1].a.h == hits[2].a.y
+    }
+}
+
 test "preset row seams cover both axes without stealing audition or the missing last cell" {
     let s = stock_fixture()
     s.mix.presets.push(MixPreset { name: "Two" })

@@ -496,11 +496,16 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let off = minf(s.mix.offset,limit)
     let i = mix_find(s,mix_here(s))
     let route = if i < s.song.tracks.len() { mix_route(s.song.tracks[i]) } else { MixRoute {} }
+    let first = true
     for k in 0u64..found.len() {
         let b = r(a.x,y+k.to_f32()*34.0-off,a.w,31.0)
+        if b.y >= list.y+list.h || b.y+b.h <= list.y { continue }
         let hit = mix_row_hit(b,3.0,k,found.len())
-        if hit.y >= list.y+list.h || hit.y+hit.h <= list.y { continue }
-        if hit.y <= list.y { hit.y -= master_gap; hit.h += master_gap }
+        if first {
+            hit.h = hit.y+hit.h-hit_clip.y
+            hit.y = hit_clip.y
+            first = false
+        }
         let t = s.song.tracks[found[k]]
         let on = false
         if pop == MO_GROUP { on = s.mix.members.contains(t.id) }

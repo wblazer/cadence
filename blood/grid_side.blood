@@ -266,7 +266,9 @@ fn grid_sources(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g:
     let (_,no) = grid_connect(g,j,0u64,s.circuit.effect)
     if src != 0u64 && no == "" {
         let gate = j.side == GJ_IN && grid_unit_of(g,j.node).kind == GU_ENVELOPE
-        grid_key(mut p,mut h,list_target(r(n.x,n.y,n.w,33.0),5.0),if j.side == GJ_RIGHT { "Follow left" } else if gate { "Use the note gate" } else { "Disconnect" },GA_SOURCE,0,0,false,PEACH,j)
+        let target = list_target(r(n.x,n.y,n.w,33.0),5.0)
+        let _ = grid_hit(p,mut h,target,GA_SOURCE,0,0,j)
+        button_surface(mut p,target,control_box(r(n.x,n.y,n.w,31.0)),if j.side == GJ_RIGHT { "Follow left" } else if gate { "Use the note gate" } else { "Disconnect" },false,PEACH,true)
         n.y += 38.0
     }
     for q in g.nodes {
