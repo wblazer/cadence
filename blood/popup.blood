@@ -536,7 +536,7 @@ fn draw_help(mut p: Paint, s: Studio) {
         "L / C / F","Loop, click, follow",
         "Right-click","Context menu",
         "J / Esc","Jam / back to song",
-        "Ctrl+Shift+J","Write jam (confirm twice)",
+        "Ctrl+Shift+J","Write jam / confirm",
     ]
     let two = s.width >= 760.0
     let per: u64 = if two { 12 } else { 24 }

@@ -49,6 +49,7 @@ pub struct Jam {
     writing: bool = false
     pending: bool = false
     refreshing: bool = false
+    opening: bool = false
     waiting: Vec<JamIntent> = []
     scroll: f32 = 0.0
 }
@@ -90,12 +91,12 @@ pub fn jam_tick(mut s: Studio) {
 }
 
 pub fn jam_take(mut s: Studio) {
-    let id = (std.json.decode<Packet>(s.result) ?? Packet {}).id
+    let result = std.json.decode<Packet>(s.result) ?? Packet {}
+    let id = result.id
     if id != 9201u64 && id != 9202u64 { return }
     if id == 9202u64 {
         s.jam.pending = false
         s.jam.refreshing = true
-        let result = std.json.decode<Packet>(s.result) ?? Packet {}
         if !result.ok { s.jam.writing = false }
         jam_ask(mut s)
         return
@@ -106,6 +107,10 @@ pub fn jam_take(mut s: Studio) {
     if got.data is .Some(d) {
         s.jam.state = d.clone()
         s.jam.take_ns = s.now
+        if s.jam.opening {
+            s.jam.opening = false
+            if !d.active { launch(mut s,"{\"kind\":\"open\"}"); return }
+        }
         if !d.active {
             s.jam.open = false
             s.jam.waiting.clear()
@@ -142,7 +147,9 @@ fn jam_enter(mut s: Studio) {
     s.jam.scene = 0
     s.jam.row = track_index(s)
     s.jam.shape = 0
-    launch(mut s,"{\"kind\":\"open\"}")
+    s.jam.opening = true
+    s.jam.refreshing = true
+    jam_ask(mut s)
 }
 
 fn grid_of(now: bool) -> str { if now { ",\"grid\":\"now\"" } else { "" } }
@@ -247,8 +254,7 @@ pub fn jam_act(mut s: Studio, id: u32, arg: u64, now: bool = false) -> bool {
     let live = phase == "performing" || phase == "finishing"
     if id != A_JAM_TAKE { s.jam.writing = false }
     match id {
-        A_JAM => launch(mut s,"{\"kind\":\"back\",\"discard\":true}")
-        A_JAM_BACK => launch(mut s,"{\"kind\":\"back\",\"discard\":true}")
+        A_JAM | A_JAM_BACK => launch(mut s,"{\"kind\":\"back\",\"discard\":true}")
         A_JAM_PAD => jam_fire(mut s,arg/1024u64,arg%1024u64,now)
         A_JAM_SCENE => jam_scene(mut s,arg,now)
         A_JAM_STOP => { if arg < s.song.tracks.len() { let t = s.song.tracks[arg].id; launch(mut s,"{\"kind\":\"stop\",\"track\":${t}${grid_of(now)}}") } }
@@ -259,8 +265,7 @@ pub fn jam_act(mut s: Studio, id: u32, arg: u64, now: bool = false) -> bool {
         A_JAM_ONCE => s.jam.once = !s.jam.once
         A_JAM_ALL => launch(mut s,"{\"kind\":\"stop\"${grid_of(now)}}")
         A_STOP => { if live { launch(mut s,"{\"kind\":\"finish\",\"grid\":\"now\"}") } }
-        A_JAM_TRANSPORT => { let _ = jam_act(mut s,A_PLAY,0) }
-        A_PLAY => {
+        A_PLAY | A_JAM_TRANSPORT => {
             if live { launch(mut s,"{\"kind\":\"finish\",\"grid\":\"now\"}") }
             else if phase == "review" { launch(mut s,"{\"kind\":\"resume\"}") }
             else { let k = s.jam.scene; jam_scene(mut s,k,false) }
@@ -286,9 +291,9 @@ pub fn jam_key(mut s: Studio, l: Layout, e: Input) -> bool {
     }
     if e.ctrl { return false }
     if e.key == ESC || e.key == 106u32 { return jam_act(mut s,A_JAM_BACK,0) }
-    if e.key == 32u32 { return jam_act(mut s,A_PLAY,0) }
     let n = s.jam.state.scene_list.len()
     let rows = s.song.tracks.len()
+    if n == 0u64 && e.key >= 49u32 && e.key <= 57u32 { return jam_act(mut s,A_JAM_SCENE,(e.key-49u32).to_u64(),e.alt) }
     if n == 0u64 || rows == 0u64 { return true }
     match e.key {
         LEFT => { if s.jam.scene > 0u64 { s.jam.scene -= 1 } }

@@ -999,6 +999,7 @@ fn key(mut s: Studio, l: Layout, e: Input) {
     }
     if s.sh.drag.kind != D_NONE && s.sh.drag.settle == 0u64 && e.key == ESC { drop_drag(mut s); return }
     if e.key == ESC && (s.idea.open || s.dev.open) { s.idea.open = false; s.dev.open = false; midi_close(mut s); return }
+    if e.key == ESC && s.jam.open { if !e.repeat { let _ = jam_act(mut s,A_JAM_BACK,0) }; return }
     if e.key == ESC && s.sh.cutting { s.sh.cutting = false; s.sh.copied.clear(); toast(mut s,"Cut cancelled"); return }
     if e.ctrl {
         let hit: u32 = match e.key {

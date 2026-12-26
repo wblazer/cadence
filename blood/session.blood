@@ -311,6 +311,7 @@ fn incoming(mut s: Studio, bytes: [u8]) -> u32 {
                 s.sh.cutting = false
                 s.sh.copied.clear()
             }
+            if s.song.before_jam != 0u64 && next.before_jam == 0u64 { s.sh.fit = true }
             s.song = move next
             if s.song.generation != s.sh.pending_gen { s.sh.pending = 0 }
             return SYNC
