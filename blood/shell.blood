@@ -104,7 +104,7 @@ pub struct Shell {
     view_serial: u64 = 0
     panel_serial: u64 = 0
     told_start: f32 = -1.0
-    told_zoom: f32 = 0.0
+    told_beats: f32 = 0.0
     told_row: u64 = 0
     look_start: f32 = 0.0
     look_ns: u64 = 0

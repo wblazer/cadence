@@ -588,10 +588,13 @@ fn press(mut s: Studio, p: Paint, l: Layout, e: Input) {
             s.sh.follow = false
             let box = overview_box(s,l)
             let kind = if box.w > 20.0 && (e.x-box.x).abs() < 6.0 { D_OVER_A } else if box.w > 20.0 && (e.x-box.x-box.w).abs() < 6.0 { D_OVER_B } else { D_OVER_MOVE }
-            let k = fit_zoom(s,l)
-            let offset = if e.x >= box.x && e.x <= box.x+box.w { e.x-l.over.x-s.sh.start*k } else { box.w*0.5 }
-            s.sh.drag = Drag { kind, a: offset, b: (box.x+box.w-l.over.x)/k, ..d }
-            if kind == D_OVER_MOVE { drag_to(mut s,l,e) }
+            if kind == D_OVER_MOVE {
+                let offset = if e.x >= box.x && e.x <= box.x+box.w { e.x-box.x } else { box.w*0.5 }
+                s.sh.drag = Drag { kind, a: offset, ..d }
+                drag_to(mut s,l,e)
+            } else {
+                s.sh.drag = Drag { kind, a: s.sh.start, b: minf(s.song.length,s.sh.start+view_span(s,l)), ..d }
+            }
         }
         A_TOOL_KNOB => { s.sh.drag = Drag { kind: D_TOOL, ..d }; tool_drag(mut s,l,arg,e.x) }
         A_JAM_PAD => { let _ = jam_act(mut s,id,arg,e.shift) }
@@ -744,22 +747,22 @@ fn drag_to(mut s: Studio, l: Layout, e: Input) {
             d.b = maxf(v,from)
         }
         D_OVER_MOVE => {
+            let travel = l.over.w-overview_box(s,l).w
+            if travel > 0.0 {
+                s.sh.fit = false
+                s.sh.start = clamp((e.x-d.a-l.over.x)/travel,0.0,1.0)*view_limit(s,l)
+            }
+            clamp_view(mut s,l)
+        }
+        D_OVER_A | D_OVER_B => {
             let k = fit_zoom(s,l)
+            let least = minf(d.b-d.a,maxf(1.0,maxf(l.over.w/400.0,8.0/k)))
+            let v = (e.x-l.over.x)/k
+            let left = if d.kind == D_OVER_A { clamp(v,0.0,d.b-least) } else { d.a }
+            let right = if d.kind == D_OVER_B { clamp(v,d.a+least,s.song.length) } else { d.b }
             s.sh.fit = false
-            s.sh.start = (e.x-d.a-l.over.x)/k
-            clamp_view(mut s,l)
-        }
-        D_OVER_A => {
-            let v = clamp((e.x-l.over.x)/fit_zoom(s,l),0.0,d.b-1.0)
-            s.sh.fit = false
-            s.sh.zoom = l.over.w/(d.b-v)
-            s.sh.start = v
-            clamp_view(mut s,l)
-        }
-        D_OVER_B => {
-            let v = maxf((e.x-l.over.x)/fit_zoom(s,l),s.sh.start+1.0)
-            s.sh.fit = false
-            s.sh.zoom = l.over.w/(v-s.sh.start)
+            s.sh.zoom = l.over.w/(right-left)
+            s.sh.start = left
             clamp_view(mut s,l)
         }
         D_TRACK => {
@@ -1084,20 +1087,20 @@ fn agent_view(mut s: Studio, l: Layout) {
         s.sh.scroll = v.track_offset.to_f32()*s.sh.row
         s.sh.follow = v.follow
         clamp_view(mut s,l)
-        told(mut s)
+        told(mut s,v.start,v.beats)
         toast(mut s,"Agent · ${stamp(s.song,v.start)}")
     }
 }
-fn told(mut s: Studio) { s.sh.told_start = s.sh.start; s.sh.told_zoom = s.sh.zoom; s.sh.told_row = (s.sh.scroll/s.sh.row).to_u64() }
+fn told(mut s: Studio, start: f32, beats: f32) { s.sh.told_start = start; s.sh.told_beats = beats; s.sh.told_row = (s.sh.scroll/s.sh.row).to_u64() }
 
 /// Lets agents know what you are looking at, once you have stopped moving.
 fn tell_view(mut s: Studio, l: Layout) {
     if s.sh.look_start != s.sh.start { s.sh.look_start = s.sh.start; s.sh.look_ns = s.now }
     if s.live.playing || s.modal == "takes" || s.now < s.sh.look_ns+500000000u64 || s.sh.drag.kind != D_NONE || !s.connected || s.song.track_count == 0u64 { return }
     let row = (s.sh.scroll/s.sh.row).to_u64()
-    if s.sh.told_start == s.sh.start && s.sh.told_zoom == s.sh.zoom && s.sh.told_row == row { return }
-    told(mut s)
-    let beats = l.rows.w/s.sh.zoom
+    let beats = minf(16384.0,view_span(s,l))
+    if s.sh.told_start == s.sh.start && s.sh.told_beats == beats && s.sh.told_row == row { return }
+    told(mut s,s.sh.start,beats)
     let follow = s.sh.follow
     command(mut s,0,"{\"op\":\"view\",\"start\":${num(s.sh.start)},\"beats\":${num(beats)},\"track_offset\":${row},\"follow\":${follow}}")
 }
@@ -1320,7 +1323,7 @@ fn tick(mut s: Studio, seconds: f32) {
     if d.settle != 0u64 && s.now > d.settle { s.sh.drag = Drag {}; s.sh.dirty = true }
     if s.live.playing && s.sh.follow && !s.sh.fit && d.kind == D_NONE {
         let x = beat_x(s,l,play_beat(s))
-        if x > l.rows.x+l.rows.w*0.92 || x < l.rows.x { s.sh.start = play_beat(s)-l.rows.w*0.06/s.sh.zoom; clamp_view(mut s,l) }
+        if x > l.over.x+l.over.w*0.92 || x < l.over.x { s.sh.start = play_beat(s)-view_span(s,l)*0.06; clamp_view(mut s,l) }
     }
     let edge = d.kind == D_MOVE || d.kind == D_RIGHT || d.kind == D_DRAW || d.kind == D_LOOP_NEW || d.kind == D_LOOP_B || d.kind == D_LOOP_A
     if edge && d.moved && d.settle == 0u64 {

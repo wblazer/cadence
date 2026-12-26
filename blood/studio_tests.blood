@@ -40,6 +40,93 @@ test "overview and resize handles stay on the fitted rail at both song edges" {
     }
 }
 
+test "dragging the overview past either end stops the view without squeezing the thumb" {
+    let s = Studio { height: 800.0 }
+    s.song.length = 224.0
+    for width in [320.0f32,561.0f32,899.0f32,1280.0f32] {
+        s.width = width
+        let l = layout(s)
+        let a = l.over
+        let y = a.y+12.0
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,width,s.height) }
+        for zoom in [a.w/248.0,a.w/224.0,a.w/112.0,a.w/16.0,400.0f32] {
+            s.sh.zoom = zoom
+            s.sh.start = 0.0
+            clamp_view(mut s,l)
+            draw_overview(mut p,s,l)
+            let box = overview_box(s,l)
+            let grab = box.w*0.4
+            let last = maxf(0.0,s.song.length-a.w/zoom)
+            press(mut s,p,l,Input { kind: DOWN, x: box.x+grab, y })
+            assert s.sh.drag.kind == D_OVER_MOVE
+            for x in [a.x+a.w-box.w+grab,width,width+500.0] {
+                drag_to(mut s,l,Input { kind: MOVE, x, y })
+                let end = overview_box(s,l)
+                assert end.w == box.w && (end.x+end.w-a.x-a.w).abs() < 0.001
+                assert (s.sh.start-last).abs() < 0.001 && s.sh.zoom == zoom
+            }
+            drag_to(mut s,l,Input { kind: MOVE, x: a.x+(a.w-box.w)*0.5+grab, y })
+            assert (s.sh.start-last*0.5).abs() < 0.001
+            drag_to(mut s,l,Input { kind: MOVE, x: -500.0, y })
+            release(mut s,l,Input { kind: UP, x: -500.0, y })
+            let back = overview_box(s,l)
+            assert s.sh.start == 0.0 && back.x == a.x && back.w == box.w
+        }
+    }
+}
+
+test "overview handles resize against the opposite edge and stop at the song bounds" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    let l = layout(s)
+    let a = l.over
+    let y = a.y+12.0
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    fit(mut s,l)
+    draw_overview(mut p,s,l)
+    press(mut s,p,l,Input { kind: DOWN, x: a.x+2.0, y })
+    drag_to(mut s,l,Input { kind: MOVE, x: a.x+a.w*0.25, y })
+    assert s.sh.start == 16.0 && view_span(s,l) == 48.0
+    drag_to(mut s,l,Input { kind: MOVE, x: s.width+100.0, y })
+    assert (s.sh.zoom-400.0).abs() < 0.001 && s.sh.start+view_span(s,l) == s.song.length
+    drag_to(mut s,l,Input { kind: MOVE, x: -100.0, y })
+    assert s.sh.start == 0.0 && view_span(s,l) == s.song.length
+    drag_to(mut s,l,Input { kind: MOVE, x: a.x+a.w*0.25, y })
+    release(mut s,l,Input { kind: UP, x: a.x+a.w*0.25, y })
+    press(mut s,p,l,Input { kind: DOWN, x: a.x+a.w-2.0, y })
+    drag_to(mut s,l,Input { kind: MOVE, x: a.x+a.w*0.5, y })
+    assert s.sh.start == 16.0 && view_span(s,l) == 16.0
+    drag_to(mut s,l,Input { kind: MOVE, x: s.width+100.0, y })
+    assert s.sh.start == 16.0 && view_span(s,l) == 48.0
+}
+
+test "wheel, pan, keys, follow and zoom share the arrangement's last visible beat" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    let l = layout(s)
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    fit(mut s,l)
+    zoom_at(mut s,l,l.over.x,2.0)
+    wheel(mut s,p,l,Input { kind: WHEEL, x: 500.0, y: 150.0, dx: 5000.0 })
+    assert s.sh.start == 32.0
+    wheel(mut s,p,l,Input { kind: WHEEL, x: 500.0, y: 150.0, dx: -5000.0 })
+    assert s.sh.start == 0.0
+    press(mut s,p,l,Input { kind: DOWN, button: 2, x: 1200.0, y: 150.0 })
+    drag_to(mut s,l,Input { kind: MOVE, x: 0.0, y: 150.0 })
+    release(mut s,l,Input { kind: UP, button: 2, x: 0.0, y: 150.0 })
+    assert s.sh.start == 32.0
+    key(mut s,l,Input { kind: KEY, key: HOME })
+    assert s.sh.start == 0.0
+    key(mut s,l,Input { kind: KEY, key: END })
+    assert s.sh.start == 32.0
+    s.sh.start = 0.0
+    s.sh.follow = true
+    s.live.playing = true
+    s.live.beat = s.song.length
+    tick(mut s,0.016)
+    assert s.sh.start == 32.0
+    zoom_at(mut s,l,l.over.x,0.5)
+    assert s.sh.start == 0.0 && overview_box(s,l).w == l.over.w
+}
+
 test "palette wheel uses distance and keeps arrow navigation and filtering in view" {
     let s = Studio {}
     let l = layout(s)

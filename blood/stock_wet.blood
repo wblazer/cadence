@@ -108,7 +108,7 @@ fn stock_span(s: Studio) -> (f32,f32) {
     if s.mix.wet.all || s.sh.zoom <= 0.0 { return (0.0,length) }
     let l = layout(s)
     let left = clamp(s.sh.start,0.0,length-1.0)
-    (left,clamp((l.rows.w-INSET)/s.sh.zoom,1.0,length-left))
+    (left,clamp(view_span(s,l),1.0,length-left))
 }
 
 fn stock_curve(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, e: MixFx, body: ui.Rect, compact: bool = false) {

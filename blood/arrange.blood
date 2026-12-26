@@ -5,7 +5,11 @@ const INSET: f32 = 8.0
 
 pub fn beat_x(s: Studio, l: Layout, beat: f32) -> f32 { l.rows.x+INSET+(beat-s.sh.start)*s.sh.zoom }
 pub fn x_beat(s: Studio, l: Layout, x: f32) -> f32 { s.sh.start+(x-l.rows.x-INSET)/s.sh.zoom }
-fn fit_zoom(s: Studio, l: Layout) -> f32 { l.over.w/maxf(1.0,s.song.length) }
+fn fit_zoom(s: Studio, l: Layout) -> f32 { l.over.w/maxf(0.25,s.song.length) }
+fn view_span(s: Studio, l: Layout) -> f32 { l.over.w/s.sh.zoom }
+fn view_limit(s: Studio, l: Layout) -> f32 {
+    if s.sh.zoom <= fit_zoom(s,l) { 0.0 } else { maxf(0.0,s.song.length-view_span(s,l)) }
+}
 
 /// The musical grid, coarsened until a step is wide enough to aim at.
 pub fn snap_step(s: Studio) -> f32 {
@@ -44,14 +48,13 @@ pub fn chosen(s: Studio) -> str {
 
 pub fn fit(mut s: Studio, l: Layout) {
     s.sh.start = 0.0
-    s.sh.zoom = clamp(fit_zoom(s,l),0.02,400.0)
+    s.sh.zoom = minf(fit_zoom(s,l),400.0)
 }
 
 pub fn clamp_view(mut s: Studio, l: Layout) {
     let least = minf(fit_zoom(s,l),14.0)*0.9
     s.sh.zoom = clamp(s.sh.zoom,least,400.0)
-    let span = l.rows.w/s.sh.zoom
-    s.sh.start = clamp(s.sh.start,0.0,maxf(0.0,s.song.length+span*0.12-span))
+    s.sh.start = clamp(s.sh.start,0.0,view_limit(s,l))
     s.sh.row = clamp(s.sh.row,30.0,150.0)
     let all = s.song.tracks.len().to_f32()*s.sh.row
     s.sh.scroll = clamp(s.sh.scroll,0.0,maxf(0.0,all-l.rows.h))
@@ -75,7 +78,7 @@ pub fn reveal_track(mut s: Studio, l: Layout) {
 }
 
 pub fn reveal_beat(mut s: Studio, l: Layout, beat: f32) {
-    let span = l.rows.w/s.sh.zoom
+    let span = view_span(s,l)
     if beat < s.sh.start || beat > s.sh.start+span*0.94 { s.sh.start = beat-span*0.12 }
     clamp_view(mut s,l)
 }
@@ -507,9 +510,9 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
 
 fn overview_box(s: Studio, l: Layout) -> ui.Rect {
     let a = l.over
-    let k = fit_zoom(s,l)
-    let x = clamp(a.x+s.sh.start*k,a.x,a.x+a.w-8.0)
-    let w = clamp(a.w/s.sh.zoom*k,8.0,a.x+a.w-x)
+    let limit = view_limit(s,l)
+    let w = if limit > 0.0 { clamp(view_span(s,l)*fit_zoom(s,l),8.0,a.w) } else { a.w }
+    let x = a.x+if limit > 0.0 { (a.w-w)*clamp(s.sh.start/limit,0.0,1.0) } else { 0.0 }
     r(x,a.y+2.0,w,a.h-4.0)
 }
 
