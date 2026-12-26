@@ -748,14 +748,14 @@ fn files_key(mut s: Studio, a: ui.Rect, e: Input) {
     if e.key == ESC { files_do(mut s, a, FILES_A_CLOSE, 0); return }
     if e.key == TAB { files_focus_step(mut s, a, e.shift); return }
     let button = (s.files.keys || s.files.ask != FILES_ASK_NONE) && s.files.focus != FILES_A_FIELD && s.files.focus != FILES_A_ROW && s.files.focus != 0
-    if button && (e.key == ENTER || e.ch == 32u32) && !e.repeat {
+    if button && e.key == ENTER && !e.repeat {
         let act = s.files.focus
         let arg = s.files.focus_arg
         for i in files_items(s, a) { if i.act == act && i.arg == arg && !i.off { files_do(mut s, a, act, arg); return } }
         return
     }
     if s.files.ask != FILES_ASK_NONE || s.files.op != FILES_Q_NONE { return }
-    if e.key == ENTER || e.key == 32u32 && s.files.keys && s.files.focus == FILES_A_ROW { if !e.repeat { files_commit(mut s) }; return }
+    if e.key == ENTER { if !e.repeat { files_commit(mut s) }; return }
     let list = files_is_list(s.files.mode)
     if list && (e.key == UP_KEY || e.key == DOWN_KEY) {
         let n = s.files.shown.len()

@@ -92,6 +92,7 @@ pub struct Song {
     undo: str = ""
     redo: str = ""
     last_edit: str = ""
+    before_jam: u64 = 0
     last_author: str = ""
     next_id: u64 = 1
     track_count: u64 = 0

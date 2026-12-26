@@ -1,0 +1,65 @@
+namespace cadence
+
+test "Space never accepts a Jam write, including keyboard focus, repeat and editor focus" {
+    let s = Studio { width: 1280.0, height: 800.0, connected: true, focus: true }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,1280.0,800.0) }
+    s.jam.open = true
+    s.jam.state = JamState { phase: "review", active: true, generation: 7 }
+    s.jam.writing = true
+    hit(mut p,r(4.0,5.0,140.0,28.0),A_JAM_TAKE)
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    assert s.sh.nav.id == A_JAM_TAKE
+    input(mut s,p,Input { kind: KEY, key: ENTER })
+    input(mut s,p,Input { kind: KEY, key: 32, repeat: true })
+    assert s.outbox.is_empty()
+    s.focus = true
+    input(mut s,p,Input { kind: KEY, key: 32, ch: 32 })
+    assert s.outbox.len() == 1u64 && s.outbox[0].contains("\"kind\":\"resume\"")
+    assert !s.jam.writing
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert s.jam.waiting.len() == 1u64 && s.jam.waiting[0].id == A_JAM_BACK
+}
+
+test "Playing one pad does not turn a whole scene into a stop button" {
+    let s = Studio { connected: true }
+    s.jam.open = true
+    s.jam.state = JamState { phase: "performing", active: true, generation: 2,
+        scene_list: [JamScene { scene: 1, clips: [3,7] }],
+        track_list: [JamTrack { track: 1, playing: .Some(JamStep { clip: .Some(3) }) }] }
+    let _ = jam_act(mut s,A_JAM_SCENE,0)
+    assert s.outbox[0].contains("\"kind\":\"scene\"")
+    s.jam.pending = false
+    s.jam.state.track_list.push(JamTrack { track: 2, playing: .Some(JamStep { clip: .Some(7) }) })
+    let _ = jam_act(mut s,A_JAM_SCENE,0)
+    assert s.outbox[1].contains("\"kind\":\"finish\",\"grid\":\"now\"")
+    s.jam.pending = false
+    s.jam.state.track_list.push(JamTrack { track: 3, playing: .Some(JamStep { clip: .Some(11) }) })
+    let _ = jam_act(mut s,A_JAM_SCENE,0)
+    assert s.outbox[2].contains("\"kind\":\"stop_scene\"")
+}
+
+test "Jam always exposes Back, transport and a separate write confirmation" {
+    let s = Studio { connected: true }
+    s.jam.open = true
+    s.jam.state.phase = "performing"
+    s.height = 360.0
+    for w in [320.0f32,380.0f32,560.0f32,800.0f32,1280.0f32] {
+        s.width = w
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,w,s.height) }
+        let l = layout(s)
+        assert l.over.h >= DENSE_HEIGHT
+        draw_jam_bar(mut p,s,l)
+        assert p.hits[0].id == A_JAM_BACK && p.hits[1].id == A_JAM_TRANSPORT && p.hits[2].id == A_JAM_WRITE
+        let write = p.hits[2].a
+        for h in p.hits { assert h.a.x >= 0.0 && h.a.x+h.a.w <= w }
+        p.hits.clear()
+        s.jam.writing = true
+        s.jam.state.phase = "review"
+        draw_jam_bar(mut p,s,l)
+        assert p.hits[0].id == A_JAM_BACK && p.hits[1].id == A_JAM_TAKE
+        assert p.hits[0].a.x+p.hits[0].a.w <= p.hits[1].a.x
+        assert p.hits[1].a.x+p.hits[1].a.w <= write.x
+        s.jam.writing = false
+        s.jam.state.phase = "performing"
+    }
+}

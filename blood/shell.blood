@@ -134,8 +134,9 @@ pub fn layout(s: Studio) -> Layout {
     let top = CONTROL_HEIGHT+2.0*(if h < 420.0 { PAD } else { GUTTER })
     let status: f32 = if (h < 460.0 || w < 340.0) && !monitor_active(s) { 0.0 } else { COMPACT_HEIGHT+2.0*GAP }
     let head: f32 = if w >= 900.0 { 218.0 } else if w >= 560.0 { 164.0 } else { 64.0 }
-    let over: f32 = if h < 380.0 { 0.0 } else { COMPACT_HEIGHT+2.0*(if h < 460.0 { GAP } else { PAD }) }
-    let body = h-top-status
+    let over: f32 = if s.jam.open { 40.0 } else if h < 380.0 { 0.0 } else { COMPACT_HEIGHT+2.0*(if h < 460.0 { GAP } else { PAD }) }
+    let banner: f32 = if s.song.before_jam != 0u64 && !s.jam.open && !grid_shown(s) { 40.0 } else { 0.0 }
+    let body = h-top-status-banner
     let tabs: f32 = 42.0
     let panel: f32 = 0.0
     if s.sh.panel_open && body > 250.0 {
@@ -149,10 +150,10 @@ pub fn layout(s: Studio) -> Layout {
         rows -= spare
         if panel > 0.0 { panel += spare } else { over += spare }
     }
-    let y = top+40.0
+    let y = top+banner+40.0
     Layout {
         top: r(0.0,0.0,w,top)
-        ruler: r(head,top,w-head,40.0)
+        ruler: r(head,top+banner,w-head,40.0)
         rows: r(head,y,w-head,rows)
         over: r(head+INSET,y+rows,w-head-INSET-18.0,over)
         tabs: r(0.0,y+rows+over,w,strip)

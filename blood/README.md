@@ -11,7 +11,8 @@ Press **Space** to play or pause. **Home** rewinds. **Ctrl+P** finds a
 command, a track name or a position: try `3.2` for the second beat of bar 3.
 Click a track to focus it. **Ctrl+1–5** opens the clip editor, mixer, sound,
 automation or history. **Tab** and **Shift+Tab** move focus between controls.
-**Enter** or **Space** activates the focused button. **Esc** closes a popover
+**Enter** activates the focused button. Space stays on playback, except when
+typing in a text field. **Esc** closes a popover
 or leaves keyboard focus. Drag the horizontal
 divider to give one side more space.
 
@@ -52,7 +53,7 @@ or lowers the whole track without moving any points.
   clips, split at the edges or try repeating or removing that passage.
   **Ctrl+X** dims the selected clips; **Ctrl+V** moves them to the playhead
   on the focused track. **Esc** cancels the cut without losing anything.
-- **I** opens Ideas. **J** opens the clip launcher. **Ctrl+G** opens the Grid
+- **I** opens Ideas. **J** opens [Jam](#jam). **Ctrl+G** opens the Grid
   instrument. Search for `Track effects` to find the effects chain.
 - Select an audio clip and press **Ctrl+Shift+T** for Takes. Drag the ruler
   to mark a passage. **P** sets up a punch; check the input before starting.
@@ -75,6 +76,28 @@ in one step. Close the card to edit the notes or choose a different clip.
   script. Review its target before applying.
 - **Arrange** moves, repeats or removes sections. Play buttons start from
   the original song. Only **Apply order to song** changes the arrangement.
+
+## Jam
+
+Press **J**. Click a pad to play one clip or a bar name to play a column
+(a scene). Click again to stop. The square marks a playing pad; a clock
+marks a cue. The position beside **Jam** shows when the next cue lands.
+Click a queued pad or scene to cancel it, or Shift-click to play now.
+
+**Space** stops or resumes the jam. **Back to song** or **Esc** leaves
+without changing the song, at the position where you left it.
+
+- **Arrows** move between pads. **Enter** toggles the pad, **Shift+Enter**
+  the scene. **1–9** toggle scenes. Add **Alt** for immediate changes.
+- **Q** cycles launch timing. **O** toggles one-shot playback.
+  **P** pins the playing pads as a temporary scene.
+- **Delete** or **Backspace** stops a track, **0** silences all tracks on
+  the grid. Add **Shift** to silence them now.
+- **Write jam…** pauses for review. **Replace arrangement** makes a new
+  History version with just the performance, as editable clips. The keyboard
+  equivalent is **Ctrl+Shift+J** to review, then **Ctrl+Shift+J** to confirm.
+  **Back to full song** returns to the version before Jam. The jam remains
+  in History. Save separate copies to keep both outside this profile.
 
 ## Try a phrase without a file
 

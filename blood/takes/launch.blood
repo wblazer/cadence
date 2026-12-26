@@ -78,6 +78,8 @@ priv fn takes_queue(mut j: TakesJam, clock: str, action: str, kind: str, beat: f
     let replace = kind == "scene" || j_bool(action,"replace")
     let once = j_bool(action,"once")
     let track = j_u64(action,"track")
+    let scene = j_u64(action,"scene")
+    if kind == "stop_scene" && (scene == 0 || scene > j.scenes.len()) { return "Unknown scene" }
     if !firing && j.phase == "ready" { return "Launch a clip or scene first" }
     let selected: Map<u64,TakesStep> = Map.new()
     if firing {
@@ -111,6 +113,10 @@ priv fn takes_queue(mut j: TakesJam, clock: str, action: str, kind: str, beat: f
     let matched = false
     for i in 0u64..j.rows.len() {
         let n = j.rows[i].log.len()
+        if kind == "stop_scene" {
+            let (live,_) = takes_current(j.rows[i],beat)
+            if !j.scenes[scene-1].clips.contains(live.clip) { continue }
+        }
         if firing {
             if !selected.contains(i) && (!replace || n == 0) { continue }
         } else if (!host_one_of(j_get(action,"track"),["","null"]) && j.rows[i].track != track) || n == 0 { continue }
@@ -174,13 +180,17 @@ priv fn takes_commit(mut h: Host, action: str, agent: bool) -> Reply needs { Hos
     let end = if host_one_of(j_get(action,"end"),["","null"]) { h.takes.jam.end } else { j_f64(action,"end") }
     if end < 1.0/3840.0 || end > h.takes.jam.end { return Reply { error: "Choose an end beat within the performance" } }
     let edit = takes_runs(h.takes.jam,end)
-    let result = agent_propose(mut h,"Clip launcher","[$edit]",agent)
+    let beats = (end*100.0).round()/100.0
+    let length = if beats == 1.0 { "1 beat" } else if beats == 0.0 { "<0.01 beats" } else { "${takes_num(beats)} beats" }
+    let index = h.previous.len()+h.future.len()+h.branches.len()+2
+    let label = if agent { "Clip launcher" } else { "Jam $index: replaced arrangement ($length)" }
+    let result = agent_propose(mut h,label,"[$edit]",agent)
     if result.error != "" { return result }
     takes_pause(mut h)
     takes_seek(mut h,0.0)
     h.takes = TakesState { serial: h.takes.serial }
     let _ = host_set_view(mut h,"{\"start\":0,\"beats\":${takes_num(end.max(0.25))}}")
-    result.message = "Performance written to the timeline"
+    result.message = "Jam version created"
     result
 }
 
@@ -234,10 +244,19 @@ priv fn takes_perform(mut h: Host, action: str, kind: str, agent: bool) -> Reply
         h.takes.jam = move jam
         return Reply {}
     }
-    if phase == "review" || phase == "finishing" { return Reply { error: "Review the finished jam or start again" } }
+    let resume = phase == "review" && !agent && (kind == "resume" || kind == "fire" || kind == "scene")
+    if (phase == "review" && !resume) || phase == "finishing" || (kind == "resume" && !resume) { return Reply { error: "Review the finished jam or start again" } }
     let jam = h.takes.jam.clone()
-    let err = takes_queue(mut jam,h.clock,action,kind,beat,at)
-    if err != "" { return Reply { error: err } }
+    if resume {
+        if beat >= 16384.0 { return Reply { error: "Jam length limit reached" } }
+        jam.phase = "performing"
+        jam.end = 0.0
+        at = beat
+    }
+    if kind != "resume" {
+        let err = takes_queue(mut jam,h.clock,action,kind,beat,at)
+        if err != "" { return Reply { error: err } }
+    }
     let next = takes_plan(mut h,mut jam,at+16.0,at)
     if next.error != "" {
         h.takes.jam.declined += 1
@@ -246,6 +265,7 @@ priv fn takes_perform(mut h: Host, action: str, kind: str, agent: bool) -> Reply
     }
     h.takes.jam = move jam
     if phase == "ready" { takes_start(mut h,0.0) }
+    if resume { takes_start(mut h,beat) }
     Reply {}
 }
 
@@ -253,7 +273,9 @@ fn takes_launch(mut h: Host, command: str, agent: bool) -> Reply needs { HostIO 
     if j_get(command,"generation") != "${h.takes.serial}" { return Reply { error: "Stale launcher generation · Read launcher again" } }
     let action = j_get(command,"action")
     let kind = j_str(action,"kind")
-    let err = takes_validate(action,kind)
+    let err = if !agent && kind == "resume" { agent_check_fields(action,"!kind:s","launch") }
+        else if !agent && kind == "stop_scene" { takes_validate(action,"scene") }
+        else { takes_validate(action,kind) }
     if err != "" { return Reply { error: err } }
     let result = takes_perform(mut h,action,kind,agent)
     if result.error != "" { return result }

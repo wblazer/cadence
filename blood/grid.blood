@@ -137,6 +137,7 @@ pub fn grid_shown(s: Studio) -> bool { s.circuit.open }
 
 /// Opens the selected track's instrument circuit, or its effect.
 pub fn grid_open(mut s: Studio, effect: bool) {
+    if s.jam.open { toast(mut s,"Leave Jam with Esc to open Grid"); return }
     if track_index(s) == s.song.tracks.len() { toast(mut s,"Choose a track to open its Grid"); return }
     if !s.circuit.open { s.circuit.from_tab = s.tab }
     s.circuit.open = true

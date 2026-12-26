@@ -99,7 +99,7 @@ fn stock_choose(mut s: Studio, index: u64) {
 
 fn stock_choice_key(mut s: Studio, e: Input) {
     if e.key == ESC { mix_close(mut s); return }
-    if e.key == ENTER || e.key == 32u32 { if !e.repeat { stock_choose(mut s,s.mix.row) }; return }
+    if e.key == ENTER { if !e.repeat { stock_choose(mut s,s.mix.row) }; return }
     if e.key == UP_KEY && s.mix.row > 0u64 { s.mix.row -= 1 }
     if e.key == DOWN_KEY && s.mix.row+1 < stock_spec(s,s.mix.focus).choices.len() { s.mix.row += 1 }
     let y = s.mix.row.to_f32()*28.0

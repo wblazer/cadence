@@ -110,7 +110,7 @@ fn focus_step(mut s: Studio, p: Paint, back: bool) {
 
 fn focus_key(mut s: Studio, p: Paint, l: Layout, e: Input) -> bool {
     if e.ctrl || e.alt || e.key == ESC {
-        let leave = e.key == ESC && s.sh.nav.kind != 0u32 && p.scope == 0u32 && s.sh.field.kind == F_NONE
+        let leave = e.key == ESC && !s.jam.open && s.sh.nav.kind != 0u32 && p.scope == 0u32 && s.sh.field.kind == F_NONE
         s.sh.nav = FocusStop {}
         return leave
     }
@@ -125,7 +125,7 @@ fn focus_key(mut s: Studio, p: Paint, l: Layout, e: Input) -> bool {
         return true
     }
     if s.sh.nav.kind == 0u32 { return false }
-    let activate = e.key == ENTER || e.key == 32u32
+    let activate = e.key == ENTER
     let arrow = e.key == LEFT || e.key == RIGHT || e.key == UP_KEY || e.key == DOWN_KEY
     for f in p.stops {
         if !same_stop(f,s.sh.nav) || !available(s,f) { continue }
@@ -150,6 +150,7 @@ fn focus_key(mut s: Studio, p: Paint, l: Layout, e: Input) -> bool {
         }
         if !activate { if arrow || e.ch != 0u32 { s.sh.nav = FocusStop {} }; return false }
         if e.repeat { return true }
+        if f.kind == STOP_SHELL && f.id == A_JAM_TAKE { toast(mut s,"Use Ctrl+Shift+J to replace the arrangement"); return true }
         if f.kind == STOP_MIX {
             s.mix.x = x
             s.mix.y = y

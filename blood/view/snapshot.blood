@@ -191,6 +191,15 @@ priv fn view_row(h: Host, t: ViewTrack, media: Vec<ViewMedia>, presets: Vec<View
     "${row},\"trim_db\":${std.json.encode(t.trim_db)},\"patch\":${patch},\"sample\":${sample},\"routing\":${t.routing},\"automation\":${t.automation},\"inserts\":${t.inserts},\"plugins\":${t.plugins},\"print_source\":${t.print_source},\"clips\":${clips}}"
 }
 
+priv fn view_before_jam(h: Host) -> u64 {
+    for step in h.previous {
+        if step.node.scope == h.version.scope && !step.switches_song && (step.label == "Clip launcher" || step.label.starts_with("Jam ") && step.label.contains(": replaced arrangement (")) {
+            return step.document
+        }
+    }
+    0
+}
+
 priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: str) -> str {
     let tempos = j_get(p.conductor,"tempos")
     let meters = j_get(p.conductor,"meters")
@@ -213,6 +222,7 @@ priv fn view_song(h: Host, p: ViewProject, presets: Vec<ViewPreset>, partial: st
     }
     let out = std.text.Builder.with_capacity(4096)
     out.push_str("{\"kind\":\"snapshot\",\"generation\":${h.generation},\"next_id\":${h.next_id},\"name\":${j_quote(p.name)},\"path\":${j_quote(h.path)},\"socket\":${j_quote(h.socket)},\"engine\":${j_quote(h.engine)},\"projects\":${j_quote(h.projects)},\"partial\":${j_quote(detail)}")
+    out.push_str(",\"before_jam\":${view_before_jam(h)}")
     out.push_str(",\"score_path\":${j_quote(h.score_path)},\"score_status\":${j_quote(h.score_status)},\"score_trouble\":${h.score_trouble},\"score_conflict\":${h.score_conflict},\"last_edit\":${j_quote(h.undo)},\"last_author\":${j_quote(h.version.author)},\"undo\":${j_quote(h.undo)},\"redo\":${j_quote(h.redo)},\"dirty\":${h.dirty}")
     out.push_str(",\"bpm\":${std.json.encode(p.bpm)},\"length\":${std.json.encode(p.length)},\"loop_start\":${std.json.encode(p.loop_start)},\"loop_end\":${std.json.encode(p.loop_end)},\"looping\":${p.looping},\"metronome\":${p.metronome},\"swing\":${std.json.encode(p.swing)},\"master\":${std.json.encode(p.master)},\"inserts\":${p.inserts},\"tempos\":${tempos},\"meters\":${meters},\"track_count\":${p.tracks.len()},\"tracks\":[")
     for i in 0u64..p.tracks.len() {

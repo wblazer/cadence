@@ -68,7 +68,9 @@ def exercise(d, root):
     launch("take", end=5, ok=False)
     receipt = launch("take")
     assert not receipt["active"] and receipt["committed"]
-    assert receipt["undo"]["label"] == "Clip launcher" and receipt["undo"]["author"] == "you"
+    assert receipt["undo"]["label"] == "Jam 2: replaced arrangement (4.5 beats)" and receipt["undo"]["author"] == "you"
+    d.pulse()
+    assert d.snapshot["before_jam"] == original, (d.snapshot["generation"], d.snapshot["before_jam"], original)
     assert d.generation == original + 1
     assert d.command("versions")["current"] == receipt["version"]
     path = root / "Jam.cadence"

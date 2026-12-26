@@ -45,7 +45,7 @@ test "Track controls and automation use one name per wire key" {
 }
 
 test "Tab walks the painted controls, skips disabled actions and never changes the editor" {
-    let s = Studio { tab: 2 }
+    let s = Studio { tab: 2, connected: true }
     let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,640.0,480.0) }
     p.group = 1
     hit(mut p,r(2.0,90.0,80.0,24.0),A_TRACK)
@@ -64,6 +64,8 @@ test "Tab walks the painted controls, skips disabled actions and never changes t
     assert s.sh.nav.id == A_PANEL && s.tab == 2u32
     let open = s.sh.panel_open
     input(mut s,p,Input { kind: KEY, key: 32 })
+    assert s.sh.panel_open == open && s.outbox[0].contains("play")
+    input(mut s,p,Input { kind: KEY, key: ENTER })
     assert s.sh.panel_open != open && s.tab == 2u32
     input(mut s,p,Input { kind: KEY, key: ENTER })
     assert s.sh.panel_open == open
@@ -98,6 +100,8 @@ test "Sound selection keeps the cursor visible, contains arrow keys and dismisse
     input(mut s,p,Input { kind: KEY, key: TAB })
     assert s.dev.focus == 1u64
     input(mut s,p,Input { kind: KEY, key: 32 })
+    assert s.dev.list == 0u64
+    input(mut s,p,Input { kind: KEY, key: ENTER })
     assert s.dev.list == 1u64
     input(mut s,p,Input { kind: KEY, key: END })
     let a = devices_rect(s,layout(s))

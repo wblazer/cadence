@@ -406,11 +406,11 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         let whole = p.clip
         draw_headers(mut p,s,l)
         p.clip = whole
-        draw_corner(mut p,s,l)
         draw_jam(mut p,s,l)
         draw_jam_bar(mut p,s,l)
         return
     }
+    if s.song.before_jam != 0u64 { draw_jam_version(mut p,s,l) }
     let a = l.rows
     let whole = p.clip
     let d = s.sh.drag

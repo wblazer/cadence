@@ -16,10 +16,14 @@ Punch uses the signed first-output minus first-input device clock estimate for t
 
 ## Launcher
 
-The launcher stores pad choices, not copied audio. It converts the log into the same `launch_take` model edit for live monitoring and for a final editable B. A new cue replaces only the pending event on the affected row. Pin reads just the sounding pads. The renderer follows the project conductor, with notes repeating in beats and regions repeating in seconds; the timeline loop is not used. No project mutation is committed until Keep.
+The [Jam controls](../README.md#jam) store pad choices, not copied audio. A new cue replaces only the pending event on the affected row. Pin reads just the sounding pads. The renderer follows the project conductor, with notes repeating in beats and regions repeating in seconds; the timeline loop is not used.
+
+Space stops immediately in review or resumes from the same beat. Esc returns to the paused song without writing. **Write jam…** (Ctrl+Shift+J) opens a separate **Replace arrangement** step. Only confirming it applies `launch_take` as a new History version. **Back to full song** restores the pre-Jam version in one click, including from older “Clip launcher” versions when that history is available. Version history is local, not part of the song file.
 
 Monitors are prepared on the control thread up to 16 beats ahead and extended while playing, subject to ordinary project limits. The renderer is replaced on changes and extensions, not updated by an audio-thread launch queue. Preparation latency can affect immediate or late launches, and instrument/effect tails may reset at a handoff. This is not a sample-synchronous promise. Failed plans leave the previous monitor active; a failed extension finishes at the prepared limit. A shorter end can be chosen at review.
 
 ## Checks
 
 Run `check/stack.py`, `check/punch.py` and `check/recovery.py` with two arguments: the native studio executable and Salt Glass's `.cadence` file. For `check/jam.py`, pass the executable, Low Tide and Switchyard. Set `CADENCE_CATALOG` to the absolute catalog assets directory. These integration checks use private temporary homes, socket pairs, project copies and file-backed virtual ALSA only. Recovery builds `check/failure.c` with `cc` for isolated child-only fault injection; that file is not linked into the studio.
+
+Run `python3 check/jam_window.py /path/to/Cadence-Native/cadence-native` against the extracted Linux kit. It needs Xvfb, xauth, xdotool and a Vulkan driver. It clicks and plays a temporary copy of Apricot Radio, checks the project and History after each Space, then writes and restores a version.
