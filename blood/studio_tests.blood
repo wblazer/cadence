@@ -149,6 +149,26 @@ test "palette wheel uses distance and keeps arrow navigation and filtering in vi
     assert s.sh.palette_scroll == 0.0 && s.sh.pick == 0u64
 }
 
+test "Palette arrows and pointer move one active result while typing stays in Find" {
+    let s = Studio { connected: true }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    let l = layout(s)
+    act(mut s,l,A_PALETTE,0,0.0,0.0)
+    assert s.sh.field.kind == F_FIND && !s.sh.palette_keys && s.sh.pick == 0u64
+    key(mut s,l,Input { kind: KEY, key: DOWN_KEY })
+    assert s.sh.pick == 1u64 && !s.sh.palette_keys
+    let (rows,_) = palette_rows(s,results(s).len())
+    let x = rows.x+10.0
+    input(mut s,p,Input { kind: MOVE, x, y: rows.y+2.0*PALETTE_ROW })
+    assert s.sh.pick == 2u64
+    key(mut s,l,Input { kind: KEY, key: UP_KEY })
+    assert s.sh.pick == 1u64 && !s.sh.palette_keys
+    input(mut s,p,Input { kind: MOVE, x, y: rows.y+PALETTE_ROW-0.5 })
+    assert s.sh.pick == 0u64
+    key(mut s,l,Input { kind: KEY, key: ENTER })
+    assert !s.sh.palette && s.outbox[0].contains("\"play\"")
+}
+
 test "a snapshot keeps musical data and raw device settings" {
     let s = Studio {}
     let raw: [u8] = "{\"kind\":\"snapshot\",\"generation\":9007199254740001,\"name\":\"Tape\",\"bpm\":112,\"length\":64.0,\"tracks\":[{\"id\":1,\"name\":\"Pearl\",\"instrument\":\"keys\",\"color\":0,\"muted\":false,\"solo\":false,\"gain\":1.0,\"pan\":0.0,\"reverb\":0.0,\"delay\":0.0,\"patch\":{\"tone\":0.5},\"extra\":null,\"clips\":[{\"id\":2,\"name\":\"Head\",\"start\":0.0,\"length\":4,\"muted\":false,\"audio\":false,\"region\":{\"gain\":1},\"peaks\":[],\"notes\":[{\"id\":3,\"start\":0,\"length\":1.0,\"pitch\":60,\"velocity\":0.8}],\"performance\":[{\"beat\":0,\"state\":{\"bend\":-20,\"modulation\":1,\"expression\":127,\"brightness\":64,\"pressure\":0}}]}]}]}"

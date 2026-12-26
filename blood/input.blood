@@ -536,7 +536,7 @@ fn press(mut s: Studio, p: Paint, l: Layout, e: Input) {
     s.focus = false
     match id {
         A_NONE => {}
-        A_FIELD => { s.sh.field.all = false; s.sh.field.caret = s.sh.field.text.len() }
+        A_FIELD => { s.sh.palette_keys = false; s.sh.field.all = false; s.sh.field.caret = s.sh.field.text.len() }
         A_SPLIT => { if e.double { s.sh.panel = 0.42; s.sh.panel_open = true } else { s.sh.drag = Drag { kind: D_SPLIT, a: l.panel.h, ..d } } }
         A_MASTER => {
             if e.double { edit(mut s,"Master 0 dB","{\"op\":\"master\",\"gain\":1.0}") }
@@ -894,7 +894,7 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
     if inside(l.panel,e.x,e.y) {
         if s.tab == 4u32 {
             let delta = if e.precise { e.dy } else { e.dy*1.5 }
-            let limit = s.sh.history_rows.len().to_f32()*38.0-l.panel.h+history_header(l.panel,s.sh.history)+10.0
+            let limit = s.sh.history_rows.len().to_f32()*HISTORY_STEP-l.panel.h+history_header(l.panel,s.sh.history)+10.0
             s.sh.history_scroll = clamp(s.sh.history_scroll+delta,0.0,maxf(0.0,limit))
         }
         else if inside(edit_rect(s,l),e.x,e.y) { let _ = panel_input(mut s,l,e) }
@@ -960,7 +960,6 @@ fn key(mut s: Studio, l: Layout, e: Input) {
         if e.key == ESC { dismiss(mut s); return }
         if e.key == TAB { s.sh.palette_keys = !s.sh.palette_keys && list.len() > 0u64; palette_reveal(mut s); return }
         if e.key == DOWN_KEY || e.key == UP_KEY {
-            s.sh.palette_keys = true
             if e.key == DOWN_KEY && s.sh.pick+1 < list.len() { s.sh.pick += 1 }
             if e.key == UP_KEY && s.sh.pick > 0u64 { s.sh.pick -= 1 }
             palette_reveal(mut s)
@@ -971,7 +970,7 @@ fn key(mut s: Studio, l: Layout, e: Input) {
             return
         }
         if e.ctrl && e.key == 118u32 { s.sh.clipboard = 1; return }
-        if field_key(mut s.sh.field,e) { s.sh.palette_keys = false; palette_reset(mut s) }
+        if field_key(mut s.sh.field,e) { palette_reset(mut s) }
         return
     }
     if s.sh.field.kind != F_NONE {
@@ -1260,6 +1259,7 @@ fn route(mut s: Studio, p: Paint, e: Input) {
             press(mut s,p,l,e)
         }
         MOVE => {
+            if s.sh.palette { palette_hover(mut s,e); return }
             if grid_shown(s) { if !popup_open(s) { let _ = grid_input(mut s,grid_area(l),e) }; return }
             if popup_open(s) || l.panel.h <= 0.0 || s.tab == 4u32 { return }
             if inside(side_rect(s,l),e.x,e.y) { let _ = mix_input(mut s,side_rect(s,l),e) } else { let _ = panel_input(mut s,l,e) }

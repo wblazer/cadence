@@ -175,7 +175,7 @@ fn takes_down(mut s: Studio, v: TakesPlan, e: Input) {
     if e.button == 2u32 && inside(r(v.lanes.x,v.ruler.y,v.lanes.w,v.lanes.y+v.lanes.h-v.ruler.y),e.x,e.y) { s.takes.g = TakesDrag { kind: TAKES_G_PAN, ..base }; return }
     if e.button != 0u32 { return }
     for q in v.items {
-        if q.id != 0u32 && !q.off && inside(q.a,e.x,e.y) && (q.look != TAKES_LOOK_CLIP && q.look != TAKES_LOOK_PORT || inside(v.lanes,e.x,e.y)) {
+        if q.id != 0u32 && !q.off && inside(takes_target(q,v.lanes),e.x,e.y) {
             let id = q.id
             let arg = q.arg
             takes_do(mut s,v,id,arg)

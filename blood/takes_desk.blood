@@ -39,6 +39,15 @@ pub struct TakesPlan {
     items: Vec<TakesItem>
 }
 
+fn takes_target(q: TakesItem, lanes: ui.Rect) -> ui.Rect {
+    let a = q.a
+    if q.look == TAKES_LOOK_CLIP || q.look == TAKES_LOOK_PORT {
+        return intersect(r(a.x,a.y,a.w,a.h+4.0),lanes)
+    }
+    if q.look == TAKES_LOOK_LANE { return r(a.x,a.y,a.w,a.h+3.0) }
+    a
+}
+
 pub const T_CLOSE: u32 = 1
 pub const T_HEAR: u32 = 2
 pub const T_SOLO: u32 = 3
@@ -302,13 +311,13 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
         let donors = takes_donors(s)
         for i in 0u64..donors.len() {
             let box = r(x,lanes.y+i.to_f32()*46.0-s.takes.scroll,w,42.0)
-            if box.y+box.h <= lanes.y || box.y >= lanes.y+lanes.h { continue }
+            if box.y+46.0 <= lanes.y || box.y >= lanes.y+lanes.h { continue }
             items.push(TakesItem { id: T_PICK, arg: i, look: TAKES_LOOK_CLIP, tip: "Add this clip as a take", a: box })
         }
     } else if mode == TAKES_MIC {
         for i in 0u64..s.dev.state.inputs.len()+1u64 {
             let box = r(x,lanes.y+i.to_f32()*40.0-s.takes.scroll,w,36.0)
-            if box.y+box.h <= lanes.y || box.y >= lanes.y+lanes.h { continue }
+            if box.y+40.0 <= lanes.y || box.y >= lanes.y+lanes.h { continue }
             let name = if i == 0u64 { "System default" } else { s.dev.state.inputs[i-1u64].clone() }
             let on = if i == 0u64 { s.dev.state.audio.input.selected is .None } else { s.dev.state.audio.input.selected == .Some(name.clone()) }
             items.push(TakesItem { id: T_PORT, arg: i, look: TAKES_LOOK_PORT, label: name, on, tip: "Record from this one. It stays closed until you press Start.", a: box })
@@ -490,8 +499,9 @@ fn takes_label(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let c = if q.arg == 0u64 { MINT } else { takes_tint(own) }
     let live = takes_listening(s) == .Some(q.arg)
     let chosen = q.arg > 0u64 && s.takes.sheet.selected == own && s.takes.sheet.lane_count > 0u64
-    let over = hot(p,q.a) && !q.off
-    fill(mut p,q.a,state_color(p,q.a,blend(0x1b1b21,c,if live { 0.34 } else if chosen { 0.24 } else { 0.05 }),over),6.0)
+    let target = takes_target(q,v.lanes)
+    let over = hot(p,target) && !q.off
+    fill(mut p,q.a,state_color(p,target,blend(0x1b1b21,c,if live { 0.34 } else if chosen { 0.24 } else { 0.05 }),over),6.0)
     if chosen { fill(mut p,r(q.a.x,q.a.y+5.0,3.0,q.a.h-10.0),c,1.5) }
     let ix = q.a.x+(if v.small { 14.0 } else { 20.0 })
     let two = q.a.h >= 44.0 && !v.small
@@ -510,14 +520,12 @@ fn takes_label(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
 }
 
 fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
-    if !q.off && q.id != 0u32 {
-        let box = if q.look == TAKES_LOOK_CLIP || q.look == TAKES_LOOK_PORT { intersect(q.a,v.lanes) } else { q.a }
-        add_stop(mut p,box,STOP_TAKES,q.id,q.arg)
-    }
-    let over = hot(p,q.a) && !q.off && q.id != 0u32
+    let target = takes_target(q,v.lanes)
+    if !q.off && q.id != 0u32 { add_stop(mut p,target,STOP_TAKES,q.id,q.arg) }
+    let over = hot(p,target) && !q.off && q.id != 0u32
     match q.look {
         TAKES_LOOK_LANE => { takes_label(mut p,s,v,q); return }
-        TAKES_LOOK_CLIP => { takes_draw_donor(mut p,s,v,q); return }
+        TAKES_LOOK_CLIP => { takes_draw_donor(mut p,s,v,q,over); return }
         TAKES_LOOK_PORT => {
             let old = p.clip
             p.clip = intersect(old,v.lanes)
@@ -552,7 +560,7 @@ fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     } else { text(mut p,r(q.a.x+2.0,q.a.y,q.a.w-4.0,q.a.h),q.label,fg,12.5,if solid || q.on { 2 } else { 1 },1) }
 }
 
-fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
+fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem, over: bool) {
     let donors = takes_donors(s)
     if q.arg >= donors.len() { return }
     let t = donors[q.arg].track
@@ -560,7 +568,7 @@ fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let old = p.clip
     p.clip = intersect(old,r(q.a.x,v.lanes.y,q.a.w,v.lanes.h))
     let tint = color(s.song.tracks[t].color)
-    row_fill(mut p,q.a,false,tint,hot(p,q.a))
+    row_fill(mut p,q.a,false,tint,over)
     fill(mut p,r(q.a.x,q.a.y+6.0,3.0,q.a.h-12.0),tint,1.5)
     icon(mut p,I_PLUS,q.a.x+20.0,q.a.y+q.a.h*0.5,MINT,13.0)
     let start = s.song.tracks[t].clips[c].start.to_f64()
@@ -604,7 +612,7 @@ fn takes_hint(s: Studio, v: TakesPlan, p: Paint) -> (str, u32, str) {
         if g.kind == TAKES_G_MARK { let (a,b) = takes_mark(s); return ("Mark ${stamp(s.song,a.to_f32())}  →  ${stamp(s.song,b.to_f32())}",WHITE,"") }
     }
     if s.takes.note != "" && s.now < s.takes.note_end { return (s.takes.note.clone(),MINT,"") }
-    for q in v.items { if q.tip != "" && hot(p,q.a) { return (q.tip.clone(),DIM,q.keys.clone()) } }
+    for q in v.items { if q.tip != "" && hot(p,takes_target(q,v.lanes)) { return (q.tip.clone(),DIM,q.keys.clone()) } }
     if takes_recording(s) { return (if v.small { "Recording to one WAV in Imports" } else { "Recording to one WAV in Imports. You won't hear yourself, so use headphones for the song." },DIM,"") }
     if s.takes.mode == TAKES_ADD { return (if takes_donors(s).len() == 0u64 { "" } else { "To use a file, import it into the song first" },DIM,"") }
     if s.takes.mode == TAKES_MIC { return (if s.dev.state.scanning { "Looking for microphones…" } else { (s.dev.state.problem ?? (if s.dev.state.inputs.len() == 0u64 { "No other microphones found. Plug one in, then look again." } else { "Choosing one does not open it" })).clone() },DIM,"") }

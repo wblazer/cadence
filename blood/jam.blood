@@ -258,21 +258,22 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             let x = a.x+7.0+k.to_f32()*w-s.jam.x
             if x > a.x+a.w || x+w < a.x { continue }
             let box = r(x+2.0,y+3.0,w-4.0,s.sh.row-6.0)
+            let target = pixels(r(x,y,w,s.sh.row))
             let clip: u64 = 0
             let index: u64 = 0
             for q in s.jam.pads { if q.row == i && q.scene == k { clip = q.clip; index = q.index } }
             let cursor = s.jam.row == i && s.jam.scene == k
             if clip == 0u64 || index >= t.clips.len() {
-                fill(mut p,box,state_color(p,box,WELL,hot(p,box)),6.0)
-                if hot(p,box) { fill(mut p,r(x+w*0.5-4.0,y+s.sh.row*0.5-4.0,8.0,8.0),MUTED,1.5) }
+                fill(mut p,box,state_color(p,target,WELL,hot(p,target)),6.0)
+                if hot(p,target) { fill(mut p,r(x+w*0.5-4.0,y+s.sh.row*0.5-4.0,8.0,8.0),MUTED,1.5) }
                 if cursor { outline(mut p,box,0x85849a,6.0,1.4) }
-                hit(mut p,box,A_JAM_PAD,"Stop ${t.name} on the grid",i*1024u64+k,"Shift-click for now")
+                hit(mut p,target,A_JAM_PAD,"Stop ${t.name} on the grid",i*1024u64+k,"Shift-click for now")
                 continue
             }
             let m = t.clips[index]
             let on = clip == now
             let soon = clip == next
-            fill(mut p,box,state_color(p,box,blend(BG,c,if on { 0.62 } else { 0.27 }),hot(p,box)),6.0)
+            fill(mut p,box,state_color(p,target,blend(BG,c,if on { 0.62 } else { 0.27 }),hot(p,target)),6.0)
             let old = p.clip
             p.clip = intersect(old,r(box.x+1.0,box.y+1.0,box.w-2.0,box.h-2.0))
             let ink = if on { blend(c,WHITE,0.7) } else { blend(c,WHITE,0.1) }
@@ -290,7 +291,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             if soon { outline(mut p,box,blend(c,WHITE,0.35+0.65*pulse),6.0,2.4) }
             else if on { outline(mut p,box,if stopping || next != 0u64 { blend(c,BG,0.6*pulse) } else { blend(c,WHITE,0.6) },6.0,1.6) }
             if cursor { outline(mut p,r(box.x-2.0,box.y-2.0,box.w+4.0,box.h+4.0),WHITE,8.0,1.2) }
-            hit(mut p,box,A_JAM_PAD,if soon { "Queued" } else { "Launch ${m.name}" },i*1024u64+k,if soon { "Click again to call it off" } else { "Shift-click for now" })
+            hit(mut p,target,A_JAM_PAD,if soon { "Queued" } else { "Launch ${m.name}" },i*1024u64+k,if soon { "Click again to call it off" } else { "Shift-click for now" })
         }
         fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x24242b)
     }
@@ -302,16 +303,17 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         let x = z.x+7.0+k.to_f32()*w-s.jam.x
         if x > z.x+z.w || x+w < z.x { continue }
         let box = r(x+2.0,z.y+5.0,w-4.0,z.h-9.0)
+        let target = pixels(r(x,box.y,w,box.h))
         let q = s.jam.state.scene_list[k]
         let live = false
         for t in s.jam.state.track_list { if t.playing is .Some(v) { if v.clip is .Some(c) { if q.clips.contains(c) { live = true } } } }
-        fill(mut p,box,state_color(p,box,if live { blend(BG,MINT,0.22) } else { RAISED },hot(p,box)),6.0)
+        fill(mut p,box,state_color(p,target,if live { blend(BG,MINT,0.22) } else { RAISED },hot(p,target)),6.0)
         icon(mut p,I_PLAY,box.x+13.0,box.y+box.h*0.5,if live { MINT } else { DIM },10.0)
         let name = "Mix"
         if q.start is .Some(b) { name = "Bar ${bar_at(s.song,b).index+1}" }
         text(mut p,r(box.x+24.0,box.y,box.w-46.0,box.h),name,WHITE,12.0,2)
         if w > 100.0 { text(mut p,r(box.x,box.y,box.w-9.0,box.h),if k < 9u64 { "${k+1}" } else { "" },MUTED,11.0,1,2) }
-        hit(mut p,box,A_JAM_SCENE,"Launch the whole scene",k,"1 to 9, Shift-click for now")
+        hit(mut p,target,A_JAM_SCENE,"Launch the whole scene",k,"1 to 9, Shift-click for now")
     }
     p.clip = whole
 }

@@ -105,8 +105,9 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         p.clip = intersect(keep,q.rail)
         for k in 0u64..s.mix.shelf.groups.len() {
             let b = r(q.rail.x,q.rail.y+30.0*k.to_f32()-offset,q.rail.w-6.0,28.0)
-            if b.y+b.h < q.rail.y || b.y >= q.rail.y+q.rail.h { continue }
-            let lit = mix_target(p,mut h,b,MA_CATEGORY,0u64,k)
+            let hit = mix_row_hit(b,2.0,k,s.mix.shelf.groups.len())
+            if hit.y+hit.h <= q.rail.y || hit.y >= q.rail.y+q.rail.h { continue }
+            let lit = mix_target(p,mut h,hit,MA_CATEGORY,0u64,k)
             let on = k == s.mix.shelf.filter
             let c = if fx { MINT } else { PEACH }
             row_fill(mut p,b,on,c,lit)
@@ -125,11 +126,16 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     p.clip = intersect(keep,list)
     for n in 0u64..count {
         let y = list.y+(n/q.cols).to_f32()*q.height-offset
-        if y+q.height < list.y || y >= list.y+list.h { continue }
         let b = r(list.x+(n%q.cols).to_f32()*cw,y,cw-6.0,q.height-4.0)
+        let hit = mix_row_hit(b,4.0,n/q.cols,(count+q.cols-1)/q.cols)
+        if hit.y+hit.h <= list.y || hit.y >= list.y+list.h { continue }
+        if q.cols == 2u64 {
+            if n%q.cols == 1u64 { hit.x -= 3.0; hit.w += 3.0 }
+            else if n+1 < count { hit.w += 3.0 }
+        }
         let row = s.mix.shelf.rows[s.mix.shelf.matches[n]]
         let on = active != "" && active == (if pop == MO_SOURCE { row.kind.clone() } else { row.name.clone() })
-        let lit = mix_target(p,mut h,b,MA_PICK,0u64,n)
+        let lit = mix_target(p,mut h,hit,MA_PICK,0u64,n)
         let held = s.mix.drag && s.mix.hit.act == MA_LISTEN && s.mix.hit.n == n
         let tint = row.tint
         fill(mut p,b,PANEL,6.0)

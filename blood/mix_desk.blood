@@ -117,7 +117,8 @@ fn mix_fader(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect,
     for mark in [6.0f32,0.0f32,-6.0f32,-12.0f32,-24.0f32,-36.0f32] {
         let ty = top+(1.0-mix_position(c,if mix_trim(c) { mark } else { std.f32.exp(mark*0.11512925) }))*tall
         let unity = mark == 0.0
-        fill(mut p,r(x+6.0,ty,if unity { 11.0 } else { 7.0 },1.0),if unity { tint } else { 0x5a5a64 })
+        if unity { unity_mark(mut p,r(x-5.0,ty-1.0,18.0,2.0)) }
+        else { fill(mut p,r(x+6.0,ty,7.0,1.0),0x5a5a64) }
         if ty-last >= 14.0 && (tall > 100.0 || unity || mark == -12.0 || mark == -36.0) {
             text(mut p,r(a.x+2.0,ty-7.0,x-a.x-22.0,14.0),if mark > 0.0 { "+6" } else if unity { "0" } else { "−${mix_fixed(0.0-mark,0)}" },if unity { tint } else { MUTED },10.5,0,2)
             last = ty
@@ -230,14 +231,15 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
         let rows: u64 = if a.h >= 420.0 { 4 } else { 2 }
         for k in 0u64..rows {
             let b = r(x,y,w,20.0)
+            let hit = mix_row_hit(b,2.0,k,if chain.len() < rows { chain.len() } else { rows })
             if k < chain.len() && !(k+1 == rows && chain.len() > rows) {
-                let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
+                let lit = mix_target(p,mut h,hit,MA_FX,t.id,k)
                 let fc = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
                 fill(mut p,b,state_color(p,b,WELL,lit),4.0)
                 circle(mut p,b.x+10.0,b.y+10.0,3.0,fc)
                 text(mut p,r(b.x+19.0,b.y,b.w-22.0,b.h),stock_name(s,chain[k].kind),if chain[k].bypass { MUTED } else { 0xd4d3db },11.5)
             } else if k < chain.len() {
-                let lit = mix_target(p,mut h,b,MA_FX,t.id,k)
+                let lit = mix_target(p,mut h,hit,MA_FX,t.id,k)
                 fill(mut p,b,state_color(p,b,WELL,lit),4.0)
                 text(mut p,r(b.x+9.0,b.y,b.w-12.0,b.h),"${chain.len()-k} more",DIM,11.5)
             }

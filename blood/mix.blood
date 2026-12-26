@@ -258,6 +258,12 @@ pub fn mix_target(p: Paint, mut h: Vec<MixHit>, a: ui.Rect, act: u32, id: u64 = 
     hot(p,a)
 }
 
+fn mix_row_hit(a: ui.Rect, gap: f32, index: u64, count: u64) -> ui.Rect {
+    let above = if index > 0u64 { gap*0.5 } else { 0.0 }
+    let below = if index+1 < count { gap*0.5 } else { 0.0 }
+    r(a.x,a.y-above,a.w,a.h+above+below)
+}
+
 pub fn mix_control(p: Paint, mut h: Vec<MixHit>, a: ui.Rect, act: u32, ctl: MixCtl, size: f32 = 145.0, n: u64 = 0) -> bool {
     h.push(MixHit { a: intersect(a,p.clip), act, ctl, size, n, id: ctl.track })
     hot(p,a)

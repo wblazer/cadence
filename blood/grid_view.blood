@@ -212,8 +212,9 @@ fn grid_foot(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, whole: 
             let tone = grid_tint(n.unit.kind)
             let on = n.id == pick
             let b = r(x,y,w,t)
-            let lit = grid_hit(p,mut h,b,GA_NODE,n.id)
-            fill(mut p,b,state_color(p,b,if on { blend(PANEL,tone,0.16) } else { RAISED },lit),control_radius(b))
+            let target = list_target(b,0.0,5.0)
+            let lit = grid_hit(p,mut h,target,GA_NODE,n.id)
+            fill(mut p,b,state_color(p,target,if on { blend(PANEL,tone,0.16) } else { RAISED },lit),control_radius(b))
             text(mut p,r(x+8.0,y,20.0,t),grid_two(n.id),tone,11.0,2)
             text(mut p,r(x+28.0,y,w-32.0,t),name,if on { tone } else { WHITE },12.0,1)
             x += w+5.0
@@ -291,11 +292,11 @@ fn grid_find(s: Studio, a: ui.Rect, x: f32, y: f32) -> GridHit {
     let q = grid_plan(s,a)
     let head: f32 = if q.side.h < 300.0 { 40.0 } else { 50.0 }
     // Scrolled controls stop at the panel's title.
-    let under = q.open && inside(q.side,x,y) && y < q.side.y+head
+    let body = r(q.side.x+1.0,q.side.y+head,q.side.w-1.0,q.side.h-head)
     let i = h.len()
     while i > 0u64 {
         i -= 1
-        if under && (h[i].act >= GA_PARAM || h[i].act == GA_JUMP || h[i].act == GA_OUTPUT || h[i].act == GA_DOCK) { continue }
+        if h[i].side && !inside(body,x,y) { continue }
         if inside(h[i].a,x,y) { return h[i] }
     }
     GridHit {}

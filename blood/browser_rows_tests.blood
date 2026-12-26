@@ -1,0 +1,39 @@
+namespace cadence
+
+test "file places share one clickable boundary in the sidebar and compact strip" {
+    for width in [1280.0f32, 540.0f32, 401.0f32] {
+        let s = Studio {}
+        files_open(mut s, "open")
+        s.files.places = [FilesPlace { label: "Home", path: "/home" }, FilesPlace { label: "Music", path: "/music" }]
+        let a = r(0.0, 0.0, width, 800.0)
+        let panel = files_panel(s, a)
+        let compact = panel.w < 640.0
+        let slots: f32 = if panel.w >= 485.0 { 4.0 } else { 3.0 }
+        for offset in [-0.25f32, 0.0f32, 0.25f32] {
+            let x = panel.x + (if compact { 17.0 + (panel.w - 34.0) / slots + offset } else { 30.0 })
+            let y = panel.y + (if compact { 82.0 } else { 101.0 + offset })
+            assert files_input(mut s, a, Input { kind: DOWN, x, y })
+            assert s.files.press == FILES_A_PLACE
+            assert files_input(mut s, a, Input { kind: UP, x, y })
+            assert s.files.dir == (if offset < 0.0 { "/home" } else { "/music" })
+        }
+    }
+}
+
+test "MIDI input and output ports own the whole gap even when clipped" {
+    let s = Studio { track: 1 }
+    s.dev.state.midi_inputs = ["Keys", "Pads"]
+    s.dev.state.midi_outputs = ["A", "B"]
+    let box = r(10.0, 10.0, 300.0, 52.0)
+    for page in [0u64, 2u64] {
+        s.dev.midi.page = page
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(10.0, 100.0, 300.0, 2.0) }
+        midi_activity(mut p, s, box)
+        assert p.hits.len() == 2u64
+        for y in [100.75f32, 101.0f32, 101.25f32] {
+            let n = under(p, 20.0, y) ?? p.hits.len()
+            assert n < p.hits.len() && p.hits[n].id == A_MIDI_PORT
+            assert p.hits[n].arg == (if y < 101.0 { 1u64 } else { 2u64 })
+        }
+    }
+}

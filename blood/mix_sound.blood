@@ -509,7 +509,7 @@ fn mix_fx_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let c = if chain[k].bypass { MUTED } else { mix_fx_color(chain[k].kind) }
         let b = r(a.x,y,rw,row-2.0)
         let on = k == s.mix.fx
-        let over = mix_target(p,mut h,b,MA_FX_PICK,0u64,k)
+        let over = mix_target(p,mut h,mix_row_hit(b,2.0,k,chain.len()),MA_FX_PICK,0u64,k)
         fill(mut p,b,state_color(p,b,if on { blend(PANEL,c,0.16) } else { WELL },over),control_radius(b))
         let dot = r(b.x,b.y,28.0,b.h)
         let lit = mix_target(p,mut h,dot,MA_FX_TOGGLE,0u64,k)

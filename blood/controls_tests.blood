@@ -33,6 +33,46 @@ test "Ghost feedback adds a fill, never a border, and uses the shared state step
     assert p.fb.quads.len() == 2u64 && state_color(p,a,PANEL,true) != over
 }
 
+test "Find follows the visible song menu rather than the maximum title width" {
+    for width in [848.0f32,960.0f32,1088.0f32,1232.0f32,1440.0f32,1920.0f32] {
+        for name in ["Air","A song with a very long title that cannot fit"] {
+            let s = Studio { width, song: Song { name: name.clone() } }
+            let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,width,s.height) }
+            provide { ui.WindowHost } { draw_top(mut p,s,layout(s)) }
+            assert p.hits[0].id == A_MENU && p.hits[1].id == A_PALETTE
+            assert p.hits[1].a.x == p.hits[0].a.x+p.hits[0].a.w+GROUP_GAP
+            let plan = top_plan(layout(s).top)
+            let last = p.hits[plan.tools].a
+            assert last.x+last.w+GROUP_GAP <= plan.transport.x
+            if width >= 1440.0 { assert plan.transport.x+plan.clock.x+plan.clock.w == width }
+        }
+    }
+}
+
+test "Overview controls align to their track headers and leave the rail clear" {
+    for width in [320.0f32,559.5f32,560.0f32,899.5f32,900.0f32,1600.0f32] {
+        for height in [380.0f32,479.5f32,800.0f32] {
+            let s = Studio { width, height }
+            let l = layout(s)
+            let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,width,height) }
+            overview_controls(mut p,s,l)
+            assert p.hits.len() == (if width >= 900.0 { 5u64 } else if width >= 560.0 { 4u64 } else { 1u64 })
+            assert p.hits[0].a.x == header_inset(l.header)
+            for b in p.hits {
+                assert b.a.h == COMPACT_HEIGHT && b.a.x+b.a.w < l.header
+                assert (b.a.y+b.a.h*0.5-l.over.y-l.over.h*0.5).abs() <= 0.501
+                assert b.a.y > l.over.y && b.a.y+b.a.h < l.over.y+l.over.h
+            }
+            if width >= 560.0 {
+                assert p.hits[1].a.x == p.hits[0].a.x+p.hits[0].a.w+GAP
+                assert p.hits[2].a.x >= p.hits[1].a.x+p.hits[1].a.w+PAD
+                assert p.hits[2].a.x+p.hits[2].a.w == p.hits[3].a.x
+            }
+            if width >= 900.0 { assert p.hits[4].id == A_ROW_UP && p.hits[4].a.x >= p.hits[3].a.x+p.hits[3].a.w+PAD }
+        }
+    }
+}
+
 test "Fractional segments share snapped edges and restore the parent clip" {
     let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,320.0,200.0) }
     segment(mut p,r(6.5,12.5,274.5,28.0),["Live","Normal","Mix"],1,A_DEV_FEEL,"")

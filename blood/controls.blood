@@ -28,6 +28,10 @@ fn pixels(a: ui.Rect) -> ui.Rect {
 
 fn inset(a: ui.Rect, d: f32) -> ui.Rect { r(a.x+d,a.y+d,a.w-d*2.0,a.h-d*2.0) }
 
+fn list_target(face: ui.Rect, gap_y: f32, gap_x: f32 = 0.0) -> ui.Rect {
+    pixels(r(face.x-gap_x*0.5,face.y-gap_y*0.5,face.w+gap_x,face.h+gap_y))
+}
+
 fn control_box(a: ui.Rect) -> ui.Rect {
     let h = if a.h >= DIALOG_HEIGHT { DIALOG_HEIGHT } else if a.h >= CONTROL_HEIGHT { CONTROL_HEIGHT }
         else if a.h >= DENSE_HEIGHT { DENSE_HEIGHT } else { minf(COMPACT_HEIGHT,a.h) }
@@ -55,7 +59,10 @@ fn focus_ring(mut p: Paint, a: ui.Rect, c: u32 = PEACH) {
 }
 
 fn control_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH, enabled: bool = true) {
-    let b = control_box(a)
+    control_surface(mut p,a,control_box(a),on,c,enabled)
+}
+
+fn control_surface(mut p: Paint, a: ui.Rect, b: ui.Rect, on: bool = false, c: u32 = PEACH, enabled: bool = true) {
     let over = enabled && hot(p,a)
     let radius = control_radius(b)
     let base = if !enabled { 0x292930 } else if on { blend(PANEL,c,0.16) } else { 0x2c2c34 }
@@ -69,8 +76,11 @@ fn solid_face(mut p: Paint, a: ui.Rect, c: u32) {
 }
 
 pub fn button(mut p: Paint, a: ui.Rect, label: str, on: bool = false, accent: u32 = PEACH, enabled: bool = true) {
-    control_face(mut p,a,on,accent,enabled)
-    let b = control_box(a)
+    button_surface(mut p,a,control_box(a),label,on,accent,enabled)
+}
+
+fn button_surface(mut p: Paint, a: ui.Rect, b: ui.Rect, label: str, on: bool, accent: u32, enabled: bool) {
+    control_surface(mut p,a,b,on,accent,enabled)
     let ink = if !enabled { MUTED } else if on { accent } else if hot(p,a) { if accent == RED { RED } else { WHITE } } else { LABEL }
     text(mut p,r(b.x+3.0,b.y,b.w-6.0,b.h),label,ink,control_size(b),if on || b.h >= 30.0 { 2 } else { 1 },1)
 }
@@ -86,10 +96,16 @@ fn toggle_face(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32) {
     text(mut p,pixels(a),label,if on { BG } else if hot(p,a) { WHITE } else { LABEL },control_size(a),2,1)
 }
 
-fn field_face(mut p: Paint, a: ui.Rect, focus: bool, enabled: bool = true) {
+fn unity_mark(mut p: Paint, tick: ui.Rect) {
+    let b = pixels(tick)
+    fill(mut p,inset(b,-1.0),WELL,1.0)
+    fill(mut p,b,LABEL,1.0)
+}
+
+fn field_face(mut p: Paint, a: ui.Rect, focus: bool, enabled: bool = true, show_focus: bool = false) {
     let b = control_box(a)
     fill(mut p,b,state_color(p,a,WELL,enabled && hot(p,a)),control_radius(b))
-    outline(mut p,b,if focus && p.keyboard { focus_ink(PEACH) } else { EDGE },control_radius(b))
+    outline(mut p,b,if focus && (p.keyboard || show_focus) { focus_ink(PEACH) } else { EDGE },control_radius(b))
 }
 
 fn select_face(mut p: Paint, a: ui.Rect, label: str, c: u32, on: bool = false) {

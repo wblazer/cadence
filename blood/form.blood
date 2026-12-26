@@ -139,16 +139,19 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         let q = f.slots[i]
         let y = list.y+i.to_f32()*38.0-f.scroll
         let row = r(x,y,w,34.0)
+        let target = list_target(r(x,y,w-38.0,34.0),4.0)
+        let hear = r(target.x+target.w,target.y,38.0,target.h)
         let on = i == f.pick
-        fill(mut p,row,state_color(p,row,if on { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,row)),CONTROL_RADIUS)
+        fill(mut p,row,state_color(p,target,if on { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,target)),CONTROL_RADIUS)
         text(mut p,r(x+10.0,y,22.0,34.0),"${i+1}",MUTED,11.5,2)
         text(mut p,r(x+32.0,y,w-190.0,34.0),q.name,WHITE,13.0,2)
         let thin = if q.mute.len() > 0u64 { "${f.chart.layers.len()-std.num.min(q.mute.len(),f.chart.layers.len())} of ${f.chart.layers.len()} tracks" } else { "all tracks" }
         text(mut p,r(x+w-190.0,y,96.0,34.0),thin,if q.mute.len() > 0u64 { LILAC } else { MUTED },11.0,1,2)
         text(mut p,r(x+w-90.0,y,54.0,34.0),"bar ${bar_at(s.song,q.start).index+1}",DIM,11.5,1,2)
-        hit(mut p,row,A_FORM_SLOT,"Choose this section",i)
-        chip(mut p,r(x+w-32.0,y+4.0,26.0,26.0),A_FORM_HEAR,I_PLAY,"",DIM,false,10.0)
-        hit(mut p,r(x+w-32.0,y+4.0,26.0,26.0),A_FORM_HEAR,"Hear this section",i)
+        hit(mut p,target,A_FORM_SLOT,"Choose this section",i)
+        row_fill(mut p,r(x+w-32.0,y+4.0,26.0,26.0),false,DIM,hot(p,hear))
+        icon(mut p,I_PLAY,x+w-19.0,y+17.0,if hot(p,hear) { WHITE } else { DIM },10.0)
+        hit(mut p,hear,A_FORM_HEAR,"Hear this section",i)
         at += q.beats
     }
     p.clip = whole
@@ -167,12 +170,13 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         for i in 0u64..f.chart.layers.len() {
             let t = f.chart.layers[i]
             let box = r(x+(i%2u64).to_f32()*half,mine.y+(i/2u64).to_f32()*28.0-f.layers,half-4.0,25.0)
+            let target = list_target(box,3.0,4.0)
             let off = f.slots[f.pick].mute.contains(t.track)
             let c = if track_at(s,t.track) is .Some(k) { color(s.song.tracks[k].color) } else { DIM }
-            fill(mut p,box,state_color(p,box,if off { WELL } else { blend(PANEL,c,0.16) },hot(p,box)),control_radius(box))
+            fill(mut p,box,state_color(p,target,if off { WELL } else { blend(PANEL,c,0.16) },hot(p,target)),control_radius(box))
             circle(mut p,box.x+11.0,box.y+12.5,3.5,if off { 0x4a4a55 } else { c })
             text(mut p,r(box.x+21.0,box.y,box.w-25.0,25.0),t.name,if off { MUTED } else { 0xd4d3db },11.5,1)
-            hit(mut p,box,A_FORM_LAYER,if off { "Bring ${t.name} into this section" } else { "Leave ${t.name} out of this section" },i)
+            hit(mut p,target,A_FORM_LAYER,if off { "Bring ${t.name} into this section" } else { "Leave ${t.name} out of this section" },i)
         }
     }
     p.clip = whole

@@ -330,7 +330,7 @@ fn mix_menu(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let y = a.y
     for n in 0u64..list.len() {
         let b = r(a.x,y,a.w,31.0)
-        let over = mix_target(p,mut h,b,MA_PICK,0u64,n)
+        let over = mix_target(p,mut h,mix_row_hit(b,2.0,n,list.len()),MA_PICK,0u64,n)
         let on = list[n] == current
         row_fill(mut p,b,on,c,over)
         text(mut p,r(b.x+11.0,b.y,b.w-20.0,b.h),if list[n] == "off" { "Off" } else { mix_title(list[n]) },if on { c } else { WHITE },12.5,2)
@@ -424,10 +424,11 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
         text(mut p,r(a.x+2.0,y,a.w,28.0),"Send a copy to another channel, or add a wet FX return.",MUTED,12.0)
         y += 36.0
     }
-    for x in route.sends {
+    for k in 0u64..route.sends.len() {
+        let x = route.sends[k]
         let (target,tc) = mix_dest(s,.Some(x.target))
         let b = r(a.x,y,a.w*0.32,30.0)
-        let over = mix_target(p,mut h,b,MA_POP,x.target,MO_ROUTE.to_u64() << 32)
+        let over = mix_target(p,mut h,mix_row_hit(b,6.0,k,route.sends.len()),MA_POP,x.target,MO_ROUTE.to_u64() << 32)
         row_fill(mut p,b,false,PEACH,over)
         circle(mut p,b.x+13.0,b.y+15.0,4.0,tc)
         text(mut p,r(b.x+24.0,b.y,b.w-28.0,b.h),target,if over { WHITE } else { 0xd4d3db },12.5,2)
@@ -477,9 +478,10 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         mix_field_box(mut p,s,r(a.x,y,a.w,31.0),s.mix.query,"Find by name or channel number")
         y += 39.0
     }
+    let master_gap = if pop == MO_OUTPUT { 6.0f32 } else { 0.0f32 }
     if pop == MO_OUTPUT {
         mix_chip(mut p,mut h,r(a.x,y,a.w,31.0),"Direct to Master",MA_PICK,0u64,0u64,true,MINT)
-        y += 37.0
+        y += 31.0+master_gap
     }
     let list = r(a.x,y,a.w,a.y+a.h-y)
     let found = mix_eligible(s)
@@ -488,20 +490,25 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         return
     }
     let keep = p.clip
-    p.clip = intersect(keep,list)
+    let paint_clip = intersect(keep,list)
+    let hit_clip = intersect(keep,r(list.x,list.y-master_gap,list.w,list.h+master_gap))
     let limit = maxf(0.0,found.len().to_f32()*34.0-list.h)
     let off = minf(s.mix.offset,limit)
     let i = mix_find(s,mix_here(s))
     let route = if i < s.song.tracks.len() { mix_route(s.song.tracks[i]) } else { MixRoute {} }
     for k in 0u64..found.len() {
         let b = r(a.x,y+k.to_f32()*34.0-off,a.w,31.0)
-        if b.y > list.y+list.h || b.y+b.h < list.y { continue }
+        let hit = mix_row_hit(b,3.0,k,found.len())
+        if hit.y >= list.y+list.h || hit.y+hit.h <= list.y { continue }
+        if hit.y <= list.y { hit.y -= master_gap; hit.h += master_gap }
         let t = s.song.tracks[found[k]]
         let on = false
         if pop == MO_GROUP { on = s.mix.members.contains(t.id) }
         if pop == MO_OUTPUT { if route.output is .Some(o) { on = o == t.id } }
         if pop == MO_KEY { if route.duck is .Some(d) { on = d.source == t.id } }
-        let over = mix_target(p,mut h,b,MA_PICK,t.id,1u64)
+        p.clip = hit_clip
+        let over = mix_target(p,mut h,hit,MA_PICK,t.id,1u64)
+        p.clip = paint_clip
         row_fill(mut p,b,on,MINT,over)
         if k == s.mix.row && (s.mix.query != "" || k > 0u64) && s.sh.nav.kind == 0u32 { focus_ring(mut p,inset(b,1.0),MINT) }
         fill(mut p,r(b.x+9.0,b.y+8.0,4.0,15.0),color(t.color),2.0)
@@ -528,7 +535,8 @@ fn mix_channel(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let step = (a.w+4.0)/10.0
     for n in 0u64..10u64 {
         let b = r(a.x+step*n.to_f32(),a.y+43.0,step-4.0,24.0)
-        let over = mix_target(p,mut h,b,MA_COLOR,t.id,n)
+        let hit = intersect(r(b.x-2.0,b.y,step,b.h),a)
+        let over = mix_target(p,mut h,hit,MA_COLOR,t.id,n)
         fill(mut p,b,state_color(p,b,color(n),over),5.0)
         if t.color == n { mix_check(mut p,b.x+b.w*0.5,b.y+12.0,0x19181e) }
     }

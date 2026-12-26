@@ -1,5 +1,25 @@
 namespace cadence
 
+test "History divides the space between padded rows without losing a pixel" {
+    let s = Studio {}
+    s.sh.history.versions = [Version { version: 3 },Version { version: 2 },Version { version: 1 }]
+    history_filter(mut s)
+    for scroll in [0.0f32,22.5f32,40.5f32] {
+        s.sh.history_scroll = scroll
+        let a = r(0.0,0.0,640.0,200.0)
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: a }
+        provide { ui.WindowHost } { draw_history(mut p,s,a) }
+        let start = history_header(a,s.sh.history)+3.0-scroll
+        for i in 0u64..228u64 {
+            let y = start+i.to_f32()*0.5
+            if y < history_header(a,s.sh.history) { continue }
+            let index = under(p,160.0,y) ?? p.hits.len()
+            assert index < p.hits.len() && p.hits[index].id == A_HISTORY_ROW
+            assert p.hits[index].arg == 3u64-i/76u64
+        }
+    }
+}
+
 test "redo after a slow Undo waits for the acknowledged project generation" {
     let s = Studio { connected: true, song: Song { generation: 40 } }
     let ack: [u8] = "{\"kind\":\"notice\",\"id\":9001,\"generation\":41,\"ok\":true}"

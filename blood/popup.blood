@@ -72,7 +72,7 @@ pub fn field_key(mut f: Field, e: Input) -> bool {
 pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = 13.5) needs { ui.WindowHost } {
     let f = s.sh.field
     let focus = !s.sh.palette_keys && (f.kind != F_SKETCH || s.sh.nav.kind == 0u32 || s.sh.nav.id == A_FIELD)
-    field_face(mut p,a,focus)
+    field_face(mut p,a,focus,true,f.kind == F_FIND)
     let old = p.clip
     let pad = if f.kind == F_FIND { 28.0 } else { 0.0 }
     if f.kind == F_FIND { icon(mut p,I_SEARCH,a.x+17.0,a.y+a.h*0.5,MUTED,16.0) }
@@ -86,7 +86,7 @@ pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = 13.5) needs {
         alpha_fill(mut p,r(x-2.0,a.y+4.0,ui.WindowHost.measure_text(s.host,whole,size,face,"")+4.0,a.h-8.0),PEACH,0.35,3.0)
     }
     text(mut p,r(x,a.y,900.0,a.h),f.text,WHITE,size,1)
-    if focus && !f.all { fill(mut p,r(x+cx,a.y+5.0,1.5,a.h-10.0),WHITE) }
+    if focus && (!f.all || f.kind == F_FIND && f.text == "") { fill(mut p,r(x+cx,a.y+5.0,1.5,a.h-10.0),WHITE) }
     p.clip = old
     hit(mut p,a,A_FIELD)
 }
@@ -426,6 +426,7 @@ const PALETTE_ROW: f32 = 34.0
 fn palette_room(s: Studio) -> u64 { clamp((s.height-150.0)/PALETTE_ROW,1.0,12.0).to_u64() }
 
 fn palette_reset(mut s: Studio) {
+    s.sh.palette_keys = false
     s.sh.pick = 0
     s.sh.palette_scroll = 0.0
 }
@@ -453,6 +454,20 @@ fn palette_rect(s: Studio, shown: u64) -> ui.Rect {
     r((s.width-w)*0.5,minf(72.0,s.height*0.1),w,66.0+maxf(1.0,shown.to_f32())*PALETTE_ROW)
 }
 
+fn palette_rows(s: Studio, count: u64) -> (ui.Rect,f32) {
+    let n = std.num.min(count,palette_room(s))
+    let a = palette_rect(s,n)
+    let rows = r(a.x+7.0,a.y+56.0,a.w-14.0,n.to_f32()*PALETTE_ROW)
+    (rows,minf(s.sh.palette_scroll,(count-n).to_f32()*PALETTE_ROW))
+}
+
+fn palette_hover(mut s: Studio, e: Input) {
+    let (rows,scroll) = palette_rows(s,results(s).len())
+    if inside(rows,e.x,e.y) {
+        s.sh.pick = ((e.y-rows.y+scroll)/PALETTE_ROW).to_u64()
+    }
+}
+
 fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let whole = p.clip
     alpha_fill(mut p,whole,0x0c0c0f,0.4)
@@ -464,19 +479,18 @@ fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     card(mut p,a)
     hit(mut p,a,A_NOOP)
     draw_field(mut p,s,r(a.x+10.0,a.y+10.0,w-20.0,38.0),15.0)
-    if s.sh.field.text == "" { text(mut p,r(a.x+46.0,a.y+10.0,w-64.0,38.0),"41.2, a track name, or a command",MUTED,14.0,1) }
+    if s.sh.field.text == "" { text(mut p,r(a.x+50.0,a.y+10.0,w-64.0,38.0),"41.2, a track name, or a command",MUTED,14.0,1) }
     if n == 0u64 { text(mut p,r(a.x+20.0,a.y+56.0,w-40.0,34.0),"Nothing by that name",MUTED,13.0,1) }
-    let scroll = minf(s.sh.palette_scroll,(list.len()-n).to_f32()*PALETTE_ROW)
+    let (rows,scroll) = palette_rows(s,list.len())
     let first = (scroll/PALETTE_ROW).to_u64()
-    p.clip = intersect(whole,r(a.x,a.y+56.0,w,n.to_f32()*PALETTE_ROW))
+    p.clip = intersect(whole,r(a.x,rows.y,w,rows.h))
     if list.len() > n {
         scroll_side(mut p,r(a.x,a.y+56.0,w-3.0,n.to_f32()*PALETTE_ROW),scroll,(list.len()-n).to_f32()*PALETTE_ROW)
     }
     for i in first..minu(first+n+1,list.len()) {
-        let row = r(a.x+7.0,a.y+56.0+i.to_f32()*PALETTE_ROW-scroll,w-14.0,PALETTE_ROW)
-        let on = i == s.sh.pick || hot(p,row)
-        row_fill(mut p,row,i == s.sh.pick,PEACH,hot(p,row))
-        if i == s.sh.pick && s.sh.palette_keys { focus_ring(mut p,inset(row,1.0)) }
+        let row = r(rows.x,rows.y+i.to_f32()*PALETTE_ROW-scroll,rows.w,PALETTE_ROW)
+        let on = i == s.sh.pick
+        row_fill(mut p,row,on,PEACH,false)
         if list[i].icon != 0u32 { icon(mut p,list[i].icon,row.x+19.0,row.y+17.0,if on { PEACH } else { DIM },14.0) }
         else { circle(mut p,row.x+19.0,row.y+17.0,5.0,list[i].tint) }
         text(mut p,r(row.x+38.0,row.y,w-70.0-tw(list[i].keys,12.0),34.0),list[i].label,WHITE,13.5,1)

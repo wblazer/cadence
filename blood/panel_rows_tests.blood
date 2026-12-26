@@ -1,0 +1,60 @@
+namespace cadence
+
+test "Panel rows share boundaries in Ideas and keep Form preview separate" {
+    let s = Studio { width: 1280.0, height: 800.0 }
+    s.idea.open = true
+    s.idea.shelf.extensions = [ToolRow {},ToolRow {}]
+    s.idea.scroll = 20.5
+    s.form.slots = [Slot { start: 0.0, beats: 4.0, name: "A", mute: [] },Slot { start: 4.0, beats: 4.0, name: "B", mute: [] }]
+    s.form.scroll = 5.5
+    for page in [0u64,2u64,3u64] {
+        s.idea.page = page
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+        draw_ideas(mut p,s,layout(s))
+        let rows: Vec<ui.Rect> = []
+        let hear: Vec<ui.Rect> = []
+        for q in p.hits {
+            if q.id == A_IDEA_WRITE || q.id == A_TOOL || q.id == A_FORM_SLOT { rows.push(q.a) }
+            if q.id == A_FORM_HEAR { hear.push(q.a) }
+        }
+        assert rows.len() >= 2u64
+        for i in 1u64..rows.len() { assert rows[i-1].y+rows[i-1].h == rows[i].y }
+        if page == 3u64 {
+            assert hear.len() == 2u64 && hear[0].y+hear[0].h == hear[1].y
+            assert rows[1].x+rows[1].w == hear[1].x
+        }
+    }
+}
+
+test "Panel rows cover Takes microphone gaps and clip to the viewport" {
+    let s = Studio {}
+    s.takes.mode = TAKES_MIC
+    s.dev.state.inputs = ["One","Two"]
+    s.takes.scroll = 37.0
+    let v = takes_plan(s,r(0.0,0.0,1280.0,800.0))
+    let y = v.lanes.y
+    for q in v.items {
+        if q.look != TAKES_LOOK_PORT { continue }
+        let a = takes_target(q,v.lanes)
+        assert a.y == y
+        y += a.h
+    }
+    assert y == v.lanes.y+83.0
+}
+
+test "Panel rows meet within each Grid shelf group but not across headings" {
+    let s = Studio {}
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,300.0,2000.0) }
+    let h: Vec<GridHit> = []
+    let n = GridPen { x: 8.0, y: 8.0, w: 260.0 }
+    grid_shelf(mut p,mut h,mut n,s,GridGraph {})
+    let list = grid_palette(0,false)
+    assert h.len() > 2u64
+    for i in 1u64..h.len() {
+        let a = h[i-1]
+        let b = h[i]
+        if grid_shelf_group(list[a.n],false) == grid_shelf_group(list[b.n],false) {
+            assert a.a.y+a.a.h == b.a.y
+        } else { assert a.a.y+a.a.h < b.a.y }
+    }
+}

@@ -204,7 +204,7 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     let busy = f.op != 0
     let top = p.y + 66.0
     if narrow {
-        let x = p.x + 20.0
+        let x = p.x + 17.0
         let primary = f.mode == "open" && f.places.len() >= 2u64
         let slots: u64 = if p.w >= 485.0 { 4 } else { 3 }
         let w = (p.w-34.0)/slots.to_f32()
@@ -219,14 +219,14 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             if j >= slots { break }
             let i = picked[j]
             let label = if f.places[i].path == FILES_STUDIO { "Songs" } else { f.places[i].label.clone() }
-            files_press(mut o,r(x,top,w-6.0,32.0),FILES_A_PLACE,i,files_fit(f.adv,label,w-14.0,12.0,2),FILES_K_CHOICE,f.places[i].path == f.dir,busy)
+            files_press(mut o,r(x,top,w,32.0),FILES_A_PLACE,i,files_fit(f.adv,label,w-14.0,12.0,2),FILES_K_CHOICE,f.places[i].path == f.dir,busy)
             x += w
         }
     } else {
         for i in 0..f.places.len() {
             let y = top + i.to_f32() * 36.0
             if y + 34.0 > p.y + p.h - 70.0 { break }
-            o.push(FilesItem { kind: FILES_K_PLACE, r: r(p.x + 16.0, y, 176.0, 34.0), act: FILES_A_PLACE, arg: i, label: files_fit(f.adv, f.places[i].label, 150.0, 13.0, 2), on: f.places[i].path == f.dir, off: busy })
+            o.push(FilesItem { kind: FILES_K_PLACE, r: r(p.x + 16.0, y - 1.0, 176.0, 36.0), act: FILES_A_PLACE, arg: i, label: files_fit(f.adv, f.places[i].label, 150.0, 13.0, 2), on: f.places[i].path == f.dir, off: busy })
         }
     }
     let bar = if narrow { top + 42.0 } else { top }
@@ -724,6 +724,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         p.clip = if i.list { intersect(whole, list) } else { intersect(whole, box) }
         let over = !i.off && i.act != 0 && hot(p, i.r)
         let focus = (f.keys || f.ask != 0) && i.act != 0 && f.focus == i.act && f.focus_arg == i.arg && i.act != FILES_A_FIELD
+        let face = i.r
         if i.act == FILES_A_UP { add_stop(mut p,i.r,STOP_FILES,i.act,i.arg) }
         if i.kind == FILES_K_TEXT { text(mut p, i.r, i.label, i.c, i.size, i.face, i.align) }
         else if i.kind == FILES_K_BOX { fill(mut p, i.r, i.c, i.size) }
@@ -740,11 +741,16 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         else if i.kind == FILES_K_MAIN { action_face(mut p,i.r,i.label,i.c,!i.off) }
         else if i.kind == FILES_K_TRACK { segment_track(mut p,i.r) }
         else if i.kind == FILES_K_SEGMENT { segment_cell(mut p,i.r,i.label,i.on,i.c,!i.off) }
+        else if i.kind == FILES_K_CHOICE && i.act == FILES_A_PLACE {
+            face = control_box(r(i.r.x + 3.0, i.r.y, i.r.w - 6.0, i.r.h))
+            button_surface(mut p,i.r,face,i.label,i.on,i.c,!i.off)
+        }
         else if i.kind == FILES_K_BUTTON || i.kind == FILES_K_CHOICE {
             button(mut p,i.r,i.label,i.on,i.c,!i.off)
         }
         else if i.kind == FILES_K_PLACE {
-            row_fill(mut p,i.r,i.on,PEACH,over)
+            face = r(i.r.x,i.r.y+1.0,i.r.w,i.r.h-2.0)
+            row_fill(mut p,face,i.on,PEACH,over)
             text(mut p, r(i.r.x + 12.0, i.r.y, i.r.w - 16.0, i.r.h), i.label, if i.on { PEACH } else if over { WHITE } else { DIM }, 13.0, 2)
         }
         else if i.kind == FILES_K_CODE {
@@ -774,7 +780,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
                 text(mut p, r(inner.x, inner.y, inner.w - 12.0, inner.h), i.note, DIM, 12.0, 0, 2)
             }
         }
-        if focus && !i.off && i.kind != FILES_K_ROW && i.kind != FILES_K_CARD { focus_ring(mut p,i.r) }
+        if focus && !i.off && i.kind != FILES_K_ROW && i.kind != FILES_K_CARD { focus_ring(mut p,face) }
     }
     if f.ask == 0 && (files_is_list(f.mode) || f.mode == "link_score" && files_linked(s)) {
         let (cols, tall) = files_grid(s, list)

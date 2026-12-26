@@ -84,13 +84,13 @@ fn midi_activity(mut p: Paint, s: Studio, box: ui.Rect) {
     }
     let n = midi_ports(s)
     for i in 0u64..n {
-        let row = r(box.x,box.y+58.0+i.to_f32()*36.0,box.w,30.0)
+        let row = r(box.x,box.y+55.0+i.to_f32()*36.0,box.w,36.0)
         if row.y > p.clip.y+p.clip.h { break }
         if row.y+row.h < p.clip.y { continue }
         let label = if output { d.midi_outputs[i].clone() } else { d.midi_inputs[i].clone() }
         if output && s.track == 0u64 { text(mut p,row,"Select a track to send to ${label}",DIM); continue }
         let verb = if output { "Send to" } else { "Connect" }
-        control_face(mut p,row)
+        control_surface(mut p,row,control_box(r(row.x,row.y+3.0,row.w,row.h-6.0)))
         text(mut p,r(row.x+10.0,row.y,row.w-94.0,row.h),label,WHITE,12.5,1)
         text(mut p,r(row.x+row.w-80.0,row.y,70.0,row.h),verb,MINT,12.0,2,2)
         hit(mut p,row,A_MIDI_PORT,"${verb} ${label}",i+1)

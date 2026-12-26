@@ -163,6 +163,8 @@ fn draw_clip(mut p: Paint, s: Studio, t: Track, c: Clip, x: f32, y: f32, w: f32,
     p.clip = old
 }
 
+fn header_inset(w: f32) -> f32 { if w > 200.0 { GUTTER } else { 14.0 } }
+
 fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, over: bool) needs { ui.WindowHost } {
     let t = s.song.tracks[i]
     let h = s.sh.row
@@ -176,16 +178,16 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
     let mid = y+h*0.5
     let level = if i < s.live.peaks.len() { meter_level(s.live.peaks[i]) } else { 0.0 }
     if w < 100.0 {
-        let box = r(14.0,mid-14.0,28.0,28.0)
+        let box = r(header_inset(w),mid-14.0,28.0,28.0)
         fill(mut p,box,blend(BG,c,if t.muted { 0.12 } else { 0.3 }),6.0)
         icon(mut p,instrument_icon(t.instrument),28.0,mid,if t.muted { MUTED } else { c },15.0)
         meter(mut p,r(w-12.0,y+7.0,4.0,h-14.0),level,c)
         return
     }
     let wide = w > 200.0
-    let tx: f32 = 14.0
+    let tx = header_inset(w)
     if wide {
-        let box = r(GUTTER,mid-14.0,DENSE_HEIGHT,DENSE_HEIGHT)
+        let box = r(tx,mid-14.0,DENSE_HEIGHT,DENSE_HEIGHT)
         fill(mut p,box,blend(BG,c,0.3),CONTROL_RADIUS)
         icon(mut p,instrument_icon(t.instrument),26.0,mid,c,15.0)
         tx = 48.0
@@ -516,27 +518,42 @@ fn overview_box(s: Studio, l: Layout) -> ui.Rect {
     r(x,a.y+2.0,w,a.h-4.0)
 }
 
+fn overview_controls(mut p: Paint, s: Studio, l: Layout) {
+    let h = COMPACT_HEIGHT
+    let y = std.f32.round(l.over.y+(l.over.h-h)*0.5)
+    let wide = l.header > 200.0
+    let gap = if wide { GUTTER } else { PAD }
+    let x = header_inset(l.header)
+    let fit = if l.header < 100.0 { l.header-2.0*x } else { CONTROL_HEIGHT+gap-PAD }
+    small(mut p,r(x,y,fit,h),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were",0,"0")
+    if l.header < 100.0 { return }
+    x += fit+GAP
+    let follow = fit+20.0
+    small(mut p,r(x,y,follow,h),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view",0,"F")
+    x += follow+gap
+    segment_track(mut p,r(x,y,2.0*h,h))
+    let minus = r(x,y,h,h)
+    let plus = r(x+h,y,h,h)
+    segment_cell(mut p,minus,"−",false)
+    segment_cell(mut p,plus,"+",false)
+    hit(mut p,minus,A_ZOOM_OUT,"Zoom out",0,"−")
+    hit(mut p,plus,A_ZOOM_IN,"Zoom in",0,"+")
+    if wide {
+        x += 2.0*h+gap
+        let height = r(x,y,h,h)
+        control_face(mut p,height)
+        icon(mut p,I_CHEVRON,x+h*0.5,y+h*0.5,LABEL,12.0)
+        hit(mut p,height,A_ROW_UP,"Cycle track heights",0,"Ctrl+Shift+scroll")
+    }
+}
+
 fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     let a = l.over
     if a.h <= 0.0 { return }
     let whole = p.clip
     fill(mut p,r(0.0,a.y,s.width,a.h),0x1f1f25)
     fill(mut p,r(0.0,a.y,s.width,1.0),0x34343e)
-    let y = std.f32.round(a.y+(a.h-COMPACT_HEIGHT)*0.5)
-    if l.header > 200.0 {
-        small(mut p,r(10.0,y,38.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were",0,"0")
-        small(mut p,r(52.0,y,58.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view",0,"F")
-        small(mut p,r(116.0,y,26.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out",0,"−")
-        small(mut p,r(146.0,y,26.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in",0,"+")
-        chip(mut p,r(180.0,y,28.0,COMPACT_HEIGHT),A_ROW_UP,I_CHEVRON,"Taller or shorter tracks",DIM,false,11.0,true,"Ctrl+Shift+scroll")
-    } else if l.header > 100.0 {
-        small(mut p,r(8.0,y,36.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back",0,"0")
-        small(mut p,r(48.0,y,54.0,COMPACT_HEIGHT),"Follow",s.sh.follow,A_FOLLOW,"Keep the playhead in view",0,"F")
-        small(mut p,r(106.0,y,24.0,COMPACT_HEIGHT),"−",false,A_ZOOM_OUT,"Zoom out")
-        small(mut p,r(134.0,y,24.0,COMPACT_HEIGHT),"+",false,A_ZOOM_IN,"Zoom in")
-    } else {
-        small(mut p,r(8.0,y,44.0,COMPACT_HEIGHT),"Fit",s.sh.fit,A_FIT,"Whole song, or back",0,"0")
-    }
+    overview_controls(mut p,s,l)
     p.clip = intersect(whole,a)
     let k = fit_zoom(s,l)
     let n = s.song.tracks.len()

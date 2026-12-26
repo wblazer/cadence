@@ -1,0 +1,81 @@
+namespace cadence
+
+fn mix_test_pick(s: Studio, x: f32, y: f32) -> MixHit {
+    mix_hit(s,r(0.0,0.0,s.width,s.height),Input { kind: DOWN, x, y }) ?? MixHit {}
+}
+
+fn mix_test_rows(s: Studio, act: u32) {
+    let a = r(0.0,0.0,s.width,s.height)
+    let rows: Vec<MixHit> = []
+    for h in mix_hits(s,a,Input { kind: MOVE }) {
+        if h.act == act && h.a.h > 0.0 { rows.push(h) }
+    }
+    assert rows.len() >= 2u64
+    let first = rows[0]
+    let next = rows[1]
+    assert first.a.y+first.a.h == next.a.y
+    let x = first.a.x+first.a.w*0.5
+    let above = mix_test_pick(s,x,next.a.y-0.25)
+    let below = mix_test_pick(s,x,next.a.y)
+    assert above.act == act && above.n == first.n && above.id == first.id
+    assert below.act == act && below.n == next.n && below.id == next.id
+}
+
+test "mixer row seams select one menu entry and respect the scroll clip" {
+    let s = stock_fixture()
+    for pop in [MO_LAYER,MO_WAVE_A,MO_WAVE_B,MO_MOD_SOURCE,MO_MOD_TARGET] {
+        mix_open(mut s,pop,0u64)
+        mix_test_rows(s,MA_PICK)
+    }
+    mix_open(mut s,MO_INSERT,0u64)
+    s.mix.offset = 42.0
+    let q = shelf_plan(s,shelf_body(s))
+    let x = q.list.x+80.0
+    assert mix_test_pick(s,x,q.list.y-0.25).act != MA_PICK
+    mix_test_rows(s,MA_PICK)
+    mix_test_rows(s,MA_CATEGORY)
+    let track = s.song.tracks[0].clone()
+    s.song.tracks.push(Track { id: 5, ..track })
+    mix_open(mut s,MO_ROUTE,4u64)
+    mix_open(mut s,MO_OUTPUT,0u64)
+    mix_test_rows(s,MA_PICK)
+    mix_open(mut s,MO_GROUP,0u64)
+    mix_test_rows(s,MA_PICK)
+}
+
+test "preset row seams cover both axes without stealing audition or the missing last cell" {
+    let s = stock_fixture()
+    s.mix.presets.push(MixPreset { name: "Two" })
+    s.mix.presets.push(MixPreset { name: "Three" })
+    mix_open(mut s,MO_PRESETS,0u64)
+    let q = shelf_plan(s,shelf_body(s))
+    assert q.cols == 2u64
+    let x = q.list.x+q.list.w*0.5
+    let y = q.list.y+15.0
+    for i in 0u64..6u64 {
+        let hit = mix_test_pick(s,x-6.0+i.to_f32(),y)
+        assert hit.act == MA_PICK && hit.n == i/3
+    }
+    assert mix_test_pick(s,q.list.x+15.0,y).act == MA_LISTEN
+    assert mix_test_pick(s,x+80.0,y+q.height).act != MA_PICK
+}
+
+test "mixer row seams keep insert and plug-in actions distinct" {
+    let s = stock_fixture()
+    s.song.tracks[0].inserts = "[{\"kind\":\"tape\"},{\"kind\":\"delay\"}]"
+    s.tab = 1
+    mix_test_rows(s,MA_FX)
+    s.tab = 2
+    s.mix.page = 2
+    mix_test_rows(s,MA_FX_PICK)
+    s.mix.page = 3
+    s.song.tracks[0].plugins = "[{\"id\":\"abc\",\"name\":\"First\",\"kind\":\"effect\"},{\"id\":\"def\",\"name\":\"Second\",\"kind\":\"effect\"}]"
+    s.mix.rack.browse = true
+    s.mix.rack.files = ["One.clap","Two.clap"]
+    s.mix.rack.place = 1
+    mix_test_rows(s,MA_RACK_PICK)
+    mix_test_rows(s,MA_RACK_REVIEW)
+    s.mix.rack.place = 0
+    s.mix.rack.shelf = [MixDevice { id: "abc", name: "First", kind: "effect" },MixDevice { id: "def", name: "Second", kind: "effect" }]
+    mix_test_rows(s,MA_RACK_INSERT)
+}

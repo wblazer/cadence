@@ -134,7 +134,7 @@ pub fn layout(s: Studio) -> Layout {
     let top = CONTROL_HEIGHT+2.0*(if h < 420.0 { PAD } else { GUTTER })
     let status: f32 = if (h < 460.0 || w < 340.0) && !monitor_active(s) { 0.0 } else { COMPACT_HEIGHT+2.0*GAP }
     let head: f32 = if w >= 900.0 { 218.0 } else if w >= 560.0 { 164.0 } else { 64.0 }
-    let over: f32 = if h < 380.0 { 0.0 } else { 28.0 }
+    let over: f32 = if h < 380.0 { 0.0 } else { COMPACT_HEIGHT+2.0*(if h < 460.0 { GAP } else { PAD }) }
     let body = h-top-status
     let tabs: f32 = 42.0
     let panel: f32 = 0.0
@@ -304,7 +304,7 @@ fn top_plan(a: ui.Rect) -> TopPlan {
     let gap = if a.w < 400.0 { PAD } else { GROUP_GAP }
     let step = CONTROL_HEIGHT+GAP
     let tools: u64 = if a.w >= 960.0 { 3 } else if a.w >= 848.0 { 1 } else { 0 }
-    let edits = if tools == 0u64 { 0.0 } else { tools.to_f32()*step-GAP+PAD }
+    let edits = if tools == 0u64 { 0.0 } else { tools.to_f32()*step-GAP+GROUP_GAP }
     let play = step*(if a.w >= 768.0 { 6.0 } else { 4.0 })-GAP
     let clock: f32 = if a.w >= 544.0 { 244.0 } else if a.w >= 400.0 { 84.0 } else { 72.0 }
     let actions: f32 = if a.w >= 1232.0 { 244.0 } else if a.w >= 688.0 { step*3.0-GAP } else { 0.0 }
@@ -312,9 +312,9 @@ fn top_plan(a: ui.Rect) -> TopPlan {
     let right = a.w-pad-actions
     let master = right-output-(if output > 0.0 { gap } else { 0.0 })
     let latest = master-(if actions > 0.0 { gap } else { 0.0 })-play-gap-clock
-    let title = minf(latest-left-edits-gap,clamp(a.w*0.14,112.0,240.0))
-    let start = left+std.f32.floor(title)+edits+gap
-    let x = if actions == 0.0 { latest } else { clamp(std.f32.round((a.w-play-gap-clock)*0.5),start,latest) }
+    let center = std.f32.round((a.w-play-gap-clock)*0.5)
+    let x = minf(latest,maxf(center,left+96.0+edits+gap))
+    let title = minf(x-gap-edits-left,240.0)
     TopPlan {
         title: r(left,y,std.f32.floor(title),CONTROL_HEIGHT)
         transport: r(x,y,play,CONTROL_HEIGHT)
@@ -363,7 +363,7 @@ fn draw_output(mut p: Paint, s: Studio, a: ui.Rect) {
     let track = r(a.x+PAD,a.y+22.0,96.0,3.0)
     fill(mut p,track,EDGE,1.5)
     fill(mut p,r(track.x,track.y,track.w*travel(g),track.h),PEACH,1.5)
-    fill(mut p,r(track.x+track.w*0.8-0.5,track.y-3.0,1.0,2.0),MUTED)
+    unity_mark(mut p,r(track.x+track.w*travel(1.0)-1.0,track.y-2.0,2.0,track.h+4.0))
     fill(mut p,r(track.x+track.w*travel(g)-2.5,track.y-4.0,5.0,11.0),WHITE,1.5)
     hit(mut p,box,A_MASTER,"Drag or scroll to adjust volume, double-click for 0 dB")
     for i in 0u64..2u64 {
@@ -408,17 +408,18 @@ fn draw_top(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         let linked = s.song.score_path != ""
         let marker: f32 = if dirty || linked { 16.0 } else { 0.0 }
         let size = if title.w < 112.0 { LABEL_SIZE } else { TITLE_SIZE }
-        let menu = r(title.x,y,minf(title.w,std.f32.round(tw(s.song.name,size))+36.0+marker),title.h)
-        ghost_face(mut p,menu)
-        let label = r(menu.x+PAD+marker,y,menu.w-32.0-marker,menu.h)
+        title.w = minf(title.w,std.f32.round(tw(s.song.name,size))+36.0+marker)
+        ghost_face(mut p,title)
+        let label = r(title.x+PAD+marker,y,title.w-32.0-marker,title.h)
         if dirty { circle(mut p,title.x+13.0,cy,3.0,PEACH) }
         else if linked { icon(mut p,I_LINK,title.x+13.0,cy,MINT,12.0) }
         text(mut p,label,s.song.name,WHITE,size,2)
-        mix_chevron(mut p,menu.x+menu.w-GUTTER,cy,DIM)
-        hit(mut p,menu,A_MENU,"Open, save, import or rename a song")
+        mix_chevron(mut p,title.x+title.w-GUTTER,cy,DIM)
+        hit(mut p,title,A_MENU,"Open, save, import or rename a song")
     }
-    let x = title.x+title.w+PAD
+    let x = title.x+title.w+GROUP_GAP
     if plan.tools > 0u64 {
+        fill(mut p,r(x-GROUP_GAP*0.5,y+PAD,1.0,CONTROL_HEIGHT-2.0*PAD),EDGE)
         chip(mut p,r(x,y,CONTROL_HEIGHT,CONTROL_HEIGHT),A_PALETTE,I_SEARCH,"Go to a bar, track or command")
         if plan.tools == 3u64 {
             chip(mut p,r(x+step,y,CONTROL_HEIGHT,CONTROL_HEIGHT),A_UNDO,I_UNDO,if s.song.undo == "" { "Nothing to undo" } else { s.song.undo.clone() },LABEL,false,16.0,s.song.undo != "")
