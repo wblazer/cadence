@@ -61,6 +61,7 @@ pub struct Shell {
     down_x: f32 = -1.0
     down_y: f32 = -1.0
     nav: FocusStop = FocusStop {}
+    keyboard: bool = false
     palette_keys: bool = false
     marked: Vec<u64> = []
     copied: Vec<u64> = []
@@ -550,6 +551,7 @@ fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     begin(mut p,s.width,s.height)
     p.down_x = s.sh.down_x
     p.down_y = s.sh.down_y
+    p.keyboard = s.sh.keyboard
     p.mx = s.mx
     p.my = s.my
     let l = layout(s)

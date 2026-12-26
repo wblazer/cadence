@@ -170,7 +170,7 @@ fn mix_rack_text(s: Studio, c: MixCtl, at: f32) -> str {
 fn mix_rack_name(s: Studio, c: MixCtl) -> str {
     if c.kind == MC_WET { return "Mix" }
     if c.field.to_u64() >= s.mix.rack.spec.params.len() { return "" }
-    if c.kind == MC_PLUG_END { "Full motion" } else { s.mix.rack.spec.params[c.field.to_u64()].name.clone() }
+    if c.kind == MC_PLUG_END { "Full Motion" } else { s.mix.rack.spec.params[c.field.to_u64()].name.clone() }
 }
 
 fn mix_rack_op(track: u64, rack: Vec<MixPlug>) -> str { "{\"op\":\"plugin_rack\",\"track\":${track},\"plugins\":${std.json.encode<Vec<MixPlug>>(rack)}}" }

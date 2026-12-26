@@ -1,5 +1,49 @@
 namespace cadence
 
+test "Only keyboard navigation paints a focus ring" {
+    let s = Studio { width: 640.0, height: 480.0 }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    let a = r(20.0,20.0,80.0,30.0)
+    hit(mut p,a,A_HELP)
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    p.keyboard = s.sh.keyboard
+    draw_focus(mut p,s)
+    assert p.fb.quads.len() == 1u64
+    input(mut s,p,Input { kind: DOWN, x: 40.0, y: 25.0 })
+    p.keyboard = s.sh.keyboard
+    focus_ring(mut p,a)
+    assert p.fb.quads.len() == 1u64 && s.sh.nav.kind == 0u32
+}
+
+test "Compact segments ignore hover and press when disabled" {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,320.0,200.0), mx: 12.0, my: 15.0 }
+    let a = r(8.0,10.0,42.0,22.0)
+    segment_cell(mut p,a,"Auto",false,PEACH,false)
+    p.down_x = p.mx
+    p.down_y = p.my
+    segment_cell(mut p,a,"Auto",true,PEACH,false)
+    assert p.fb.quads.len() == 0u64
+    segment_cell(mut p,a,"Auto",false)
+    assert p.fb.quads.len() == 1u64
+    segment_cell(mut p,a,"Auto",true)
+    assert p.fb.quads.len() == 3u64
+}
+
+test "Track controls and automation use one name per wire key" {
+    let s = Studio {}
+    let names = ["Volume","Pan","Tone","Resonance","Morph","Motion","Width","Reverb","Delay","Trim"]
+    let lanes = roll_auto_rail(s,roll_auto_view(s,r(0.0,0.0,320.0,200.0)))
+    assert lanes.len() == 9u64 && lanes[3].a.w >= 72.0
+    for i in 0u64..10u64 {
+        let ctl = MixCtl { kind: MC_TRACK, field: i.to_u32() }
+        assert mix_name(s,ctl) == names[i]
+        if i < lanes.len() {
+            assert roll_param(i) == mix_param(ctl.field)
+            assert lanes[i].label == names[i]
+        }
+    }
+}
+
 test "Tab walks the painted controls, skips disabled actions and never changes the editor" {
     let s = Studio { tab: 2 }
     let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,640.0,480.0) }

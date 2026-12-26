@@ -318,7 +318,7 @@ pub fn mix_knob(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, x: f32, 
     mix_line(mut p,x+cx*radius*0.2,cy+sy*radius*0.2,x+cx*(radius-8.5),cy+sy*(radius-8.5),WHITE,2.0)
     text(mut p,r(x-label_w*0.5,y+d+1.0,label_w,15.0),mix_name(s,c),if auto { LILAC } else if active { WHITE } else { DIM },11.5,0,1)
     text(mut p,r(x-label_w*0.5,y+d+16.0,label_w,15.0),if auto { "Auto" } else { mix_format(s,c,v) },if auto { LILAC } else { WHITE },11.5,2,1)
-    if s.mix.focus == c && s.focus { outline(mut p,a,blend(PANEL,tint,0.55),7.0) }
+    if s.mix.focus == c && s.focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,a,tint) }
 }
 
 /// A row of dials spread evenly across one width.
@@ -343,7 +343,7 @@ pub fn mix_bar(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rec
     let vw = mix_width(shown,12.0)+8.0
     if a.w-vw > 58.0 { text(mut p,r(a.x+9.0,a.y,a.w-vw-22.0,a.h),mix_name(s,c),DIM,12.0) }
     text(mut p,r(a.x+a.w-vw-8.0,a.y,vw,a.h),shown,if auto { LILAC } else { WHITE },12.0,2,2)
-    if s.mix.focus == c && s.focus { outline(mut p,a,blend(PANEL,tint,0.55),5.0) }
+    if s.mix.focus == c && s.focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,a,tint) }
 }
 
 // ---- layout ----
@@ -459,8 +459,8 @@ fn mix_label(s: Studio) -> str {
     if s.mix.hit.act == MA_EQ { return "Precision EQ · ${eq_name(s.mix.eq_band)}" }
     if s.mix.hit.act == MA_TRIM { return "Trim sample" }
     if c.kind == MC_MASTER { return "Change master volume" }
-    if c.kind == MC_TRACK && c.field == MP_GAIN { return "Change volume" }
-    if mix_trim(c) { return "Adjust channel trim" }
+    if c.kind == MC_TRACK && c.field == MP_GAIN { return "Change Volume" }
+    if mix_trim(c) { return "Adjust Trim" }
     if c.kind == MC_SEND { return "Change send" }
     if c.kind == MC_DUCK { return "Shape sidechain" }
     if c.kind == MC_MOD { return "Change modulation" }
@@ -806,7 +806,7 @@ fn mix_module(s: Studio, c: MixCtl) -> str {
 fn mix_hint(s: Studio, h: MixHit) -> str {
     if mix_trim(h.ctl) && (h.act == MA_FADER || h.act == MA_SCRUB) {
         let value = mix_format(s,h.ctl,mix_value(s,h.ctl))
-        return "Trim  $value · After volume automation · Shift for fine · Double-click for 0 dB"
+        return "Trim  $value · After Volume automation · Shift for fine · Double-click for 0 dB"
     }
     if h.act == MA_SCRUB && stock_control(h.ctl) {
         let k = stock_spec(s,h.ctl)
@@ -828,7 +828,7 @@ fn mix_hint(s: Studio, h: MixHit) -> str {
         11 => "Mute this channel · M"
         12 => "Solo this channel · S"
         13 => "Edit insert effects"
-        14 => "Reset to unity gain"
+        14 => "Reset ${mix_name(s,h.ctl)} to 0 dB"
         15 => "Show the selected channel"
         16 => if h.n == 0u64 { "The sound itself: source, envelope, layer and color" } else if h.n == 1u64 { "Move the sound with its LFO, velocity, envelope or key" } else if h.n == 2u64 { "Built-in effects on this track or the master" } else { "CLAP and VST® 3 instruments and effects" }
         17 => if h.n == 0u64 { "Effects on the selected track" } else { "Effects on the whole song" }

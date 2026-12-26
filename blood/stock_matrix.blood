@@ -133,7 +133,7 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
     let over = !off && mix_control(p,mut h,a,MA_SCRUB,c,166.0,if choice { 1u64 } else { 0u64 })
     let active = !s.mix.drag && over || mix_busy(s,c)
     if active { fill(mut p,a,0x33333b,6.0) }
-    if focus { outline(mut p,a,blend(PANEL,tint,0.55),6.0) }
+    if focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,a,tint) }
     let align = if wide { 1u8 } else { 0u8 }
     let box = r(x,y+16.0,w,18.0)
     let pick = if !choice && !off { mix_control(p,mut h,box,MA_SCRUB,c,166.0,1u64) } else { false }

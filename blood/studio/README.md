@@ -58,9 +58,9 @@ editions keep the performances and open without a save path. Ctrl+S saves
 your own copy. **Ctrl+P → Start from a template** opens a prepared mixer
 without any performances.
 
-- Choose a voice in **Sound**. On **Mixer**, a fader on an automated channel
-  trims the whole volume ride without moving any points. Use **Route** to
-  check the trim after clearing a ride.
+- Choose a voice in **Sound**. When **Volume** is automated, the **Mixer**
+  fader adjusts **Trim** without moving any points. Use **Route** to check
+  **Trim** after clearing the Volume lane.
 - **Chains → My chains** stores stock inserts, settings, wet levels and
   bypass switches, not the instrument, automation, routing or media.
 - **Ctrl+P → Analyze mix** measures the master. Check the active strip

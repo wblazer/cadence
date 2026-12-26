@@ -341,7 +341,7 @@ fn roll_curve_name(s: Studio, k: RollCurve) -> str {
         3 => "Expression"
         4 => "Brightness"
         5 => "Pressure"
-        _ => roll_param_name(s.param)
+        _ => mix_param_name(s.param)
     }
 }
 

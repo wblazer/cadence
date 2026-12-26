@@ -21,8 +21,10 @@ fn control_radius(a: ui.Rect) -> f32 { if a.h < 28.0 { 4.0 } else { CONTROL_RADI
 
 fn control_size(a: ui.Rect) -> f32 { if a.h < 24.0 { 11.5 } else if a.h < 30.0 { 12.0 } else { 12.5 } }
 
+fn focus_ink(c: u32) -> u32 { blend(MUTED,c,0.48) }
+
 fn focus_ring(mut p: Paint, a: ui.Rect, c: u32 = PEACH) {
-    outline(mut p,inset(pixels(a),-1.0),c,control_radius(a)+1.0,1.5)
+    if p.keyboard { outline(mut p,inset(pixels(a),-1.0),focus_ink(c),control_radius(a)+1.0) }
 }
 
 fn control_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH, enabled: bool = true) {
@@ -60,17 +62,17 @@ fn toggle_face(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32) {
     text(mut p,pixels(a),label,if on { BG } else if hot(p,a) { WHITE } else { LABEL },11.5,2,1)
 }
 
-fn field_face(mut p: Paint, a: ui.Rect, focus: bool, c: u32 = PEACH) {
+fn field_face(mut p: Paint, a: ui.Rect, focus: bool) {
     let b = pixels(a)
     fill(mut p,b,WELL,control_radius(b))
-    outline(mut p,b,if focus { c } else if hot(p,a) { MUTED } else { EDGE },control_radius(b),if focus { 1.5 } else { 1.0 })
+    outline(mut p,b,if focus && p.keyboard { focus_ink(PEACH) } else if hot(p,a) { MUTED } else { EDGE },control_radius(b))
 }
 
 fn select_face(mut p: Paint, a: ui.Rect, label: str, c: u32, on: bool = false) {
     let b = pixels(a)
     let over = hot(p,a)
     let pad: f32 = if b.h < 28.0 { 7.0 } else { 10.0 }
-    field_face(mut p,b,on,c)
+    field_face(mut p,b,false)
     if over { alpha_fill(mut p,b,WHITE,if pressed(p,a) { 0.03 } else { 0.075 },control_radius(b)) }
     text(mut p,r(b.x+pad,b.y,b.w-pad-21.0,b.h),label,if on { c } else if over { WHITE } else { LABEL },control_size(b),1)
     mix_chevron(mut p,b.x+b.w-13.0,b.y+b.h*0.5,if on { c } else if over { WHITE } else { DIM })
@@ -84,14 +86,15 @@ fn segment_track(mut p: Paint, a: ui.Rect) {
 
 fn segment_cell(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32 = PEACH, enabled: bool = true) {
     let b = pixels(a)
-    let box = inset(b,2.0)
+    let box = inset(b,if b.h < 26.0 { 3.0 } else { 4.0 })
+    let radius = control_radius(b)-1.0
     let over = enabled && hot(p,a)
     let down = over && pressed(p,a)
     if on && enabled {
-        fill(mut p,box,blend(PANEL,c,if down { 0.14 } else if over { 0.29 } else { 0.20 }),control_radius(box))
-        outline(mut p,box,blend(PANEL,c,if over { 0.65 } else { 0.42 }),control_radius(box))
-    } else if over { fill(mut p,box,if down { RAISED } else { HOVER },control_radius(box)) }
-    text(mut p,box,label,if !enabled { MUTED } else if on { c } else if over { WHITE } else { 0xbdbdc9 },control_size(b),if on { 2 } else { 1 },1)
+        fill(mut p,box,blend(PANEL,c,if down { 0.14 } else if over { 0.29 } else { 0.20 }),radius)
+        outline(mut p,box,blend(PANEL,c,if over { 0.65 } else { 0.42 }),radius)
+    } else if over { fill(mut p,box,if down { RAISED } else { HOVER },radius) }
+    text(mut p,inset(b,2.0),label,if !enabled { MUTED } else if on { c } else if over { WHITE } else { 0xbdbdc9 },control_size(b),if on { 2 } else { 1 },1)
 }
 
 fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) {

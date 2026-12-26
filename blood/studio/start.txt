@@ -15,7 +15,7 @@ press Enter. Space plays or pauses. Ctrl+S saves your own copy.
 For a new session, press Ctrl+P and choose Start from a template.
 
 Use Sound to change an instrument and Mixer to adjust levels and inserts.
-On a channel with a volume curve the fader trims the whole ride. Ctrl+P
+When Volume is automated, the fader adjusts Trim for the whole ride. Ctrl+P
 then Analyze mix checks loudness and true peak. Ctrl+Shift+Z redoes.
 Mixer → Monitor lets you check Mono, Sides or Small without changing
 the export. Select Stereo to return to the full mix.

@@ -605,7 +605,7 @@ fn mix_quiet(s: Studio, i: u64) -> str {
     if s.song.master <= 0.0 { return "Master volume is at zero. Raise it in the mixer to hear sounds." }
     if t.muted { return "This track is muted. Switch off M to hear it." }
     if i < s.mix.heard.len() && !s.mix.heard[i] { return "Check solo and mute on this track and its output bus." }
-    if mix_at(t,MixPatch {},MP_GAIN,s.live.beat) <= 0.0 { return "Track volume is at zero here. Check the mixer or automation." }
+    if mix_at(t,MixPatch {},MP_GAIN,s.live.beat) <= 0.0 { return "Volume is at zero here. Check Mixer or Automation." }
     if t.trim_db <= -90.0 { return "Trim is at −∞ dB. Raise it in Route." }
     ""
 }

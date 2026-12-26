@@ -123,7 +123,7 @@ priv fn ideas_order(p: IdeasSong, order: Vec<IdeasBlock>) -> (f64,f64) fails { I
         length += b.beats
     }
     ideas_require(length >= 0.25 && length <= 16384.0,"Keep the song within 0.25–16384 beats.")?
-    ideas_require(music,"Nothing would play. Check the sections, mute, solo and gain.")?
+    ideas_require(music,"Nothing would play. Check the sections, Mute, Solo and Volume.")?
     (length,if changed < 0.0 { length } else { changed })
 }
 

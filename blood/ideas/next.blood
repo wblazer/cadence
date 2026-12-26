@@ -217,7 +217,7 @@ priv fn ideas_next(clock: str, p: IdeasSong, s: IdeasStyle, audible: Vec<bool>, 
         ideas_append(mut plan,p.swing,t.id,title,mut notes)
         parts += 1
     }
-    ideas_require(parts > 0,"No audible parts to develop. Check the selection, mute, solo and gain.")?
+    ideas_require(parts > 0,"No audible parts to develop. Check the selection, Mute, Solo and Volume.")?
     if p.looping { ideas_loop(p,mut plan,if to.start == span.end { span.start } else { to.start },to.end) }
     let plural = if parts == 1 { "" } else { "s" }
     plan.summary = "${ideas_span_name(clock,span)} → ${ideas_span_name(clock,to)} · $title · $parts part$plural"

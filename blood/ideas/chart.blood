@@ -208,7 +208,7 @@ priv fn ideas_chart(p: IdeasSong, clock: str, command: str) -> str fails { Ideas
         blocks.push(move b)
         start = end
     }
-    ideas_require(!sections.is_empty() && !sections[peak].layers.is_empty(),"Add a phrase first, or check mute, solo and gain.")?
+    ideas_require(!sections.is_empty() && !sections[peak].layers.is_empty(),"Add a phrase first, or check Mute, Solo and Volume.")?
     let arc = short && count >= 1 && count <= 2 && music
     let shape = "Reprise"
     let suggested: Vec<str> = []

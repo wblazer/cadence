@@ -54,17 +54,17 @@ priv fn agent_patch_schema(params: str) -> str {
         "\"wave_b\":{\"enum\":$waves,\"description\":\"Oscillator B for synth and lead; default triangle.\"}",
         "\"detune\":{\"type\":\"number\",\"minimum\":-100,\"maximum\":100,\"description\":\"Oscillator B offset in cents; default 7.\"}",
         "\"interval\":$semis\"Oscillator B offset in semitones; default 0.\"}",
-        "\"morph\":$unit,\"description\":\"Timbre blend per voice; default 0.3. Automatable.\"}",
+        "\"morph\":$unit,\"description\":\"Morph: timbre blend per voice; default 0.3. Automatable.\"}",
         "\"fm\":$unit,\"description\":\"Phase modulation depth; default 0.08.\"}",
-        "\"tone\":$unit,\"description\":\"Brightness; default 0.65. Automatable.\"}",
-        "\"resonance\":$unit,\"description\":\"Filter resonance; default 0.12. Automatable.\"}",
-        "\"motion\":$unit,\"description\":\"LFO movement depth; default 0.15. Automatable.\"}",
-        "\"width\":$unit,\"description\":\"Stereo width; default 0.35. Automatable.\"}",
+        "\"tone\":$unit,\"description\":\"Tone: brightness; default 0.65. Automatable.\"}",
+        "\"resonance\":$unit,\"description\":\"Resonance: filter emphasis; default 0.12. Automatable.\"}",
+        "\"motion\":$unit,\"description\":\"Motion: LFO movement depth; default 0.15. Automatable.\"}",
+        "\"width\":$unit,\"description\":\"Width: stereo spread; default 0.35. Automatable.\"}",
         "\"attack\":{\"type\":\"number\",\"minimum\":0,\"maximum\":10,\"description\":\"Seconds; default 0.004.\"}",
         "\"decay\":$seconds\"Seconds; default 0.35.\"}",
         "\"sustain\":$unit,\"description\":\"Level; default 0.6.\"}",
         "\"release\":$seconds\"Seconds; default 0.32.\"}",
-        "\"lfo_rate\":{\"type\":\"number\",\"minimum\":0.01,\"maximum\":30,\"description\":\"Hz; default 2. Drives motion and lfo mods.\"}",
+        "\"lfo_rate\":{\"type\":\"number\",\"minimum\":0.01,\"maximum\":30,\"description\":\"Hz; default 2. Drives Motion and LFO modulation.\"}",
         "\"mods\":{\"type\":\"array\",\"maxItems\":8,\"items\":$modulation,\"description\":\"Replaces the whole modulation list; [] clears.\"}",
         "\"sample_source\":{\"type\":\"integer\",\"minimum\":1,\"description\":\"For sampler or chop: audio source ID from this track, not clip ID. Omit for an embedded sample.\"}",
         "\"sample_start\":$unit,\"description\":\"Key sample trim start, below sample_end.\"}",
@@ -110,12 +110,12 @@ fn agent_mix_schema(op: str, key: str, fallback: str) -> str {
         if key == "send_pre" { return "{\"type\":\"boolean\",\"default\":false,\"description\":\"With return_fx: seeded sends tap pre-fader.\"}" }
     }
     if op == "send" && key == "db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12}" }
-    if op == "track" && key == "trim_db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12,\"description\":\"Post-fader offset on a track or bus, including an automated fader. Set 0 for unity, -90 for silence. Pre sends and keys unaffected.\"}" }
-    if op == "track" && key == "gain" { return "{\"type\":\"number\",\"minimum\":0,\"maximum\":2,\"description\":\"Static linear amplitude. A gain lane overrides this; use trim_db to offset the lane.\"}" }
+    if op == "track" && key == "trim_db" { return "{\"type\":\"number\",\"minimum\":-90,\"maximum\":12,\"description\":\"Trim: post-fader offset on a track or bus, including an automated fader. Set 0 for unity, -90 for silence. Pre sends and keys unaffected.\"}" }
+    if op == "track" && key == "gain" { return "{\"type\":\"number\",\"minimum\":0,\"maximum\":2,\"description\":\"Volume: static linear amplitude. Volume automation overrides this; use Trim (trim_db) to offset the lane.\"}" }
     if op == "track" || op == "master" {
         if key == "gain" { return "{\"type\":\"number\",\"minimum\":0,\"maximum\":2,\"description\":\"Linear amplitude\"}" }
-        if key == "pan" { return "{\"type\":\"number\",\"minimum\":-1,\"maximum\":1}" }
-        if key == "reverb" || key == "delay" { return unit }
+        if key == "pan" { return "{\"type\":\"number\",\"minimum\":-1,\"maximum\":1,\"description\":\"Pan: −1 left, 0 center, 1 right.\"}" }
+        if key == "reverb" || key == "delay" { return j_set(unit,"description",j_quote("${track_control_name(key)} send amount.")) }
     }
     fallback.clone()
 }

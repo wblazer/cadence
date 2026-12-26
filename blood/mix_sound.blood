@@ -417,7 +417,7 @@ fn mix_mod_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
     if n < 8u64 { mix_chip(mut p,mut h,r(list.x+list.w-100.0,list.y+1.0,100.0,28.0),"Add route",MA_MOD_ADD) }
     if n == 0u64 {
         text(mut p,r(list.x,list.y+46.0,list.w,20.0),"Give each note a different shape",WHITE,14.0,2)
-        text(mut p,r(list.x,list.y+70.0,list.w,18.0),"Route velocity to tone, or move pitch and pan with the LFO.",DIM,12.0)
+        text(mut p,r(list.x,list.y+70.0,list.w,18.0),"Route velocity to Tone, or move pitch and Pan with the LFO.",DIM,12.0)
         text(mut p,r(list.x,list.y+89.0,list.w,18.0),"A negative amount inverts the motion.",DIM,12.0)
     }
     let w = (list.w-24.0-38.0-12.0)/3.0

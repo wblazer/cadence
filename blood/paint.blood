@@ -17,6 +17,7 @@ pub struct Paint {
     clip: ui.Rect
     overlay: bool = false
     picking: bool = false
+    keyboard: bool = false
     mx: f32 = 0.0
     my: f32 = 0.0
     down_x: f32 = -1.0

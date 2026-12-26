@@ -272,8 +272,7 @@ fn midi_learn_page(mut p: Paint, s: Studio, a: ui.Rect) {
         let m = maps[i]
         let t = mix_find(s,m.track)
         if t == s.song.tracks.len() { continue }
-        let label = m.param.clone()
-        for k in 0u32..9u32 { if mix_param(k) == m.param { label = mix_name(s,MixCtl { kind: MC_TRACK, track: m.track, field: k }); break } }
+        let label = mix_param_name(m.param)
         let name = "${label} · ${s.song.tracks[t].name}"
         fill(mut p,r(x,row,w,1.0),RULE)
         text(mut p,r(x,row,96.0,34.0),"Ch ${m.channel} · CC ${m.cc}",MINT,11.5,2)

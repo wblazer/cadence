@@ -7,12 +7,6 @@ fn roll_param(i: u64) -> str {
     match i { 0 => "gain", 1 => "pan", 2 => "tone", 3 => "resonance", 4 => "morph", 5 => "motion", 6 => "width", 7 => "reverb", _ => "delay" }
 }
 
-fn roll_param_name(param: str) -> str {
-    if param == "gain" { "Volume" } else if param == "pan" { "Pan" } else if param == "tone" { "Tone" }
-    else if param == "resonance" { "Resonance" } else if param == "morph" { "Morph" } else if param == "motion" { "Motion" }
-    else if param == "width" { "Width" } else if param == "reverb" { "Reverb" } else { "Delay" }
-}
-
 fn roll_auto_view(s: Studio, a: ui.Rect) -> RollAuto {
     let rail = if a.w < 600.0 { 132.0 } else { clamp(s.header,160.0,230.0) }
     let x = a.x + rail
@@ -40,14 +34,21 @@ fn roll_auto_curve(v: RollAuto) -> RollCurve {
 
 fn roll_auto_rail(s: Studio, v: RollAuto) -> Vec<RollButton> {
     let out: Vec<RollButton> = []
-    let w = (v.rail.w - 24.0) * 0.5
+    let compact = v.rail.w < 160.0
+    let pad: f32 = if compact { 4.0 } else { 10.0 }
+    let gap: f32 = if compact { 2.0 } else { 4.0 }
+    let room_w = v.rail.w - pad * 2.0 - gap
+    let right = maxf(72.0,room_w * 0.5)
+    let left = room_w - right
     let room = clamp((v.rail.h - 46.0) / 5.0,20.0,30.0)
     for i in 0u64..9u64 {
         let param = roll_param(i)
+        let second = i % 2u64 == 1u64
+        let x = v.rail.x + pad + if second { left + gap } else { 0.0 }
         out.push(RollButton {
             id: 100u32 + i.to_u32()
-            a: r(v.rail.x + 10.0 + (i % 2u64).to_f32() * (w + 4.0),v.rail.y + 38.0 + (i / 2u64).to_f32() * room,w,room - 3.0)
-            label: roll_param_name(param), on: s.param == param
+            a: r(x,v.rail.y + 38.0 + (i / 2u64).to_f32() * room,if second { right } else { left },room - 3.0)
+            label: mix_param_name(param), on: s.param == param
         })
     }
     out
@@ -166,7 +167,7 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     }
     let count = roll_curve_points(s,k).len()
     let state = if count == 0u64 { "no automation yet" } else { "${count} ${if count == 1u64 { "point" } else { "points" }}" }
-    text(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),"${roll_param_name(s.param)} · ${state}",DIM,12.5)
+    text(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),"${mix_param_name(s.param)} · ${state}",DIM,12.5)
     let head = v.graph.x + (play_beat(s) - v.start) / v.span * v.graph.w
     if head >= v.graph.x && head < v.graph.x + v.graph.w {
         fill(mut p,r(head - 0.75,v.ruler.y + 12.0,1.5,v.scroll.y - v.ruler.y - 12.0),WHITE)

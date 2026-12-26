@@ -135,7 +135,7 @@ fn mix_fader(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect,
     fill(mut p,r(x-16.0,y-9.0,32.0,17.0),if active { 0x7a7a86 } else { 0x5e5e69 },4.0)
     fill(mut p,r(x-15.0,y-1.0,30.0,8.0),if active { 0x5e5e69 } else { 0x484851 },3.0)
     fill(mut p,r(x-13.0,y-1.0,26.0,2.0),shade,1.0)
-    if s.mix.focus == c && s.focus { outline(mut p,r(x-19.0,y-11.0,38.0,21.0),shade,6.0) }
+    if s.mix.focus == c && s.focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,r(x-19.0,y-11.0,38.0,21.0),shade) }
 }
 
 fn mix_pan(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32) {

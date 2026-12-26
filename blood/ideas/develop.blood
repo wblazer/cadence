@@ -74,7 +74,7 @@ priv fn ideas_source(p: IdeasSong, clock: str, audible: Vec<bool>, clip: u64, an
         span = IdeasSpan { start: c.start, end: c.start+c.length }
         if answer {
             ideas_require(c.audio == "null","Choose a MIDI phrase to answer, not an audio clip")?
-            ideas_require(!c.muted && audible[i] && ideas_gain_up(p.tracks[i],span),"Unmute the call and check solo and gain before answering")?
+            ideas_require(!c.muted && audible[i] && ideas_gain_up(p.tracks[i],span),"Unmute the call and check Solo and Volume before answering")?
         }
     }
     ideas_require(ideas_beats(span) >= 0.25,"Choose at least a sixteenth note (¼ beat)")?

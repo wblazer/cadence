@@ -96,7 +96,7 @@ priv fn ideas_automate(mut edits: Vec<str>, t: IdeasTrack, runs: Vec<IdeasRun>) 
                 line.push(IdeasPoint { beat: r.start+(point.beat-r.from), value: point.value })
             }
             line.push(IdeasPoint { beat: r.end, value: ideas_value(lane.points,r.to) })
-            ideas_require(line.len() <= 4096,"Too much ${lane.param} automation on ${t.name}. Try fewer sections.")?
+            ideas_require(line.len() <= 4096,"Too much ${track_control_name(lane.param)} automation on ${t.name}. Try fewer sections.")?
         }
         for i in 1u64..line.len() {
             ideas_require(line[i-1].beat < line[i].beat,"A cut collides with automation on ${t.name}. Move the boundary.")?

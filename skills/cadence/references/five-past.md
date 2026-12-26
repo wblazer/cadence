@@ -30,7 +30,7 @@ Read the live score; don’t use these numbers on another phrase. Measure beats 
 }
 ```
 
-**Part.** `track` gain 0.75, pan 0.24, reverb 0.16, delay 0. `add_clip` **Five Past** matching the source span. Echo lead attacks at 3.5, 4, 12, 12.75 and 13, each +2.5 beats and +12 semitones. Make each note 0.18 beats. Expected `[start,pitch,velocity]` rows, to expand into note objects:
+**Part.** `track`: Volume (`gain`) 0.75, Pan (`pan`) 0.24, Reverb (`reverb`) 0.16, Delay (`delay`) 0. `add_clip` **Five Past** matching the source span. Echo lead attacks at 3.5, 4, 12, 12.75 and 13, each +2.5 beats and +12 semitones. Make each note 0.18 beats. Expected `[start,pitch,velocity]` rows, to expand into note objects:
 
 ```json
 [[6,82,0.51],[6.5,84,0.42],[14.5,80,0.54],[15.25,79,0.38],[15.5,77,0.47]]

@@ -413,23 +413,28 @@ pub fn mix_format(s: Studio, c: MixCtl, v: f32) -> str {
 
 fn mix_time(v: f32) -> str { if v < 1.0 { "${mix_fixed(v*1000.0,0)} ms" } else { "${mix_fixed(v,2)} s" } }
 
+fn mix_param_name(param: str) -> str {
+    match param {
+        "gain" => "Volume"
+        "pan" => "Pan"
+        "tone" => "Tone"
+        "resonance" => "Resonance"
+        "morph" => "Morph"
+        "motion" => "Motion"
+        "width" => "Width"
+        "reverb" => "Reverb"
+        "delay" => "Delay"
+        "trim_db" => "Trim"
+        _ => param.clone()
+    }
+}
+
 pub fn mix_name(s: Studio, c: MixCtl) -> str {
     if stock_control(c) { return stock_spec(s,c).name.clone() }
     if c.kind >= MC_PLUG { return mix_rack_name(s,c) }
     match c.kind {
         1 => "Master"
-        2 => match c.field {
-            0 => "Volume"
-            1 => "Pan"
-            2 => "Tone"
-            3 => "Reso"
-            4 => "Morph"
-            5 => "Motion"
-            6 => "Width"
-            7 => "Space"
-            9 => "Trim"
-            _ => "Delay"
-        }
+        2 => mix_param_name(mix_param(c.field))
         3 => match c.field {
             0 => "Attack"
             1 => "Decay"

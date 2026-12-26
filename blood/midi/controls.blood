@@ -65,14 +65,15 @@ priv fn midi_learn(mut h: Host, channel: u64, cc: u8, raw: u64) needs { HostIO }
     let edit = j_set(link,"op","\"midi_learn\"")
     let next = model_edit(h.project,h.next_id,"[$edit]")
     if next.error != "" { host_report(mut h,next); return }
-    let result = host_commit(mut h,next.data,"Learn CC $cc · $param")
+    let name = track_control_name(param)
+    let result = host_commit(mut h,next.data,"Learn CC $cc · $name")
     if result.error != "" { host_report(mut h,result); return }
     midi_sync(mut h)
     let p = midi_position(h.project,link,source)
     p.previous = raw
     h.midi.controls = MidiControls {}
     h.midi.controls.positions.push(p)
-    h.midi.activity = "Ch $channel · CC $cc → $param"
+    h.midi.activity = "Ch $channel · CC $cc → $name"
 }
 
 fn midi_control(mut h: Host, channel: u64, cc: u8, value: u8) -> bool needs { HostIO } {
@@ -104,9 +105,9 @@ fn midi_control(mut h: Host, channel: u64, cc: u8, value: u8) -> bool needs { Ho
     if p.pending || crosses || (raw <= target+1 && target <= raw+1) {
         p.pending = true
         h.midi.controls.pending = true
-        h.midi.activity = "CC $cc · ${p.param} $raw"
+        h.midi.activity = "CC $cc · ${track_control_name(p.param)} $raw"
     } else {
-        h.midi.activity = "CC $cc · Pick up ${p.param} at $target (now $raw)"
+        h.midi.activity = "CC $cc · Pick up ${track_control_name(p.param)} at $target (now $raw)"
     }
     h.midi.controls.positions[i] = move p
     true

@@ -21,6 +21,19 @@ Scroll over clips to move in time or over names to move through tracks.
 to zoom to it. With the arrangement focused, **0** fits the whole song or
 returns to your previous view. In the piano roll or Grid it fits that editor.
 
+## Track controls
+
+The dials beside the piano roll control the **track**, not just the selected
+clip. For example, turn **Reverb** there or in **Mixer** to send more of the
+track to the reverb. To change it over time, draw on the **Reverb** lane in
+**Automation**. A lane replaces the fixed setting until you clear it.
+
+The nine lanes are **Volume**, **Pan**, **Tone**, **Resonance**, **Morph**,
+**Motion**, **Width**, **Reverb** and **Delay**. In Mixer, the horizontal
+slider under each track name is **Pan**: `L` means left, `R` means right.
+When **Volume** is automated, the fader adjusts **Trim** instead. This raises
+or lowers the whole track without moving any points.
+
 ## Make a change
 
 - Double-click an empty lane to make a clip. Draw notes in the piano roll.

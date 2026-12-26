@@ -1118,7 +1118,8 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
     if e.kind == DOWN && e.button == 0u32 { s.sh.down_x = e.x; s.sh.down_y = e.y }
     if e.kind == UP || e.kind == CANCEL { s.sh.down_x = -1.0; s.sh.down_y = -1.0 }
     if e.kind == CANCEL && !s.dev.midi.open { s.dev.open = false }
-    if e.kind == DOWN || e.kind == CANCEL { s.sh.nav = FocusStop {} }
+    if e.kind == DOWN || e.kind == CANCEL { s.sh.nav = FocusStop {}; s.sh.keyboard = false }
+    if e.kind == KEY { s.sh.keyboard = true }
     if e.kind == KEY && focus_key(mut s,p,l,e) { return }
     if e.kind == VIEW { agent_view(mut s,l); return }
     if e.kind == KEY_UP && keys_input(mut s,e) { return }

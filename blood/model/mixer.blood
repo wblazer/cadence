@@ -69,6 +69,10 @@ priv fn model_words(text: str) -> str {
     out
 }
 
+fn track_control_name(param: str) -> str {
+    if param == "gain" { "Volume" } else if param == "trim_db" { "Trim" } else { model_words(param) }
+}
+
 priv fn model_bus(mut doc: ModelDoc, mut ids: ModelIds, edit: str) fails { ModelError } {
     let members = model_selection(j_get(edit,"tracks"))?
     let wet = model_some(edit,"return_fx")
