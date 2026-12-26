@@ -134,7 +134,7 @@ fn stock_curve_compact(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) 
     mix_chip(mut p,mut h,r(bar.x,bar.y,84.0,bar.h),"‹ Controls",MA_CURVE)
 
     let tabs = if count > 1u64 { minf(bar.w-90.0,109.0*count.to_f32()) } else { 0.0 }
-    if bar.w-tabs > 170.0 { text_pair(mut p,r(bar.x+96.0,bar.y,bar.w-102.0-tabs,bar.h),"${s.mix.fx+1}",stock_name(s,e.kind),MUTED,if e.bypass { MUTED } else { WHITE },12.5,2,0,2) }
+    if bar.w-tabs > 170.0 { text_pair(mut p,r(bar.x+96.0,bar.y,bar.w-102.0-tabs,bar.h),"${s.mix.fx+1}",stock_name(s,e.kind),MUTED,if e.bypass { MUTED } else { WHITE },LABEL_SIZE,2,0,2) }
     if count > 1u64 { stock_lane_tabs(mut p,mut h,s,e,r(bar.x+bar.w-tabs,bar.y,tabs,bar.h)) }
     stock_curve(mut p,mut h,s,id,s.mix.fx,e,r(bar.x,a.y+35.0,bar.w,a.h-37.0),true)
 }

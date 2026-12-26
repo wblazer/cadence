@@ -84,10 +84,10 @@ pub const T_SCAN: u32 = 35
 
 const TAKES_NUDGES: [f64; 4] = [-10.0,-1.0,1.0,10.0]
 
-pub fn takes_tint(lane: u64) -> u32 { if lane == 0u64 { 0xb4b8cd } else { color(lane-1) } }
+pub fn takes_tint(lane: u64) -> u32 { if lane == 0u64 { DIM } else { color(lane-1) } }
 
 fn takes_item(id: u32, label: str, tip: str, look: u32 = 0, on: bool = false, tint: u32 = 0, sign: u32 = 0, arg: u64 = 0, wide: f32 = 0.0) -> TakesItem {
-    let w = if wide > 0.0 { wide } else if label == "" { 32.0 } else { tw(label,12.5)+22.0+(if sign != 0u32 { 20.0 } else { 0.0 }) }
+    let w = if wide > 0.0 { wide } else if label == "" { 32.0 } else { tw(label,LABEL_SIZE)+22.0+(if sign != 0u32 { 20.0 } else { 0.0 }) }
     TakesItem { id, arg, label: label.clone(), tip: tip.clone(), look, icon: sign, on, tint, a: r(0.0,0.0,w,0.0) }
 }
 
@@ -241,7 +241,7 @@ fn takes_plan(s: Studio, a: ui.Rect) -> TakesPlan {
         let port = s.dev.state.audio.input.selected ?? "System default"
         let go: Vec<TakesItem> = [
             TakesItem { keys: "Esc", ..takes_item(T_BACK,"Back","Back to the takes") },
-            takes_item(T_MIC,if tiny { "" } else { port },"Microphone: ${port}. Click to choose another",if tiny { TAKES_LOOK_ICON } else { TAKES_LOOK_BUTTON },false,0,I_SAMPLE,0,if tiny { 32.0 } else { minf(tw(port,12.5)+42.0,if small { 150.0 } else { 250.0 }) }),
+            takes_item(T_MIC,if tiny { "" } else { port },"Microphone: ${port}. Click to choose another",if tiny { TAKES_LOOK_ICON } else { TAKES_LOOK_BUTTON },false,0,I_SAMPLE,0,if tiny { 32.0 } else { minf(tw(port,LABEL_SIZE)+42.0,if small { 150.0 } else { 250.0 }) }),
             TakesItem { keys: "Enter", ..takes_item(T_START,"Start recording","Opens the microphone now and records over the mark",TAKES_LOOK_STOP,false,0,I_RECORD) },
         ]
         f = takes_row(mut foot,go,1,x,f,w,h+4.0,gap)
@@ -397,7 +397,7 @@ fn takes_ruler(mut p: Paint, s: Studio, v: TakesPlan) {
     let a = v.ruler
     let old = p.clip
     p.clip = intersect(old,a)
-    fill(mut p,a,0x17171c,4.0)
+    fill(mut p,a,BG,SMALL_RADIUS)
     let (m0,m1) = takes_mark(s)
     let x0 = takes_x(s,v,m0)
     let x1 = takes_x(s,v,m1)
@@ -410,25 +410,25 @@ fn takes_ruler(mut p: Paint, s: Studio, v: TakesPlan) {
     while b.start < end-0.001 {
         let x = takes_x(s,v,b.start.to_f64())
         let next = next_bar(s.song,b)
-        fill(mut p,r(x,a.y+a.h-9.0,1.0,9.0),0x6b6a76)
-        if x-last > 30.0 { text(mut p,r(x+5.0,a.y,40.0,a.h-3.0),"${b.index+1u64}",WHITE,11.5,2); last = x }
+        fill(mut p,r(x,a.y+a.h-9.0,1.0,9.0),OFF_INK)
+        if x-last > 30.0 { text(mut p,r(x+5.0,a.y,40.0,a.h-3.0),"${b.index+1u64}",WHITE,CAPTION_SIZE,2); last = x }
         let unit = 4.0/b.denominator.to_f32()
         if unit*per > 9.0 {
             let k = b.start+unit
-            while k < next.start-0.001 && k < end { fill(mut p,r(takes_x(s,v,k.to_f64()),a.y+a.h-5.0,1.0,5.0),0x4b4b56); k += unit }
+            while k < next.start-0.001 && k < end { fill(mut p,r(takes_x(s,v,k.to_f64()),a.y+a.h-5.0,1.0,5.0),EDGE); k += unit }
         }
         if next.start <= b.start { break }
         b = next
     }
     fill(mut p,r(x0,a.y,x1-x0,2.0),PEACH)
-    for x in [x0,x1-3.0] { fill(mut p,r(x,a.y,3.0,a.h),if over { 0xffbd9d } else { PEACH },1.0) }
+    for x in [x0,x1-3.0] { fill(mut p,r(x,a.y,3.0,a.h),if over { blend(PEACH,WHITE,0.3) } else { PEACH },1.0) }
     p.clip = old
 }
 
 fn takes_lane_row(mut p: Paint, s: Studio, v: TakesPlan, parts: Vec<TakesPart>, arg: u64, box: ui.Rect) {
     let old = p.clip
     p.clip = intersect(old,box)
-    fill(mut p,box,0x18181e,5.0)
+    fill(mut p,box,BG,CONTROL_RADIUS)
     let g = s.takes.g
     let comp = arg == 0u64
     let shift = if g.kind == TAKES_G_SLIDE && g.moved { g.to-g.from } else { 0.0 }
@@ -448,9 +448,9 @@ fn takes_lane_row(mut p: Paint, s: Studio, v: TakesPlan, parts: Vec<TakesPart>, 
                     fill(mut p,r(px,box.y,pw,2.0),c)
                 }
                 if l.peaks is .Some(peaks) { takes_wave(mut p,s,v,peaks,(span.0+moved,span.1+moved),span.0+moved,span.1+moved,box,c,if own == 0u64 { 0.75 } else { 0.92 }) }
-                else { text(mut p,r(x+10.0,box.y,box.w,box.h),"This recording's file is missing",RED,12.0,1) }
-            } else { text(mut p,r(box.x+10.0,box.y,box.w-20.0,box.h),"Outside this clip's trim",MUTED,12.0,1) }
-        } else { text(mut p,r(box.x+10.0,box.y,box.w-20.0,box.h),"Loading…",MUTED,12.0,1) }
+                else { text(mut p,r(x+10.0,box.y,box.w,box.h),"This recording's file is missing",RED,DENSE_SIZE,1) }
+            } else { text(mut p,r(box.x+10.0,box.y,box.w-20.0,box.h),"Outside this clip's trim",MUTED,DENSE_SIZE,1) }
+        } else { text(mut p,r(box.x+10.0,box.y,box.w-20.0,box.h),"Loading…",MUTED,DENSE_SIZE,1) }
     } else {
         for i in 0u64..parts.len() {
             let q = parts[i]
@@ -465,8 +465,8 @@ fn takes_lane_row(mut p: Paint, s: Studio, v: TakesPlan, parts: Vec<TakesPart>, 
             }
             if w > 26.0 && box.h > 40.0 && s.takes.sheet.lane_count > 0u64 {
                 let name = if q.lane == 0u64 { "Lead" } else { "${q.lane}" }
-                let tag = r(x+6.0,box.y+5.0,tw(name,11.0)+10.0,16.0)
-                if tag.w < w-8.0 { fill(mut p,tag,blend(0x18181e,c,0.3),4.0); text(mut p,tag,name,WHITE,11.0,2,1) }
+                let tag = r(x+6.0,box.y+5.0,tw(name,CAPTION_SIZE)+10.0,16.0)
+                if tag.w < w-8.0 { fill(mut p,tag,blend(BG,c,0.3),SMALL_RADIUS); text(mut p,tag,name,WHITE,CAPTION_SIZE,2,1) }
             }
         }
         let grip: Option<u64> = .None
@@ -482,14 +482,14 @@ fn takes_lane_row(mut p: Paint, s: Studio, v: TakesPlan, parts: Vec<TakesPart>, 
     let (m0,m1) = takes_mark(s)
     let x0 = takes_x(s,v,m0)
     let x1 = takes_x(s,v,m1)
-    alpha_fill(mut p,r(box.x,box.y,x0-box.x,box.h),0x202026,0.62)
-    alpha_fill(mut p,r(x1,box.y,box.x+box.w-x1,box.h),0x202026,0.62)
+    alpha_fill(mut p,r(box.x,box.y,x0-box.x,box.h),PANEL,0.62)
+    alpha_fill(mut p,r(x1,box.y,box.x+box.w-x1,box.h),PANEL,0.62)
     alpha_fill(mut p,r(x0,box.y,1.0,box.h),PEACH,0.8)
     alpha_fill(mut p,r(x1-1.0,box.y,1.0,box.h),PEACH,0.8)
     if g.kind == TAKES_G_PAINT && g.moved && g.lane == own && !comp {
         let a = takes_x(s,v,takes_low(g.from,g.to))
         let b = takes_x(s,v,takes_high(g.from,g.to))
-        outline(mut p,r(a,box.y+1.0,maxf(2.0,b-a),box.h-2.0),WHITE,3.0,1.5)
+        outline(mut p,r(a,box.y+1.0,maxf(2.0,b-a),box.h-2.0),WHITE,SMALL_RADIUS,1.5)
     }
     p.clip = old
 }
@@ -501,7 +501,7 @@ fn takes_label(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let chosen = q.arg > 0u64 && s.takes.sheet.selected == own && s.takes.sheet.lane_count > 0u64
     let target = takes_target(q,v.lanes)
     let over = hot(p,target) && !q.off
-    fill(mut p,q.a,state_color(p,target,blend(0x1b1b21,c,if live { 0.34 } else if chosen { 0.24 } else { 0.05 }),over),6.0)
+    fill(mut p,q.a,state_color(p,target,blend(CANVAS,c,if live { 0.34 } else if chosen { 0.24 } else { 0.05 }),over),CONTROL_RADIUS)
     if chosen { fill(mut p,r(q.a.x,q.a.y+5.0,3.0,q.a.h-10.0),c,1.5) }
     let ix = q.a.x+(if v.small { 14.0 } else { 20.0 })
     let two = q.a.h >= 44.0 && !v.small
@@ -515,7 +515,7 @@ fn takes_label(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     if two {
         let parts = s.takes.sheet.regions
         let words = if q.arg == 0u64 { let n = takes_count(parts,.None); if n == 0u64 { "All lead so far" } else { takes_phrases(n) } } else if q.arg == 1u64 { s.takes.sheet.name.clone() } else { let n = takes_count(parts,.Some(own)); if n == 0u64 { "Not used yet" } else { takes_phrases(n) } }
-        text(mut p,r(tx,y+18.0,q.a.x+q.a.w-tx-4.0,18.0),words,DIM,11.5,1)
+        text(mut p,r(tx,y+18.0,q.a.x+q.a.w-tx-4.0,18.0),words,DIM,CAPTION_SIZE,1)
     }
 }
 
@@ -531,15 +531,15 @@ fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
             p.clip = intersect(old,v.lanes)
             row_fill(mut p,q.a,q.on,MINT,over)
             icon(mut p,I_SAMPLE,q.a.x+20.0,q.a.y+q.a.h*0.5,if q.on { MINT } else { DIM },13.0)
-            text(mut p,r(q.a.x+40.0,q.a.y,q.a.w-50.0,q.a.h),q.label,if q.on { MINT } else { WHITE },13.0,if q.on { 2 } else { 1 })
+            text(mut p,r(q.a.x+40.0,q.a.y,q.a.w-50.0,q.a.h),q.label,if q.on { MINT } else { WHITE },LABEL_SIZE,if q.on { 2 } else { 1 })
             p.clip = old
             return
         }
         TAKES_LOOK_TEXT => { text(mut p,q.a,q.label,if q.tint != 0u32 { q.tint } else { DIM },if v.small { 12.0 } else { 13.0 },2); return }
-        TAKES_LOOK_VALUE => { field_face(mut p,q.a,false); text(mut p,q.a,q.label,WHITE,12.0,1,1); return }
+        TAKES_LOOK_VALUE => { field_face(mut p,q.a,false); text(mut p,q.a,q.label,WHITE,DENSE_SIZE,1,1); return }
         TAKES_LOOK_ICON => {
             if !q.off { ghost_face(mut p,q.a) }
-            icon(mut p,q.icon,q.a.x+q.a.w*0.5,q.a.y+q.a.h*0.5,if q.off { 0x55545f } else if over { WHITE } else { DIM },if q.icon == I_CLOSE { 12.0 } else { 16.0 })
+            icon(mut p,q.icon,q.a.x+q.a.w*0.5,q.a.y+q.a.h*0.5,if q.off { OFF_INK } else if over { WHITE } else { DIM },if q.icon == I_CLOSE { 12.0 } else { 16.0 })
             return
         }
         _ => {}
@@ -550,14 +550,14 @@ fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
         button(mut p,q.a,q.label,false,c,false)
         return
     }
-    let fg = if solid { 0x251a17 } else if q.on { c } else if over { WHITE } else { 0xd4d3db }
+    let fg = if solid { BG } else if q.on { c } else if over { WHITE } else { LABEL }
     if solid { solid_face(mut p,q.a,c) } else { control_face(mut p,q.a,q.on,c) }
     if q.icon != 0u32 {
-        let w = minf(tw(q.label,12.5)+18.0,q.a.w-12.0)
+        let w = minf(tw(q.label,LABEL_SIZE)+18.0,q.a.w-12.0)
         let x = q.a.x+(q.a.w-w)*0.5
         icon(mut p,q.icon,x+5.0,q.a.y+q.a.h*0.5,fg,12.0)
-        text(mut p,r(x+17.0,q.a.y,q.a.x+q.a.w-x-17.0,q.a.h),q.label,fg,12.5,2)
-    } else { text(mut p,r(q.a.x+2.0,q.a.y,q.a.w-4.0,q.a.h),q.label,fg,12.5,if solid || q.on { 2 } else { 1 },1) }
+        text(mut p,r(x+17.0,q.a.y,q.a.x+q.a.w-x-17.0,q.a.h),q.label,fg,LABEL_SIZE,2)
+    } else { text(mut p,r(q.a.x+2.0,q.a.y,q.a.w-4.0,q.a.h),q.label,fg,LABEL_SIZE,if solid || q.on { 2 } else { 1 },1) }
 }
 
 fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem, over: bool) {
@@ -574,9 +574,9 @@ fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem, over: b
     let start = s.song.tracks[t].clips[c].start.to_f64()
     let length = s.song.tracks[t].clips[c].length.to_f64()
     let name = r(q.a.x+38.0,q.a.y+3.0,if v.small { q.a.w-46.0 } else { 230.0 },20.0)
-    text(mut p,name,s.song.tracks[t].clips[c].name,WHITE,13.0,2)
+    text(mut p,name,s.song.tracks[t].clips[c].name,WHITE,LABEL_SIZE,2)
     let muted = if s.song.tracks[t].clips[c].muted { "  Muted" } else { "" }
-    text_pair(mut p,r(name.x,name.y+18.0,name.w,18.0),s.song.tracks[t].name,"${stamp(s.song,start.to_f32())}  ${std.text.fmt_f32_fixed(takes_seconds(s,start,start+length).to_f32(),1)} s${muted}",DIM,MUTED,11.5,1)
+    text_pair(mut p,r(name.x,name.y+18.0,name.w,18.0),s.song.tracks[t].name,"${stamp(s.song,start.to_f32())}  ${std.text.fmt_f32_fixed(takes_seconds(s,start,start+length).to_f32(),1)} s${muted}",DIM,MUTED,CAPTION_SIZE,1)
     if !v.small {
         let box = r(name.x+name.w+14.0,q.a.y+4.0,q.a.x+q.a.w-name.x-name.w-24.0,q.a.h-8.0)
         let n = s.song.tracks[t].clips[c].peaks.len()
@@ -642,11 +642,11 @@ fn takes_foot(mut p: Paint, s: Studio, v: TakesPlan) {
             let title = if phase == "opening" { "Opening the microphone…" } else if phase != "recording" { "Finishing…" } else if c.count_left > 0u64 { "Count in ${c.count_left}" } else if c.pass == 0u64 { "Pre-roll" } else if s.takes.sheet.cycle { "Pass ${takes_two(s.takes.sheet.lane_count+c.pass)}" } else { "Punching in" }
             circle(mut p,a.x+8.0,a.y+16.0,6.0,if c.pass > 0u64 { RED } else { PEACH })
             text(mut p,r(a.x+24.0,a.y,w-180.0,32.0),title,WHITE,if v.small { 16.0 } else { 20.0 },2)
-            text(mut p,r(a.x+w-170.0,a.y,170.0,32.0),"${stamp(s.song,takes_head(s).to_f32())}   ${std.text.fmt_f32_fixed(c.seconds,1)} s",DIM,13.5,1,2)
+            text(mut p,r(a.x+w-170.0,a.y,170.0,32.0),"${stamp(s.song,takes_head(s).to_f32())}   ${std.text.fmt_f32_fixed(c.seconds,1)} s",DIM,TITLE_SIZE,1,2)
             for i in 0u64..2u64 {
                 let level = if i < c.level.len() { c.level[i] } else { 0.0 }
                 let y = a.y+(if v.small { 34.0 } else { 52.0 })+i.to_f32()*9.0
-                fill(mut p,r(a.x,y,a.w,6.0),0x17171c,3.0)
+                fill(mut p,r(a.x,y,a.w,6.0),BG,3.0)
                 fill(mut p,r(a.x,y,a.w*meter_level(level),6.0),if level > 0.98 { RED } else { MINT },3.0)
             }
         }
@@ -661,15 +661,15 @@ fn takes_foot(mut p: Paint, s: Studio, v: TakesPlan) {
         let go = a
         let mic = a
         for q in v.items { if q.id == T_START { go = q.a }; if q.id == T_MIC { mic = q.a } }
-        if v.small { text(mut p,r(a.x,go.y-22.0,a.w,18.0),"The lead goes quiet in the mark. Use headphones.",DIM,11.5,1) }
-        else { text(mut p,r(a.x+76.0,go.y,mic.x-a.x-92.0,go.h),"The lead goes quiet inside the mark while you record, so use headphones.",DIM,13.0,1) }
+        if v.small { text(mut p,r(a.x,go.y-22.0,a.w,18.0),"The lead goes quiet in the mark. Use headphones.",DIM,CAPTION_SIZE,1) }
+        else { text(mut p,r(a.x+76.0,go.y,mic.x-a.x-92.0,go.h),"The lead goes quiet inside the mark while you record, so use headphones.",DIM,LABEL_SIZE,1) }
     }
 }
 
 pub fn draw_takes(mut p: Paint, s: Studio, a: ui.Rect) {
     if !s.takes.sheet.open { return }
     let whole = p.clip
-    alpha_fill(mut p,a,0x0c0c0f,0.62)
+    alpha_fill(mut p,a,SCRIM,SCRIM_ALPHA)
     let v = takes_plan(s,a)
     card(mut p,v.card)
     hit(mut p,a,A_NOOP)
@@ -685,7 +685,7 @@ pub fn draw_takes(mut p: Paint, s: Studio, a: ui.Rect) {
     text(mut p,r(h.x+after,h.y+1.0,h.w-after,h.h),d.name,DIM,if v.small { 12.0 } else { 13.5 },1)
 
     if listing {
-        if s.takes.mode == TAKES_ADD && takes_donors(s).len() == 0u64 { text(mut p,v.lanes,"No other audio clips in this song yet. Import a file first, then add it here.",DIM,13.0,1,1) }
+        if s.takes.mode == TAKES_ADD && takes_donors(s).len() == 0u64 { text(mut p,v.lanes,"No other audio clips in this song yet. Import a file first, then add it here.",DIM,LABEL_SIZE,1,1) }
     } else {
         let parts = takes_comp(s)
         takes_ruler(mut p,s,v)
@@ -698,8 +698,8 @@ pub fn draw_takes(mut p: Paint, s: Studio, a: ui.Rect) {
         if recording && y+v.row <= v.lanes.y+v.lanes.h+1.0 {
             let box = r(v.lanes.x,y,v.lanes.w,v.row-3.0)
             let mark = takes_mark(s)
-            fill(mut p,box,0x18181e,5.0)
-            fill(mut p,r(h.x,y,v.lanes.x-h.x-6.0,box.h),blend(0x1b1b21,RED,0.2),6.0)
+            fill(mut p,box,BG,CONTROL_RADIUS)
+            fill(mut p,r(h.x,y,v.lanes.x-h.x-6.0,box.h),blend(CANVAS,RED,0.2),CONTROL_RADIUS)
             text(mut p,r(h.x+12.0,y,v.lanes.x-h.x-22.0,box.h),if s.takes.pass == 0u64 { "Recording" } else { "Pass ${takes_two(d.lane_count+s.takes.pass)}" },WHITE,if v.small { 12.0 } else { 13.0 },2)
             let x0 = takes_x(s,v,mark.0)
             alpha_fill(mut p,r(x0,y,takes_x(s,v,mark.1)-x0,box.h),RED,0.09)
@@ -709,7 +709,7 @@ pub fn draw_takes(mut p: Paint, s: Studio, a: ui.Rect) {
             if n > 0u64 { p.clip = intersect(p.clip,box); takes_wave(mut p,s,v,full,(mark.0,end),mark.0,end,box,RED,0.95); p.clip = intersect(whole,v.card) }
         } else if d.lane_count == 0u64 && y+v.row <= v.lanes.y+v.lanes.h+1.0 {
             let box = r(h.x,y,v.lanes.x+v.lanes.w-h.x,v.row-3.0)
-            outline(mut p,box,0x3b3b45,6.0,1.0)
+            outline(mut p,box,RULE,CONTROL_RADIUS,1.0)
             text(mut p,box,if v.small { "Punch in or add a clip to compare" } else { "No other takes yet. Punch in to record some, or add a clip that is already in the song." },DIM,if v.small { 12.0 } else { 13.0 },1,1)
         }
         if s.live.playing {

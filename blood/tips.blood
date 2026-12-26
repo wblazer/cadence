@@ -44,7 +44,7 @@ fn tip_label(s: Studio, f: FocusStop) -> (str, str) {
             A_MASTER => ("Master volume","")
             A_SAVE => ("Save","Ctrl+S")
             A_EXPORT => ("Export","Ctrl+E")
-            A_AGENT => ("Agent","Ctrl+Shift+A")
+            A_AGENT => (if s.live.agent { "Agent connected" } else { "Agent" },"")
             A_PANEL => (if s.sh.panel_open { "Hide editor" } else { "Show editor" },"")
             A_TAB => (match f.arg { 0 => "Piano roll", 1 => "Mixer", 2 => "Sound", 3 => "Automation", _ => "History" },"Ctrl+${f.arg+1}")
             A_JAM => (if s.jam.open { "Back to song" } else { "Jam" },"J")
@@ -73,7 +73,8 @@ fn tip_label(s: Studio, f: FocusStop) -> (str, str) {
             A_FOLLOW => ("Follow","F")
             A_ZOOM_OUT => ("Zoom out","−")
             A_ZOOM_IN => ("Zoom in","+")
-            A_ROW_UP => ("Track height","Ctrl+Shift+scroll")
+            A_ROW_UP => ("Taller tracks","Ctrl+Shift+scroll")
+            A_ROW_DOWN => ("Shorter tracks","Ctrl+Shift+scroll")
             A_MUTE => (if f.arg < s.song.tracks.len() && s.song.tracks[f.arg].muted { "Unmute" } else { "Mute" },"")
             A_SOLO => (if f.arg < s.song.tracks.len() && s.song.tracks[f.arg].solo { "Clear solo" } else { "Solo" },"")
             A_KEYS => ("Close keyboard","Esc")
@@ -97,7 +98,7 @@ fn tip_label(s: Studio, f: FocusStop) -> (str, str) {
         return match f.id {
             MA_MUTE => ("Mute","M")
             MA_SOLO => ("Solo","S")
-            MA_HEAR => ("Play a note","")
+            MA_HEAR => ("Preview sound","")
             MA_LISTEN => ("Preview sound","")
             MA_STEP => (if f.mix.n == 0u64 { "Previous sound" } else { "Next sound" },"")
             MA_CLOSE => (if s.mix.back != 0u32 { "Back" } else { "Close" },"Esc")
@@ -243,22 +244,23 @@ fn draw_tip(mut p: Paint, s: Studio) {
     let (name,keys) = tip_label(s,f)
     if name == "" { return }
     let gap: f32 = 8.0
-    let nw = std.f32.round(tw(name,12.0)+0.5)
-    let kw = if keys == "" { 0.0 } else { std.f32.round(tw(keys,11.5)+0.5) }
+    let nw = std.f32.round(tw(name,DENSE_SIZE)+0.5)
+    let kw = if keys == "" { 0.0 } else { std.f32.round(tw(keys,CAPTION_SIZE)+0.5) }
     let w = 16.0+nw+(if keys == "" { 0.0 } else { gap+kw })
     let h: f32 = 24.0
     let box = tip_place(s,f.a,w,h)
     // The top overlay band: above dialogs and the text they draw.
-    p.fb.quads.push(ui.engine.quad(box,r(0.0,0.0,s.width,s.height),0,ui.engine.QUAD_OVERLAY | (TIP_BAND << ui.engine.QUAD_DRAW_BAND_SHIFT),6.0,1.0,ink(0x2b2b33),ink(0x4a4a55),10.0,3.0,0.5,1.0))
-    tip_text(mut p,r(box.x+8.0,box.y,nw+4.0,h),name,0xeeedf2,12.0)
-    if keys != "" { tip_text(mut p,r(box.x+8.0+nw+gap,box.y,kw+4.0,h),keys,MUTED,11.5) }
+    let fade = tip_fade(mut p)
+    p.fb.quads.push(ui.engine.quad(box,r(0.0,0.0,s.width,s.height),0,ui.engine.QUAD_OVERLAY | (TIP_BAND << ui.engine.QUAD_DRAW_BAND_SHIFT),CONTROL_RADIUS,1.0,ink(RAISED),ink(CARD_EDGE),10.0,3.0,0.5*fade,fade))
+    tip_text(mut p,r(box.x+PAD,box.y,nw+4.0,h),name,WHITE,DENSE_SIZE,fade)
+    if keys != "" { tip_text(mut p,r(box.x+PAD+nw+gap,box.y,kw+4.0,h),keys,MUTED,CAPTION_SIZE,fade) }
 }
 
-fn tip_text(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32) {
+fn tip_text(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32, fade: f32 = 1.0) {
     let off = p.fb.text.len()
     p.fb.text.push_bytes(label)
     let run = ui.engine.text_run(a,ui.Rect.zero(),off.to_u32(),label.len.to_u32(),size,if p.inter { 17u8 } else { 1u8 },128u8,
-        (c >> 16).to_u8(),((c >> 8) & 255).to_u8(),(c & 255).to_u8(),255)
+        (c >> 16).to_u8(),((c >> 8) & 255).to_u8(),(c & 255).to_u8(),(255.0*fade+0.5).to_u8())
     p.fb.runs.push(ui.engine.TextRun {
         align: run.align | ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
         clip: std.simd.f32x4.from_array([std.f32.from_bits(ui.engine.NO_CLIP),std.f32.from_bits(TIP_BAND),0.0,0.0])

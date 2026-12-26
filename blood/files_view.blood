@@ -53,7 +53,7 @@ pub struct FilesItem {
     on: bool = false
     off: bool = false
     list: bool = false
-    c: u32 = 0xf5f3f0
+    c: u32 = WHITE
     size: f32 = 13.0
     face: u8 = 0
     align: u8 = 0
@@ -72,8 +72,8 @@ fn files_para(mut o: Vec<FilesItem>, adv: Vec<f32>, x: f32, y: f32, w: f32, labe
     at
 }
 
-fn files_press(mut o: Vec<FilesItem>, a: ui.Rect, act: u32, arg: u64, label: str, kind: u32 = 2, on: bool = false, off: bool = false, c: u32 = 0xff996d) {
-    o.push(FilesItem { kind, r: a, act, arg, label: label.clone(), on, off, c, size: 13.0, face: 2, align: 1 })
+fn files_press(mut o: Vec<FilesItem>, a: ui.Rect, act: u32, arg: u64, label: str, kind: u32 = 2, on: bool = false, off: bool = false, c: u32 = PEACH) {
+    o.push(FilesItem { kind, r: a, act, arg, label: label.clone(), on, off, c, size: LABEL_SIZE, face: 2, align: 1 })
 }
 
 pub fn files_panel(s: Studio, a: ui.Rect) -> ui.Rect {
@@ -127,7 +127,7 @@ fn files_note(f: Files) -> str {
 fn files_banner(s: Studio, w: f32) -> f32 {
     let note = files_note(s.files)
     if note.is_empty() || s.files.op != 0 || !files_is_list(s.files.mode) { return 0.0 }
-    minf(4.0, files_wrap(s.files.adv, note, w - 28.0, 12.5, 2).len().to_f32()) * 17.0 + 28.0
+    minf(4.0, files_wrap(s.files.adv, note, w - 28.0,LABEL_SIZE, 2).len().to_f32()) * 17.0 + 28.0
 }
 
 fn files_title(mode: str) -> str {
@@ -179,7 +179,7 @@ fn files_status(s: Studio, mut o: Vec<FilesItem>, x: f32, y: f32, w: f32, rows: 
         let took = (s.now - f.op_since) / 1000000000
         let doing = if f.op == 4 { "Exporting" } else if f.op == 5 { "Importing" } else if f.op == 1 { "Saving" } else if f.op == 3 { "Opening" } else if f.op == 10 { "Unlinking" } else { "Working" }
         let words = if took < 2 { "$doing…" } else if f.op == 4 { "$doing… $took s. Hide this and keep playing." } else { "$doing… $took s" }
-        files_put(mut o, x, y + 9.0, w, files_fit(f.adv, words, w, 12.5, 2), LILAC, 12.5, 2)
+        files_put(mut o, x, y + 9.0, w, files_fit(f.adv, words, w,LABEL_SIZE, 2), LILAC,LABEL_SIZE, 2)
         return
     }
     let note = files_note(f)
@@ -187,11 +187,11 @@ fn files_status(s: Studio, mut o: Vec<FilesItem>, x: f32, y: f32, w: f32, rows: 
     let c = if f.error.is_empty() { PEACH } else { RED }
     let at = y
     let n: u64 = 0
-    let lines = files_wrap(f.adv, note, w, 12.5, 2)
+    let lines = files_wrap(f.adv, note, w,LABEL_SIZE, 2)
     for i in 0..lines.len() {
         if n == rows { break }
-        let row = if n + 1 == rows && i + 1 < lines.len() { files_fit(f.adv, "${lines[i]} ${lines[i + 1]}", w, 12.5, 2) } else { lines[i].clone() }
-        files_put(mut o, x, at, w, row, c, 12.5, 2)
+        let row = if n + 1 == rows && i + 1 < lines.len() { files_fit(f.adv, "${lines[i]} ${lines[i + 1]}", w,LABEL_SIZE, 2) } else { lines[i].clone() }
+        files_put(mut o, x, at, w, row, c,LABEL_SIZE, 2)
         at += 17.0
         n += 1
     }
@@ -219,21 +219,21 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             if j >= slots { break }
             let i = picked[j]
             let label = if f.places[i].path == FILES_STUDIO { "Songs" } else { f.places[i].label.clone() }
-            files_press(mut o,r(x,top,w,32.0),FILES_A_PLACE,i,files_fit(f.adv,label,w-14.0,12.0,2),FILES_K_CHOICE,f.places[i].path == f.dir,busy)
+            files_press(mut o,r(x,top,w,32.0),FILES_A_PLACE,i,files_fit(f.adv,label,w-14.0,DENSE_SIZE,2),FILES_K_CHOICE,f.places[i].path == f.dir,busy)
             x += w
         }
     } else {
         for i in 0..f.places.len() {
             let y = top + i.to_f32() * 36.0
             if y + 34.0 > p.y + p.h - 70.0 { break }
-            o.push(FilesItem { kind: FILES_K_PLACE, r: r(p.x + 16.0, y - 1.0, 176.0, 36.0), act: FILES_A_PLACE, arg: i, label: files_fit(f.adv, f.places[i].label, 150.0, 13.0, 2), on: f.places[i].path == f.dir, off: busy })
+            o.push(FilesItem { kind: FILES_K_PLACE, r: r(p.x + 16.0, y - 1.0, 176.0, 36.0), act: FILES_A_PLACE, arg: i, label: files_fit(f.adv, f.places[i].label, 150.0,LABEL_SIZE, 2), on: f.places[i].path == f.dir, off: busy })
         }
     }
     let bar = if narrow { top + 42.0 } else { top }
     let saving = f.mode == "save_as"
     let sortw: f32 = if f.dir.starts_with("@") { 0.0 } else { 92.0 }
     if saving {
-        files_put(mut o, list.x, bar + 8.0, list.w - sortw - 48.0, files_fit_end(f.adv, f.dir, list.w - sortw - 48.0, 13.0, 0), DIM, 13.0)
+        files_put(mut o, list.x, bar + 8.0, list.w - sortw - 48.0, files_fit_end(f.adv, f.dir, list.w - sortw - 48.0,LABEL_SIZE, 0), DIM,LABEL_SIZE)
     } else {
         o.push(FilesItem { kind: FILES_K_FIELD, r: r(list.x, bar, list.w - (if sortw > 0.0 { sortw + 48.0 } else { 0.0 }), 38.0), act: FILES_A_FIELD, arg: 0, note: if f.dir == FILES_STUDIO { "Find a song, mix or style" } else if f.dir == FILES_TEMPLATES { "Find a template or style" } else { "Search, or paste a full path" }, off: busy })
     }
@@ -293,10 +293,10 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
             else if f.mode == "tool" { "Cadenza tools are text files that end in .cadenza." }
             else if f.mode == "save_as" { "Your song will be the first." }
             else if f.dir == FILES_STUDIO || f.dir == FILES_TEMPLATES { "" } else { "Open a studio song, or save one of yours to this folder." }
-        files_put(mut o, list.x, list.y + 28.0, list.w, title, WHITE, 14.0, 2, 1)
+        files_put(mut o, list.x, list.y + 28.0, list.w, title, WHITE,TITLE_SIZE, 2, 1)
         let found = files_elsewhere(f)
         if found > 0 { files_press(mut o, r(list.x + (list.w - 220.0) * 0.5, list.y + 58.0, 220.0, 36.0), FILES_A_FIND, 0, if found == 1 { "Show 1 studio song" } else { "Show $found studio songs" }, FILES_K_BUTTON, false, busy) }
-        else { files_put(mut o, list.x, list.y + 52.0, list.w, files_fit(f.adv, hint, list.w, 12.5, 0), DIM, 12.5, 0, 1) }
+        else { files_put(mut o, list.x, list.y + 52.0, list.w, files_fit(f.adv, hint, list.w,LABEL_SIZE, 0), DIM,LABEL_SIZE, 0, 1) }
     }
     let room = files_banner(s, list.w)
     if room > 0.0 {
@@ -378,13 +378,13 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let busy = f.op != 0
     let y = p.y + 54.0
     if !short {
-        files_put(mut o, x, y+4.0, w, files_fit(f.adv, s.song.name, w, 13.0, 2), DIM, 13.0, 2)
+        files_put(mut o, x, y+4.0, w, files_fit(f.adv, s.song.name, w,LABEL_SIZE, 2), DIM,LABEL_SIZE, 2)
         y += 32.0
     }
     o.push(FilesItem { kind: FILES_K_FIELD, r: r(x, y, w, if short { 32.0 } else { 40.0 }), act: FILES_A_FIELD, arg: 1, note: "File name", off: busy })
     y += if short { 34.0 } else { 44.0 }
     let path = files_destination(s)
-    files_put(mut o, x + 2.0, y, w - 4.0, if path.is_empty() { "Type a file name, or a full path starting with /" } else { files_fit_end(f.adv, path, w - 16.0, 12.0, 0) }, if path.is_empty() { PEACH } else { MUTED }, 12.0)
+    files_put(mut o, x + 2.0, y, w - 4.0, if path.is_empty() { "Type a file name, or a full path starting with /" } else { files_fit_end(f.adv, path, w - 16.0,DENSE_SIZE, 0) }, if path.is_empty() { PEACH } else { MUTED },DENSE_SIZE)
     y += if short { 20.0 } else { 30.0 }
     files_choices(mut o, x, y, w, FILES_A_FORMAT, f.format, busy, ["WAV", "FLAC", if narrow { "MP3" } else { "MP3 320" }, if narrow { "Stems" } else { "Stems ZIP" }, "MIDI"])
     y += step
@@ -392,9 +392,9 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     y += step
     if f.range == 3 {
         let half = (w - 100.0) * 0.5
-        files_put(mut o, x, y + 10.0, 40.0, "From", DIM, 13.0)
+        files_put(mut o, x, y + 10.0, 40.0, "From", DIM,LABEL_SIZE)
         o.push(FilesItem { kind: FILES_K_FIELD, r: r(x + 42.0, y, half - 4.0, 36.0), act: FILES_A_FIELD, arg: 2, note: "0 or #1", off: busy })
-        files_put(mut o, x + half + 60.0, y + 10.0, 30.0, "To", DIM, 13.0)
+        files_put(mut o, x + half + 60.0, y + 10.0, 30.0, "To", DIM,LABEL_SIZE)
         o.push(FilesItem { kind: FILES_K_FIELD, r: r(x + half + 86.0, y, w - half - 86.0, 36.0), act: FILES_A_FIELD, arg: 3, note: "16 or #5", off: busy })
         y += if short { 39.0 } else { 44.0 }
     }
@@ -407,7 +407,7 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
         let tails: Vec<str> = [if narrow { "Ring" } else { "Release" }, if narrow { "Cut" } else if mp3 { "Cut tail" } else { "Cut exactly" }]
         if files_master(f.format) { tails.push("Natural") }
         files_choices(mut o, x + left + gap, y, w-left-gap, FILES_A_TAIL, if f.natural { 2 } else if f.exact { 1 } else { 0 }, busy, tails)
-    } else { files_put(mut o, x, y + 8.0, w, "Notes, controls, tempo and meter. No audio or sounds.", DIM, 13.0) }
+    } else { files_put(mut o, x, y + 8.0, w, "Notes, controls, tempo and meter. No audio or sounds.", DIM,LABEL_SIZE) }
     y += if short { 37.0 } else { 48.0 }
     let foot = p.y + p.h - (if short { 44.0 } else { 54.0 })
     let small = foot-y < 72.0
@@ -422,18 +422,18 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     if narrow && (f.error != "" || busy) { files_status(s,mut o,ix,y+3.0,iw,if small { 1 } else { 2 }) }
     else if small {
         let line = if f.preview_error != "" { f.preview_error.clone() } else if !b.ready { "Measuring…" } else if mp3 { "320 kb/s MP3" } else if b.large { "Up to ${files_size(b.zip)}" } else { "${b.from} → ${b.to}" }
-        let room = if b.ready { iw-tw(duration,12.0)-10.0 } else { iw }
-        files_put(mut o,ix,y+5.0,room,files_fit(f.adv,line,room,12.0,2),if f.preview_error != "" { RED } else { MINT },12.0,2)
-        if b.ready { files_put(mut o,ix,y+5.0,iw,duration,WHITE,12.0,2,2) }
+        let room = if b.ready { iw-tw(duration,DENSE_SIZE)-10.0 } else { iw }
+        files_put(mut o,ix,y+5.0,room,files_fit(f.adv,line,room,DENSE_SIZE,2),if f.preview_error != "" { RED } else { MINT },DENSE_SIZE,2)
+        if b.ready { files_put(mut o,ix,y+5.0,iw,duration,WHITE,DENSE_SIZE,2,2) }
     }
-    else if !f.preview_error.is_empty() { let _ = files_para(mut o, f.adv, ix, y + 14.0, iw, f.preview_error, RED, 13.0, 2) }
-    else if !b.ready { files_put(mut o, ix, y + 14.0, iw, if s.connected { "Measuring…" } else { "Connect the engine to measure this export." }, DIM, 13.0) }
+    else if !f.preview_error.is_empty() { let _ = files_para(mut o, f.adv, ix, y + 14.0, iw, f.preview_error, RED,LABEL_SIZE, 2) }
+    else if !b.ready { files_put(mut o, ix, y + 14.0, iw, if s.connected { "Measuring…" } else { "Connect the engine to measure this export." }, DIM,LABEL_SIZE) }
     else {
         let size: f32 = if narrow { 13.0 } else { 16.0 }
-        files_put(mut o, ix, y + 12.0, iw-tw(duration,size)-10.0, "${b.from}  →  ${b.to}", MINT, 13.0, 2)
+        files_put(mut o, ix, y + 12.0, iw-tw(duration,size)-10.0, "${b.from}  →  ${b.to}", MINT,LABEL_SIZE, 2)
         files_put(mut o, ix, y + 10.0, iw, duration, WHITE, size, 2, 2)
         let detail = if f.format == 3 { "${b.ticks} ticks" } else if f.format == 2 { "Up to ${files_size(b.zip)}" } else if mp3 { if narrow { "320 kb/s" } else { "Stereo 320 kb/s CBR" } } else if b.pending_tail { "24-bit" } else { "${b.frames} 24-bit frames" }
-        files_put(mut o, ix, y + 38.0, iw, detail, DIM, 12.5, 0, 2)
+        files_put(mut o, ix, y + 38.0, iw, detail, DIM,LABEL_SIZE, 0, 2)
         let warn = !b.notes || b.solo > 0 || b.large
         let hint = if !b.notes { "No notes in this range. Check mute and solo." }
             else if b.solo > 0 { if b.solo == 1 { "1 track is soloed; only it will be heard." } else { "${b.solo} tracks are soloed; only they will be heard." } }
@@ -444,8 +444,8 @@ fn files_export_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
             else if mp3 { if narrow { "Lossy stereo" } else { "Lossy. Peaks may rise after encoding." } }
             else if f.format == 3 || !f.exact { "The song is not changed by exporting." }
             else { "Stops on the exact frame, without a fade." }
-        let room = maxf(0.0,iw-files_width(f.adv,detail,12.5,0)-12.0)
-        if room > 50.0 && (warn || room > 140.0 || b.pending_tail) { files_put(mut o, ix, y + 38.0, room, files_fit(f.adv, hint, room, 12.5, 0), if warn { PEACH } else { DIM }, 12.5) }
+        let room = maxf(0.0,iw-files_width(f.adv,detail,LABEL_SIZE,0)-12.0)
+        if room > 50.0 && (warn || room > 140.0 || b.pending_tail) { files_put(mut o, ix, y + 38.0, room, files_fit(f.adv, hint, room,LABEL_SIZE, 0), if warn { PEACH } else { DIM },LABEL_SIZE) }
     }
     let right = x+w
     files_press(mut o, r(right - 104.0, foot, 104.0, 36.0), FILES_A_COMMIT, 0, "Export", FILES_K_MAIN, false, busy || path.is_empty() || !f.preview_error.is_empty() || !b.ready)
@@ -459,13 +459,13 @@ fn files_ask_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let w = p.w - 48.0
     let busy = f.op != 0
     let title = if f.ask == 1 { "Replace this file?" } else if f.ask == 4 { "Take the file’s version?" } else if f.ask == 5 { "Keep Cadence’s version?" } else if f.ask == 7 { "Stop following this score?" } else { "Write a very large ZIP?" }
-    files_put(mut o, x, p.y + 20.0, w, title, WHITE, 18.0, 2)
+    files_put(mut o, x, p.y + 20.0, w, title, WHITE,HEADING_SIZE, 2)
     let words = if f.ask == 1 { "${files_base(f.target_path)} already exists. Replacing it cannot be undone." }
         else if f.ask == 4 { "Use ${files_base(s.song.score_path)} for conflicts. Other edits stay. Ctrl+Z to undo." }
         else if f.ask == 5 { "Back up ${files_base(s.song.score_path)} beside the original, then overwrite conflicts with your edits." }
         else if f.ask == 7 { files_unlink_words(s) }
         else { "These stems can take up to ${files_size(f.preview.zip)}; ${files_size(f.preview.free)} is free. They cover ${files_clock(f.preview.render)} of sound, so this may take a while. You can hide this window and keep playing." }
-    let y = files_para(mut o, f.adv, x, p.y + 58.0, w, words, DIM, 13.5)
+    let y = files_para(mut o, f.adv, x, p.y + 58.0, w, words, DIM,TITLE_SIZE)
     files_status(s, mut o, x, y + 6.0, w, 2)
     let foot = p.y + p.h - 56.0
     let right = p.x + p.w - 24.0
@@ -500,9 +500,9 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
     let busy = f.op != 0
     let c = if ready { MINT } else { RED }
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, p.y + 66.0, 8.0, 8.0), c, size: 4.0 })
-    files_put(mut o, x + 16.0, p.y + 60.0, w - 16.0, if ready { "MCP ready" } else if s.connected { "MCP off in this window" } else { "Engine disconnected" }, c, 13.0, 2)
-    let y = files_para(mut o, f.adv, x, p.y + 86.0, w, if ready { "Connected agents can play and edit this song and may send data online." } else { "If another Cadence window is connected, close it and reopen this one." }, DIM, 12.5) + 12.0
-    let words = files_wrap(f.adv, files_intent(s), w - 32.0, 14.0, 2)
+    files_put(mut o, x + 16.0, p.y + 60.0, w - 16.0, if ready { "MCP ready" } else if s.connected { "MCP off in this window" } else { "Engine disconnected" }, c,LABEL_SIZE, 2)
+    let y = files_para(mut o, f.adv, x, p.y + 86.0, w, if ready { "Connected agents can play and edit this song and may send data online." } else { "If another Cadence window is connected, close it and reopen this one." }, DIM,LABEL_SIZE) + 12.0
+    let words = files_wrap(f.adv, files_intent(s), w - 32.0,TITLE_SIZE, 2)
     let card: f32 = 40.0 + 44.0 + words.len().to_f32() * 20.0 + 58.0
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, y, w, card), c: BG, size: 9.0 })
     let ix = x + 16.0
@@ -516,18 +516,18 @@ fn files_agent_view(s: Studio, p: ui.Rect, mut o: Vec<FilesItem>) {
         if clip != "" && clip != name { name = "$name  /  $clip" }
         place = files_bars(s, s.song.tracks[t].clips[q].start, s.song.tracks[t].clips[q].length)
     }
-    files_put(mut o, ix, y + 12.0, iw - 120.0, files_fit(f.adv, name, iw - 124.0, 13.0, 2), WHITE, 13.0, 2)
-    files_put(mut o, ix, y + 12.0, iw, place, DIM, 12.5, 0, 2)
+    files_put(mut o, ix, y + 12.0, iw - 120.0, files_fit(f.adv, name, iw - 124.0,LABEL_SIZE, 2), WHITE,LABEL_SIZE, 2)
+    files_put(mut o, ix, y + 12.0, iw, place, DIM,LABEL_SIZE, 0, 2)
     let at = y + 40.0
     files_choices(mut o, ix, at, iw, FILES_A_TASK, f.task, false, [if files_blank(s) { "Start a song" } else { "Answer" }, "Chords", "Balance"])
     at += 46.0
-    for row in words { files_put(mut o, ix, at, iw, row, WHITE, 14.0, 2); at += 20.0 }
+    for row in words { files_put(mut o, ix, at, iw, row, WHITE,TITLE_SIZE, 2); at += 20.0 }
     at += 8.0
     files_copy(s, mut o, r(ix, at, 116.0, 36.0), 4, "Copy task", FILES_K_MAIN, !ready)
-    files_put(mut o, ix + 130.0, at + 10.0, iw - 130.0, files_fit(f.adv, "Ctrl+Z to undo", iw - 130.0, 12.5, 0), DIM, 12.5)
+    files_put(mut o, ix + 130.0, at + 10.0, iw - 130.0, files_fit(f.adv, "Ctrl+Z to undo", iw - 130.0,LABEL_SIZE, 0), DIM,LABEL_SIZE)
     let next = y + card + 16.0
     if next + 66.0 < p.y + p.h {
-        files_put(mut o, x, next, w, "Connection", DIM, 12.5)
+        files_put(mut o, x, next, w, "Connection", DIM,LABEL_SIZE)
         next += 26.0
     }
     let each = (w - 18.0) / 4.0
@@ -604,16 +604,16 @@ fn files_score_view(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     let busy = f.op != 0
     let foot = p.y + p.h - 54.0
     let right = p.x + p.w - 24.0
-    let tag = p.x + 32.0 + files_width(f.adv, "Live score", 20.0, 2)
-    files_put(mut o, tag, p.y + 25.0, 200.0, "Experimental", PEACH, 12.5, 2)
+    let tag = p.x + 32.0 + files_width(f.adv, "Live score",HEADING_SIZE, 2)
+    files_put(mut o, tag, p.y + 25.0, 200.0, "Experimental", PEACH,LABEL_SIZE, 2)
     if !files_linked(s) {
-        let y = files_para(mut o, f.adv, x, p.y + 62.0, w, "A live score is a plain text copy of this song’s notes, tempo and parts. While it is linked, saving the file in any editor updates the song here, and edits you make here are written back to the file.", DIM, 13.5) + 8.0
-        y = files_para(mut o, f.adv, x, y, w, "Keep the .score.cadence file alongside the score. It holds effects and recordings.", DIM, 13.5) + 8.0
-        y = files_para(mut o, f.adv, x, y, w, "Use a project copy while testing.", PEACH, 13.5) + 16.0
-        files_put(mut o, x, y, w, "New score file", WHITE, 13.0, 2)
+        let y = files_para(mut o, f.adv, x, p.y + 62.0, w, "A live score is a plain text copy of this song’s notes, tempo and parts. While it is linked, saving the file in any editor updates the song here, and edits you make here are written back to the file.", DIM,TITLE_SIZE) + 8.0
+        y = files_para(mut o, f.adv, x, y, w, "Keep the .score.cadence file alongside the score. It holds effects and recordings.", DIM,TITLE_SIZE) + 8.0
+        y = files_para(mut o, f.adv, x, y, w, "Use a project copy while testing.", PEACH,TITLE_SIZE) + 16.0
+        files_put(mut o, x, y, w, "New score file", WHITE,LABEL_SIZE, 2)
         o.push(FilesItem { kind: FILES_K_FIELD, r: r(x, y + 24.0, w, 40.0), act: FILES_A_FIELD, arg: 1, note: "Score name", off: busy })
         let path = files_destination(s)
-        files_put(mut o, x + 2.0, y + 70.0, w, if path.is_empty() { "Type a name, or a full path starting with /" } else { files_fit_end(f.adv, path, w - 4.0, 12.0, 0) }, if path.is_empty() { PEACH } else { MUTED }, 12.0)
+        files_put(mut o, x + 2.0, y + 70.0, w, if path.is_empty() { "Type a name, or a full path starting with /" } else { files_fit_end(f.adv, path, w - 4.0,DENSE_SIZE, 0) }, if path.is_empty() { PEACH } else { MUTED },DENSE_SIZE)
         files_press(mut o, r(right - 142.0, foot, 142.0, 36.0), FILES_A_COMMIT, 0, "Create and link", FILES_K_MAIN, false, busy || path.is_empty())
         files_press(mut o, r(right - 234.0, foot, 84.0, 36.0), FILES_A_CLOSE, 0, "Cancel")
         files_status(s, mut o, x, foot, w - 250.0)
@@ -621,15 +621,15 @@ fn files_score_view(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     }
     let live = files_live(s)
     let wrong = files_wrong(s)
-    files_put(mut o, x, p.y + 56.0, w, files_fit_end(f.adv, s.song.score_path, w, 12.5, 0), DIM, 12.5)
+    files_put(mut o, x, p.y + 56.0, w, files_fit_end(f.adv, s.song.score_path, w,LABEL_SIZE, 0), DIM,LABEL_SIZE)
     o.push(FilesItem { kind: FILES_K_BOX, r: r(x, p.y + 85.0, 8.0, 8.0), c: live.c, size: 4.0 })
-    files_put(mut o, x + 16.0, p.y + 78.0, w - 16.0, files_fit(f.adv, live.head, w - 16.0, 14.0, 2), live.c, 14.0, 2)
+    files_put(mut o, x + 16.0, p.y + 78.0, w - 16.0, files_fit(f.adv, live.head, w - 16.0,TITLE_SIZE, 2), live.c,TITLE_SIZE, 2)
     let y = p.y + 101.0
-    let lines = files_wrap(f.adv, live.more, w - 16.0, 12.5, 0)
+    let lines = files_wrap(f.adv, live.more, w - 16.0,LABEL_SIZE, 0)
     for i in 0..lines.len() {
         if i == 2 { break }
-        let row = if i == 1 && lines.len() > 2 { files_fit(f.adv, "${lines[1]} ${lines[2]}", w - 16.0, 12.5, 0) } else { lines[i].clone() }
-        files_put(mut o, x + 16.0, y, w - 16.0, row, DIM, 12.5)
+        let row = if i == 1 && lines.len() > 2 { files_fit(f.adv, "${lines[1]} ${lines[2]}", w - 16.0,LABEL_SIZE, 0) } else { lines[i].clone() }
+        files_put(mut o, x + 16.0, y, w - 16.0, row, DIM,LABEL_SIZE)
         y += 17.0
     }
     let small = w < 500.0
@@ -641,20 +641,20 @@ fn files_score_view(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
     files_press(mut o, r(right - each, p.y + 144.0, each, 36.0), FILES_A_UNLINK, 0, "Unlink…", FILES_K_BUTTON, false, busy)
     if files_conflict(s) {
         let wide = (w - 6.0) * 0.5
-        files_press(mut o, r(x, p.y + 188.0, wide, 38.0), FILES_A_RESOLVE, 0, if small { "Take the file’s…" } else { "Take the file’s version…" }, FILES_K_CHOICE, true, busy, LILAC)
-        files_press(mut o, r(x + wide + 6.0, p.y + 188.0, wide, 38.0), FILES_A_RESOLVE, 1, if small { "Keep Cadence’s…" } else { "Keep Cadence’s version…" }, FILES_K_CHOICE, true, busy, MINT)
+        files_press(mut o, r(x, p.y + 188.0, wide, DIALOG_HEIGHT), FILES_A_RESOLVE, 0, if small { "Take the file’s…" } else { "Take the file’s version…" }, FILES_K_CHOICE, true, busy, LILAC)
+        files_press(mut o, r(x + wide + PAD, p.y + 188.0, wide, DIALOG_HEIGHT), FILES_A_RESOLVE, 1, if small { "Keep Cadence’s…" } else { "Keep Cadence’s version…" }, FILES_K_CHOICE, true, busy, MINT)
     }
     let list = files_list_rect(s, a)
     o.push(FilesItem { kind: FILES_K_BOX, r: list, c: BG, size: 8.0 })
-    if !f.score_error.is_empty() { files_put(mut o, list.x + 14.0, list.y + 14.0, list.w - 28.0, files_fit(f.adv, f.score_error, list.w - 28.0, 13.0, 2), RED, 13.0, 2) }
+    if !f.score_error.is_empty() { files_put(mut o, list.x + 14.0, list.y + 14.0, list.w - 28.0, files_fit(f.adv, f.score_error, list.w - 28.0,LABEL_SIZE, 2), RED,LABEL_SIZE, 2) }
     let first = (f.scroll / 19.0).to_u64()
     for i in first..first + (list.h / 19.0).to_u64() + 2 {
         if i >= f.score.len() { break }
-        o.push(FilesItem { kind: FILES_K_CODE, r: r(list.x, list.y + 6.0 + i.to_f32() * 19.0 - f.scroll, list.w, 19.0), arg: i + 1, label: files_fit(f.adv, f.score[i], list.w - 70.0, 12.5, 4), on: wrong == i + 1, list: true })
+        o.push(FilesItem { kind: FILES_K_CODE, r: r(list.x, list.y + 6.0 + i.to_f32() * 19.0 - f.scroll, list.w, 19.0), arg: i + 1, label: files_fit(f.adv, f.score[i], list.w - 70.0,LABEL_SIZE, 4), on: wrong == i + 1, list: true })
     }
     files_press(mut o, r(right - 84.0, foot, 84.0, 36.0), FILES_A_CLOSE, 0, "Done", FILES_K_MAIN)
     files_status(s, mut o, x, foot, w - 100.0)
-    if !busy && f.error.is_empty() { files_put(mut o, x, foot + 9.0, w - 100.0, files_fit(f.adv, "Edit this file in any text editor. This view follows it.", w - 100.0, 12.5, 0), DIM, 12.5) }
+    if !busy && f.error.is_empty() { files_put(mut o, x, foot + 9.0, w - 100.0, files_fit(f.adv, "Edit this file in any text editor. This view follows it.", w - 100.0,LABEL_SIZE, 0), DIM,LABEL_SIZE) }
 }
 
 /// How far a long field is scrolled left so its caret stays visible.
@@ -674,10 +674,10 @@ fn files_draw_field(mut p: Paint, f: Files, i: FilesItem, now: u64) {
     if focus && one.caret != one.mark {
         let from = minf(f.caret_x, f.mark_x)
         let to = maxf(f.caret_x, f.mark_x)
-        fill(mut p, r(x + from, i.r.y + 6.0, to - from, i.r.h - 12.0), blend(WELL,PEACH,0.32), 3.0)
+        fill(mut p, r(x + from, i.r.y + 6.0, to - from, i.r.h - 12.0), blend(WELL,PEACH,0.32),SMALL_RADIUS)
     }
-    if one.text.is_empty() { text(mut p, r(x, i.r.y, i.r.w, i.r.h), i.note, MUTED, 14.0) }
-    else { text(mut p, r(x, i.r.y, 8000.0, i.r.h), one.text, if i.off { MUTED } else { WHITE }, 14.0) }
+    if one.text.is_empty() { text(mut p, r(x, i.r.y, i.r.w, i.r.h), i.note, MUTED,TITLE_SIZE) }
+    else { text(mut p, r(x, i.r.y, 8000.0, i.r.h), one.text, if i.off { MUTED } else { WHITE },TITLE_SIZE) }
     if focus && !i.off && now / 530000000 % 2 == 0 {
         fill(mut p, r(std.f32.round(x + f.caret_x), i.r.y + 7.0, 1.5, i.r.h - 14.0), PEACH)
     }
@@ -688,7 +688,7 @@ fn files_draw_cover(mut p: Paint, a: ui.Rect, i: u64) {
     let saved = p.clip
     p.clip = intersect(saved, a)
     let base = color(i * 3 + 4)
-    fill(mut p, a, blend(BG, base, 0.42), 7.0)
+    fill(mut p, a, blend(BG, base, 0.42),CARD_RADIUS)
     let sun = color(i * 3 + 1)
     circle(mut p, a.x + a.w * (0.34 + (i % 3).to_f32() * 0.16), a.y + a.h * 0.38, a.w * 0.2, sun)
     for n in 0..4u64 {
@@ -716,7 +716,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
     let f = s.files
     let box = files_panel(s, a)
     let whole = p.clip
-    alpha_fill(mut p, a, 0x0b0b0e, 0.55)
+    alpha_fill(mut p, a, SCRIM,SCRIM_ALPHA)
     card(mut p,box)
     if f.ask == 0 && files_is_list(f.mode) && !files_narrow(s, a) { fill(mut p, r(box.x + 200.0, box.y + 64.0, 1.0, box.h - 140.0), RULE) }
     let list = files_list_rect(s, a)
@@ -750,13 +750,13 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         }
         else if i.kind == FILES_K_PLACE {
             face = r(i.r.x,i.r.y+1.0,i.r.w,i.r.h-2.0)
-            row_fill(mut p,face,i.on,PEACH,over)
-            text(mut p, r(i.r.x + 12.0, i.r.y, i.r.w - 16.0, i.r.h), i.label, if i.on { PEACH } else if over { WHITE } else { DIM }, 13.0, 2)
+            row_fill(mut p,face,i.on,PEACH,over,false)
+            text(mut p, r(i.r.x + 12.0, i.r.y, i.r.w - 16.0, i.r.h), i.label, if i.on { PEACH } else if over { WHITE } else { DIM },LABEL_SIZE, 2)
         }
         else if i.kind == FILES_K_CODE {
             if i.on { fill(mut p, i.r, blend(BG, RED, 0.24)) }
-            text(mut p, r(i.r.x, i.r.y, 40.0, i.r.h), "${i.arg}", MUTED, 11.5, 4, 2)
-            text(mut p, r(i.r.x + 54.0, i.r.y, i.r.w - 60.0, i.r.h), i.label, if i.on { WHITE } else { 0xd4d3db }, 12.5, 4)
+            text(mut p, r(i.r.x, i.r.y, 40.0, i.r.h), "${i.arg}", MUTED,CAPTION_SIZE, 4, 2)
+            text(mut p, r(i.r.x + 54.0, i.r.y, i.r.w - 60.0, i.r.h), i.label, if i.on { WHITE } else { LABEL },LABEL_SIZE, 4)
         }
         else {
             let inner = r(i.r.x + 2.0, i.r.y + 2.0, i.r.w - 4.0, i.r.h - 4.0)
@@ -766,18 +766,18 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
                 files_draw_cover(mut p, r(inner.x + 8.0, inner.y + 9.0, 52.0, 52.0), i.c.to_u64())
                 if i.size_note == "Mix" {
                     let badge = r(inner.x+14.0,inner.y+39.0,40.0,18.0)
-                    fill(mut p,badge,MINT,4.0)
-                    text(mut p,badge,"Mix",BG,11.5,2,1)
+                    fill(mut p,badge,MINT,SMALL_RADIUS)
+                    text(mut p,badge,"Mix",BG,CAPTION_SIZE,2,1)
                 }
-                text(mut p, r(inner.x + 74.0, inner.y + 14.0, inner.w - 82.0, 21.0), files_fit(f.adv, i.label, inner.w - 84.0, 14.5, 2), WHITE, 14.5, 2)
-                text_pair(mut p, r(inner.x + 74.0, inner.y + 36.0, inner.w - 82.0, 19.0), i.tag, i.note, LABEL, DIM, 12.5)
+                text(mut p, r(inner.x + 74.0, inner.y + 14.0, inner.w - 82.0, 21.0), files_fit(f.adv, i.label, inner.w - 84.0,TITLE_SIZE, 2), WHITE,TITLE_SIZE, 2)
+                text_pair(mut p, r(inner.x + 74.0, inner.y + 36.0, inner.w - 82.0, 19.0), i.tag, i.note, LABEL, DIM,LABEL_SIZE)
             } else {
                 let wide = inner.w > 420.0
-                let note: f32 = if i.size_note.is_empty() { files_width(f.adv, i.note, 12.0, 0) } else if wide { 160.0 } else { 78.0 }
-                if wide { text(mut p, r(inner.x, inner.y, inner.w - 100.0, inner.h), i.size_note, MUTED, 12.0, 0, 2) }
+                let note: f32 = if i.size_note.is_empty() { files_width(f.adv, i.note,DENSE_SIZE, 0) } else if wide { 160.0 } else { 78.0 }
+                if wide { text(mut p, r(inner.x, inner.y, inner.w - 100.0, inner.h), i.size_note, MUTED,DENSE_SIZE, 0, 2) }
                 files_draw_mark(mut p, inner.x + 12.0, inner.y + 9.0, i.c, i.align == 1)
-                text(mut p, r(inner.x + 42.0, inner.y, inner.w - note - 66.0, inner.h), files_fit(f.adv, i.label, inner.w - note - 70.0, 13.5, 0), WHITE, 13.5)
-                text(mut p, r(inner.x, inner.y, inner.w - 12.0, inner.h), i.note, DIM, 12.0, 0, 2)
+                text(mut p, r(inner.x + 42.0, inner.y, inner.w - note - 66.0, inner.h), files_fit(f.adv, i.label, inner.w - note - 70.0,TITLE_SIZE, 0), WHITE,TITLE_SIZE)
+                text(mut p, r(inner.x, inner.y, inner.w - 12.0, inner.h), i.note, DIM,DENSE_SIZE, 0, 2)
             }
         }
         if focus && !i.off && i.kind != FILES_K_ROW && i.kind != FILES_K_CARD { focus_ring(mut p,face) }

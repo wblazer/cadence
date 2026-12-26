@@ -1,6 +1,5 @@
 namespace cadence
 
-const GRID_CARD: u32 = 0x24242a
 const GRID_INK: u32 = 0x211915
 
 @derive(Copy)
@@ -190,7 +189,7 @@ pub fn grid_cable_at(g: GridGraph, m: GridMap, x: f32, y: f32) -> GridJack {
 }
 
 fn grid_draw_cable(mut p: Paint, path: Vec<(f32, f32)>, c: u32, width: f32) {
-    for i in 1u64..path.len() { line(mut p,path[i-1u64].0,path[i-1u64].1,path[i].0,path[i].1,0x0e0e12,width+4.0) }
+    for i in 1u64..path.len() { line(mut p,path[i-1u64].0,path[i-1u64].1,path[i].0,path[i].1,GROOVE,width+4.0) }
     for i in 1u64..path.len() { line(mut p,path[i-1u64].0,path[i-1u64].1,path[i].0,path[i].1,c,width) }
 }
 
@@ -305,10 +304,10 @@ fn grid_picture(mut p: Paint, s: Studio, g: GridGraph, node: GridNode, a: ui.Rec
 }
 
 fn grid_tag(mut p: Paint, right: f32, y: f32, label: str, c: u32) {
-    let w = tw(label,10.5)+12.0
+    let w = tw(label,CAPTION_SIZE)+12.0
     let a = r(right-w,y-8.5,w,17.0)
-    fill(mut p,a,blend(BG,c,0.24),4.0)
-    text(mut p,a,label,c,10.5,2,1)
+    fill(mut p,a,blend(BG,c,0.24),SMALL_RADIUS)
+    text(mut p,a,label,c,CAPTION_SIZE,2,1)
 }
 
 fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m: GridMap, card: GridCard, on: bool, live: bool) {
@@ -318,9 +317,9 @@ fn grid_draw_card(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, m:
     let z = m.z
     let mini = m.cw < 112.0*z
     let over = live && hot(p,a)
-    let back = state_color(p,a,if on { 0x303037 } else { GRID_CARD },over)
+    let back = state_color(p,a,if on { SURFACE } else { CARD },over)
     fill(mut p,a,back,8.0*z)
-    outline(mut p,a,if on { c } else { 0x46464f },8.0*z,if on { 1.6 } else { 1.0 })
+    outline(mut p,a,if on { c } else { EDGE },8.0*z,if on { 1.6 } else { 1.0 })
     if live { h.push(GridHit { a: intersect(a,p.clip), act: GA_NODE, id: node.id }) }
     let pad = (if mini { 9.0 } else { 12.0 })*z
     let wired = false
@@ -348,7 +347,7 @@ pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b:
     let y = b.y+step*0.5
     while y < b.y+b.h {
         let x = b.x+ox-step*0.5
-        while x < b.x+b.w { fill(mut p,r(x-0.75,y-0.75,1.5,1.5),0x33333b,0.75); x += step }
+        while x < b.x+b.w { fill(mut p,r(x-0.75,y-0.75,1.5,1.5),EDGE_OFF,0.75); x += step }
         y += step
     }
     let pick = grid_chosen(s,g)
@@ -380,7 +379,7 @@ pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b:
     let o = m.out
     let spot = live && hot(p,o)
     fill(mut p,o,state_color(p,o,RAISED,spot),8.0*m.z)
-    outline(mut p,o,if live && c.dock == GD_OUTPUT { PEACH } else { 0x505058 },8.0*m.z)
+    outline(mut p,o,if live && c.dock == GD_OUTPUT { PEACH } else { CARD_EDGE },8.0*m.z)
     text(mut p,r(o.x+8.0*m.z,o.y+10.0*m.z,o.w-8.0*m.z,16.0*m.z),"L",WHITE,12.0*m.z,2,1)
     text(mut p,r(o.x+8.0*m.z,o.y+40.0*m.z,o.w-8.0*m.z,16.0*m.z),"R",WHITE,12.0*m.z,2,1)
     text(mut p,r(o.x-10.0,o.y-22.0*m.z,o.w+20.0,16.0*m.z),if g.right == 0u64 { "Mono" } else { "Out" },DIM,12.0*m.z,2,1)
@@ -405,7 +404,7 @@ pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b:
         let src = grid_source(g,q.jack)
         let spot = live && std.f32.hypot(p.mx-q.x,p.my-q.y) < 10.0*maxf(1.0,m.z)
         let fits = wire.side != GJ_NONE && grid_fits(g,wire,q.jack,c.effect)
-        let tone = if wire == q.jack || fits { WHITE } else if src != 0u64 { grid_tint(grid_unit_of(g,src).kind) } else { 0x898990 }
+        let tone = if wire == q.jack || fits { WHITE } else if src != 0u64 { grid_tint(grid_unit_of(g,src).kind) } else { MUTED }
         let rr = (if spot || aim == q.jack { 7.5 } else { 6.0 })*m.z
         if fits || spot || wire == q.jack { circle(mut p,q.x,q.y,rr+3.5*m.z,blend(BG,tone,0.32)) }
         circle(mut p,q.x,q.y,rr,tone)
@@ -431,11 +430,11 @@ pub fn grid_board(mut p: Paint, mut h: Vec<GridHit>, s: Studio, g: GridGraph, b:
     // More board than window.
     if m.w > b.w+1.0 {
         let w = b.w*b.w/m.w
-        fill(mut p,r(b.x+clamp(c.x,0.0,m.w-b.w)/m.w*b.w,b.y+b.h-5.0,w,3.0),0x55555f,1.5)
+        fill(mut p,r(b.x+clamp(c.x,0.0,m.w-b.w)/m.w*b.w,b.y+b.h-5.0,w,3.0),OFF_INK,1.5)
     }
     if m.h > b.h+1.0 {
         let t = b.h*b.h/m.h
-        fill(mut p,r(b.x+b.w-5.0,b.y+clamp(c.y,0.0,m.h-b.h)/m.h*b.h,3.0,t),0x55555f,1.5)
+        fill(mut p,r(b.x+b.w-5.0,b.y+clamp(c.y,0.0,m.h-b.h)/m.h*b.h,3.0,t),OFF_INK,1.5)
     }
     grid_lift(mut p,labels,5)
     p.clip = keep

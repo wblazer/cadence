@@ -208,21 +208,21 @@ fn shop_ink(row: str) -> u32 {
     let word = shop_word(row)
     if word == "for" || word == "if" || word == "let" { return MINT }
     if word == "add" || word == "set" || word == "drop" || word == "mix" || word == "point" { return PEACH }
-    0xd4d3db
+    LABEL
 }
 
 fn draw_shop(mut p: Paint, s: Studio) {
     if !s.shop.open { return }
     p.overlay = true
     let whole = p.clip
-    alpha_fill(mut p,whole,0x0c0c0f,0.5)
+    alpha_fill(mut p,whole,SCRIM,SCRIM_ALPHA)
     hit(mut p,whole,A_NOOP)
     let a = shop_rect(s)
     card(mut p,a)
     let c = s.shop.check
     let x = a.x+18.0
     let w = a.w-36.0
-    chip(mut p,r(a.x+a.w-44.0,a.y+12.0,30.0,30.0),A_SHOP_BACK,I_CLOSE,"Close without adding",DIM,false,12.0,true,"Esc")
+    chip(mut p,r(a.x+a.w-44.0,a.y+12.0,30.0,DENSE_HEIGHT),A_SHOP_BACK,I_CLOSE,"Close without adding",DIM,false,12.0,true,"Esc")
     let bad = c.error != ""
     let title = "Reading…"
     let facts = s.shop.origin.clone()
@@ -238,13 +238,13 @@ fn draw_shop(mut p: Paint, s: Studio) {
         }
         about = m.about.clone()
     } else if !s.shop.busy { title = "This tool needs a fix" }
-    text(mut p,r(x,a.y+14.0,w-50.0,26.0),title,WHITE,18.0,2)
-    text_pair(mut p,r(x,a.y+42.0,w-20.0,20.0),source,facts,LILAC,DIM,12.0,1)
+    text(mut p,r(x,a.y+14.0,w-50.0,26.0),title,WHITE,HEADING_SIZE,2)
+    text_pair(mut p,r(x,a.y+42.0,w-20.0,20.0),source,facts,LILAC,DIM,DENSE_SIZE,1)
     let say = if s.shop.confirm { "Update this tool? Previous restores the old version." } else if bad { c.error.clone() } else { about }
-    let rows = wrapped(say,w-8.0,12.5)
-    for i in 0u64..std.num.min(2u64,rows.len()) { text(mut p,r(x,a.y+66.0+i.to_f32()*18.0,w+4.0,18.0),rows[i],if bad { RED } else if s.shop.confirm { PEACH } else { 0xd4d3db },12.5,1) }
+    let rows = wrapped(say,w-8.0,LABEL_SIZE)
+    for i in 0u64..std.num.min(2u64,rows.len()) { text(mut p,r(x,a.y+66.0+i.to_f32()*18.0,w+4.0,18.0),rows[i],if bad { RED } else if s.shop.confirm { PEACH } else { LABEL },LABEL_SIZE,1) }
     let code = shop_code(s)
-    fill(mut p,code,0x141419,8.0)
+    fill(mut p,code,BG,CARD_RADIUS)
     p.clip = intersect(whole,r(code.x,code.y+1.0,code.w,code.h-2.0))
     let wrong = shop_error_line(s)
     let tall = s.shop.lines.len().to_f32()*SHOP_ROW+20.0
@@ -252,9 +252,9 @@ fn draw_shop(mut p: Paint, s: Studio) {
     let first = (scroll/SHOP_ROW).to_u64()
     for i in first..std.num.min(s.shop.lines.len(),first+(code.h/SHOP_ROW).to_u64()+2u64) {
         let y = code.y+10.0+i.to_f32()*SHOP_ROW-scroll
-        if i+1 == wrong { fill(mut p,r(code.x+2.0,y,code.w-4.0,SHOP_ROW),blend(BG,RED,0.28),4.0) }
-        text(mut p,r(code.x,y,34.0,SHOP_ROW),"${i+1}",0x5d5c67,11.0,MONO,2)
-        text(mut p,r(code.x+46.0,y,code.w-52.0,SHOP_ROW),s.shop.lines[i].replace("\t","    "),shop_ink(s.shop.lines[i]),12.5,MONO)
+        if i+1 == wrong { fill(mut p,r(code.x+2.0,y,code.w-4.0,SHOP_ROW),blend(BG,RED,0.28),SMALL_RADIUS) }
+        text(mut p,r(code.x,y,34.0,SHOP_ROW),"${i+1}",OFF_INK,CAPTION_SIZE,MONO,2)
+        text(mut p,r(code.x+46.0,y,code.w-52.0,SHOP_ROW),s.shop.lines[i].replace("\t","    "),shop_ink(s.shop.lines[i]),LABEL_SIZE,MONO)
     }
     if tall > code.h {
         let h = maxf(20.0,(code.h-8.0)*code.h/tall)
@@ -262,7 +262,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
         scroll_mark(mut p,r(code.x+code.w-6.0,y,3.0,h))
     }
     p.clip = whole
-    text(mut p,r(x,a.y+a.h-86.0,w,20.0),"Connected agents can read and run installed tools.",MUTED,12.0,0)
+    text(mut p,r(x,a.y+a.h-86.0,w,20.0),"Connected agents can read and run installed tools.",MUTED,DENSE_SIZE,0)
     let y = a.y+a.h-54.0
     let known = c.manifest is .Some(_)
     let same = false
@@ -285,7 +285,7 @@ fn draw_shop(mut p: Paint, s: Studio) {
     if known && !bad && !s.shop.busy {
         if c.blocked == "" {
             primary(mut p,go,if s.shop.confirm { "Replace it" } else if same { "Use this tool" } else if update && s.shop.origin == "The version before" { "Go back…" } else if update { "Update…" } else { "Add tool" },A_SHOP_ADD,"Enter")
-        } else { text(mut p,r(a.x+a.w-18.0-300.0,y,300.0,36.0),if c.blocked == "builtin" { "Built in. Make a copy to change it" } else { "Another tool uses this ID. Make a copy" },PEACH,12.5,1,2) }
+        } else { text(mut p,r(a.x+a.w-18.0-300.0,y,300.0,36.0),if c.blocked == "builtin" { "Built in. Make a copy to change it" } else { "Another tool uses this ID. Make a copy" },PEACH,LABEL_SIZE,1,2) }
     }
     if s.shop.confirm {
         let stay = r(go.x-94.0,y,86.0,36.0)

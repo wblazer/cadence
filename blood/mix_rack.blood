@@ -318,8 +318,8 @@ fn mix_rack_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Re
     let rack = mix_plugs(t)
     if rack.len() == 0u64 && mix_receives(s,t.id) && s.mix.rack.review.path == "" && s.mix.rack.forget == "" {
         let y = a.y+maxf(0.0,a.h*0.5-52.0)
-        text(mut p,r(a.x,y,a.w,22.0),"This channel receives other tracks",WHITE,15.0,2,1)
-        text(mut p,r(a.x,y+24.0,a.w,18.0),"Use a plug-in on a source track, or the built-in effects here.",DIM,12.0,0,1)
+        text(mut p,r(a.x,y,a.w,22.0),"This channel receives other tracks",WHITE,TITLE_SIZE,2,1)
+        text(mut p,r(a.x,y+24.0,a.w,18.0),"Use a plug-in on a source track, or the built-in effects here.",DIM,DENSE_SIZE,0,1)
         mix_chip(mut p,mut h,r(a.x+a.w*0.5-118.0,y+54.0,114.0,30.0),"Track effects",MA_PAGE,0u64,2u64,true,MINT)
         mix_chip(mut p,mut h,r(a.x+a.w*0.5+4.0,y+54.0,114.0,30.0),"Routing",MA_POP,t.id,MO_ROUTE.to_u64() << 32)
         return
@@ -335,9 +335,9 @@ fn mix_rack_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Re
     fill(mut p,add,state_color(p,add,if browse { blend(PANEL,MINT,0.16) } else { RAISED },over),control_radius(add))
     let ink = if browse { MINT } else if over { WHITE } else { DIM }
     mix_plus(mut p,add.x+16.0,add.y+15.0,ink)
-    text(mut p,r(add.x+30.0,add.y,add.w-34.0,add.h),"Add plug-in",ink,12.5,2)
+    text(mut p,r(add.x+30.0,add.y,add.w-34.0,add.h),"Add plug-in",ink,LABEL_SIZE,2)
     y += 36.0
-    if rack.len() == 0u64 { text(mut p,r(a.x+4.0,y,w-8.0,MIX_ROW-6.0),"No devices yet",MUTED,12.0); y += MIX_ROW }
+    if rack.len() == 0u64 { text(mut p,r(a.x+4.0,y,w-8.0,MIX_ROW-6.0),"No devices yet",MUTED,DENSE_SIZE); y += MIX_ROW }
     for k in 0u64..rack.len() {
         let d = rack[k]
         let c = if d.bypass { MUTED } else if d.kind == "instrument" { PEACH } else { MINT }
@@ -350,8 +350,8 @@ fn mix_rack_page(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Re
         let cy = b.y+b.h*0.5
         circle(mut p,b.x+14.0,cy,if power { 6.5 } else { 5.5 },c)
         if d.bypass { circle(mut p,b.x+14.0,cy,if power { 4.5 } else { 3.5 },if on { blend(PANEL,c,0.17) } else { BG }) }
-        text(mut p,r(b.x+29.0,b.y+3.0,b.w-36.0,17.0),d.name,if d.bypass { MUTED } else { WHITE },12.5,2)
-        text(mut p,r(b.x+29.0,b.y+18.0,b.w-36.0,15.0),if d.bypass { "Off" } else if d.kind == "instrument" { "Instrument" } else { "Effect" },c,11.0)
+        text(mut p,r(b.x+29.0,b.y+3.0,b.w-36.0,17.0),d.name,if d.bypass { MUTED } else { WHITE },LABEL_SIZE,2)
+        text(mut p,r(b.x+29.0,b.y+18.0,b.w-36.0,15.0),if d.bypass { "Off" } else if d.kind == "instrument" { "Instrument" } else { "Effect" },c,CAPTION_SIZE)
         y += MIX_ROW
     }
     if mix_rack_print(rack) { mix_chip(mut p,mut h,r(a.x,y+3.0,w,30.0),"Print to audio",MA_POP,t.id,MO_PRINT.to_u64() << 32,true,MINT) }
@@ -402,16 +402,16 @@ fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: 
     }
     let wet = MixCtl { kind: MC_WET, track: t.id, index: k }
     if a.w >= 470.0 { x -= 138.0; mix_bar(mut p,mut h,s,wet,r(x,a.y+2.0,130.0,28.0),c) }
-    text(mut p,r(a.x,a.y-2.0,x-a.x-8.0,20.0),d.name,WHITE,15.0,2)
-    text(mut p,r(a.x,a.y+17.0,x-a.x-8.0,16.0),state,sc,11.5)
+    text(mut p,r(a.x,a.y-2.0,x-a.x-8.0,20.0),d.name,WHITE,TITLE_SIZE,2)
+    text(mut p,r(a.x,a.y+17.0,x-a.x-8.0,16.0),state,sc,CAPTION_SIZE)
     let y = a.y+42.0
-    if a.w < 470.0 { mix_bar(mut p,mut h,s,wet,r(a.x,y,a.w,30.0),c); y += 36.0 }
+    if a.w < 470.0 { mix_bar(mut p,mut h,s,wet,r(a.x,y,a.w,DENSE_HEIGHT),c); y += 36.0 }
     let want = "${d.id}:${s.mix.rack.page}"
-    if s.mix.rack.shown != want { text(mut p,r(a.x,y,a.w,30.0),"Reading its controls…",DIM,12.5); return }
+    if s.mix.rack.shown != want { text(mut p,r(a.x,y,a.w,30.0),"Reading its controls…",DIM,LABEL_SIZE); return }
     if s.mix.rack.missing {
-        text(mut p,r(a.x,y,a.w,20.0),"Its settings are safe in this song.",WHITE,13.0,2)
-        text(mut p,r(a.x,y+22.0,a.w,18.0),"Approve the original .clap file or .vst3 bundle to reconnect it, or bypass it to keep working.",DIM,12.0)
-        text(mut p,r(a.x,y+42.0,a.w,18.0),"Identity  ${d.id[0..16]}",MUTED,11.5)
+        text(mut p,r(a.x,y,a.w,20.0),"Its settings are safe in this song.",WHITE,LABEL_SIZE,2)
+        text(mut p,r(a.x,y+22.0,a.w,18.0),"Approve the original .clap file or .vst3 bundle to reconnect it, or bypass it to keep working.",DIM,DENSE_SIZE)
+        text(mut p,r(a.x,y+42.0,a.w,18.0),"Identity  ${d.id[0..16]}",MUTED,CAPTION_SIZE)
         mix_chip(mut p,mut h,r(a.x,y+68.0,120.0,30.0),"Find plug-ins",MA_RACK_PLACE,0u64,1u64,true,MINT)
         return
     }
@@ -425,7 +425,7 @@ fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: 
             mix_line(mut p,b.x+14.0+v,b.y+10.0,b.x+14.0-v,b.y+14.0,tint,1.6)
             mix_line(mut p,b.x+14.0-v,b.y+14.0,b.x+14.0+v,b.y+18.0,tint,1.6)
         }
-        text(mut p,r(a.x+74.0,y,160.0,28.0),"Controls ${spec.offset+1}–${spec.offset+spec.params.len()} of ${spec.total}",DIM,12.0)
+        text(mut p,r(a.x+74.0,y,160.0,28.0),"Controls ${spec.offset+1}–${spec.offset+spec.params.len()} of ${spec.total}",DIM,DENSE_SIZE)
         y += 36.0
     }
     let cols = mix_rack_cols(a.w)
@@ -438,8 +438,8 @@ fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: 
         for v in d.params { if v.id == spec.params[n].id { mapped = v.motion != "" && v.motion != "null" } }
         let room = b.w-(if spec.params[n].automatable { 34.0 } else { 0.0 })
         let first = if mapped { std.f32.round((room-6.0)*0.56) } else { room }
-        mix_bar(mut p,mut h,s,ctl,r(b.x,b.y,first,30.0),c)
-        if mapped { mix_bar(mut p,mut h,s,MixCtl { kind: MC_PLUG_END, ..ctl },r(b.x+first+6.0,b.y,room-first-6.0,30.0),LILAC) }
+        mix_bar(mut p,mut h,s,ctl,r(b.x,b.y,first,DENSE_HEIGHT),c)
+        if mapped { mix_bar(mut p,mut h,s,MixCtl { kind: MC_PLUG_END, ..ctl },r(b.x+first+6.0,b.y,room-first-6.0,DENSE_HEIGHT),LILAC) }
         if spec.params[n].automatable {
             let m = r(b.x+b.w-30.0,b.y,30.0,30.0)
             let lit = mix_target(p,mut h,m,MA_RACK_MAP,0u64,n)
@@ -454,7 +454,7 @@ fn mix_rack_device(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, rack: 
     let from = ""
     for e in s.mix.rack.shelf { if e.id == d.id { from = "${e.vendor} ${mix_format_name(e.format)} ${e.version}" } }
     let count = if spec.total == 1u64 { "1 control" } else { "${spec.total} controls" }
-    text_pair(mut p,r(a.x,y+2.0,a.w,18.0),from,count,DIM,MUTED,11.5)
+    text_pair(mut p,r(a.x,y+2.0,a.w,18.0),from,count,DIM,MUTED,CAPTION_SIZE)
 }
 
 fn mix_format_name(v: str) -> str { if v == "vst3" { "VST® 3" } else { "CLAP" } }
@@ -474,13 +474,13 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
         mix_cell(mut p,mut h,r(x,a.y+1.0,widths[n],28.0),names[n],MA_RACK_PLACE,0u64,n,q.place == n,MINT)
         x += widths[n]
     }
-    if a.w > 420.0 { text(mut p,r(x+10.0,a.y+1.0,a.w-(x-a.x)-10.0,28.0),if q.place == 0u64 { "Instruments and effects you trust" } else if q.place == 1u64 { q.folder.clone() } else { "User and system plug-in folders" },MUTED,12.0) }
+    if a.w > 420.0 { text(mut p,r(x+10.0,a.y+1.0,a.w-(x-a.x)-10.0,28.0),if q.place == 0u64 { "Instruments and effects you trust" } else if q.place == 1u64 { q.folder.clone() } else { "User and system plug-in folders" },MUTED,DENSE_SIZE) }
     let y = a.y+40.0
-    if q.busy { text(mut p,r(a.x,y+18.0,a.w,20.0),"Checking in an isolated process…",DIM,13.0,0,1); return }
+    if q.busy { text(mut p,r(a.x,y+18.0,a.w,20.0),"Checking in an isolated process…",DIM,LABEL_SIZE,0,1); return }
     if q.place == 0u64 {
         if q.shelf.len() == 0u64 {
-            text(mut p,r(a.x,y+14.0,a.w,20.0),"No approved plug-ins yet",WHITE,14.0,2,1)
-            text(mut p,r(a.x,y+36.0,a.w,18.0),"Look in My folder or Installed, review a file, then trust it.",DIM,12.0,0,1)
+            text(mut p,r(a.x,y+14.0,a.w,20.0),"No approved plug-ins yet",WHITE,TITLE_SIZE,2,1)
+            text(mut p,r(a.x,y+36.0,a.w,18.0),"Look in My folder or Installed, review a file, then trust it.",DIM,DENSE_SIZE,0,1)
             return
         }
         let taken = rack.len() > 0u64 && rack[0].kind == "instrument"
@@ -493,9 +493,9 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
             let over = mix_target(p,mut h,hit,MA_RACK_INSERT,0u64,i)
             fill(mut p,b,state_color(p,b,WELL,over),control_radius(b))
             fill(mut p,r(b.x,b.y+8.0,3.0,b.h-16.0),c,1.5)
-            text(mut p,r(b.x+13.0,b.y+4.0,b.w-90.0,19.0),e.name,WHITE,13.0,2)
-            text(mut p,r(b.x+13.0,b.y+22.0,b.w-90.0,16.0),"${e.vendor} ${mix_format_name(e.format)} ${if e.kind == "instrument" { "instrument" } else { "effect" }} ${e.version}",DIM,11.5)
-            text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),if taken && e.kind == "instrument" { "Replace" } else { "Insert" },c,12.0,2,2)
+            text(mut p,r(b.x+13.0,b.y+4.0,b.w-90.0,19.0),e.name,WHITE,LABEL_SIZE,2)
+            text(mut p,r(b.x+13.0,b.y+22.0,b.w-90.0,16.0),"${e.vendor} ${mix_format_name(e.format)} ${if e.kind == "instrument" { "instrument" } else { "effect" }} ${e.version}",DIM,CAPTION_SIZE)
+            text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),if taken && e.kind == "instrument" { "Replace" } else { "Insert" },c,DENSE_SIZE,2,2)
             let m = r(a.x+a.w-32.0,b.y,32.0,43.0)
             let ink = mix_icon(mut p,mut h,m,MA_RACK_FORGET,0u64,i)
             for n in 0u64..3u64 { circle(mut p,m.x+10.0+n.to_f32()*6.0,m.y+21.5,1.7,ink) }
@@ -503,8 +503,8 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
         return
     }
     if q.files.len() == 0u64 {
-        text(mut p,r(a.x,y+14.0,a.w,20.0),"No plug-ins here",WHITE,14.0,2,1)
-        text(mut p,r(a.x,y+36.0,a.w,18.0),if q.place == 1u64 { "Copy a .clap file or .vst3 bundle into this folder, then look again." } else { "Cadence looks for CLAP and VST® 3 files in the usual Linux folders." },DIM,12.0,0,1)
+        text(mut p,r(a.x,y+14.0,a.w,20.0),"No plug-ins here",WHITE,TITLE_SIZE,2,1)
+        text(mut p,r(a.x,y+36.0,a.w,18.0),if q.place == 1u64 { "Copy a .clap file or .vst3 bundle into this folder, then look again." } else { "Cadence looks for CLAP and VST® 3 files in the usual Linux folders." },DIM,DENSE_SIZE,0,1)
         return
     }
     for i in 0u64..q.files.len() {
@@ -513,35 +513,35 @@ fn mix_rack_shelf(mut p: Paint, mut h: Vec<MixHit>, s: Studio, rack: Vec<MixPlug
         if hit.y >= p.clip.y+p.clip.h || hit.y+hit.h <= p.clip.y { continue }
         let over = mix_target(p,mut h,hit,MA_RACK_REVIEW,0u64,i)
         fill(mut p,b,state_color(p,b,WELL,over),control_radius(b))
-        text(mut p,r(b.x+12.0,b.y,b.w-90.0,b.h),mix_leaf(q.files[i]),WHITE,13.0,2)
-        text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),"Review",MINT,12.0,2,2)
+        text(mut p,r(b.x+12.0,b.y,b.w-90.0,b.h),mix_leaf(q.files[i]),WHITE,LABEL_SIZE,2)
+        text(mut p,r(b.x+b.w-76.0,b.y,64.0,b.h),"Review",MINT,DENSE_SIZE,2,2)
     }
 }
 
 fn mix_rack_review(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let v = s.mix.rack.review
-    text(mut p,r(a.x,a.y,a.w,22.0),"Trust this ${mix_format_name(v.format)} module?",WHITE,15.0,2)
-    text(mut p,r(a.x,a.y+26.0,a.w,18.0),mix_leaf(v.path),PEACH,13.0,2)
-    text(mut p,r(a.x,a.y+46.0,a.w,18.0),"This is native code. Trusting it allows this exact build in songs and agent edits.",DIM,12.0)
-    text(mut p,r(a.x,a.y+66.0,a.w,16.0),v.path,MUTED,11.5)
-    text(mut p,r(a.x,a.y+88.0,a.w,16.0),"SHA-256",DIM,11.0,2)
+    text(mut p,r(a.x,a.y,a.w,22.0),"Trust this ${mix_format_name(v.format)} module?",WHITE,TITLE_SIZE,2)
+    text(mut p,r(a.x,a.y+26.0,a.w,18.0),mix_leaf(v.path),PEACH,LABEL_SIZE,2)
+    text(mut p,r(a.x,a.y+46.0,a.w,18.0),"This is native code. Trusting it allows this exact build in songs and agent edits.",DIM,DENSE_SIZE)
+    text(mut p,r(a.x,a.y+66.0,a.w,16.0),v.path,MUTED,CAPTION_SIZE)
+    text(mut p,r(a.x,a.y+88.0,a.w,16.0),"SHA-256",DIM,CAPTION_SIZE,2)
     if v.sha256.len == 64 {
-        text(mut p,r(a.x,a.y+104.0,a.w,16.0),v.sha256[0..32],MINT,11.5)
-        text(mut p,r(a.x,a.y+119.0,a.w,16.0),v.sha256[32..64],MINT,11.5)
+        text(mut p,r(a.x,a.y+104.0,a.w,16.0),v.sha256[0..32],MINT,CAPTION_SIZE)
+        text(mut p,r(a.x,a.y+119.0,a.w,16.0),v.sha256[32..64],MINT,CAPTION_SIZE)
     }
-    if s.mix.rack.busy { text(mut p,r(a.x,a.y+146.0,a.w,30.0),"Checking in an isolated process…",DIM,12.5) }
+    if s.mix.rack.busy { text(mut p,r(a.x,a.y+146.0,a.w,30.0),"Checking in an isolated process…",DIM,LABEL_SIZE) }
     else {
         mix_chip(mut p,mut h,r(a.x,a.y+146.0,84.0,30.0),"Cancel",MA_RACK_CANCEL)
         mix_chip(mut p,mut h,r(a.x+92.0,a.y+146.0,130.0,30.0),"Trust and check",MA_RACK_TRUST,0u64,0u64,true,PEACH)
     }
-    if v.format == "vst3" { text(mut p,r(a.x,a.y+184.0,a.w,16.0),"VST is a registered trademark of Steinberg Media Technologies GmbH.",MUTED,11.0) }
+    if v.format == "vst3" { text(mut p,r(a.x,a.y+184.0,a.w,16.0),"VST is a registered trademark of Steinberg Media Technologies GmbH.",MUTED,CAPTION_SIZE) }
 }
 
 fn mix_rack_forgetting(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let name = "this plug-in"
     for e in s.mix.rack.shelf { if e.id == s.mix.rack.forget { name = e.name.clone() } }
-    text(mut p,r(a.x,a.y,a.w,22.0),"Remove trust for ${name}?",WHITE,15.0,2)
-    text(mut p,r(a.x,a.y+26.0,a.w,18.0),"Every device from the same file stops here. Songs keep their settings, and you can trust it again.",DIM,12.0)
+    text(mut p,r(a.x,a.y,a.w,22.0),"Remove trust for ${name}?",WHITE,TITLE_SIZE,2)
+    text(mut p,r(a.x,a.y+26.0,a.w,18.0),"Every device from the same file stops here. Songs keep their settings, and you can trust it again.",DIM,DENSE_SIZE)
     if s.mix.rack.busy { return }
     mix_chip(mut p,mut h,r(a.x,a.y+58.0,84.0,30.0),"Cancel",MA_RACK_CANCEL)
     mix_chip(mut p,mut h,r(a.x+92.0,a.y+58.0,116.0,30.0),"Remove trust",MA_RACK_TRUST,0u64,1u64,true,RED)

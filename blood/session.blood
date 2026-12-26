@@ -142,6 +142,7 @@ pub struct Pulse {
     note_clip: u64 = 0
     note_take: Vec<TakeNote> = []
     comp: Option<TakesLive> = .None
+    agent: bool = false
 }
 
 @derive(std.Json, Copy)

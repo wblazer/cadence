@@ -2,7 +2,7 @@ namespace cadence
 
 /// The selected track's sound beside its notes: name, timbre and three dials, all live.
 const SIDE_W: f32 = 218.0
-const SIDE_FOOT: f32 = 46.0
+const SIDE_FOOT: f32 = CONTROL_HEIGHT+PAD+GUTTER
 
 pub fn side_shown(s: Studio, l: Layout) -> bool {
     (s.tab == 0u32 || s.tab == 3u32) && l.panel.w >= 1080.0 && l.panel.h >= 170.0 && track_index(s) < s.song.tracks.len()
@@ -15,9 +15,7 @@ pub fn side_rect(s: Studio, l: Layout) -> ui.Rect {
 }
 
 /// What is left for the editor.
-pub fn edit_rect(s: Studio, l: Layout) -> ui.Rect {
-    phrase_cut(s,editor_area(s,l))
-}
+pub fn edit_rect(s: Studio, l: Layout) -> ui.Rect { editor_area(s,l) }
 
 fn editor_area(s: Studio, l: Layout) -> ui.Rect {
     if !side_shown(s,l) { return l.panel }
@@ -30,19 +28,17 @@ fn mix_side(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let t = s.song.tracks[i]
     let patch = mix_patch(t)
     let accent = color(t.color)
-    let head = r(a.x+8.0,a.y+7.0,a.w-48.0,32.0)
-    let over = mix_target(p,mut h,head,MA_POP,0u64,MO_PRESETS.to_u64() << 32)
-    ghost_face(mut p,head)
+    let (head,hear) = with_action(r(a.x+GUTTER,a.y+PAD,a.w-2.0*GUTTER,CONTROL_HEIGHT))
+    let _ = mix_target(p,mut h,head,MA_POP,0u64,MO_PRESETS.to_u64() << 32)
     let name = if t.voice != "" { t.voice.clone() } else { mix_voice_name(s,t,patch) }
-    text(mut p,r(head.x+8.0,head.y,head.w-28.0,head.h),name,WHITE,15.5,2)
-    mix_chevron(mut p,head.x+head.w-13.0,head.y+16.0,if over { WHITE } else { DIM })
-    let hear = r(a.x+a.w-40.0,a.y+9.0,28.0,28.0)
-    let _ = mix_icon(mut p,mut h,hear,MA_HEAR,t.id,0u64)
-    mix_play(mut p,hear.x+14.0,hear.y+14.0,accent)
+    select_face(mut p,head,name,accent,false,mix_opened(s,MO_PRESETS))
+    let _ = mix_target(p,mut h,hear,MA_HEAR,t.id,0u64)
+    mix_play(mut p,hear.x+hear.w*0.5,hear.y+hear.h*0.5,icon_face(mut p,hear))
     let dials: f32 = 76.0
-    let art = r(a.x+12.0,a.y+46.0,a.w-24.0,a.h-46.0-dials-10.0)
+    let top = PAD+CONTROL_HEIGHT+PAD
+    let art = r(a.x+GUTTER,a.y+top,a.w-2.0*GUTTER,a.h-top-dials-PAD)
     if art.h >= 34.0 {
-        fill(mut p,art,BG,7.0)
+        fill(mut p,art,BG,CARD_RADIUS)
         let keep = p.clip
         p.clip = intersect(keep,art)
         if patch.graph is .None && (patch.instrument == "sampler" || patch.instrument == "chop") && mix_sample(t) is .Some(_) { mix_sampler(mut p,mut h,s,t,patch,art,accent) }
@@ -51,7 +47,7 @@ fn mix_side(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
             let locked = mix_automated(s,ctl) && mix_automated(s,mix_tc(t,MP_TONE))
             let near = mix_control(p,mut h,art,if locked { MA_AUTO } else { MA_PAD },ctl)
             let tone = mix_track_value(s,t,patch,MP_TONE)
-            fill(mut p,art,blend(BG,accent,if near { 0.1 } else { 0.06 }),7.0)
+            fill(mut p,art,blend(BG,accent,if near { 0.1 } else { 0.06 }),CARD_RADIUS)
             mix_contours(mut p,patch,tone,art,accent)
             if near || s.mix.drag && s.mix.hit.act == MA_PAD {
                 mix_dot(mut p,art.x+mix_track_value(s,t,patch,MP_MORPH)*art.w,art.y+(1.0-tone)*art.h,accent,true)
@@ -70,10 +66,13 @@ fn draw_side(mut p: Paint, s: Studio, l: Layout) {
     p.clip = a
     fill(mut p,a,PANEL)
     draw_mix(mut p,s,side_rect(s,l))
-    let b = r(a.x+12.0,a.y+a.h-SIDE_FOOT+6.0,a.w-24.0,30.0)
+    let b = r(a.x+GUTTER,a.y+a.h-GUTTER-CONTROL_HEIGHT,a.w-2.0*GUTTER,CONTROL_HEIGHT)
+    let over = hot(p,b)
     control_face(mut p,b)
-    icon(mut p,I_MIXER,b.x+b.w*0.5-42.0,b.y+15.0,0xd4d3db,13.0)
-    text(mut p,r(b.x+b.w*0.5-28.0,b.y,90.0,30.0),"Edit sound",WHITE,13.0,2)
+    let ink = if over { WHITE } else { LABEL }
+    let w = 14.0+PAD+tw("Edit sound",LABEL_SIZE)
+    icon(mut p,I_MIXER,b.x+(b.w-w)*0.5+7.0,b.y+b.h*0.5,ink,14.0)
+    text(mut p,r(b.x+(b.w-w)*0.5+14.0+PAD,b.y,w,b.h),"Edit sound",ink,LABEL_SIZE,2)
     hit(mut p,b,A_TAB,"Shape this sound, its modulation and effects",2,"Ctrl+3")
     p.clip = r(l.panel.x,l.panel.y,l.panel.w,l.panel.h)
     fill(mut p,r(a.x+a.w,a.y,1.0,a.h),RULE)

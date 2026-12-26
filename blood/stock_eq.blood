@@ -84,12 +84,12 @@ fn eq_editor(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl,
     let stages: Vec<EqStage> = []
     let wet = if e.bypass { 0.0 } else { stock_mix_value(s,c.track,c.index,e) }
     let tint = if wet == 0.0 { MUTED } else { MINT }
-    fill(mut p,b,BG,8.0)
-    fill(mut p,area,MIX_CARD,8.0)
-    text(mut p,r(area.x+12.0,area.y+3.0,width-24.0,24.0),eq_name(selected),MINT,12.5,2)
+    fill(mut p,b,BG,CARD_RADIUS)
+    fill(mut p,area,CARD,CARD_RADIUS)
+    text(mut p,r(area.x+12.0,area.y+3.0,width-24.0,24.0),eq_name(selected),MINT,LABEL_SIZE,2)
     let output = if channel == 1.0 { "Mid" } else if channel == 2.0 { "Side" } else { "Stereo" }
     let label = if s.live.sample_rate == 0u64 { "48 kHz ref" } else { "${mix_fixed(rate*0.001,1)} kHz" }
-    text_pair(mut p,r(area.x+80.0,area.y+3.0,width-91.0,24.0),output,label,DIM,MUTED,11.5,0,2)
+    text_pair(mut p,r(area.x+80.0,area.y+3.0,width-91.0,24.0),output,label,DIM,MUTED,CAPTION_SIZE,0,2)
     segment_track(mut p,r(b.x+5.0,b.y+b.h-33.0,b.w-10.0,28.0))
     for n in 0u64..7u64 {
         let key = eq_key(n)
@@ -106,14 +106,14 @@ fn eq_editor(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl,
     if !p.picking {
         for db in [-12.0f32,0.0,12.0] {
             let y = q.y+q.h*(0.5-db/40.0)
-            mix_line(mut p,q.x,y,q.x+q.w,y,if db == 0.0 { 0x51515d } else { RAISED },1.0)
-            text(mut p,r(b.x+1.0,y-8.0,29.0,16.0),if db > 0.0 { "+12" } else if db < 0.0 { "−12" } else { "0" },DIM,10.5,0,2)
+            mix_line(mut p,q.x,y,q.x+q.w,y,if db == 0.0 { CARD_EDGE } else { RAISED },1.0)
+            text(mut p,r(b.x+1.0,y-8.0,29.0,16.0),if db > 0.0 { "+12" } else if db < 0.0 { "−12" } else { "0" },DIM,CAPTION_SIZE,0,2)
         }
         for hz in [20u64,50,100,200,500,1000,2000,5000,10000,20000] {
             if q.w < 425.0 && (hz == 50u64 || hz == 200u64 || hz == 2000u64 || hz == 10000u64) { continue }
             let x = q.x+q.w*std.f32.ln(hz.to_f32()/20.0)/span
             mix_line(mut p,x,q.y,x,q.y+q.h,RAISED,1.0)
-            text(mut p,r(x-17.0,q.y+q.h,34.0,19.0),if hz >= 1000u64 { "${hz/1000}k" } else { "$hz" },DIM,10.5,0,1)
+            text(mut p,r(x-17.0,q.y+q.h,34.0,19.0),if hz >= 1000u64 { "${hz/1000}k" } else { "$hz" },DIM,CAPTION_SIZE,0,1)
         }
         let trim = eq_gain(stock_at(d,values,"trim_db"))
         let samples = minf(1000.0,q.w).to_u64()

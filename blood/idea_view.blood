@@ -96,16 +96,16 @@ fn idea_track(mut p: Paint, s: Studio, x: f32, y: f32, w: f32) {
         let accent = color(t.color)
         let span = idea_span(s.song,c.start,c.length)
         let tag = if c.audio { "Audio" } else { "MIDI" }
-        let side = tw(span,12.0)+8.0
+        let side = tw(span,DENSE_SIZE)+8.0
         fill(mut p,r(x,y+2.0,3.0,36.0),accent,1.5)
-        text(mut p,r(x+12.0,y,w-side-16.0,20.0),c.name,WHITE,15.0,2)
-        text(mut p,r(x,y,w,20.0),span,DIM,12.0,1,2)
+        text(mut p,r(x+12.0,y,w-side-16.0,20.0),c.name,WHITE,TITLE_SIZE,2)
+        text(mut p,r(x,y,w,20.0),span,DIM,DENSE_SIZE,1,2)
         let label = if s.idea.page == 2u64 && s.live.notes.len() > 0u64 { "${s.live.notes.len()} notes selected" } else { "${tag} clip" }
         let target = if c.name != t.name { "${label} on ${t.name}" } else if !c.audio && s.idea.page == 0u64 { "${label}    ${c.note_count} notes" } else { label.clone() }
-        text(mut p,r(x+12.0,y+21.0,w-12.0,18.0),target,accent,12.0,1)
+        text(mut p,r(x+12.0,y+21.0,w-12.0,18.0),target,accent,DENSE_SIZE,1)
     } else {
-        text(mut p,r(x,y,w,20.0),"No clip selected",WHITE,15.0,2)
-        text(mut p,r(x,y+21.0,w,18.0),"Select a clip in the arrangement",DIM,12.0,1)
+        text(mut p,r(x,y,w,20.0),"No clip selected",WHITE,TITLE_SIZE,2)
+        text(mut p,r(x,y+21.0,w,18.0),"Select a clip in the arrangement",DIM,DENSE_SIZE,1)
     }
 }
 
@@ -114,10 +114,10 @@ fn idea_link(mut p: Paint, a: ui.Rect, glyph: u32, ink: u32, label: str, sub: st
     let target = list_target(a,4.0)
     if enabled { row_fill(mut p,a,false,PEACH,hot(p,target)) }
     icon(mut p,glyph,a.x+16.0,a.y+a.h*0.5,if enabled { ink } else { MUTED },16.0)
-    text(mut p,r(a.x+36.0,a.y+5.0,a.w-60.0,20.0),label,if enabled { WHITE } else { DIM },13.0,2)
-    text(mut p,r(a.x+36.0,a.y+25.0,a.w-40.0,18.0),sub,DIM,12.0,0)
+    text(mut p,r(a.x+36.0,a.y+5.0,a.w-60.0,20.0),label,if enabled { WHITE } else { DIM },LABEL_SIZE,2)
+    text(mut p,r(a.x+36.0,a.y+25.0,a.w-40.0,18.0),sub,DIM,DENSE_SIZE,0)
     if enabled {
-        text(mut p,r(a.x+a.w-24.0,a.y,20.0,a.h),if id == A_IDEA_WRITE && arg == 2u64 { "+" } else { "›" },ink,18.0,1,1)
+        text(mut p,r(a.x+a.w-24.0,a.y,20.0,a.h),if id == A_IDEA_WRITE && arg == 2u64 { "+" } else { "›" },ink,HEADING_SIZE,1,1)
         hit(mut p,target,id,sub,arg)
     }
 }
@@ -151,15 +151,15 @@ fn draw_create(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
         }
     }
     if blank {
-        text(mut p,r(x,y,w,24.0),"Start with a loop",WHITE,17.0,2)
-        text(mut p,r(x,y,w,24.0),idea_span(s.song,0.0,16.0),DIM,12.0,1,2)
+        text(mut p,r(x,y,w,24.0),"Start with a loop",WHITE,HEADING_SIZE,2)
+        text(mut p,r(x,y,w,24.0),idea_span(s.song,0.0,16.0),DIM,DENSE_SIZE,1,2)
         let names = ["Hook","Chords","Bass","Drums"]
         let icons = [I_ROLL,I_KEYS,I_SQUARE,I_KIT]
-        let inks: [u32;4] = [MINT,LILAC,0xe7be71,0x73cadd]
+        let inks: [u32;4] = [MINT,LILAC,color(3),color(2)]
         for i in 0u64..4u64 {
             let at = x+i.to_f32()*w*0.25
             icon(mut p,icons[i],at+9.0,y+48.0,inks[i],15.0)
-            text(mut p,r(at+21.0,y+36.0,w*0.25-21.0,24.0),names[i],LABEL,12.0,1)
+            text(mut p,r(at+21.0,y+36.0,w*0.25-21.0,24.0),names[i],LABEL,DENSE_SIZE,1)
         }
         idea_groove(mut p,s,x,y+72.0,w)
         idea_action(mut p,s,r(x,y+140.0,w,36.0),"Create loop on four tracks",A_IDEA_PRIMARY,0,"")
@@ -168,22 +168,22 @@ fn draw_create(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
         let next = loop_notes(s)
         if audio {
             idea_track(mut p,s,x,y,w)
-            text(mut p,r(x,y+56.0,w,20.0),"Melody to MIDI",WHITE,14.0,2)
-            text(mut p,r(x,y+78.0,w,20.0),"Adds a note track and mutes the audio clip",DIM,12.0,1)
+            text(mut p,r(x,y+56.0,w,20.0),"Melody to MIDI",WHITE,TITLE_SIZE,2)
+            text(mut p,r(x,y+78.0,w,20.0),"Adds a note track and mutes the audio clip",DIM,DENSE_SIZE,1)
             segment(mut p,r(x,y+106.0,w,32.0),["Keep pitches","Snap to key"],s.idea.snap,A_IDEA_SNAP,"Pitch of the new notes")
             idea_action(mut p,s,r(x,y+150.0,w,36.0),"Transcribe melody",A_MELODY,s.idea.snap,reason)
             y += 202.0
             if next { fill(mut p,r(x,y,w,1.0),EDGE); idea_groove(mut p,s,x,y+12.0,w); y += 80.0 }
         } else if s.clip != 0u64 {
             idea_track(mut p,s,x,y,w)
-            text(mut p,r(x,y+52.0,w,22.0),"Fill the gaps between notes on a new track",DIM,12.0,1)
+            text(mut p,r(x,y+52.0,w,22.0),"Fill the gaps between notes on a new track",DIM,DENSE_SIZE,1)
             idea_groove(mut p,s,x,y+88.0,w)
             idea_action(mut p,s,r(x,y+156.0,w,36.0),"Add a reply track",A_IDEA_PRIMARY,1,reason)
             y += 208.0
         } else {
-            text(mut p,r(x,y,w,24.0),"Continue the song",WHITE,17.0,2)
-            text(mut p,r(x,y+28.0,w,20.0),"Loop range    ${span}",LILAC,12.5,1)
-            text(mut p,r(x,y+50.0,w,20.0),"Varies the MIDI parts in the next open space",DIM,12.0,1)
+            text(mut p,r(x,y,w,24.0),"Continue the song",WHITE,HEADING_SIZE,2)
+            text(mut p,r(x,y+28.0,w,20.0),"Loop range    ${span}",LILAC,LABEL_SIZE,1)
+            text(mut p,r(x,y+50.0,w,20.0),"Varies the MIDI parts in the next open space",DIM,DENSE_SIZE,1)
             idea_groove(mut p,s,x,y+84.0,w)
             idea_action(mut p,s,r(x,y+152.0,w,36.0),"Add next section",A_IDEA_PRIMARY,2,if next { "" } else { "Mark a loop with MIDI notes" })
             y += 204.0
@@ -208,11 +208,11 @@ fn draw_idea_result(mut p: Paint, s: Studio, a: ui.Rect) {
     let y = a.y+12.0
     let w = a.w-32.0
     let span = idea_result_span(s)
-    text(mut p,r(x,y,w-28.0,24.0),e.title,MINT,16.0,2)
-    text(mut p,r(x,y+28.0,w,20.0),span,WHITE,13.0,2)
+    text(mut p,r(x,y,w-28.0,24.0),e.title,MINT,READOUT_SIZE,2)
+    text(mut p,r(x,y+28.0,w,20.0),span,WHITE,LABEL_SIZE,2)
     let detail = e.detail.clone()
     if detail == "" { detail = "${e.clips.len()} clips added" }
-    text(mut p,r(x,y+49.0,w,20.0),detail,LABEL,12.5,1)
+    text(mut p,r(x,y+49.0,w,20.0),detail,LABEL,LABEL_SIZE,1)
     let play = r(x,y+82.0,w*0.58-4.0,36.0)
     let undo = r(x+w*0.58+4.0,y+82.0,w*0.42-4.0,36.0)
     let name = if s.live.playing { "Pause" } else { "Play" }
@@ -224,7 +224,7 @@ fn draw_idea_result(mut p: Paint, s: Studio, a: ui.Rect) {
     if s.song.undo != "" { hit(mut p,undo,A_IDEA_UNDO,"Undo this edit") }
     let back = r(x,y+126.0,if e.repeat == "" { w } else { w*0.42 },28.0)
     ghost_face(mut p,back)
-    text(mut p,back,"More ideas",LILAC,12.5,2,1)
+    text(mut p,back,"More ideas",LILAC,LABEL_SIZE,2,1)
     hit(mut p,back,A_IDEA_PAGE,"Create another part",0)
     if e.repeat != "" {
         let more = r(x+w*0.42+8.0,back.y,w*0.58-8.0,28.0)
@@ -268,7 +268,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
     if idea_done(s) {
         draw_idea_result(mut p,s,a)
     } else {
-        text(mut p,r(x,a.y+12.0,w,24.0),"Ideas",WHITE,16.0,2)
+        text(mut p,r(x,a.y+12.0,w,24.0),"Ideas",WHITE,READOUT_SIZE,2)
         segment(mut p,r(x,a.y+48.0,w,32.0),["Create","Chords","Edit clip","Arrange"],s.idea.page,A_IDEA_PAGE,"")
         let room = r(a.x,a.y+88.0,a.w,a.h-96.0)
         p.clip = intersect(whole,room)
@@ -276,7 +276,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
         let offset = minf(s.idea.scroll,limit)
         let y = a.y+96.0-offset
         if s.idea.pending || s.idea.result.generation > s.song.generation {
-            text(mut p,room,"Working…",DIM,14.0,1,1)
+            text(mut p,room,"Working…",DIM,TITLE_SIZE,1,1)
         } else {
             match s.idea.page {
                 0 => draw_create(mut p,s,x,y,w)
@@ -287,11 +287,11 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
             scroll_side(mut p,r(a.x,room.y,a.w-5.0,room.h),offset,limit)
         }
         if s.idea.problem != "" && s.error && s.now < s.notice_end {
-            let lines = wrapped(s.idea.problem,w-24.0,12.5)
+            let lines = wrapped(s.idea.problem,w-24.0,LABEL_SIZE)
             let h = minf(room.h,16.0+lines.len().to_f32()*18.0)
             let start = room.y+room.h-h
             fill(mut p,r(x,start,w,h),blend(PANEL,RED,0.16),CONTROL_RADIUS)
-            for i in 0u64..lines.len() { text(mut p,r(x+12.0,start+8.0+i.to_f32()*18.0,w-20.0,18.0),lines[i],WHITE,12.5,1) }
+            for i in 0u64..lines.len() { text(mut p,r(x+12.0,start+8.0+i.to_f32()*18.0,w-20.0,18.0),lines[i],WHITE,LABEL_SIZE,1) }
             hit(mut p,r(x,start,w,h),A_NOOP,s.idea.problem)
         }
     }

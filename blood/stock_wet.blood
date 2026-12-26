@@ -95,8 +95,8 @@ fn stock_wet(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, e:
         let wet = stock_mix_value(s,id,slot,e)
         let lit = mix_target(p,mut h,b,MA_LANE)
         fill(mut p,b,state_color(p,b,WELL,lit),control_radius(b))
-        fill(mut p,r(b.x,b.y,b.w*wet,b.h),blend(BG,LILAC,0.24),5.0)
-        text(mut p,b,"Wet ${mix_percent(wet)}",LILAC,12.0,2,1)
+        fill(mut p,r(b.x,b.y,b.w*wet,b.h),blend(BG,LILAC,0.24),CONTROL_RADIUS)
+        text(mut p,b,"Wet ${mix_percent(wet)}",LILAC,DENSE_SIZE,2,1)
     } else { mix_bar(mut p,mut h,s,MixCtl { kind: MC_FX, track: id, index: slot, field: MX_MIX },b,c) }
     let named = stock_motion(e).key != ""
     let label = if s.mix.wet.show { "Controls" } else if named { if auto { "2 curves" } else { "Auto" } } else if auto { "Wet auto" } else if stock_lanes(s,e).len() > 1u64 { "Curves" } else { "Curve" }
@@ -118,7 +118,7 @@ fn stock_curve(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, 
     let a = if tabs { r(body.x,body.y+32.0,body.w,body.h-32.0) } else { body }
     let problem = stock_lane_block(s,e,k)
     if problem != "" {
-        text(mut p,a,problem,DIM,12.5,2,1)
+        text(mut p,a,problem,DIM,LABEL_SIZE,2,1)
         return
     }
     let dragging = s.mix.drag && s.mix.hit.act == MA_WET
@@ -137,16 +137,16 @@ fn stock_curve(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, 
         let value = stock_lane_text(k,pt.value.to_f32())
         (value,if a.w < 354.0 { "" } else { stamp(s.song,pt.beat.to_f32()) })
     } else if a.w < 380.0 { (read,"") } else if points.len() == 0u64 { (k.name.clone(),"Static $read") } else { (k.name.clone(),"$read  ${points.len()} points") }
-    text_pair(mut p,r(a.x+2.0,a.y,a.w-172.0,27.0),title,more,WHITE,DIM,12.5,2)
+    text_pair(mut p,r(a.x+2.0,a.y,a.w-172.0,27.0),title,more,WHITE,DIM,LABEL_SIZE,2)
     mix_chip(mut p,mut h,r(a.x+a.w-163.0,a.y,101.0,27.0),if s.mix.wet.all { "Whole song" } else { "Arrangement" },MA_SPAN,0u64,0u64,true,LILAC)
     if points.len() > 0u64 { mix_chip(mut p,mut h,r(a.x+a.w-58.0,a.y,58.0,27.0),"Clear",MA_FLAT) }
-    fill(mut p,r(q.x-7.0,q.y-7.0,q.w+14.0,q.h+14.0),BG,6.0)
+    fill(mut p,r(q.x-7.0,q.y-7.0,q.w+14.0,q.h+14.0),BG,CONTROL_RADIUS)
     for i in 0u64..5u64 {
         let top = q.y+q.h*i.to_f32()*0.25
-        fill(mut p,r(q.x,top,q.w,1.0),if i%2 == 0u64 { RULE } else { 0x292931 })
+        fill(mut p,r(q.x,top,q.w,1.0),if i%2 == 0u64 { RULE } else { SURFACE_OFF })
         if i%2 == 0u64 && (!tiny || i != 2u64) {
             let label = if k.key == "" { "${100-i*25}" } else { stock_lane_text(k,stock_real(k,1.0-i.to_f32()*0.25)) }
-            text(mut p,r(a.x,top-8.0,gutter-10.0,16.0),label,DIM,10.5,0,2)
+            text(mut p,r(a.x,top-8.0,gutter-10.0,16.0),label,DIM,CAPTION_SIZE,0,2)
         }
     }
     let bar = bar_at(s.song,left)
@@ -154,8 +154,8 @@ fn stock_curve(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, slot: u64, 
     while bar.start < left+span {
         let x = q.x+(bar.start-left)/span*q.w
         if x >= q.x && x-px > 21.0 {
-            fill(mut p,r(x,q.y,1.0,q.h),0x37373f)
-            text(mut p,r(x-17.0,y+if tiny { 5.0 } else { 9.0 },34.0,18.0),"${bar.index+1}",DIM,10.5,0,1)
+            fill(mut p,r(x,q.y,1.0,q.h),RULE)
+            text(mut p,r(x-17.0,y+if tiny { 5.0 } else { 9.0 },34.0,18.0),"${bar.index+1}",DIM,CAPTION_SIZE,0,1)
             px = x
         }
         let next = next_bar(s.song,bar)

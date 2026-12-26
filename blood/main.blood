@@ -142,6 +142,7 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
             s.sh.dirty = false
             draw(mut p,s)
             present(window,p)
+            if p.animating { s.sh.dirty = true }
         }
         let want = if s.song.dirty { "*${s.song.name} — Cadence" } else { "${s.song.name} — Cadence" }
         if want != title { let _ = window.set_title(want); title = want.clone() }

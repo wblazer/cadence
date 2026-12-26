@@ -188,6 +188,7 @@ devices, not speakers or a microphone.
 export CADENCE_CATALOG="$PWD/blood/catalog/assets"
 exe="$out/cadence-studio"
 blood/studio/build --host-only --test "$out"
+python3 -B blood/design_lint.py
 python3 -B blood/agent/check.py "$exe"
 python3 -B blood/agent/check.py "$exe" --production
 python3 -B blood/agent/check_windows.py "$exe"

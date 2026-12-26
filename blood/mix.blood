@@ -281,15 +281,19 @@ pub fn mix_cell(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act: u
 }
 
 pub fn mix_icon(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, act: u32, id: u64, n: u64) -> u32 {
-    let over = mix_target(p,mut h,a,act,id,n)
-    control_face(mut p,a)
-    if over { WHITE } else { DIM }
+    let _ = mix_target(p,mut h,a,act,id,n)
+    icon_face(mut p,a)
 }
 
 /// A chooser: a label, its current value and a chevron.
-pub fn mix_selector(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, c: u32, pop: u32, n: u64 = 0, id: u64 = 0) {
+pub fn mix_selector(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, c: u32, pop: u32, n: u64 = 0, id: u64 = 0, open: bool = false) {
     let _ = mix_target(p,mut h,a,MA_POP,id,(pop.to_u64() << 32) | n)
-    select_face(mut p,a,label,c)
+    select_face(mut p,a,label,c,false,open)
+}
+
+/// Whether the popover a selector opens is the one showing.
+fn mix_opened(s: Studio, pop: u32, n: u64 = 0, id: u64 = 0) -> bool {
+    s.mix.pop == pop && s.mix.arg == (if id != 0u64 { id } else { n })
 }
 
 /// Shown value, its color and whether automation is driving it.
@@ -317,9 +321,9 @@ pub fn mix_knob(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, x: f32, 
     let from: f32 = 2.3248
     let to: f32 = 7.1
     let angle = from+(to-from)*at
-    circle(mut p,x,cy,radius-5.5,state_color(p,a,0x3b3b43,active))
-    circle(mut p,x,cy,radius-7.0,state_color(p,a,0x313138,active))
-    mix_arc(mut p,x,cy,radius-1.6,from,to,0x45454e,2.8)
+    circle(mut p,x,cy,radius-5.5,state_color(p,a,RULE,active))
+    circle(mut p,x,cy,radius-7.0,state_color(p,a,EDGE_OFF,active))
+    mix_arc(mut p,x,cy,radius-1.6,from,to,EDGE,2.8)
     let zero = mix_position(c,0.0)
     let (lo,_) = mix_bounds(c)
     if lo < 0.0 {
@@ -329,8 +333,8 @@ pub fn mix_knob(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, x: f32, 
     let cx = std.f32.cos(angle)
     let sy = std.f32.sin(angle)
     mix_line(mut p,x+cx*radius*0.2,cy+sy*radius*0.2,x+cx*(radius-8.5),cy+sy*(radius-8.5),WHITE,2.0)
-    text(mut p,r(x-label_w*0.5,y+d+1.0,label_w,15.0),mix_name(s,c),if auto { LILAC } else if active { WHITE } else { DIM },11.5,0,1)
-    text(mut p,r(x-label_w*0.5,y+d+16.0,label_w,15.0),if auto { "Auto" } else { mix_format(s,c,v) },if auto { LILAC } else { WHITE },11.5,2,1)
+    text(mut p,r(x-label_w*0.5,y+d+1.0,label_w,15.0),mix_name(s,c),if auto { LILAC } else if active { WHITE } else { DIM },CAPTION_SIZE,0,1)
+    text(mut p,r(x-label_w*0.5,y+d+16.0,label_w,15.0),if auto { "Auto" } else { mix_format(s,c,v) },if auto { LILAC } else { WHITE },CAPTION_SIZE,2,1)
     if s.mix.focus == c && s.focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,a,tint) }
 }
 
@@ -354,9 +358,9 @@ pub fn mix_bar(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rec
     fill(mut p,r(a.x+a.w*left,a.y,a.w*maxf(at,zero)-a.w*left,a.h),blend(base,tint,0.2),minf(5.0,a.w*maxf(at,zero)-a.w*left))
     fill(mut p,r(clamp(a.x+a.w*at-1.0,a.x,a.x+a.w-2.0),a.y+3.0,2.0,a.h-6.0),tint,1.0)
     let shown = if auto { "Auto" } else { mix_format(s,c,v) }
-    let vw = mix_width(shown,12.0)+8.0
-    if a.w-vw > 58.0 { text(mut p,r(a.x+9.0,a.y,a.w-vw-22.0,a.h),mix_name(s,c),DIM,12.0) }
-    text(mut p,r(a.x+a.w-vw-8.0,a.y,vw,a.h),shown,if auto { LILAC } else { WHITE },12.0,2,2)
+    let vw = mix_width(shown,DENSE_SIZE)+8.0
+    if a.w-vw > 58.0 { text(mut p,r(a.x+9.0,a.y,a.w-vw-22.0,a.h),mix_name(s,c),DIM,DENSE_SIZE) }
+    text(mut p,r(a.x+a.w-vw-8.0,a.y,vw,a.h),shown,if auto { LILAC } else { WHITE },DENSE_SIZE,2,2)
     if s.mix.focus == c && s.focus && s.sh.nav.kind == 0u32 { focus_ring(mut p,a,tint) }
 }
 

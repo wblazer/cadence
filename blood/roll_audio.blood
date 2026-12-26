@@ -314,7 +314,7 @@ fn roll_wave_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     x += reverse+4.0
     let speed = if s.roll.g.kind == ROLL_SPEED { s.roll.level.to_f64() } else { v.clip.speed }
     let speed_w = if tiny { 60.0 } else if compact { 72.0 } else { 104.0 }
-    out.push(RollButton { select: true, id: 91, a: r(x,y,speed_w,ROLL_CONTROL), label: if compact { "${roll_speed_name(speed)}" } else { "Speed ${roll_speed_name(speed)}" }, on: s.roll.menu == 4u32 || speed != 1.0 })
+    out.push(RollButton { select: true, id: 91, a: r(x,y,speed_w,ROLL_CONTROL), label: if compact { "${roll_speed_name(speed)}" } else { "Speed ${roll_speed_name(speed)}" }, on: speed != 1.0, open: s.roll.menu == 4u32 })
     x += speed_w+4.0
     let wide = v.bar.w >= 640.0
     let stretch = if wide { 112.0 } else if tiny { 53.0 } else { 64.0 }
@@ -687,18 +687,18 @@ fn draw_roll_audio(mut p: Paint, s: Studio, a: ui.Rect) {
     let left = v.bar.x + 8.0
     let right = v.bar.x + v.bar.w - 12.0
     for b in buttons { if b.id == 97u32 { right = b.a.x - 10.0 } else { left = maxf(left,b.a.x + b.a.w) } }
-    if right - left > 90.0 { let (lead,rest) = roll_audio_status(p,s,v); text_pair(mut p,r(left + 12.0,v.bar.y,right - left - 12.0,v.bar.h),lead,rest,if rest == "" { DIM } else { LABEL },DIM,12.0,0,2) }
+    if right - left > 90.0 { let (lead,rest) = roll_audio_status(p,s,v); text_pair(mut p,r(left + 12.0,v.bar.y,right - left - 12.0,v.bar.h),lead,rest,if rest == "" { DIM } else { LABEL },DIM,DENSE_SIZE,0,2) }
     roll_paint_buttons(mut p,buttons,tint)
     if s.roll.deck { draw_roll_deck(mut p,s,v,tint) }
     draw_roll_wave_ruler(mut p,s,v,a)
-    fill(mut p,v.wave,0x1a1a1f,5.0)
+    fill(mut p,v.wave,CANVAS,CONTROL_RADIUS)
     let n = s.song.tracks[v.t].clips[v.c].peaks.len()
     if s.roll.file.source == v.clip.source && !s.roll.file.online {
-        text(mut p,r(v.wave.x,v.wave.y,v.wave.w,v.wave.h*0.5-2.0),"Missing audio",RED,14.0,2,1)
-        text(mut p,r(v.wave.x,v.wave.y+v.wave.h*0.5+2.0,v.wave.w,20.0),"Import the original ${s.roll.file.name} to relink it",DIM,12.0,0,1)
+        text(mut p,r(v.wave.x,v.wave.y,v.wave.w,v.wave.h*0.5-2.0),"Missing audio",RED,TITLE_SIZE,2,1)
+        text(mut p,r(v.wave.x,v.wave.y+v.wave.h*0.5+2.0,v.wave.w,20.0),"Import the original ${s.roll.file.name} to relink it",DIM,DENSE_SIZE,0,1)
         return
     }
-    if n == 0u64 && !v.known { text(mut p,v.wave,"No waveform available for this clip",DIM,13.0,0,1); return }
+    if n == 0u64 && !v.known { text(mut p,v.wave,"No waveform available for this clip",DIM,LABEL_SIZE,0,1); return }
     if s.roll.deck && roll_deck_musical(s) { draw_roll_pins(mut p,s,v,tint) } else { draw_roll_wave(mut p,s,v,tint,v.wave) }
     let head = (roll_secs(s,play_beat(s).to_f64()) - v.begin)
     if head >= v.from && head <= v.to {
@@ -714,7 +714,7 @@ fn draw_roll_audio(mut p: Paint, s: Studio, a: ui.Rect) {
 }
 
 fn draw_roll_wave_ruler(mut p: Paint, s: Studio, v: RollWave, a: ui.Rect) {
-    fill(mut p,r(a.x,v.ruler.y,a.w,v.ruler.h),0x1c1c21)
+    fill(mut p,r(a.x,v.ruler.y,a.w,v.ruler.h),PANEL)
     let old = p.clip
     p.clip = intersect(old,v.ruler)
     let from = roll_secs_beat(s,roll_max(0.0,v.begin + v.v0)).to_f32()
@@ -722,9 +722,9 @@ fn draw_roll_wave_ruler(mut p: Paint, s: Studio, v: RollWave, a: ui.Rect) {
     let label = v.ruler.x - 1000.0
     for q in roll_ticks(s,maxf(0.0,from - 8.0),to,11.0 * (to - from) / v.ruler.w) {
         let x = roll_wave_x(v,roll_secs(s,q.beat.to_f64()) - v.begin)
-        fill(mut p,r(x,if q.first { v.ruler.y + 5.0 } else { v.ruler.y + 15.0 },1.0,v.ruler.h),if q.first { 0x5a5a66 } else { 0x3a3a43 })
+        fill(mut p,r(x,if q.first { v.ruler.y + 5.0 } else { v.ruler.y + 15.0 },1.0,v.ruler.h),if q.first { OFF_INK } else { RULE })
         if q.first && x - label > 38.0 {
-            text(mut p,r(x + 5.0,v.ruler.y,60.0,v.ruler.h),"${q.bar + 1u64}",DIM,12.0,2)
+            text(mut p,r(x + 5.0,v.ruler.y,60.0,v.ruler.h),"${q.bar + 1u64}",DIM,DENSE_SIZE,2)
             label = x
         }
     }
@@ -754,7 +754,7 @@ fn draw_roll_wave_bars(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Re
         let in = t >= v.from && t <= v.to
         let gain = if in { roll_wave_gain(v,t) } else { v.clip.gain }
         let h = maxf(1.5,minf(1.0,level * gain) * (a.h - 10.0))
-        let c = if !in { blend(0x1a1a1f,tint,0.24) } else if level * gain > 1.0 { RED } else { blend(BG,tint,0.8) }
+        let c = if !in { blend(CANVAS,tint,0.24) } else if level * gain > 1.0 { RED } else { blend(BG,tint,0.8) }
         fill(mut p,r(a.x + x,mid - h * 0.5,step - 0.8,h),c,0.8)
     }
 }
@@ -762,7 +762,7 @@ fn draw_roll_wave_bars(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Re
 fn draw_roll_wave(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Rect) {
     let left = roll_wave_x(v,v.from)
     let right = roll_wave_x(v,v.to)
-    if right - left < a.w - 1.0 { fill(mut p,r(left,a.y,right - left,a.h),0x222229,3.0) }
+    if right - left < a.w - 1.0 { fill(mut p,r(left,a.y,right - left,a.h),CARD,SMALL_RADIUS) }
     if v.known { draw_roll_wave_bars(mut p,s,v,tint,a) } else { draw_roll_wave_trim(mut p,s,v,tint,a) }
     let g = s.roll.g
     let unit = roll_wave_x(v,1.0) - roll_wave_x(v,0.0)
@@ -774,21 +774,21 @@ fn draw_roll_wave(mut p: Paint, s: Studio, v: RollWave, tint: u32, a: ui.Rect) {
     let y = roll_gain_y(v,v.clip.gain)
     let on = over == ROLL_GAIN
     fill(mut p,r(left,y - if on { 1.25 } else { 0.5 },right - left,if on { 2.5 } else { 1.0 }),if on { WHITE } else { DIM })
-    if on { text(mut p,r(right - 134.0,clamp(y - 19.0,a.y,a.y + a.h - 18.0),120.0,18.0),db(v.clip.gain),WHITE,12.0,2,2) }
+    if on { text(mut p,r(right - 134.0,clamp(y - 19.0,a.y,a.y + a.h - 18.0),120.0,18.0),db(v.clip.gain),WHITE,DENSE_SIZE,2,2) }
     for i in 0u64..2u64 {
         let x = if i == 0u64 { left } else { right }
         let held = over == if i == 0u64 { ROLL_IN } else { ROLL_OUT }
         let c = if held { WHITE } else { tint }
         fill(mut p,r(x - if i == 0u64 { 0.0 } else { 2.0 },a.y,2.0,a.h),c)
         fill(mut p,r(x - if i == 0u64 { 0.0 } else { 8.0 },a.y + a.h * 0.5 - 13.0,8.0,26.0),c,2.0)
-        fill(mut p,r(x + if i == 0u64 { 3.25 } else { -4.75 },a.y + a.h * 0.5 - 6.0,1.5,12.0),0x17171c)
+        fill(mut p,r(x + if i == 0u64 { 3.25 } else { -4.75 },a.y + a.h * 0.5 - 6.0,1.5,12.0),BG)
     }
     circle(mut p,minf(left + 9.0 + v.clip.fade_in * unit,right),a.y + 7.0,if over == ROLL_FADE_IN { 6.5 } else { 5.0 },WHITE)
     circle(mut p,maxf(right - 9.0 - v.clip.fade_out * unit,left),a.y + 7.0,if over == ROLL_FADE_OUT { 6.5 } else { 5.0 },WHITE)
     let grip = roll_slip_grip(v)
     if grip.w > 0.0 {
         let held = over == ROLL_SLIP
-        fill(mut p,grip,if held { blend(PANEL,tint,0.5) } else { 0x34343d },9.0)
-        text(mut p,grip,"‹ Slip ›",if held { WHITE } else { 0xd4d3db },11.5,2,1)
+        fill(mut p,grip,if held { blend(PANEL,tint,0.5) } else { EDGE_OFF },grip.h*0.5)
+        text(mut p,grip,"‹ Slip ›",if held { WHITE } else { LABEL },CAPTION_SIZE,2,1)
     }
 }

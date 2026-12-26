@@ -1,15 +1,20 @@
 namespace cadence
 
-test "repeats strip reserves exactly the same space for drawing and hit tests" {
+test "repeats strip sits under the note toolbar and moves the ruler by exactly its height" {
     let s = roll_case()
     let area = roll_area()
-    assert phrase_cut(s,area).y == area.y
+    let before = roll_view(s,area)
+    assert before.strip.h == 0.0
     assert phrase_act(mut s,A_PHRASE,0)
     assert s.outbox[0].contains("\"op\":\"phrases\"")
-    let cut = phrase_cut(s,area)
-    assert cut.y == area.y+42.0 && cut.h == area.h-42.0
+    let v = roll_view(s,area)
+    assert v.strip.h == PHRASE_H && v.strip.y == v.bar.y+v.bar.h && v.strip.w == area.w
+    assert v.ruler.y == v.strip.y+v.strip.h && v.ruler.y == before.ruler.y+PHRASE_H
+    let toggle = false
+    for b in roll_tools(s,v) { if b.id == 8u32 { toggle = b.on && b.enabled && b.a.y < v.strip.y } }
+    assert toggle
     s.tab = 3
-    assert phrase_cut(s,area).y == area.y
+    assert !phrase_shown(s,area)
 }
 
 test "repeats carry only the displayed change of the selected occurrence" {

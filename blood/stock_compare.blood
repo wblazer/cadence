@@ -113,7 +113,7 @@ fn compare_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let capture = !pair.playing && !busy && waiting == "" && compare_block(s,false) == ""
     let listen = !busy && waiting == "" && pair.ready && compare_block(s,true) == ""
     let at = if pair.pinned { "${stamp(s.song,pair.start)}–${stamp(s.song,pair.end)}" } else { stamp(s.song,s.live.beat) }
-    text_pair(mut p,r(a.x+3.0,a.y,a.w-76.0,28.0),at,if pair.pinned { "5 s" } else { "5 s from the playhead" },WHITE,DIM,12.0,2)
+    text_pair(mut p,r(a.x+3.0,a.y,a.w-76.0,28.0),at,if pair.pinned { "5 s" } else { "5 s from the playhead" },WHITE,DIM,DENSE_SIZE,2)
     compare_button(mut p,mut h,r(a.x+a.w-65.0,a.y,65.0,28.0),"Clear",6u64,pair.pinned || busy,false,PEACH)
     let width = (a.w-8.0)*0.5
     let height = a.h-130.0
@@ -121,16 +121,16 @@ fn compare_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let b = r(a.x+i.to_f32()*(width+8.0),a.y+36.0,width,height)
         let active = pair.playing && pair.side == (if i == 0 { "a" } else { "b" })
         let c = if i == 0 { MINT } else { LILAC }
-        fill(mut p,b,if active { blend(BG,c,0.12) } else { BG },8.0)
-        if active { outline(mut p,b,c,8.0) }
+        fill(mut p,b,if active { blend(BG,c,0.12) } else { BG },CARD_RADIUS)
+        if active { outline(mut p,b,c,CARD_RADIUS) }
         let role = if i == 0 { if pair.pinned { "Pinned" } else { "Reference" } } else { "Current" }
-        text_pair(mut p,r(b.x+10.0,b.y+8.0,b.w-20.0,20.0),if i == 0 { "A" } else { "B" },role,c,DIM,13.0,2)
+        text_pair(mut p,r(b.x+10.0,b.y+8.0,b.w-20.0,20.0),if i == 0 { "A" } else { "B" },role,c,DIM,LABEL_SIZE,2)
         let ready = if i == 0 { pair.pinned } else { pair.ready }
         let lufs = if i == 0 { pair.a_lufs } else { pair.b_lufs }
         let trim = if i == 0 { pair.a_trim_db } else { pair.b_trim_db }
         let value = if ready { "${mix_fixed(lufs,1)} LUFS" } else { "—" }
         text(mut p,r(b.x+10.0,b.y+32.0,b.w-20.0,26.0),value,WHITE,if brief { 15.0 } else { 19.0 },2)
-        if pair.ready { text(mut p,r(b.x+10.0,b.y+60.0,b.w-20.0,18.0),"Trim ${mix_fixed(trim,2)} dB",DIM,11.5,1) }
+        if pair.ready { text(mut p,r(b.x+10.0,b.y+60.0,b.w-20.0,18.0),"Trim ${mix_fixed(trim,2)} dB",DIM,CAPTION_SIZE,1) }
         let action = if i == 0 { if pair.pinned { "Repin A" } else { "Pin A" } } else { "Prepare B" }
         compare_button(mut p,mut h,r(b.x+8.0,b.y+b.h-38.0,b.w-16.0,30.0),action,i+1,capture && (i == 0 || pair.pinned),!ready,c)
     }
@@ -149,9 +149,9 @@ fn compare_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         else if !pair.ready { "Edit the mix, then prepare B at A’s position." }
         else if monitor_active(s) { "Level matched through the ${mix_title(s.live.monitor)} monitor" }
         else { "Level matched in stereo" }
-    let lines = files_wrap(s.files.adv,hint,a.w-8.0,12.0,1)
+    let lines = files_wrap(s.files.adv,hint,a.w-8.0,DENSE_SIZE,1)
     for i in 0u64..lines.len() {
         if i >= 2u64 { break }
-        text(mut p,r(a.x+4.0,y+41.0+i.to_f32()*18.0,a.w-8.0,18.0),lines[i],if error != "" { RED } else { DIM },12.0,1,1)
+        text(mut p,r(a.x+4.0,y+41.0+i.to_f32()*18.0,a.w-8.0,18.0),lines[i],if error != "" { RED } else { DIM },DENSE_SIZE,1,1)
     }
 }

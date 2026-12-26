@@ -94,11 +94,11 @@ pub fn draw_keys(mut p: Paint, s: Studio, l: Layout) {
     card(mut p,a)
     hit(mut p,a,A_NOOP,"Play the selected track from your keyboard",0,"Shift plays harder, Esc closes")
     let x = a.x+12.0
-    text(mut p,r(x,a.y+8.0,100.0,20.0),if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "Pick a track" },WHITE,13.0,2)
+    text(mut p,r(x,a.y+8.0,100.0,20.0),if i < s.song.tracks.len() { s.song.tracks[i].name.clone() } else { "Pick a track" },WHITE,LABEL_SIZE,2)
     let down = r(x,a.y+34.0,26.0,22.0)
     button(mut p,down,"−")
     hit(mut p,down,A_KEYS_DOWN,"Octave down",0,"Z")
-    text(mut p,r(x+26.0,a.y+34.0,40.0,22.0),"C${s.keys.octave}",WHITE,12.5,2,1)
+    text(mut p,r(x+26.0,a.y+34.0,40.0,22.0),"C${s.keys.octave}",WHITE,LABEL_SIZE,2,1)
     let up = r(x+66.0,a.y+34.0,26.0,22.0)
     button(mut p,up,"+")
     hit(mut p,up,A_KEYS_UP,"Octave up",0,"X")
@@ -117,11 +117,11 @@ pub fn draw_keys(mut p: Paint, s: Studio, l: Layout) {
             if pitch > 127u64 { continue }
             let lit = false
             for h in s.keys.held { if h.pitch == pitch { lit = true } }
-            let base = if got.1 { 0x222228 } else { 0xd9d7e0 }
-            fill(mut p,got.0,if lit { tint } else if hot(p,got.0) && (got.1 || !covered) { blend(base,tint,0.35) } else { base },3.0)
+            let base = if got.1 { PANEL } else { LABEL }
+            fill(mut p,got.0,if lit { tint } else if hot(p,got.0) && (got.1 || !covered) { blend(base,tint,0.35) } else { base },SMALL_RADIUS)
             let word = std.text.from_utf8_slice(row[k..k+1u64]) ?? ""
             let at = r(got.0.x,got.0.y+got.0.h-19.0,got.0.w,17.0)
-            text(mut p,at,if word == ";" { ";" } else { upper(word) },if lit || !got.1 { 0x2b2a33 } else { 0xb9b7c3 },11.0,2,1)
+            text(mut p,at,if word == ";" { ";" } else { upper(word) },if lit || !got.1 { BG } else { DIM },CAPTION_SIZE,2,1)
             hit(mut p,got.0,A_KEYS_NOTE,"Click or slide to play",pitch)
         }
     }

@@ -385,16 +385,16 @@ fn roll_curve_clear(mut s: Studio, k: RollCurve) {
 fn draw_roll_curve(mut p: Paint, s: Studio, k: RollCurve, tint: u32, axis: ui.Rect) {
     let old = p.clip
     if axis.h >= 34.0 {
-        text(mut p,r(axis.x,axis.y,axis.w - 6.0,15.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,11.0,0,2)
-        text(mut p,r(axis.x,axis.y + axis.h - 15.0,axis.w - 6.0,15.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,11.0,0,2)
+        text(mut p,r(axis.x,axis.y,axis.w - 6.0,15.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,CAPTION_SIZE,0,2)
+        text(mut p,r(axis.x,axis.y + axis.h - 15.0,axis.w - 6.0,15.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,CAPTION_SIZE,0,2)
     }
     p.clip = intersect(old,k.a)
     let offset = if k.lane > 0u32 { s.song.tracks[k.t].clips[k.c].start } else { 0.0 }
     for q in roll_ticks(s,offset + k.start,offset + k.start + k.span,10.0 * k.span / k.a.w) {
-        fill(mut p,r(roll_curve_x(k,q.beat - offset),k.a.y,1.0,k.a.h),if q.first { 0x3a3a44 } else { 0x26262d })
+        fill(mut p,r(roll_curve_x(k,q.beat - offset),k.a.y,1.0,k.a.h),if q.first { RULE } else { CARD })
     }
     let base = roll_curve_base(s,k)
-    fill(mut p,r(k.a.x,roll_curve_y(s,k,base),k.a.w,1.0),0x3c3c46)
+    fill(mut p,r(k.a.x,roll_curve_y(s,k,base),k.a.w,1.0),RULE)
     let sent = s.roll.wait == 3u32 && s.now < s.roll.wait_end && s.song.generation == s.roll.wait_generation
     let drawing = s.roll.g.kind == ROLL_CURVE && s.roll.g.changed
     let points = if sent || drawing { s.roll.curve.clone() } else { roll_curve_points(s,k) }
@@ -413,7 +413,7 @@ fn draw_roll_curve(mut p: Paint, s: Studio, k: RollCurve, tint: u32, axis: ui.Re
         let ny = if last { y } else { roll_curve_y(s,k,points[i].value) }
         if past && !stepped && !last { ny = roll_curve_y(s,k,roll_curve_at(points,base,k.start + k.span,false)) }
         if stepped {
-            fill(mut p,r(x,minf(y,zero),nx - x,roll_abs(zero - y)),blend(0x1a1a1f,tint,0.14))
+            fill(mut p,r(x,minf(y,zero),nx - x,roll_abs(zero - y)),blend(CANVAS,tint,0.14))
             fill(mut p,r(x,y - 1.0,nx - x + 1.0,2.0),c)
             if !past { fill(mut p,r(nx - 1.0,minf(y,ny) - 1.0,2.0,roll_abs(ny - y) + 2.0),c) }
         } else if last || (i == 0u64 && points[0u64].beat >= k.start) {
@@ -445,8 +445,8 @@ fn draw_roll_curve(mut p: Paint, s: Studio, k: RollCurve, tint: u32, axis: ui.Re
         let tx = clamp(p.mx + 12.0,k.a.x,k.a.x + k.a.w - 146.0)
         let ty = if p.my - 30.0 < k.a.y { minf(p.my + 14.0,k.a.y + k.a.h - 22.0) } else { p.my - 28.0 }
         p.overlay = true
-        fill(mut p,r(tx,ty,142.0,21.0),0x34343d,5.0)
-        text_pair(mut p,r(tx + 8.0,ty,126.0,21.0),roll_curve_text(s,k,at.value),stamp_text,WHITE,DIM,12.0)
+        fill(mut p,r(tx,ty,142.0,21.0),EDGE_OFF,CONTROL_RADIUS)
+        text_pair(mut p,r(tx + 8.0,ty,126.0,21.0),roll_curve_text(s,k,at.value),stamp_text,WHITE,DIM,DENSE_SIZE)
         p.overlay = false
     }
     p.clip = old

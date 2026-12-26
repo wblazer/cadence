@@ -84,7 +84,7 @@ fn stock_choices(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let lit = mix_target(p,mut h,b,MA_CHOICE,0u64,i)
         row_fill(mut p,b,i == now,MINT,lit)
         if i == s.mix.row && s.sh.nav.kind == 0u32 { focus_ring(mut p,inset(b,1.0),MINT) }
-        text(mut p,r(b.x+10.0,b.y,b.w-34.0,b.h),k.choices[i],if i == now { MINT } else { WHITE },12.5,2)
+        text(mut p,r(b.x+10.0,b.y,b.w-34.0,b.h),k.choices[i],if i == now { MINT } else { WHITE },LABEL_SIZE,2)
         if i == now { mix_check(mut p,b.x+b.w-15.0,b.y+14.0,MINT) }
     }
     p.clip = keep

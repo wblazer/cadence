@@ -31,7 +31,8 @@ the `?dir=blood/platform#native` entry point select the same build.
 
 ## Connect an agent
 
-Press **Ctrl+Shift+A** and copy the MCP configuration for your client.
+Open the song menu and choose **Agent connection…** (or find it with
+**Ctrl+P**), then copy the MCP configuration for your client.
 It connects over stdio to the open session. For a read-only check, run
 the panel’s `ctl inspect` command and compare the song and revision with
 the window. Only connect clients you trust: edits apply immediately.

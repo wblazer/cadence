@@ -138,14 +138,14 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
     let f = s.form
     let bars = f.chart.bars
     if f.slots.len() == 0u64 {
-        text(mut p,r(x,top,w,32.0),"Rearrange sections",WHITE,16.0,2)
-        text(mut p,r(x,top+36.0,w,24.0),if song_empty(s) { "Add music before arranging sections" } else if s.idea.problem == "" { "Reading sections…" } else { "No sections available" },DIM,13.0,1)
+        text(mut p,r(x,top,w,32.0),"Rearrange sections",WHITE,READOUT_SIZE,2)
+        text(mut p,r(x,top+36.0,w,24.0),if song_empty(s) { "Add music before arranging sections" } else if s.idea.problem == "" { "Reading sections…" } else { "No sections available" },DIM,LABEL_SIZE,1)
         idea_link(mut p,r(x,top+76.0,w,48.0),I_LOOP,MINT,"Create","Start with a loop or type a phrase",A_IDEA_PAGE)
         return
     }
-    text(mut p,r(x,top,w*0.5,28.0),"Bars per section",DIM,12.5,1)
+    text(mut p,r(x,top,w*0.5,28.0),"Bars per section",DIM,LABEL_SIZE,1)
     segment(mut p,r(x+w*0.5,top,w*0.5,28.0),["4","8","16"],if bars == 4u64 { 0u64 } else if bars == 8u64 { 1u64 } else if bars == 16u64 { 2u64 } else { 9u64 },A_FORM_BARS,"Reset the draft with this section length")
-    text(mut p,r(x,top+36.0,w-184.0,28.0),"Draft order",WHITE,13.0,2)
+    text(mut p,r(x,top+36.0,w-184.0,28.0),"Draft order",WHITE,LABEL_SIZE,2)
     let b = r(x+w-184.0,top+36.0,116.0,28.0)
     button(mut p,b,"Suggest order",true,LILAC)
     hit(mut p,b,A_FORM_LOAD,"Draft an arrangement: ${f.chart.shape}",1)
@@ -162,9 +162,9 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         let hear = r(target.x+target.w,target.y,38.0,target.h)
         let on = i == f.pick
         fill(mut p,row,state_color(p,target,if on { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,target)),CONTROL_RADIUS)
-        text(mut p,r(x+10.0,y,22.0,34.0),"${i+1}",MUTED,11.5,2)
-        text(mut p,r(x+32.0,y,w-166.0,34.0),q.name,WHITE,13.0,2)
-        text(mut p,r(x+w-134.0,y,96.0,34.0),idea_span(s.song,q.start,q.beats),DIM,11.5,1,2)
+        text(mut p,r(x+10.0,y,22.0,34.0),"${i+1}",MUTED,CAPTION_SIZE,2)
+        text(mut p,r(x+32.0,y,w-166.0,34.0),q.name,WHITE,LABEL_SIZE,2)
+        text(mut p,r(x+w-134.0,y,96.0,34.0),idea_span(s.song,q.start,q.beats),DIM,CAPTION_SIZE,1,2)
         hit(mut p,target,A_FORM_SLOT,"Choose this section",i)
         let play = r(x+w-32.0,y+3.0,28.0,28.0)
         row_fill(mut p,play,false,DIM,hot(p,hear))
@@ -182,8 +182,8 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         button(mut p,box,names[i],false,PEACH,enabled[i])
         if enabled[i] { hit(mut p,box,A_FORM_UP+i.to_u32(),"Edit this section in the draft") }
     }
-    text(mut p,r(x,y+36.0,w,20.0),"Tracks in section ${f.pick+1}",WHITE,12.5,2)
-    text(mut p,r(x,y+36.0,w,20.0),"Click to exclude",DIM,12.0,1,2)
+    text(mut p,r(x,y+36.0,w,20.0),"Tracks in section ${f.pick+1}",WHITE,LABEL_SIZE,2)
+    text(mut p,r(x,y+36.0,w,20.0),"Click to exclude",DIM,DENSE_SIZE,1,2)
     let mine = r(x,y+64.0,w,80.0)
     p.clip = intersect(whole,mine)
     if f.pick < f.slots.len() {
@@ -195,8 +195,8 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
             let off = f.slots[f.pick].mute.contains(t.track)
             let c = if track_at(s,t.track) is .Some(k) { color(s.song.tracks[k].color) } else { DIM }
             fill(mut p,box,state_color(p,target,if off { WELL } else { blend(PANEL,c,0.16) },hot(p,target)),control_radius(box))
-            text(mut p,r(box.x+3.0,box.y,18.0,24.0),if off { "−" } else { "✓" },if off { MUTED } else { c },12.0,1,1)
-            text(mut p,r(box.x+21.0,box.y,box.w-25.0,25.0),t.name,if off { MUTED } else { 0xd4d3db },11.5,1)
+            text(mut p,r(box.x+3.0,box.y,18.0,24.0),if off { "−" } else { "✓" },if off { MUTED } else { c },DENSE_SIZE,1,1)
+            text(mut p,r(box.x+21.0,box.y,box.w-25.0,25.0),t.name,if off { MUTED } else { LABEL },CAPTION_SIZE,1)
             hit(mut p,target,A_FORM_LAYER,if off { "Bring ${t.name} into this section" } else { "Leave ${t.name} out of this section" },i)
         }
     }

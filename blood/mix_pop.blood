@@ -278,11 +278,11 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     }
     if pop == MO_SCAN {
         let label = if s.mix.compare.open { "Compare" } else if a.w < 410.0 { "Analyze" } else { mix_pop_title(pop) }
-        text_pair(mut p,r(x,a.y+9.0,a.w-163.0,30.0),label,if s.mix.compare.open { "Master" } else { "" },WHITE,DIM,14.0,2)
+        text_pair(mut p,r(x,a.y+9.0,a.w-163.0,30.0),label,if s.mix.compare.open { "Master" } else { "" },WHITE,DIM,TITLE_SIZE,2)
         mix_chip(mut p,mut h,r(a.x+a.w-140.0,a.y+10.0,96.0,28.0),if s.mix.compare.open { "Measure" } else { "Compare" },MA_COMPARE,0u64,0u64,!s.mix.compare.open && s.live.pair is .Some(pair) && pair.pinned,MINT)
     } else {
         let (title,whose) = if shelf_open(pop) { shelf_title(s) } else if pop == MO_KEY && s.mix.keying { ("Detector key","") } else { (mix_pop_title(pop),"") }
-        text_pair(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),title,whose,WHITE,DIM,14.0,2)
+        text_pair(mut p,r(x,a.y+9.0,a.x+a.w-x-42.0,30.0),title,whose,WHITE,DIM,TITLE_SIZE,2)
     }
     let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
     h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
@@ -300,14 +300,14 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     else if pop == MO_CHAIN_SAVE {
         let exists = shelf_chain_exists(s)
         mix_field_box(mut p,s,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this chain")
-        text(mut p,r(body.x+2.0,body.y+37.0,body.w-4.0,22.0),"Stock inserts with wet and bypass, without curves",DIM,12.0)
-        if exists { text(mut p,r(body.x+2.0,body.y+68.0,body.w-136.0,30.0),"Name in use",RED,12.0) }
+        text(mut p,r(body.x+2.0,body.y+37.0,body.w-4.0,22.0),"Stock inserts with wet and bypass, without curves",DIM,DENSE_SIZE)
+        if exists { text(mut p,r(body.x+2.0,body.y+68.0,body.w-136.0,30.0),"Name in use",RED,DENSE_SIZE) }
         mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+68.0,130.0,30.0),if exists { "Replace saved" } else { "Save chain" },if exists { MA_REPLACE_CHAIN } else { MA_CREATE },0u64,0u64,true,if exists { RED } else { MINT })
     }
     else if pop == MO_SAVE {
         mix_field_box(mut p,s,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this sound")
         mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+42.0,130.0,30.0),if s.mix.taken { "Replace saved" } else { "Save sound" },MA_CREATE,0u64,0u64,true,if s.mix.taken { RED } else { PEACH })
-        if s.mix.taken { text(mut p,r(body.x+2.0,body.y+42.0,body.w-140.0,30.0),"That name is in use",RED,12.0) }
+        if s.mix.taken { text(mut p,r(body.x+2.0,body.y+42.0,body.w-140.0,30.0),"That name is in use",RED,DENSE_SIZE) }
     } else { mix_menu(mut p,mut h,s,body) }
 }
 
@@ -333,7 +333,7 @@ fn mix_menu(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let over = mix_target(p,mut h,mix_row_hit(b,2.0,n,list.len()),MA_PICK,0u64,n)
         let on = list[n] == current
         row_fill(mut p,b,on,c,over)
-        text(mut p,r(b.x+11.0,b.y,b.w-20.0,b.h),if list[n] == "off" { "Off" } else { mix_title(list[n]) },if on { c } else { WHITE },12.5,2)
+        text(mut p,r(b.x+11.0,b.y,b.w-20.0,b.h),if list[n] == "off" { "Off" } else { mix_title(list[n]) },if on { c } else { WHITE },LABEL_SIZE,2)
         if pop == MO_WAVE_A || pop == MO_WAVE_B { mix_wave(mut p,list[n],r(b.x+b.w-96.0,b.y+7.0,60.0,17.0),if on { c } else { DIM }) }
         if on { mix_check(mut p,b.x+b.w-17.0,b.y+15.5,c) }
         y += 33.0
@@ -399,29 +399,29 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
     let t = s.song.tracks[i]
     let route = mix_route(t)
     let c = color(t.color)
-    text(mut p,r(whole.x+66.0,whole.y-37.0,whole.w-110.0,30.0),t.name,c,14.0,2)
+    text(mut p,r(whole.x+66.0,whole.y-37.0,whole.w-110.0,30.0),t.name,c,TITLE_SIZE,2)
     let room = maxf(0.0,mix_route_height(s)-58.0-whole.h)
     let keep = p.clip
     p.clip = intersect(keep,whole)
     let a = r(whole.x,whole.y-minf(s.mix.offset,room),whole.w,whole.h)
     let y = a.y
     let (name,oc) = mix_dest(s,route.output)
-    text(mut p,r(a.x+2.0,y,60.0,31.0),"Output",DIM,12.5)
-    mix_selector(mut p,mut h,r(a.x+62.0,y,a.w-62.0-124.0,31.0),name,oc,MO_OUTPUT)
-    mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,31.0),"+ Group bus",MA_POP,0u64,MO_GROUP.to_u64() << 32)
+    text(mut p,r(a.x+2.0,y,60.0,DENSE_HEIGHT),"Output",DIM,LABEL_SIZE)
+    mix_selector(mut p,mut h,r(a.x+62.0,y,a.w-62.0-116.0-GAP,DENSE_HEIGHT),name,oc,MO_OUTPUT,0u64,0u64,s.mix.pop == MO_OUTPUT)
+    mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,DENSE_HEIGHT),"+ Group bus",MA_POP,0u64,MO_GROUP.to_u64() << 32)
     y += 36.0
-    mix_bar(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_TRIM },r(a.x,y,a.w,30.0),LILAC)
+    mix_bar(mut p,mut h,s,MixCtl { kind: MC_TRACK, track: t.id, field: MP_TRIM },r(a.x,y,a.w,DENSE_HEIGHT),LILAC)
     y += 36.0
-    text(mut p,r(a.x+2.0,y,a.w,18.0),mix_inputs(s),MUTED,12.0)
+    text(mut p,r(a.x+2.0,y,a.w,18.0),mix_inputs(s),MUTED,DENSE_SIZE)
     y += 27.0
     fill(mut p,r(a.x,y,a.w,1.0),RULE)
     y += 9.0
-    text(mut p,r(a.x+2.0,y,120.0,28.0),"Parallel sends",WHITE,12.5,2)
+    text(mut p,r(a.x+2.0,y,120.0,28.0),"Parallel sends",WHITE,LABEL_SIZE,2)
     mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,28.0),"+ FX return",MA_POP,0u64,MO_RETURN.to_u64() << 32,true,MINT)
     mix_chip(mut p,mut h,r(a.x+a.w-200.0,y,78.0,28.0),"+ Send",MA_POP,0u64,MO_SEND.to_u64() << 32,true,MINT)
     y += 36.0
     if route.sends.len() == 0u64 {
-        text(mut p,r(a.x+2.0,y,a.w,28.0),"Send a copy to another channel, or add a wet FX return.",MUTED,12.0)
+        text(mut p,r(a.x+2.0,y,a.w,28.0),"Send a copy to another channel, or add a wet FX return.",MUTED,DENSE_SIZE)
         y += 36.0
     }
     for k in 0u64..route.sends.len() {
@@ -431,8 +431,8 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
         let over = mix_target(p,mut h,mix_row_hit(b,6.0,k,route.sends.len()),MA_POP,x.target,MO_ROUTE.to_u64() << 32)
         row_fill(mut p,b,false,PEACH,over)
         circle(mut p,b.x+13.0,b.y+15.0,4.0,tc)
-        text(mut p,r(b.x+24.0,b.y,b.w-28.0,b.h),target,if over { WHITE } else { 0xd4d3db },12.5,2)
-        mix_bar(mut p,mut h,s,MixCtl { kind: MC_SEND, track: t.id, index: x.target },r(b.x+b.w+7.0,y,a.w-b.w-7.0-98.0,30.0),MINT)
+        text(mut p,r(b.x+24.0,b.y,b.w-28.0,b.h),target,if over { WHITE } else { LABEL },LABEL_SIZE,2)
+        mix_bar(mut p,mut h,s,MixCtl { kind: MC_SEND, track: t.id, index: x.target },r(b.x+b.w+7.0,y,a.w-b.w-7.0-98.0,DENSE_HEIGHT),MINT)
         mix_chip(mut p,mut h,r(a.x+a.w-90.0,y,54.0,30.0),if x.pre { "Pre" } else { "Post" },MA_SEND_TAP,x.target,0u64,x.pre,LILAC)
         let q = r(a.x+a.w-30.0,y,30.0,30.0)
         let ink = mix_icon(mut p,mut h,q,MA_SEND_REMOVE,x.target,0u64)
@@ -441,7 +441,7 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
     }
     fill(mut p,r(a.x,y,a.w,1.0),RULE)
     y += 9.0
-    text(mut p,r(a.x+2.0,y,100.0,30.0),"Sidechain",WHITE,12.5,2)
+    text(mut p,r(a.x+2.0,y,100.0,30.0),"Sidechain",WHITE,LABEL_SIZE,2)
     if route.duck is .Some(d) {
         let (key,kc) = mix_dest(s,.Some(d.source))
         if s.live.duck > 0.05 {
@@ -451,17 +451,18 @@ fn mix_routing(mut p: Paint, mut h: Vec<MixHit>, s: Studio, whole: ui.Rect) {
             fill(mut p,bar,BG,1.5)
             fill(mut p,r(bar.x+bar.w*(1.0-cut),bar.y,bar.w*cut,bar.h),LILAC,1.5)
         }
-        text(mut p,r(a.x+86.0,y,70.0,30.0),if s.live.duck > 0.05 { "−${mix_fixed(s.live.duck,1)} dB" } else { "Duck from" },if s.live.duck > 0.05 { LILAC } else { DIM },12.0)
-        mix_selector(mut p,mut h,r(a.x+150.0,y,a.w-150.0-98.0,30.0),key,kc,MO_KEY)
-        mix_chip(mut p,mut h,r(a.x+a.w-90.0,y,54.0,30.0),if d.pre { "Pre" } else { "Post" },MA_KEY_TAP,0u64,0u64,d.pre,LILAC)
-        let q = r(a.x+a.w-30.0,y,30.0,30.0)
+        text(mut p,r(a.x+86.0,y,70.0,30.0),if s.live.duck > 0.05 { "−${mix_fixed(s.live.duck,1)} dB" } else { "Duck from" },if s.live.duck > 0.05 { LILAC } else { DIM },DENSE_SIZE)
+        let q = r(a.x+a.w-DENSE_HEIGHT,y+1.0,DENSE_HEIGHT,DENSE_HEIGHT)
+        let tap = r(q.x-GAP-54.0,q.y,54.0,DENSE_HEIGHT)
+        mix_selector(mut p,mut h,r(a.x+150.0,q.y,tap.x-GAP-a.x-150.0,DENSE_HEIGHT),key,kc,MO_KEY,0u64,0u64,s.mix.pop == MO_KEY)
+        mix_chip(mut p,mut h,tap,if d.pre { "Pre" } else { "Post" },MA_KEY_TAP,0u64,0u64,d.pre,LILAC)
         let ink = mix_icon(mut p,mut h,q,MA_KEY_REMOVE,0u64,0u64)
-        mix_cross(mut p,q.x+15.0,q.y+15.0,ink)
+        mix_cross(mut p,q.x+q.w*0.5,q.y+q.h*0.5,ink)
         let dials: Vec<MixCtl> = []
         for f in 0u32..5u32 { dials.push(MixCtl { kind: MC_DUCK, track: t.id, field: f }) }
         mix_dials(mut p,mut h,s,dials,a.x,y+40.0,a.w,40.0,LILAC)
     } else {
-        text(mut p,r(a.x+86.0,y,a.w-220.0,30.0),"Make room when another track plays",MUTED,12.0)
+        text(mut p,r(a.x+86.0,y,a.w-220.0,30.0),"Make room when another track plays",MUTED,DENSE_SIZE)
         mix_chip(mut p,mut h,r(a.x+a.w-116.0,y,116.0,30.0),"Duck from…",MA_POP,0u64,MO_KEY.to_u64() << 32,true,LILAC)
     }
     p.clip = keep
@@ -486,7 +487,7 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let list = r(a.x,y,a.w,a.y+a.h-y)
     let found = mix_eligible(s)
     if found.len() == 0u64 {
-        text(mut p,r(a.x,y+16.0,a.w,20.0),if s.mix.query != "" { "No matching channels" } else if pop == MO_SEND { "Nothing to send to yet. Add an FX return first." } else { "No other channels yet" },DIM,12.5,0,1)
+        text(mut p,r(a.x,y+16.0,a.w,20.0),if s.mix.query != "" { "No matching channels" } else if pop == MO_SEND { "Nothing to send to yet. Add an FX return first." } else { "No other channels yet" },DIM,LABEL_SIZE,0,1)
         return
     }
     let keep = p.clip
@@ -517,12 +518,12 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         row_fill(mut p,b,on,MINT,over)
         if k == s.mix.row && (s.mix.query != "" || k > 0u64) && s.sh.nav.kind == 0u32 { focus_ring(mut p,inset(b,1.0),MINT) }
         fill(mut p,r(b.x+9.0,b.y+8.0,4.0,15.0),color(t.color),2.0)
-        text(mut p,r(b.x+20.0,b.y,28.0,b.h),"${found[k]+1}",MUTED,12.0)
-        text(mut p,r(b.x+48.0,b.y,b.w-86.0,b.h),t.name,WHITE,12.5,2)
+        text(mut p,r(b.x+20.0,b.y,28.0,b.h),"${found[k]+1}",MUTED,DENSE_SIZE)
+        text(mut p,r(b.x+48.0,b.y,b.w-86.0,b.h),t.name,WHITE,LABEL_SIZE,2)
         if pop == MO_GROUP {
             let check = pixels(r(b.x+b.w-26.0,b.y+7.5,16.0,16.0))
-            if on { fill(mut p,check,MINT,4.0); mix_check(mut p,check.x+8.0,check.y+8.0,BG) }
-            else { outline(mut p,check,if over { WHITE } else { MUTED },4.0) }
+            if on { fill(mut p,check,MINT,SMALL_RADIUS); mix_check(mut p,check.x+8.0,check.y+8.0,BG) }
+            else { outline(mut p,check,if over { WHITE } else { MUTED },SMALL_RADIUS) }
         } else if on { mix_check(mut p,b.x+b.w-18.0,b.y+15.5,MINT) }
     }
     if limit > 0.0 {
@@ -533,7 +534,7 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
 
 fn mix_channel(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let i = mix_find(s,s.mix.arg)
-    if i == s.song.tracks.len() { text(mut p,a,"This channel was removed",DIM,12.5,0,1); return }
+    if i == s.song.tracks.len() { text(mut p,a,"This channel was removed",DIM,LABEL_SIZE,0,1); return }
     let t = s.song.tracks[i]
     mix_field_box(mut p,s,r(a.x,a.y,a.w-76.0,31.0),s.mix.name,"Channel name")
     mix_chip(mut p,mut h,r(a.x+a.w-70.0,a.y,70.0,31.0),"Rename",MA_CREATE,0u64,0u64,true,color(t.color))
@@ -542,8 +543,8 @@ fn mix_channel(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let b = r(a.x+step*n.to_f32(),a.y+43.0,step-4.0,24.0)
         let hit = intersect(r(b.x-2.0,b.y,step,b.h),a)
         let over = mix_target(p,mut h,hit,MA_COLOR,t.id,n)
-        fill(mut p,b,state_color(p,b,color(n),over),5.0)
-        if t.color == n { mix_check(mut p,b.x+b.w*0.5,b.y+12.0,0x19181e) }
+        fill(mut p,b,state_color(p,b,color(n),over),CONTROL_RADIUS)
+        if t.color == n { mix_check(mut p,b.x+b.w*0.5,b.y+12.0,BG) }
     }
     let half = (a.w-6.0)*0.5
     mix_chip(mut p,mut h,r(a.x,a.y+81.0,half,31.0),"Edit sound",MA_PICK,t.id,0u64)
@@ -577,17 +578,17 @@ fn mix_pair(s: Studio) -> Option<(u64, u64)> {
 fn mix_print_strip(mut p: Paint, s: Studio, a: ui.Rect, id: u64, label: str, c: u32) {
     let i = mix_find(s,id)
     if i == s.song.tracks.len() { return }
-    fill(mut p,a,BG,6.0)
+    fill(mut p,a,BG,CONTROL_RADIUS)
     fill(mut p,r(a.x+9.0,a.y+9.0,4.0,a.h-18.0),color(s.song.tracks[i].color),2.0)
-    text(mut p,r(a.x+22.0,a.y,a.w-130.0,a.h),s.song.tracks[i].name,WHITE,13.0,2)
-    text(mut p,r(a.x+a.w-110.0,a.y,100.0,a.h),label,c,12.0,2,2)
+    text(mut p,r(a.x+22.0,a.y,a.w-130.0,a.h),s.song.tracks[i].name,WHITE,LABEL_SIZE,2)
+    text(mut p,r(a.x+a.w-110.0,a.y,100.0,a.h),label,c,DENSE_SIZE,2,2)
 }
 
 fn mix_print(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let foot = r(a.x,a.y+a.h-32.0,a.w,32.0)
     if s.live.task == "print" || s.mix.printing {
-        text(mut p,r(a.x,a.y+6.0,a.w,22.0),if s.mix.taken { "Checking the source…" } else { "Recording this track to audio…" },WHITE,13.5,2)
-        text(mut p,r(a.x,a.y+30.0,a.w,18.0),"${mix_fixed(s.live.percent,0)}%",MINT,12.0,2)
+        text(mut p,r(a.x,a.y+6.0,a.w,22.0),if s.mix.taken { "Checking the source…" } else { "Recording this track to audio…" },WHITE,TITLE_SIZE,2)
+        text(mut p,r(a.x,a.y+30.0,a.w,18.0),"${mix_fixed(s.live.percent,0)}%",MINT,DENSE_SIZE,2)
         fill(mut p,r(a.x,a.y+56.0,a.w,6.0),BG,3.0)
         fill(mut p,r(a.x,a.y+56.0,a.w*clamp(s.live.percent*0.01,0.0,1.0),6.0),MINT,3.0)
         if s.live.task_id != 0u64 { mix_chip(mut p,mut h,r(foot.x+foot.w-110.0,foot.y,110.0,32.0),"Stop printing",MA_PRINT_STOP,s.live.task_id) }
@@ -597,8 +598,8 @@ fn mix_print(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let (print,source) = pair
         mix_print_strip(mut p,s,r(a.x,a.y,a.w,34.0),print,"Mute print",DIM)
         mix_print_strip(mut p,s,r(a.x,a.y+39.0,a.w,34.0),source,"Use source",MINT)
-        text(mut p,r(a.x+2.0,a.y+82.0,a.w,17.0),"Both tracks keep their own edits.",DIM,12.0)
-        text(mut p,r(a.x+2.0,a.y+99.0,a.w,17.0),"Solo and sidechain keys follow the source.",DIM,12.0)
+        text(mut p,r(a.x+2.0,a.y+82.0,a.w,17.0),"Both tracks keep their own edits.",DIM,DENSE_SIZE)
+        text(mut p,r(a.x+2.0,a.y+99.0,a.w,17.0),"Solo and sidechain keys follow the source.",DIM,DENSE_SIZE)
         mix_chip(mut p,mut h,r(foot.x+foot.w-130.0,foot.y,130.0,32.0),"Return to source",MA_PRINT_RETURN,print,source,true,MINT)
         return
     }
@@ -606,11 +607,11 @@ fn mix_print(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     if i == s.song.tracks.len() { return }
     mix_print_strip(mut p,s,r(a.x,a.y,a.w,34.0),s.track,if s.song.tracks[i].muted { "Muted" } else { "Source" },DIM)
     let why = if mix_receives(s,s.track) { "This channel receives other tracks. Print those instead." } else if s.song.tracks[i].muted { "Unmute this track to print it." } else { "" }
-    if why != "" { text(mut p,r(a.x+2.0,a.y+44.0,a.w,18.0),why,DIM,12.5); return }
-    text(mut p,r(a.x+2.0,a.y+44.0,a.w,17.0),"Records notes, audio clips, the instrument and plug-ins.",DIM,12.0)
-    text(mut p,r(a.x+2.0,a.y+61.0,a.w,17.0),"Effects, sends and mix automation stay live on the print.",DIM,12.0)
-    text(mut p,r(a.x+2.0,a.y+84.0,a.w,17.0),"The original is kept, muted, so you can switch back.",DIM,12.0)
-    if s.live.sample_rate > 0u64 { text(mut p,r(foot.x+2.0,foot.y,160.0,32.0),"${s.live.sample_rate} Hz stereo",MUTED,12.0) }
+    if why != "" { text(mut p,r(a.x+2.0,a.y+44.0,a.w,18.0),why,DIM,LABEL_SIZE); return }
+    text(mut p,r(a.x+2.0,a.y+44.0,a.w,17.0),"Records notes, audio clips, the instrument and plug-ins.",DIM,DENSE_SIZE)
+    text(mut p,r(a.x+2.0,a.y+61.0,a.w,17.0),"Effects, sends and mix automation stay live on the print.",DIM,DENSE_SIZE)
+    text(mut p,r(a.x+2.0,a.y+84.0,a.w,17.0),"The original is kept, muted, so you can switch back.",DIM,DENSE_SIZE)
+    if s.live.sample_rate > 0u64 { text(mut p,r(foot.x+2.0,foot.y,160.0,32.0),"${s.live.sample_rate} Hz stereo",MUTED,DENSE_SIZE) }
     mix_chip(mut p,mut h,r(foot.x+foot.w-110.0,foot.y,110.0,32.0),"Print audio",MA_PRINT,s.track,0u64,true,MINT)
 }
 

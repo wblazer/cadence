@@ -11,7 +11,7 @@ fn tool_height(s: Studio, w: f32) -> f32 {
         }
         return if group { height+32.0 } else { height }
     }
-    252.0+wrapped(m.about,w,12.0).len().to_f32()*16.0+m.controls.len().to_f32()*48.0
+    252.0+wrapped(m.about,w,DENSE_SIZE).len().to_f32()*16.0+m.controls.len().to_f32()*48.0
 }
 
 fn tool_needs(s: Studio, target: str) -> str {
@@ -46,7 +46,7 @@ fn draw_idea_tools(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
     idea_track(mut p,s,x,y,w)
     y += 52.0
     if s.idea.tool.manifest.id == "" {
-        if s.idea.shelf.extensions.len() == 0u64 { text(mut p,r(x,y,w,30.0),"Loading edits…",DIM,13.0,1); return }
+        if s.idea.shelf.extensions.len() == 0u64 { text(mut p,r(x,y,w,30.0),"Loading edits…",DIM,LABEL_SIZE,1); return }
         for available in [true,false] {
             let heading = false
             for i in 0u64..s.idea.shelf.extensions.len() {
@@ -63,16 +63,16 @@ fn draw_idea_tools(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
                 let target = list_target(row,4.0)
                 let sub = if t.builtin { t.name.clone() } else { t.about.clone() }
                 fill(mut p,row,state_color(p,target,RAISED,hot(p,target)),CONTROL_RADIUS)
-                text(mut p,r(x+12.0,y+5.0,w-44.0,20.0),tool_purpose(t),if available { WHITE } else { DIM },13.0,2)
-                if available { text(mut p,r(x+12.0,y+25.0,w-40.0,18.0),sub,DIM,12.0,0) }
-                text(mut p,r(x+w-28.0,y,20.0,row.h),"›",DIM,18.0,1,1)
+                text(mut p,r(x+12.0,y+5.0,w-44.0,20.0),tool_purpose(t),if available { WHITE } else { DIM },LABEL_SIZE,2)
+                if available { text(mut p,r(x+12.0,y+25.0,w-40.0,18.0),sub,DIM,DENSE_SIZE,0) }
+                text(mut p,r(x+w-28.0,y,20.0,row.h),"›",DIM,HEADING_SIZE,1,1)
                 hit(mut p,target,A_TOOL,"Open ${t.name} settings",i)
                 y += row.h+4.0
             }
         }
         if s.shop.folder != "" {
             let half = (w-8.0)*0.5
-            text(mut p,r(x,y+8.0,w,20.0),"Custom scripts",DIM,12.0,1)
+            text(mut p,r(x,y+8.0,w,20.0),"Custom scripts",DIM,DENSE_SIZE,1)
             button(mut p,r(x,y+32.0,half,28.0),"Add .cadenza file")
             hit(mut p,r(x,y+32.0,half,28.0),A_SHOP_FILE,"Review a Cadenza script before adding")
             button(mut p,r(x+half+8.0,y+32.0,half,28.0),"Paste script")
@@ -80,12 +80,12 @@ fn draw_idea_tools(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
             y += 68.0
         }
         for q in s.idea.shelf.issues {
-            let why = wrapped(q.error,w-28.0,12.0)
+            let why = wrapped(q.error,w-28.0,DENSE_SIZE)
             let k = std.num.min(2u64,why.len())
             let row = r(x,y,w,32.0+k.to_f32()*16.0)
-            fill(mut p,row,blend(PANEL,RED,0.16),8.0)
-            text(mut p,r(x+14.0,y+8.0,w-22.0,16.0),q.file,WHITE,12.0,2)
-            for i in 0u64..k { text(mut p,r(x+14.0,y+24.0+i.to_f32()*16.0,w-22.0,16.0),why[i],RED,12.0,1) }
+            fill(mut p,row,blend(PANEL,RED,0.16),CARD_RADIUS)
+            text(mut p,r(x+14.0,y+8.0,w-22.0,16.0),q.file,WHITE,DENSE_SIZE,2)
+            for i in 0u64..k { text(mut p,r(x+14.0,y+24.0+i.to_f32()*16.0,w-22.0,16.0),why[i],RED,DENSE_SIZE,1) }
             hit(mut p,list_target(row,6.0),A_NOOP,q.error)
             y += row.h+6.0
         }
@@ -93,19 +93,19 @@ fn draw_idea_tools(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         let m = s.idea.tool.manifest
         button(mut p,r(x,y,64.0,28.0),"‹ Back")
         hit(mut p,r(x,y,64.0,28.0),A_TOOL_BACK,"All clip edits")
-        if s.shop.folder != "" { chip(mut p,r(x+w-28.0,y,28.0,26.0),A_SHOP_VIEW,I_ROLL,"Read or copy this tool’s source",DIM,false,13.0) }
-        text(mut p,r(x+76.0,y,w-108.0,26.0),m.name,WHITE,14.5,2)
-        let about = wrapped(m.about,w,12.0)
-        for k in 0u64..about.len() { text(mut p,r(x,y+34.0+k.to_f32()*16.0,w+6.0,16.0),about[k],DIM,12.0,0) }
+        if s.shop.folder != "" { chip(mut p,r(x+w-28.0,y,28.0,DENSE_HEIGHT),A_SHOP_VIEW,I_ROLL,"Read or copy this tool’s source",DIM,false,13.0) }
+        text(mut p,r(x+76.0,y,w-108.0,26.0),m.name,WHITE,TITLE_SIZE,2)
+        let about = wrapped(m.about,w,DENSE_SIZE)
+        for k in 0u64..about.len() { text(mut p,r(x,y+34.0+k.to_f32()*16.0,w+6.0,16.0),about[k],DIM,DENSE_SIZE,0) }
         y += 46.0+about.len().to_f32()*16.0
         for i in 0u64..m.controls.len() {
             let c = m.controls[i]
             let v = if i < s.idea.values.len() { s.idea.values[i] } else { c.default }
             let row = r(x,y-4.0,w,48.0)
-            text(mut p,r(x,y,w,20.0),c.label,0xd4d3db,12.5,1)
-            text(mut p,r(x,y,w,20.0),tool_value(c,v),WHITE,12.5,2,2)
+            text(mut p,r(x,y,w,20.0),c.label,LABEL,LABEL_SIZE,1)
+            text(mut p,r(x,y,w,20.0),tool_value(c,v),WHITE,LABEL_SIZE,2,2)
             let t = clamp((v-c.min)/maxf(0.0001,c.max-c.min),0.0,1.0)
-            fill(mut p,r(x,y+26.0,w,4.0),0x44444e,2.0)
+            fill(mut p,r(x,y+26.0,w,4.0),EDGE,2.0)
             fill(mut p,r(x,y+26.0,w*t,4.0),LILAC,2.0)
             circle(mut p,x+w*t,y+28.0,if hot(p,row) { 7.0 } else { 6.0 },WHITE)
             hit(mut p,row,A_TOOL_KNOB,"Drag to set ${c.label}",i)

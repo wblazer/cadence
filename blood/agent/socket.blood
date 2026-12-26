@@ -51,6 +51,9 @@ struct AgentSocket {
     worker: u64 = 0
 }
 
+/// A client that made a request this recently counts as connected in the window.
+const AGENT_RECENT_MS: u64 = 60000
+
 pub struct AgentState {
     clients: Vec<AgentSocket> = []
     dispatching: bool = false
@@ -59,6 +62,8 @@ pub struct AgentState {
     meter: u64 = 0
     meter_id: u64 = 0
     meter_revision: u64 = 0
+    seen: u64 = 0
+    active: bool = false
 }
 
 fn agent_path() -> str needs { AgentIO, std.sys.Env } {
@@ -165,6 +170,7 @@ fn agent_dispatch(mut h: Host, line: str, fd: i32) -> str needs { HostIO } {
     let problem = agent_check_request(line)
     if !problem.is_empty() { return agent_wire_error(problem) }
     if AgentIO.connected(fd) != 1 { return "" }
+    h.agent.seen = AgentIO.now()
     let revision = j_get(line, "if_revision")
     let cmd = j_get(line,"command")
     let op = j_str(cmd,"op")
@@ -215,6 +221,7 @@ pub fn agent_melody_reply(mut h: Host, fd: i32, reply: Reply) needs { AgentIO } 
 
 pub fn agent_tick(mut h: Host) needs { HostIO } {
     if h.socket.is_empty() { return }
+    h.agent.active = h.agent.seen != 0 && AgentIO.now() < h.agent.seen+AGENT_RECENT_MS
     for _ in 0u64..8u64 {
         let fd = AgentIO.accept()
         if fd < 0 { break }

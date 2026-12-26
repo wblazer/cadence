@@ -67,12 +67,12 @@ fn stock_fx(mut p: Paint, mut h: Vec<MixHit>, s: Studio, id: u64, k: u64, e: Mix
         let w = minf(220.0,a.w-90.0)
         mix_chip(mut p,mut h,r(a.x,y,w,27.0),source,MA_KEY_SOURCE,id,k,stock_at(d,values,"external") > 0.5,LILAC)
         mix_chip(mut p,mut h,r(a.x+w+5.0,y,82.0,27.0),"Routing",MA_POP,id,MO_ROUTE.to_u64() << 32)
-        if duck && a.w > 565.0 { text(mut p,r(a.x+w+98.0,y,a.w-w-98.0,27.0),"Strip ducking is also on",LILAC,11.5) }
+        if duck && a.w > 565.0 { text(mut p,r(a.x+w+98.0,y,a.w-w-98.0,27.0),"Strip ducking is also on",LILAC,CAPTION_SIZE) }
     }
     if e.kind == "peak_limit" {
         let wet = mix_value(s,MixCtl { kind: MC_FX, track: id, index: k, field: MX_MIX })
         let look = id == 0u64 && !e.bypass && wet == 1.0 && k+1 == mix_effects(s,id).len() && !stock_has_curve(e)
         let label = if e.bypass { "Bypassed" } else if look { "3 ms lookahead on Master" } else if a.w < 495.0 { "No lookahead. Put it last on Master at 100% wet" } else { "No lookahead. Put it last on Master at 100% wet, without a mix curve" }
-        text(mut p,r(a.x+3.0,y,a.w-6.0,26.0),label,if look { MINT } else { DIM },11.5,2)
+        text(mut p,r(a.x+3.0,y,a.w-6.0,26.0),label,if look { MINT } else { DIM },CAPTION_SIZE,2)
     }
 }

@@ -19,6 +19,7 @@ const DENSE_SIZE: f32 = 12.0
 const LABEL_SIZE: f32 = 12.5
 const TITLE_SIZE: f32 = 14.0
 const READOUT_SIZE: f32 = 16.0
+const HEADING_SIZE: f32 = 18.0
 
 fn pixels(a: ui.Rect) -> ui.Rect {
     let x = std.f32.round(a.x)
@@ -48,9 +49,13 @@ fn state_color(p: Paint, a: ui.Rect, base: u32, over: bool) -> u32 {
     if !over { base } else { blend(base,WHITE,if pressed(p,a) { 0.15 } else { 0.085 }) }
 }
 
-fn ghost_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH) {
+fn ghost_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH, open: bool = false) {
+    if open { fill(mut p,pixels(a),blend(PANEL,WHITE,0.15),control_radius(a)); return }
     row_fill(mut p,a,on,c,hot(p,a))
 }
+
+/// Open is the held-press look of the control's own kind, kept while its popover shows.
+fn open_ink(p: Paint, a: ui.Rect, open: bool) -> u32 { if open || hot(p,a) { WHITE } else { DIM } }
 
 fn focus_ink(c: u32) -> u32 { blend(MUTED,c,0.48) }
 
@@ -65,8 +70,8 @@ fn control_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH, enab
 fn control_surface(mut p: Paint, a: ui.Rect, b: ui.Rect, on: bool = false, c: u32 = PEACH, enabled: bool = true) {
     let over = enabled && hot(p,a)
     let radius = control_radius(b)
-    let base = if !enabled { 0x292930 } else if on { blend(PANEL,c,0.16) } else { 0x2c2c34 }
-    let edge = if !enabled { 0x33333b } else if on { blend(PANEL,c,0.42) } else { EDGE }
+    let base = if !enabled { SURFACE_OFF } else if on { blend(PANEL,c,0.16) } else { SURFACE }
+    let edge = if !enabled { EDGE_OFF } else if on { blend(PANEL,c,0.42) } else { EDGE }
     fill(mut p,b,state_color(p,a,base,over),radius)
     outline(mut p,b,edge,radius)
 }
@@ -81,7 +86,7 @@ pub fn button(mut p: Paint, a: ui.Rect, label: str, on: bool = false, accent: u3
 
 fn button_surface(mut p: Paint, a: ui.Rect, b: ui.Rect, label: str, on: bool, accent: u32, enabled: bool) {
     control_surface(mut p,a,b,on,accent,enabled)
-    let ink = if !enabled { MUTED } else if on { accent } else if hot(p,a) { if accent == RED { RED } else { WHITE } } else { LABEL }
+    let ink = if !enabled { OFF_INK } else if on { accent } else if hot(p,a) { if accent == RED { RED } else { WHITE } } else { LABEL }
     text(mut p,r(b.x+3.0,b.y,b.w-6.0,b.h),label,ink,control_size(b),if on || b.h >= 30.0 { 2 } else { 1 },1)
 }
 
@@ -96,10 +101,11 @@ fn toggle_face(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32) {
     text(mut p,pixels(a),label,if on { BG } else if hot(p,a) { WHITE } else { LABEL },control_size(a),2,1)
 }
 
+/// The 0 dB reference: brighter than an empty track, quieter than the handle, haloed to read over the fill.
 fn unity_mark(mut p: Paint, tick: ui.Rect) {
     let b = pixels(tick)
     fill(mut p,inset(b,-1.0),WELL,1.0)
-    fill(mut p,b,LABEL,1.0)
+    fill(mut p,b,MUTED,1.0)
 }
 
 fn field_face(mut p: Paint, a: ui.Rect, focus: bool, enabled: bool = true, show_focus: bool = false) {
@@ -108,13 +114,56 @@ fn field_face(mut p: Paint, a: ui.Rect, focus: bool, enabled: bool = true, show_
     outline(mut p,b,if focus && (p.keyboard || show_focus) { focus_ink(PEACH) } else { EDGE },control_radius(b))
 }
 
-fn select_face(mut p: Paint, a: ui.Rect, label: str, c: u32, on: bool = false) {
-    let b = pixels(a)
-    let over = hot(p,a)
+/// A select: field surface, value and a chevron. `on` tints a value that is not the default; `open` is the shared open state while its menu shows.
+fn select_face(mut p: Paint, a: ui.Rect, label: str, c: u32, on: bool = false, open: bool = false, key: u64 = 0) {
+    let b = control_box(a)
+    let over = hot(p,a) || open
     let pad = if b.h <= DENSE_HEIGHT { PAD } else { GUTTER }
-    field_face(mut p,b,false)
-    text(mut p,r(b.x+pad,b.y,b.w-pad-21.0,b.h),label,if on { c } else if over { WHITE } else { LABEL },control_size(b),1)
-    mix_chevron(mut p,b.x+b.w-13.0,b.y+b.h*0.5,if on { c } else if over { WHITE } else { DIM })
+    open_face(mut p,a,b,open)
+    text(mut p,r(b.x+pad,b.y,b.w-pad-CHEVRON_ROOM,b.h),label,if on { c } else if over { WHITE } else { LABEL },control_size(b),1)
+    chevron(mut p,if key == 0u64 { anchor_key(b) } else { key },b.x+b.w-13.0,b.y+b.h*0.5,open,if over { WHITE } else { DIM })
+}
+
+const CHEVRON_ROOM: f32 = 21.0
+
+/// Field surface of a select or menu opener; open looks like a held press.
+fn open_face(mut p: Paint, a: ui.Rect, b: ui.Rect, open: bool) {
+    let base = if open { blend(WELL,WHITE,0.15) } else { state_color(p,a,WELL,hot(p,a)) }
+    fill(mut p,b,base,control_radius(b))
+    outline(mut p,b,EDGE,control_radius(b))
+}
+
+fn anchor_key(b: ui.Rect) -> u64 { (std.f32.round(b.x).to_u64() << 20) ^ std.f32.round(b.y).to_u64() }
+
+/// The only disclosure glyph: points down when closed, turns up while open, with the shared motion.
+fn chevron(mut p: Paint, key: u64, x: f32, y: f32, open: bool, c: u32, size: f32 = 1.0) {
+    let t = disclosure(mut p,key,open)
+    let k = 1.8*size*(1.0-2.0*t)
+    let w = 3.5*size
+    line(mut p,x-w,y-k,x,y+k,c,1.5)
+    line(mut p,x,y+k,x+w,y-k,c,1.5)
+}
+
+/// A square icon button at the shared height; `draw` paints the glyph in the returned ink.
+fn icon_face(mut p: Paint, a: ui.Rect, on: bool = false, c: u32 = PEACH, enabled: bool = true) -> u32 {
+    control_face(mut p,a,on,c,enabled)
+    if !enabled { OFF_INK } else if on { c } else if hot(p,a) { WHITE } else { DIM }
+}
+
+/// A select with one attached action to its right: same height, the in-group gap, matching radius.
+fn with_action(a: ui.Rect) -> (ui.Rect, ui.Rect) {
+    let b = control_box(a)
+    let field = r(a.x,a.y,maxf(0.0,a.w-b.h-GAP),a.h)
+    (field,r(a.x+a.w-b.h,b.y,b.h,b.h))
+}
+
+/// A readout segment inside a shared container: hover, press and open are an inset pill, never an edge-to-edge fill.
+fn readout_pill(mut p: Paint, a: ui.Rect, open: bool = false, enabled: bool = true) -> bool {
+    let over = enabled && hot(p,a)
+    if !over && !open { return false }
+    let b = inset(pixels(a),3.0)
+    fill(mut p,b,if open { blend(WELL,WHITE,0.15) } else { state_color(p,a,WELL,true) },SMALL_RADIUS)
+    true
 }
 
 fn segment_track(mut p: Paint, a: ui.Rect) {
@@ -137,15 +186,16 @@ fn segment_surface(mut p: Paint, a: ui.Rect, c: u32, left: bool, right: bool, d:
     p.clip = keep
 }
 
-fn segment_cell(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32 = PEACH, enabled: bool = true) {
+/// The selected cell shows no hover: choosing it again does nothing unless `again` says it acts.
+fn segment_cell(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32 = PEACH, enabled: bool = true, again: bool = false) {
     let bounds = p.segment_bounds
     let b = if bounds.h > DIALOG_HEIGHT { pixels(a) } else { control_box(a) }
     let first = bounds.w <= 0.0 || b.x <= bounds.x
     let last = bounds.w <= 0.0 || b.x+b.w >= bounds.x+bounds.w
     let top = bounds.h <= 0.0 || b.y <= bounds.y
     let bottom = bounds.h <= 0.0 || b.y+b.h >= bounds.y+bounds.h
-    let over = enabled && hot(p,a)
     let selected = on && enabled
+    let over = enabled && hot(p,a) && (!selected || again)
     if selected {
         segment_surface(mut p,b,blend(PANEL,c,0.74),first,last,0.0,top,bottom)
         segment_surface(mut p,b,state_color(p,a,blend(PANEL,c,0.16),over),first,last,1.0,top,bottom)
@@ -161,7 +211,7 @@ fn segment_cell(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32 = PEACH, 
         }
         if over { segment_surface(mut p,b,state_color(p,a,WELL,true),first,last,1.0,top,bottom) }
     }
-    text(mut p,inset(b,2.0),label,if !enabled { MUTED } else if on { c } else if over { WHITE } else { 0xc6c6d0 },control_size(b),if on { 2 } else { 1 },1)
+    text(mut p,inset(b,2.0),label,if !enabled { OFF_INK } else if on { c } else if over { WHITE } else { SOFT },control_size(b),if on { 2 } else { 1 },1)
 }
 
 fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) {
@@ -175,16 +225,18 @@ fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) 
     }
 }
 
-fn row_fill(mut p: Paint, a: ui.Rect, on: bool, c: u32, over: bool) {
-    if !on && !over { return }
+/// A list row; `again` false means choosing the selected row does nothing, so it shows no hover.
+fn row_fill(mut p: Paint, a: ui.Rect, on: bool, c: u32, over: bool, again: bool = true) {
+    let lit = over && (again || !on)
+    if !on && !lit { return }
     let bg = if on { blend(PANEL,c,0.16) } else { PANEL }
-    fill(mut p,pixels(a),state_color(p,a,bg,over),control_radius(a))
+    fill(mut p,pixels(a),state_color(p,a,bg,lit),control_radius(a))
 }
 
 fn scroll_mark(mut p: Paint, a: ui.Rect, active: bool = false) {
     let b = pixels(a)
     let over = hot(p,inset(b,-3.0))
-    fill(mut p,b,if active { PEACH } else if over { DIM } else { 0x656571 },minf(b.w,b.h)*0.5)
+    fill(mut p,b,if active { PEACH } else if over { DIM } else { blend(MUTED,BG,0.25) },minf(b.w,b.h)*0.5)
 }
 
 fn scroll_side(mut p: Paint, a: ui.Rect, offset: f32, limit: f32) {

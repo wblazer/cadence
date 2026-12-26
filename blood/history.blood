@@ -133,28 +133,28 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
     let narrow = a.w < 620.0
     let compact = a.w < 430.0
     let tabs = if compact { right-x } else if narrow { 190.0f32 } else { 260.0f32 }
-    segment(mut p,r(x,y,tabs,30.0),["All","Branches","Named"],s.sh.history_filter,A_HISTORY_FILTER,"")
+    segment(mut p,r(x,y,tabs,DENSE_HEIGHT),["All","Branches","Named"],s.sh.history_filter,A_HISTORY_FILTER,"")
     let left = if compact { x } else { x+tabs+10.0 }
     if compact { y += 36.0 }
     let back = h.return_version != 0u64 && h.return_version != h.current
     if s.sh.field.kind == F_CHECKPOINT {
         draw_field(mut p,s,r(left,y,right-left,30.0))
-        if s.sh.field.text == "" { text(mut p,r(left+10.0,y,right-left-14.0,30.0),"Checkpoint name  ↵",MUTED,12.5) }
+        if s.sh.field.text == "" { text(mut p,r(left+10.0,y,right-left-14.0,30.0),"Checkpoint name  ↵",MUTED,LABEL_SIZE) }
     } else if h.current != 0u64 {
         let w: f32 = if narrow { 106.0 } else { 136.0 }
-        small(mut p,r(right-w,y,w,30.0),if history_checkpoint(s) == "" { "+ Checkpoint" } else { "Rename" },false,A_CHECKPOINT,"Name this version")
+        small(mut p,r(right-w,y,w,DENSE_HEIGHT),if history_checkpoint(s) == "" { "+ Checkpoint" } else { "Rename" },false,A_CHECKPOINT,"Name this version")
         if back {
             let label = history_reference(h,h.return_version)
             let width = minf(250.0,right-w-left-10.0)
-            small(mut p,r(right-w-width-8.0,y,width,30.0),if width < 144.0 { "Return" } else { "Return to ${label}" },true,A_HISTORY_ROW,"Return to ${label}",h.return_version)
+            small(mut p,r(right-w-width-8.0,y,width,DENSE_HEIGHT),if width < 144.0 { "Return" } else { "Return to ${label}" },true,A_HISTORY_ROW,"Return to ${label}",h.return_version)
         }
     }
     let top = a.y+history_header(a,h)
-    if h.warning != "" { text(mut p,r(x,top-26.0,right-x,22.0),h.warning,PEACH,12.0,1) }
+    if h.warning != "" { text(mut p,r(x,top-26.0,right-x,22.0),h.warning,PEACH,DENSE_SIZE,1) }
     fill(mut p,r(x,top-1.0,right-x,1.0),RULE)
     p.clip = r(a.x,top,a.w,maxf(0.0,a.h-history_header(a,h)))
     if s.sh.history_rows.len() == 0u64 {
-        text(mut p,p.clip,if h.current == 0u64 || h.next_offset > 0u64 { "Loading history…" } else { "No checkpoints yet" },DIM,13.0,1,1)
+        text(mut p,p.clip,if h.current == 0u64 || h.next_offset > 0u64 { "Loading history…" } else { "No checkpoints yet" },DIM,LABEL_SIZE,1,1)
     }
     let at = top+4.0-s.sh.history_scroll
     for i in s.sh.history_rows {
@@ -169,7 +169,7 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
             let fork = e.children.len() > 1u64
             let status = if current { "Current" } else if fork { "${e.children.len()} paths" } else if e.version == h.saved { "Saved" } else if e.children.len() == 0u64 { "Branch" } else if e.parent == h.current { "Next" } else { "" }
             let edit = if e.checkpoint == "" || narrow { "" } else { e.label.clone() }
-            row_fill(mut p,r(x,at,row.w,row.h-2.0),current,MINT,hot(p,row))
+            row_fill(mut p,r(x,at,row.w,row.h-2.0),current,MINT,hot(p,row),false)
             let parent = history_parent(h,i)
             if s.sh.history_filter == 0u64 {
                 if i > 0u64 && h.versions[i-1].parent == e.version { line(mut p,x+14.0,at-1.0,x+14.0,at+18.0,RULE,1.5) }
@@ -180,15 +180,15 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
                 circle(mut p,x+21.0,at+11.0,2.5,c)
             }
             circle(mut p,x+14.0,at+18.0,if current { 5.0 } else { 3.0 },c)
-            if !compact { text(mut p,r(x+32.0,at,42.0,36.0),"${history_order(h,i)}",if current { MINT } else { DIM },12.0,1) }
+            if !compact { text(mut p,r(x+32.0,at,42.0,36.0),"${history_order(h,i)}",if current { MINT } else { DIM },DENSE_SIZE,1) }
             let meta = if narrow { 144.0f32 } else { 360.0f32 }
             let inset: f32 = if compact { 28.0 } else { 74.0 }
-            text_pair(mut p,r(x+inset,at,row.w-meta-inset-6.0,36.0),title,edit,if e.checkpoint != "" { PEACH } else { WHITE },DIM,13.0,if current || e.checkpoint != "" { 2 } else { 1 })
+            text_pair(mut p,r(x+inset,at,row.w-meta-inset-6.0,36.0),title,edit,if e.checkpoint != "" { PEACH } else { WHITE },DIM,LABEL_SIZE,if current || e.checkpoint != "" { 2 } else { 1 })
             if !narrow && parent < h.versions.len() {
-                text_pair(mut p,r(right-meta,at,206.0,36.0),"From ${history_order(h,parent)}",history_label(h.versions[parent]),DIM,MUTED,12.0,1)
+                text_pair(mut p,r(right-meta,at,206.0,36.0),"From ${history_order(h,parent)}",history_label(h.versions[parent]),DIM,MUTED,DENSE_SIZE,1)
             }
-            text(mut p,r(right-144.0,at,76.0,36.0),status,if current { MINT } else { DIM },12.0,2,2)
-            text(mut p,r(right-64.0,at,52.0,36.0),if agent { "Agent" } else { "You" },if agent { LILAC } else { DIM },12.0,1,2)
+            text(mut p,r(right-144.0,at,76.0,36.0),status,if current { MINT } else { DIM },DENSE_SIZE,2,2)
+            text(mut p,r(right-64.0,at,52.0,36.0),if agent { "Agent" } else { "You" },if agent { LILAC } else { DIM },DENSE_SIZE,1,2)
             hit(mut p,row,A_HISTORY_ROW,if current { "Current version" } else { "Restore ${title}" },e.version)
         }
         at += HISTORY_STEP

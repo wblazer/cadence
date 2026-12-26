@@ -28,11 +28,11 @@ fn stock_voice(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mix
     let src = r(a.x,a.y+36.0,left,if stack { 191.0 } else { minf(292.0,a.h-36.0) })
     let body = if stack { r(a.x,src.y+src.h+8.0,a.w,a.h-src.h-44.0) } else { r(a.x+left+8.0,src.y,a.w-left-8.0,a.h-36.0) }
     let sw = minf(left-160.0,165.0)
-    mix_selector(mut p,mut h,r(a.x,a.y,sw,28.0),d.name,accent,MO_SOURCE)
-    let hear = r(a.x+sw+4.0,a.y,28.0,28.0)
-    let _ = mix_icon(mut p,mut h,hear,MA_HEAR,t.id,0u64)
-    mix_play(mut p,hear.x+14.0,hear.y+14.0,accent)
-    mix_chip(mut p,mut h,r(hear.x+32.0,a.y,120.0,28.0),if d.kind == "arc" { "Waves & layer" } else { "Tone & layer" },MA_COMMON)
+    let (field,hear) = with_action(r(a.x,a.y,sw+GAP+DENSE_HEIGHT,DENSE_HEIGHT))
+    mix_selector(mut p,mut h,field,d.name,accent,MO_SOURCE,0u64,0u64,mix_opened(s,MO_SOURCE))
+    let _ = mix_target(p,mut h,hear,MA_HEAR,t.id,0u64)
+    mix_play(mut p,hear.x+hear.w*0.5,hear.y+hear.h*0.5,icon_face(mut p,hear))
+    mix_chip(mut p,mut h,r(hear.x+hear.w+PAD,a.y,120.0,DENSE_HEIGHT),if d.kind == "arc" { "Waves & layer" } else { "Tone & layer" },MA_COMMON)
     if d.kind == "alloy" { stock_drums(mut p,mut h,s,t,src,accent) }
     else if d.kind == "chop" { stock_sample(mut p,mut h,s,t,patch,src,d,values,accent) }
     else { mix_envelope_card(mut p,mut h,s,t,src,accent) }
@@ -59,9 +59,9 @@ fn stock_pad(p: Paint, mut h: Vec<MixHit>, a: ui.Rect, track: u64, pitch: u64, v
 fn stock_drums(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect, accent: u32) {
     let pads: [u64; 16] = [49,51,54,56,41,45,48,70,42,44,46,37,36,38,39,40]
     let names: [str; 16] = ["Crash","Ride","Tamb","Bell","Low","Mid","High","Shaker","Hat","Pedal","Open","Stick","Kick","Snare","Clap","Snare 2"]
-    fill(mut p,a,MIX_CARD,8.0)
-    text(mut p,r(a.x+11.0,a.y+5.0,a.w-24.0,21.0),"Pads",WHITE,12.0,2)
-    text(mut p,r(a.x+75.0,a.y+5.0,a.w-87.0,21.0),"Hold to play",DIM,11.5,0,2)
+    fill(mut p,a,CARD,CARD_RADIUS)
+    text(mut p,r(a.x+11.0,a.y+5.0,a.w-24.0,21.0),"Pads",WHITE,DENSE_SIZE,2)
+    text(mut p,r(a.x+75.0,a.y+5.0,a.w-87.0,21.0),"Hold to play",DIM,CAPTION_SIZE,0,2)
     let w = (a.w-12.0)/4.0
     let height = (a.h-32.0)/4.0
     for i in 0u64..16u64 {
@@ -72,8 +72,8 @@ fn stock_drums(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, a: ui.Rect
         fill(mut p,b,state_color(p,b,blend(BG,c,if on { 0.6 } else { 0.1 }),over),control_radius(b))
         let two = b.h >= 35.0
         let y = b.y+b.h*0.5
-        text(mut p,r(b.x,y-(if two { 16.0 } else { 9.0 }),b.w,18.0),names[i],if on || over { WHITE } else { c },11.8,2,1)
-        if two { text(mut p,r(b.x,y+1.0,b.w,15.0),roll_name(pads[i]),if on { WHITE } else { DIM },10.5,0,1) }
+        text(mut p,r(b.x,y-(if two { 16.0 } else { 9.0 }),b.w,18.0),names[i],if on || over { WHITE } else { c },DENSE_SIZE,2,1)
+        if two { text(mut p,r(b.x,y+1.0,b.w,15.0),roll_name(pads[i]),if on { WHITE } else { DIM },CAPTION_SIZE,0,1) }
     }
 }
 
@@ -94,7 +94,7 @@ fn stock_cuts(d: StockDevice, values: Vec<f32>) -> Vec<u64> {
 }
 
 fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: MixPatch, a: ui.Rect, d: StockDevice, values: Vec<f32>, accent: u32) {
-    fill(mut p,a,MIX_CARD,8.0)
+    fill(mut p,a,CARD,CARD_RADIUS)
     let sample = mix_sample(t) ?? MixSample {}
     let mode = stock_at(d,values,"map").to_u64()
     let root = stock_at(d,values,"root").to_u64()
@@ -110,9 +110,9 @@ fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
     let box = r(a.x+8.0,a.y+30.0,a.w-16.0,a.h-97.0-(if pads { 29.0 } else { 0.0 }))
     let from = box.x+lo*box.w
     let to = box.x+hi*box.w
-    text(mut p,r(a.x+10.0,a.y+5.0,a.w-96.0,21.0),sample.name,WHITE,12.0,2)
-    text(mut p,r(a.x+a.w-90.0,a.y+5.0,80.0,21.0),mix_time(maxf(0.0,hi-lo)*sample.seconds),accent,11.5,2,2)
-    fill(mut p,box,BG,5.0)
+    text(mut p,r(a.x+10.0,a.y+5.0,a.w-96.0,21.0),sample.name,WHITE,DENSE_SIZE,2)
+    text(mut p,r(a.x+a.w-90.0,a.y+5.0,80.0,21.0),mix_time(maxf(0.0,hi-lo)*sample.seconds),accent,CAPTION_SIZE,2,2)
+    fill(mut p,box,BG,CONTROL_RADIUS)
     let keep = p.clip
     p.clip = intersect(keep,box)
     let count = minf(box.w/2.0,sample.peaks.len().to_f32()).to_u64()
@@ -132,8 +132,8 @@ fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
         let held = s.mix.drag && s.mix.hit.act == MA_HOLD && s.mix.pitch == pitch && s.mix.hit.id == t.id
         if (over && mode != 3u64) || (held && pads) { alpha_fill(mut p,b,WHITE,0.16) }
         if mode == 1u64 && b.w > 28.0 && !pads {
-            fill(mut p,r(x+1.0,b.y+b.h-19.0,b.w-2.0,18.0),BG,3.0)
-            text(mut p,r(x,b.y+b.h-19.0,b.w,18.0),if pitch <= 127u64 { roll_name(pitch) } else { "—" },DIM,10.5,2,1)
+            fill(mut p,r(x+1.0,b.y+b.h-19.0,b.w-2.0,18.0),BG,SMALL_RADIUS)
+            text(mut p,r(x,b.y+b.h-19.0,b.w,18.0),if pitch <= 127u64 { roll_name(pitch) } else { "—" },DIM,CAPTION_SIZE,2,1)
         }
         if i > 0u64 { fill(mut p,r(x,box.y,1.0,box.h),if custom { MINT } else { MUTED }) }
         x = right
@@ -162,13 +162,13 @@ fn stock_sample(mut p: Paint, mut h: Vec<MixHit>, s: Studio, t: Track, patch: Mi
             let over = pitch <= 127u64 && stock_pad(p,mut h,b,t.id,pitch,0.82)
             let held = s.mix.drag && s.mix.hit.act == MA_HOLD && s.mix.pitch == pitch && s.mix.hit.id == t.id
             fill(mut p,b,state_color(p,b,blend(BG,accent,if held { 0.62 } else { 0.12 }),over),control_radius(b))
-            text(mut p,b,if pitch <= 127u64 { roll_name(pitch) } else { "—" },if over || held { WHITE } else { accent },11.0,2,1)
+            text(mut p,b,if pitch <= 127u64 { roll_name(pitch) } else { "—" },if over || held { WHITE } else { accent },CAPTION_SIZE,2,1)
         }
     }
     let lead = if mode == 1u64 { "${n} pads from ${roll_name(root)}" } else if mode == 2u64 { "${n} layers" } else if mode == 3u64 { "${n} variants" } else { roll_name(root) }
     let hint = if pads { "Hold to play, drag cuts" } else if custom { "Drag cuts" } else if mode == 1u64 { "Hold a slice" } else if mode == 3u64 { "Random" } else { "Hold to play" }
-    text_pair(mut p,r(box.x,a.y+a.h-64.0,box.w,21.0),lead,hint,DIM,MUTED,11.5,0,1)
+    text_pair(mut p,r(box.x,a.y+a.h-64.0,box.w,21.0),lead,hint,DIM,MUTED,CAPTION_SIZE,0,1)
     let w = (box.w-6.0)*0.5
-    mix_bar(mut p,mut h,s,first,r(box.x,a.y+a.h-39.0,w,30.0),accent)
-    mix_bar(mut p,mut h,s,last,r(box.x+w+6.0,a.y+a.h-39.0,w,30.0),accent)
+    mix_bar(mut p,mut h,s,first,r(box.x,a.y+a.h-39.0,w,DENSE_HEIGHT),accent)
+    mix_bar(mut p,mut h,s,last,r(box.x+w+6.0,a.y+a.h-39.0,w,DENSE_HEIGHT),accent)
 }

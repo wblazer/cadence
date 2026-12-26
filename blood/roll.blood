@@ -139,6 +139,7 @@ pub struct RollView {
     count: f32
     row: f32
     bar: ui.Rect
+    strip: ui.Rect
     ruler: ui.Rect
     keys: ui.Rect
     grid: ui.Rect
@@ -150,7 +151,7 @@ pub struct RollView {
     at: Vec<f32>
 }
 
-pub struct RollButton { id: u32, a: ui.Rect, label: str, on: bool = false, select: bool = false }
+pub struct RollButton { id: u32, a: ui.Rect, label: str, on: bool = false, select: bool = false, open: bool = false, enabled: bool = true }
 
 @derive(Copy)
 pub struct RollTick { beat: f32, bar: u64, first: bool }
@@ -356,7 +357,9 @@ fn roll_view(s: Studio, a: ui.Rect) -> RollView {
     let steps = kit && s.roll.steps && kind == 1u32
     let side: f32 = if kit { 72.0 } else { 54.0 }
     let foot: f32 = 12.0
-    let head = roll_bar_height(roll_lay_tools(s,a,kit),a)
+    let bar = roll_bar_height(roll_lay_tools(s,a,kit),a)
+    let linked = if kind == 1u32 && phrase_shown(s,a) { PHRASE_H } else { 0.0 }
+    let head = bar + linked
     let room = maxf(24.0,a.h - head - ROLL_RULER - ROLL_STRIP - foot)
     let lane_h = if s.roll.lane_h > 0.0 { s.roll.lane_h }
         else { clamp(room * 0.34,34.0,150.0) }
@@ -434,7 +437,8 @@ fn roll_view(s: Studio, a: ui.Rect) -> RollView {
     RollView {
         kind, t, c, kit, steps, length, offset, start, span, top, count,
         row: grid.h / count
-        bar: r(a.x,a.y,a.w,head)
+        bar: r(a.x,a.y,a.w,bar)
+        strip: r(a.x,a.y + bar,a.w,linked)
         ruler: r(grid.x,a.y + head,grid.w,ROLL_RULER)
         keys: r(a.x,grid.y,side,grid.h)
         grid, tabs, lane

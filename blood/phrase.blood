@@ -27,7 +27,13 @@ pub struct Phrase {
     link: u64 = 0
     change: u64 = 0
     view: PhrasePacket = PhrasePacket {}
+    kept: Vec<str> = []
 }
+
+@derive(std.Json)
+struct PhraseReceipt { lines: Vec<str> = [] }
+@derive(std.Json)
+struct PhraseResult { id: u64 = 0, ok: bool = false, data: Option<PhraseReceipt> = .None }
 
 pub const A_PHRASE: u32 = 190
 const A_PH_SIZE: u32 = 191
@@ -81,12 +87,12 @@ pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
     if id < A_PHRASE || id > A_PH_UNLINK { return false }
     if id == A_PHRASE {
         if arg == 1u64 { tab_open(mut s,0) }
-        let room = editor_area(s,layout(s))
-        if room.w < 640.0 || room.h < 188.0 {
-            toast(mut s,if room.w < 640.0 { "Widen the window to see linked repeats" } else { "Drag the divider up for linked repeats" })
+        if !phrase_room(editor_area(s,layout(s))) {
+            toast(mut s,"Make the editor larger to link repeats")
             return true
         }
         s.phrase.open = arg == 1u64 || !s.phrase.open
+        s.phrase.kept.clear()
         if s.phrase.open { command(mut s,9190,"{\"op\":\"phrases\"}") }
         return true
     }
@@ -96,7 +102,7 @@ pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
     }
     if id == A_PH_SIZE { s.phrase.size = arg; return true }
     if id == A_PH_COUNT {
-        s.phrase.copies = if s.phrase.copies == 1u64 { 3 } else if s.phrase.copies == 3u64 { 7 } else { 1 }
+        s.phrase.copies = if arg == 0u64 { 1 } else if arg == 1u64 { 3 } else { 7 }
         return true
     }
     if id == A_PH_LINK || id == A_PH_COPY {
@@ -113,6 +119,7 @@ pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
         let q = link.repeats[at.1]
         if id == A_PH_UNLINK { phrase_request(mut s,"\"kind\":\"unlink\",\"phrase\":${key}"); return true }
         if id == A_PH_PICK && arg < link.repeats.len() {
+            s.phrase.kept.clear()
             let clip = link.repeats[arg].clip
             s.phrase.link = key
             s.phrase.pick = arg
@@ -128,24 +135,30 @@ pub fn phrase_act(mut s: Studio, id: u32, arg: u64) -> bool {
         if id == A_PH_TRY && q.different.len() > 0u64 {
             let d = q.different[phrase_choice(s,q)]
             let body = "\"kind\":\"carry\",\"phrase\":${key},\"repeat\":${q.repeat},\"only\":[{\"note\":${d.note},\"field\":${quote(d.field)}}]"
+            s.phrase.kept.clear()
             phrase_request(mut s,body)
         }
     }
     true
 }
 
-fn phrase_cut(s: Studio, a: ui.Rect) -> ui.Rect {
-    if !s.phrase.open || s.tab != 0u32 || a.w < 640.0 || a.h < 188.0 { return a }
-    r(a.x,a.y+42.0,a.w,a.h-42.0)
+/// The exceptions a carry reported: notes that kept their own version.
+pub fn phrase_take(mut s: Studio) {
+    let got = std.json.decode<PhraseResult>(s.result) ?? PhraseResult {}
+    if got.id != 9191u64 { return }
+    s.phrase.kept.clear()
+    if got.data is .Some(d) { for line in d.lines { s.phrase.kept.push(line.clone()) } }
 }
 
-fn phrase_tab(mut p: Paint, s: Studio, a: ui.Rect, x: f32, end: f32) -> f32 {
-    if s.tab != 0u32 || !s.sh.panel_open || end-x < 90.0 { return x }
-    let room = editor_area(s,layout(s))
-    if room.w < 640.0 || room.h < 188.0 { return x }
-    let box = r(x+GAP,a.y+8.0,80.0,DENSE_HEIGHT)
-    ghost_face(mut p,box,s.phrase.open,MINT)
-    text(mut p,box,"Repeats",if s.phrase.open { MINT } else if hot(p,box) { WHITE } else { LABEL },LABEL_SIZE,2,1)
-    hit(mut p,box,A_PHRASE,"Link a phrase to edit it across repeats")
-    x+90.0
+const PHRASE_H: f32 = 40.0
+
+fn phrase_room(a: ui.Rect) -> bool { a.w >= 560.0 && a.h >= 240.0 }
+
+/// The linked-repeats strip sits under the note toolbar while Repeats is on.
+fn phrase_shown(s: Studio, a: ui.Rect) -> bool { s.phrase.open && s.tab == 0u32 && phrase_room(a) }
+
+
+/// The strip's own controls answer like the rest of the shell, not like the roll under it.
+fn phrase_strip_at(s: Studio, a: ui.Rect, x: f32, y: f32) -> bool {
+    s.tab == 0u32 && phrase_shown(s,a) && inside(roll_view(s,a).strip,x,y)
 }

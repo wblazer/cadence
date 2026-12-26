@@ -194,7 +194,7 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
                 item("Import audio or MIDI…",A_IMPORT,"",0,I_SAMPLE),
                 item("Export…",A_EXPORT,"Ctrl+E",0,I_EXPORT),
                 item(if s.song.score_path == "" { "Link a score file…" } else { "Score file…" },A_SCORE,"",0,I_LINK),
-                item("Agent connection…",A_AGENT,"Ctrl+Shift+A",0,I_AGENT),
+                item("Agent connection…",A_AGENT,"",0,I_AGENT),
                 item("Sound and MIDI…",A_DEV,"",0,I_SOUND),
                 item("",A_NONE),
                 item("Rename song",A_RENAME_SONG,"",0,I_ROLL),
@@ -308,7 +308,8 @@ fn act(mut s: Studio, l: Layout, id: u32, arg: u64, x: f32, y: f32) {
         }
         A_ZOOM_IN => { let c = beat_x(s,l,at); zoom_at(mut s,l,if inside(l.rows,c,l.rows.y) { c } else { l.rows.x+l.rows.w*0.5 },1.35) }
         A_ZOOM_OUT => { let c = beat_x(s,l,at); zoom_at(mut s,l,if inside(l.rows,c,l.rows.y) { c } else { l.rows.x+l.rows.w*0.5 },0.74) }
-        A_ROW_UP => { s.sh.row = if s.sh.row < 44.0 { 48.0 } else if s.sh.row < 60.0 { 72.0 } else if s.sh.row < 90.0 { 108.0 } else { 34.0 }; clamp_view(mut s,l) }
+        A_ROW_UP => { s.sh.row = height_step(s.sh.row,true); clamp_view(mut s,l) }
+        A_ROW_DOWN => { s.sh.row = height_step(s.sh.row,false); clamp_view(mut s,l) }
         A_MUTE => { if arg < s.song.tracks.len() { let on = !s.song.tracks[arg].muted; track_edit(mut s,arg,if on { "Mute" } else { "Unmute" },"\"muted\":${on}") } }
         A_SOLO => { if arg < s.song.tracks.len() { let on = !s.song.tracks[arg].solo; track_edit(mut s,arg,if on { "Solo" } else { "Clear solo" },"\"solo\":${on}") } }
         A_RENAME_SONG => { let v = s.song.name.clone(); field_open(mut s,F_SONG,0,v) }
@@ -1018,7 +1019,6 @@ fn key(mut s: Studio, l: Layout, e: Input) {
             108 => A_LOOP_CLIP
             _ => A_NONE
         }
-        if e.key == 97u32 && e.shift { hit = A_AGENT }
         if hit != A_NONE { act(mut s,l,hit,0,0.0,0.0); return }
         if e.key >= 49u32 && e.key <= 53u32 { tab_open(mut s,e.key-49u32); return }
         if e.key == 103u32 { act(mut s,l,A_GRID,if grid_shown(s) && s.circuit.effect { 1u64 } else { 0u64 },0.0,0.0); return }
@@ -1169,7 +1169,7 @@ fn route(mut s: Studio, p: Paint, e: Input) {
         }
         if e.kind == SYNC { rescue_sync(mut s) }
         if e.kind == SYNC && s.sh.guard_save && !unsaved(s) { guard_go(mut s) }
-        if e.kind == RESULT { sketch_result(mut s); history_take(mut s); ideas_take(mut s); jam_take(mut s); form_take(mut s); rescue_take(mut s); shop_take(mut s) }
+        if e.kind == RESULT { sketch_result(mut s); phrase_take(mut s); history_take(mut s); ideas_take(mut s); jam_take(mut s); form_take(mut s); rescue_take(mut s); shop_take(mut s) }
         if e.kind == SYNC { ideas_sync(mut s) }
         if e.kind == CANCEL { let _ = keys_lift(mut s,0) }
         if e.kind == CANCEL && !captured(s.sh.drag.kind) && s.sh.drag.settle == 0u64 { drop_drag(mut s) }
@@ -1263,7 +1263,7 @@ fn route(mut s: Studio, p: Paint, e: Input) {
                 let _ = mix_input(mut s,side_rect(s,l),e)
                 return
             }
-            if free && inside(edit_rect(s,l),e.x,e.y) && s.tab != 4u32 {
+            if free && inside(edit_rect(s,l),e.x,e.y) && s.tab != 4u32 && !phrase_strip_at(s,edit_rect(s,l),e.x,e.y) {
                 s.focus = true
                 s.sh.drag = Drag { kind: D_PANEL }
                 let _ = panel_input(mut s,l,e)

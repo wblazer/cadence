@@ -813,7 +813,7 @@ pub fn files_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     if e.kind == MOVE && s.files.press == FILES_A_FIELD {
         for i in files_items(s, a) {
             if i.act == FILES_A_FIELD && i.arg == s.files.press_arg {
-                let at = files_at(s.files.adv, s.files.fields[i.arg].text, e.x - i.r.x - FILES_PAD + files_shift(s.files, i.r, i.arg), 14.0)
+                let at = files_at(s.files.adv, s.files.fields[i.arg].text, e.x - i.r.x - FILES_PAD + files_shift(s.files, i.r, i.arg),TITLE_SIZE)
                 s.files.fields[i.arg].caret = at
             }
         }
@@ -839,7 +839,7 @@ pub fn files_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
         s.files.focus = act
         s.files.focus_arg = arg
         if act == FILES_A_FIELD {
-            let at = files_at(s.files.adv, s.files.fields[arg].text, e.x - box.x - FILES_PAD + files_shift(s.files, box, arg), 14.0)
+            let at = files_at(s.files.adv, s.files.fields[arg].text, e.x - box.x - FILES_PAD + files_shift(s.files, box, arg),TITLE_SIZE)
             s.files.fields[arg].caret = at
             if !e.shift { s.files.fields[arg].mark = at }
             if e.double { s.files.fields[arg].mark = 0; s.files.fields[arg].caret = s.files.fields[arg].text.len() }

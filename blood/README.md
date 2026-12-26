@@ -156,8 +156,8 @@ encoders, clock or SysEx. See [MIDI performance](midi/README.md) for details.
 
 ## Try an edit across repeats
 
-In a clip with a recurring phrase, click **Repeats** beside the piano roll
-tabs. Choose the length of the first phrase, then **Link repeats**. Change
+In a clip with a recurring phrase, click **Repeats** in the piano roll
+tools, next to Edit. Choose the length of the first phrase, then **Link repeats**. Change
 one note. Select that repeat and the change you want to carry, then click
 **Apply to others**. Check the exceptions:
 a note that would collide or overwrite a local change can stay as it was.

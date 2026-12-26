@@ -84,7 +84,7 @@ pub fn reveal_beat(mut s: Studio, l: Layout, beat: f32) {
 }
 
 fn draw_notes(mut p: Paint, c: Clip, a: ui.Rect, x0: f32, zoom: f32, ink: u32) {
-    if c.notes.len() == 0u64 && c.note_count > 0u64 && a.h >= 6.0 { text(mut p,r(a.x+6.0,a.y,a.w-8.0,a.h),"${c.note_count} notes",ink,11.0,1) }
+    if c.notes.len() == 0u64 && c.note_count > 0u64 && a.h >= 6.0 { text(mut p,r(a.x+6.0,a.y,a.w-8.0,a.h),"${c.note_count} notes",ink,CAPTION_SIZE,1) }
     if c.notes.len() == 0u64 || a.h < 6.0 { return }
     let lo: u64 = 127
     let hi: u64 = 0
@@ -137,14 +137,14 @@ fn draw_clip(mut p: Paint, s: Studio, t: Track, c: Clip, x: f32, y: f32, w: f32,
     let a = r(x+1.0,y+2.0,maxf(2.0,w-2.0),h-4.0)
     let seen = intersect(a,p.clip)
     if seen.w <= 0.0 || seen.h <= 0.0 { return }
-    let tint = if mute { 0x77767f } else { color(t.color) }
+    let tint = if mute { MUTED } else { color(t.color) }
     let over = hot(p,a)
-    fill(mut p,a,blend(BG,tint,if ghost { 0.5 } else if sel { 0.46 } else if over { 0.4 } else { 0.33 }),4.0)
-    outline(mut p,a,if sel || ghost { blend(tint,WHITE,0.45) } else { blend(BG,tint,0.62) },4.0,if sel { 1.6 } else { 1.0 })
+    fill(mut p,a,blend(BG,tint,if ghost { 0.5 } else if sel { 0.46 } else if over { 0.4 } else { 0.33 }),SMALL_RADIUS)
+    outline(mut p,a,if sel || ghost { blend(tint,WHITE,0.45) } else { blend(BG,tint,0.62) },SMALL_RADIUS,if sel { 1.6 } else { 1.0 })
     let old = p.clip
     p.clip = intersect(old,r(a.x+1.0,a.y+1.0,a.w-2.0,a.h-2.0))
     let title = h >= 34.0 && a.w > 26.0
-    let ink = if mute { 0x9a99a2 } else { blend(tint,WHITE,0.12) }
+    let ink = if mute { DIM } else { blend(tint,WHITE,0.12) }
     let top: f32 = if title { 16.0 } else { 3.0 }
     let body = r(seen.x,a.y+top,seen.w,a.h-top-5.0)
     if c.audio { draw_wave(mut p,c,body,x,w,ink) } else { draw_notes(mut p,c,body,x,zoom,ink) }
@@ -158,7 +158,7 @@ fn draw_clip(mut p: Paint, s: Studio, t: Track, c: Clip, x: f32, y: f32, w: f32,
     if title {
         // Keep the name readable while its clip is scrolled partly off screen.
         let tx = maxf(a.x,seen.x)+6.0
-        text(mut p,r(tx,a.y+1.0,a.x+a.w-tx-4.0,16.0),c.name.clone(),if mute { 0xaaa9b2 } else { blend(tint,WHITE,0.35) },11.5,2)
+        text(mut p,r(tx,a.y+1.0,a.x+a.w-tx-4.0,16.0),c.name.clone(),if mute { DIM } else { blend(tint,WHITE,0.35) },CAPTION_SIZE,2)
     }
     p.clip = old
 }
@@ -173,13 +173,13 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
     let a = r(0.0,y,w,h)
     fill(mut p,a,state_color(p,a,if focus { blend(PANEL,c,0.26) } else { PANEL },over))
     if focus { fill(mut p,r(0.0,y,3.0,h),c) }
-    fill(mut p,r(0.0,y+h-1.0,w,1.0),0x2f2f38)
+    fill(mut p,r(0.0,y+h-1.0,w,1.0),SURFACE)
     hit(mut p,a,A_TRACK,"Click to focus, drag to reorder",i,"Double-click to rename, right-click for more")
     let mid = y+h*0.5
     let level = if i < s.live.peaks.len() { meter_level(s.live.peaks[i]) } else { 0.0 }
     if w < 100.0 {
         let box = r(header_inset(w),mid-14.0,28.0,28.0)
-        fill(mut p,box,blend(BG,c,if t.muted { 0.12 } else { 0.3 }),6.0)
+        fill(mut p,box,blend(BG,c,if t.muted { 0.12 } else { 0.3 }),CONTROL_RADIUS)
         icon(mut p,instrument_icon(t.instrument),28.0,mid,if t.muted { MUTED } else { c },15.0)
         meter(mut p,r(w-12.0,y+7.0,4.0,h-14.0),level,c)
         return
@@ -197,9 +197,9 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
         draw_field(mut p,s,r(tx-GAP,mid-14.0,w-tx-10.0,DENSE_HEIGHT))
     } else {
         let two = h >= 40.0
-        text(mut p,r(tx,if two { mid-17.0 } else { mid-10.0 },bx-tx-4.0,19.0),t.name,if t.muted { 0x9d9ca5 } else { WHITE },13.0,2)
-        if two { text(mut p,r(tx,mid+1.0,bx-tx-4.0,16.0),if t.voice != "" { t.voice.clone() } else { title(t.instrument) },DIM,11.0,0) }
-        switch(mut p,r(bx,mid-12.0,COMPACT_HEIGHT,COMPACT_HEIGHT),"M",t.muted,0xf1cb6e,A_MUTE,if t.muted { "Unmute ${t.name}" } else { "Mute ${t.name}" },i)
+        text(mut p,r(tx,if two { mid-17.0 } else { mid-10.0 },bx-tx-4.0,19.0),t.name,if t.muted { DIM } else { WHITE },LABEL_SIZE,2)
+        if two { text(mut p,r(tx,mid+1.0,bx-tx-4.0,16.0),if t.voice != "" { t.voice.clone() } else { title(t.instrument) },DIM,CAPTION_SIZE,0) }
+        switch(mut p,r(bx,mid-12.0,COMPACT_HEIGHT,COMPACT_HEIGHT),"M",t.muted,YELLOW,A_MUTE,if t.muted { "Unmute ${t.name}" } else { "Mute ${t.name}" },i)
         switch(mut p,r(bx+COMPACT_HEIGHT+GAP,mid-12.0,COMPACT_HEIGHT,COMPACT_HEIGHT),"S",t.solo,MINT,A_SOLO,if t.solo { "Clear solo" } else { "Solo ${t.name}" },i)
     }
     meter(mut p,r(w-13.0,y+7.0,5.0,h-14.0),level,c)
@@ -211,7 +211,7 @@ fn switch(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32, id: u32, tip: 
 }
 
 fn meter(mut p: Paint, a: ui.Rect, level: f32, c: u32) {
-    fill(mut p,a,0x33333c,1.5)
+    fill(mut p,a,EDGE_OFF,1.5)
     let h = a.h*level
     if h > 0.5 { fill(mut p,r(a.x,a.y+a.h-h,a.w,h),if level > 0.985 { RED } else { c },1.5) }
 }
@@ -234,22 +234,24 @@ struct Mark { x: f32, last: f32, beat: f32, label: str, full: str, c: u32, count
 
 fn draw_corner(mut p: Paint, s: Studio, l: Layout) {
     let a = l.ruler
-    fill(mut p,r(0.0,a.y,s.width,a.h),0x1c1c22)
+    fill(mut p,r(0.0,a.y,s.width,a.h),PANEL)
     // Track list corner
-    let add = r(6.0,a.y+GAP,if l.header > 100.0 { 104.0 } else { 52.0 },CONTROL_HEIGHT)
-    ghost_face(mut p,add)
-    icon(mut p,I_PLUS,if l.header > 100.0 { 20.0 } else { 32.0 },a.y+20.0,WHITE,13.0)
-    if l.header > 100.0 { text(mut p,r(33.0,a.y,80.0,a.h),"Add track",WHITE,13.0,2) }
+    let wide = l.header > 100.0
+    let add = r(header_inset(l.header),a.y+GAP,if wide { PAD+14.0+PAD+tw("Add track",LABEL_SIZE)+GUTTER } else { CONTROL_HEIGHT },CONTROL_HEIGHT)
+    ghost_face(mut p,add,false,PEACH,menu_is(s,A_ADD_KIND))
+    let ink = if menu_is(s,A_ADD_KIND) || hot(p,add) { WHITE } else { LABEL }
+    icon(mut p,I_PLUS,if wide { add.x+PAD+7.0 } else { add.x+add.w*0.5 },add.y+add.h*0.5,ink,14.0)
+    if wide { text(mut p,r(add.x+PAD+14.0+PAD,add.y,add.w-30.0,add.h),"Add track",ink,LABEL_SIZE,2) }
     hit(mut p,add,A_ADD,"Add an instrument track or a bus")
     if l.header > 200.0 && s.song.tracks.len() > 0u64 {
         let from = (s.sh.scroll/s.sh.row).to_u64()+1u64
         let to = std.num.min(s.song.tracks.len(),((s.sh.scroll+l.rows.h)/s.sh.row+0.4).to_u64())
         let range = "${from}–${to} / ${s.song.tracks.len()}"
-        if tw(range,11.0) > 94.0 { range = "${from}–${to}/${s.song.tracks.len()}" }
-        let size = minf(11.0,11.0*98.0/tw(range,11.0))
-        text(mut p,r(104.0,a.y,102.0,a.h),range,MUTED,size,1,2)
+        let room = l.header-add.x-add.w-GUTTER
+        if tw(range,CAPTION_SIZE) > room { range = "${from}–${to}/${s.song.tracks.len()}" }
+        text(mut p,r(add.x+add.w,a.y,room,a.h),range,MUTED,CAPTION_SIZE,1,2)
     }
-    fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),0x33333c)
+    fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),RULE)
 }
 
 fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
@@ -266,7 +268,7 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
     if d.kind >= D_LOOP_NEW && d.kind <= D_LOOP_MOVE { la = d.a; lb = d.b }
     let xa = beat_x(s,l,la)
     let xb = beat_x(s,l,lb)
-    let lc = if s.song.looping || d.kind >= D_LOOP_NEW && d.kind <= D_LOOP_MOVE { PEACH } else { 0x5a5a66 }
+    let lc = if s.song.looping || d.kind >= D_LOOP_NEW && d.kind <= D_LOOP_MOVE { PEACH } else { OFF_INK }
     if xb > xa {
         fill(mut p,r(xa,a.y+3.0,xb-xa,4.0),lc,2.0)
         fill(mut p,r(xa,a.y+3.0,3.0,10.0),lc,1.0)
@@ -286,8 +288,8 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
         let x = beat_x(s,l,b.start)
         if b.index%step == 0u64 && x-last_x >= 26.0 {
             let on = b.start < s.song.length
-            fill(mut p,r(x,a.y+24.0,1.0,16.0),if on { 0x5b5b66 } else { 0x33333c })
-            text(mut p,r(x+5.0,a.y+20.0,60.0,18.0),"${b.index+1}",if on { 0xc9c8d1 } else { 0x5b5a65 },12.0,2)
+            fill(mut p,r(x,a.y+24.0,1.0,16.0),if on { OFF_INK } else { EDGE_OFF })
+            text(mut p,r(x+5.0,a.y+20.0,60.0,18.0),"${b.index+1}",if on { SOFT } else { OFF_INK },DENSE_SIZE,2)
             last_x = x
         }
         let q = next_bar(s.song,b)
@@ -332,28 +334,28 @@ fn draw_ruler(mut p: Paint, s: Studio, l: Layout) {
         let m = marks[i]
         let edge = if i+1u64 < marks.len() { marks[i+1].x } else { a.x+a.w }
         let label = if m.count > 1u64 { "${m.count}×" } else { m.label.clone() }
-        let w = tw(label,10.5)+4.0
+        let w = tw(label,CAPTION_SIZE)+4.0
         let shown = m.last+5.0+w <= edge-2.0
         let area = r(m.x-3.0,a.y+11.0,maxf(9.0,if shown { m.last-m.x+w+9.0 } else { minf(edge-m.x,m.last-m.x+9.0) }),13.0)
         let over = hot(p,area)
         fill(mut p,r(m.x,a.y+12.0,maxf(2.0,m.last-m.x+2.0),if m.count > 1u64 { 4.0 } else { 11.0 }),if over { WHITE } else { m.c },1.0)
         if m.count > 1u64 { fill(mut p,r(m.x,a.y+12.0,2.0,11.0),if over { WHITE } else { m.c },1.0) }
         if !shown { fill(mut p,r(m.last,a.y+12.0,5.0,5.0),if over { WHITE } else { m.c },2.5) }
-        if shown { text(mut p,r(m.last+5.0,a.y+10.0,w+8.0,14.0),label,if over { WHITE } else { m.c },10.5,2) }
+        if shown { text(mut p,r(m.last+5.0,a.y+10.0,w+8.0,14.0),label,if over { WHITE } else { m.c },CAPTION_SIZE,2) }
         hit(mut p,area,A_MARK,m.full,(m.beat*1000.0).to_u64(),"Click to edit")
         if over {
-            let tip = minf(tw(m.full,12.0)+22.0,a.w-8.0)
+            let tip = minf(tw(m.full,DENSE_SIZE)+22.0,a.w-8.0)
             let box = r(clamp(m.x-12.0,a.x+4.0,maxf(a.x+4.0,a.x+a.w-tip-4.0)),a.y+26.0,tip,24.0)
             p.clip = r(0.0,0.0,s.width,s.height)
             p.overlay = true
             card(mut p,box,6.0)
-            text(mut p,r(box.x+11.0,box.y,tip-16.0,24.0),m.full,WHITE,12.0,1)
+            text(mut p,r(box.x+11.0,box.y,tip-16.0,24.0),m.full,WHITE,DENSE_SIZE,1)
             p.overlay = false
             p.clip = a
         }
     }
     p.clip = old
-    fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),0x33333c)
+    fill(mut p,r(0.0,a.y+a.h-1.0,s.width,1.0),EDGE_OFF)
 }
 
 fn draw_grid(mut p: Paint, s: Studio, l: Layout) {
@@ -366,11 +368,11 @@ fn draw_grid(mut p: Paint, s: Studio, l: Layout) {
         guard += 1
         let x = beat_x(s,l,b.start)
         if x-last >= 9.0 {
-            fill(mut p,r(x,a.y,1.0,a.h),0x34343e)
+            fill(mut p,r(x,a.y,1.0,a.h),RULE)
             last = x
             let unit = 4.0/b.denominator.to_f32()
             if unit*s.sh.zoom >= 13.0 {
-                for i in 1u64..b.numerator { fill(mut p,r(x+i.to_f32()*unit*s.sh.zoom,a.y,1.0,a.h),0x24242b) }
+                for i in 1u64..b.numerator { fill(mut p,r(x+i.to_f32()*unit*s.sh.zoom,a.y,1.0,a.h),CARD) }
             }
         }
         let q = next_bar(s.song,b)
@@ -393,7 +395,7 @@ fn draw_headers(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     let last = std.num.min(s.song.tracks.len(),((s.sh.scroll+a.h)/s.sh.row).to_u64()+1u64)
     let lit = r(0.0,a.y,s.width,a.h)
     p.clip = r(0.0,a.y,l.header,a.h)
-    fill(mut p,p.clip,0x1c1c22)
+    fill(mut p,p.clip,PANEL)
     for i in first..last {
         let y = a.y+i.to_f32()*s.sh.row-s.sh.scroll
         let row = r(0.0,y,s.width,s.sh.row)
@@ -415,7 +417,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
     let whole = p.clip
     let d = s.sh.drag
     let moving = d.kind == D_MOVE && d.moved
-    fill(mut p,a,0x18181d)
+    fill(mut p,a,BG)
     p.clip = a
     draw_grid(mut p,s,l)
     let n = s.song.tracks.len()
@@ -434,7 +436,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         if over || focus {
             alpha_fill(mut p,r(a.x,y,a.w,s.sh.row-1.0),if focus { color(t.color) } else { WHITE },if focus { if over { 0.1 } else { 0.07 } } else { 0.045 })
         }
-        fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x2a2a32)
+        fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),SURFACE_OFF)
         hit(mut p,r(a.x,y,a.w,s.sh.row),A_LANE,"Double-click for a new clip, Shift-drag to select",i,"Scroll for time, middle-drag to pan")
         let quiet = t.muted || solo && !t.solo
         for c in t.clips {
@@ -464,8 +466,8 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         }
     }
     if n == 0u64 {
-        text(mut p,r(a.x,a.y+a.h*0.5-30.0,a.w,26.0),if s.connected { "Start with a sound" } else { "Starting the studio…" },WHITE,18.0,2,1)
-        text(mut p,r(a.x,a.y+a.h*0.5,a.w,22.0),"Add a track, open a song, or ask an agent",DIM,13.0,1,1)
+        text(mut p,r(a.x,a.y+a.h*0.5-30.0,a.w,26.0),if s.connected { "Start with a sound" } else { "Starting the studio…" },WHITE,HEADING_SIZE,2,1)
+        text(mut p,r(a.x,a.y+a.h*0.5,a.w,22.0),"Add a track, open a song, or ask an agent",DIM,LABEL_SIZE,1,1)
     }
     p.clip = a
     if s.idea.open && s.idea.page == 3u64 && !idea_done(s) && s.form.pick < s.form.slots.len() {
@@ -482,10 +484,10 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
     if d.kind == D_DRAW && d.moved {
         let x = beat_x(s,l,d.a)
         let y = a.y+d.id.to_f32()*s.sh.row-s.sh.scroll
-        alpha_fill(mut p,r(x,y+2.0,(d.b-d.a)*s.sh.zoom,s.sh.row-4.0),PEACH,0.3,4.0)
+        alpha_fill(mut p,r(x,y+2.0,(d.b-d.a)*s.sh.zoom,s.sh.row-4.0),PEACH,0.3,SMALL_RADIUS)
     }
     let ex = beat_x(s,l,s.song.length)
-    if ex < a.x+a.w { alpha_fill(mut p,r(ex,a.y,a.x+a.w-ex,a.h),0x0c0c0f,0.55) }
+    if ex < a.x+a.w { alpha_fill(mut p,r(ex,a.y,a.x+a.w-ex,a.h),SCRIM,SCRIM_ALPHA) }
     // A tall session gets a slim scrollbar that never covers clip edges.
     let all = n.to_f32()*s.sh.row
     if all > a.h+1.0 {
@@ -502,7 +504,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         fill(mut p,r(0.0,y-1.5,s.width,3.0),PEACH,1.5)
     }
     p.clip = whole
-    fill(mut p,r(l.header-1.0,a.y,1.0,a.h),0x34343e)
+    fill(mut p,r(l.header-1.0,a.y,1.0,a.h),RULE)
     draw_ruler(mut p,s,l)
     draw_overview(mut p,s,l)
     // Playhead over the whole timeline
@@ -528,7 +530,7 @@ fn overview_controls(mut p: Paint, s: Studio, l: Layout) {
     let h = COMPACT_HEIGHT
     let y = std.f32.round(l.over.y+(l.over.h-h)*0.5)
     let wide = l.header > 200.0
-    let gap = if wide { GUTTER } else { PAD }
+    let gap = PAD
     let x = header_inset(l.header)
     let fit = if l.header < 100.0 { l.header-2.0*x } else { CONTROL_HEIGHT+gap-PAD }
     small(mut p,r(x,y,fit,h),"Fit",s.sh.fit,A_FIT,"Whole song, or back to where you were",0,"0")
@@ -546,19 +548,49 @@ fn overview_controls(mut p: Paint, s: Studio, l: Layout) {
     hit(mut p,plus,A_ZOOM_IN,"Zoom in",0,"+")
     if wide {
         x += 2.0*h+gap
-        let height = r(x,y,h,h)
-        control_face(mut p,height)
-        icon(mut p,I_CHEVRON,x+h*0.5,y+h*0.5,LABEL,12.0)
-        hit(mut p,height,A_ROW_UP,"Cycle track heights",0,"Ctrl+Shift+scroll")
+        segment_track(mut p,r(x,y,2.0*h,h))
+        for n in 0u64..2u64 {
+            let b = r(x+n.to_f32()*h,y,h,h)
+            let grow = n == 1u64
+            let can = if grow { s.sh.row < ROW_HEIGHTS[3] } else { s.sh.row > ROW_HEIGHTS[0] }
+            segment_cell(mut p,b,"",false,PEACH,can)
+            row_glyph(mut p,b.x+b.w*0.5,b.y+b.h*0.5,grow,if !can { MUTED } else if hot(p,b) { WHITE } else { SOFT })
+            if can { hit(mut p,b,if grow { A_ROW_UP } else { A_ROW_DOWN },if grow { "Taller tracks" } else { "Shorter tracks" },0,"Ctrl+Shift+scroll") }
+        }
     }
+}
+
+const ROW_HEIGHTS: [f32; 4] = [34.0,48.0,72.0,108.0]
+
+/// Track height steps: two rules with arrows that push them apart or together.
+fn row_glyph(mut p: Paint, x: f32, y: f32, grow: bool, c: u32) {
+    line(mut p,x-4.5,y-1.5,x+4.5,y-1.5,c,1.2)
+    line(mut p,x-4.5,y+1.5,x+4.5,y+1.5,c,1.2)
+    let near: f32 = 3.5
+    let far: f32 = 7.0
+    for d in [-1.0f32,1.0f32] {
+        let tip = y+d*(if grow { far } else { near })
+        let tail = y+d*(if grow { near } else { far })
+        line(mut p,x,tail,x,tip,c,1.2)
+        let back = if grow { -d*2.0 } else { d*2.0 }
+        line(mut p,x-2.0,tip+back,x,tip,c,1.2)
+        line(mut p,x+2.0,tip+back,x,tip,c,1.2)
+    }
+}
+
+fn height_step(h: f32, up: bool) -> f32 {
+    if up { for v in ROW_HEIGHTS { if v > h+0.5 { return v } }; return ROW_HEIGHTS[3] }
+    let i: u64 = 4
+    while i > 0u64 { i -= 1; if ROW_HEIGHTS[i] < h-0.5 { return ROW_HEIGHTS[i] } }
+    ROW_HEIGHTS[0]
 }
 
 fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     let a = l.over
     if a.h <= 0.0 { return }
     let whole = p.clip
-    fill(mut p,r(0.0,a.y,s.width,a.h),0x1f1f25)
-    fill(mut p,r(0.0,a.y,s.width,1.0),0x34343e)
+    fill(mut p,r(0.0,a.y,s.width,a.h),PANEL)
+    fill(mut p,r(0.0,a.y,s.width,1.0),RULE)
     overview_controls(mut p,s,l)
     p.clip = intersect(whole,a)
     let k = fit_zoom(s,l)
@@ -570,15 +602,15 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
         let y = a.y+4.0+i.to_f32()*rh
         for c in t.clips {
             let w = maxf(1.5,c.length*k-0.8)
-            fill(mut p,r(a.x+c.start*k,y,w,maxf(1.0,rh-0.4)),blend(0x1f1f25,color(t.color),if t.muted || c.muted { 0.25 } else { 0.6 }))
+            fill(mut p,r(a.x+c.start*k,y,w,maxf(1.0,rh-0.4)),blend(PANEL,color(t.color),if t.muted || c.muted { 0.25 } else { 0.6 }))
         }
         i += 1
     }
     let box = overview_box(s,l)
     let d = s.sh.drag.kind
     let over = hot(p,a) || d == D_OVER_MOVE || d == D_OVER_A || d == D_OVER_B
-    alpha_fill(mut p,box,WHITE,if over { 0.16 } else { 0.09 },3.0)
-    outline(mut p,box,if over { WHITE } else { 0xb3b2bd },3.0,1.0)
+    alpha_fill(mut p,box,WHITE,if over { 0.16 } else { 0.09 },SMALL_RADIUS)
+    outline(mut p,box,if over { WHITE } else { DIM },SMALL_RADIUS,1.0)
     let head = clamp(a.x+play_beat(s)*k-0.5,a.x,a.x+a.w-1.5)
     fill(mut p,r(head,a.y+1.0,1.5,a.h-2.0),PEACH)
     let x = head+0.75

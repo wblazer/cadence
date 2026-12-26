@@ -41,7 +41,7 @@ fn host_pulse(h: Host) -> str {
         let job = plugins_status(h)
         "\"task\":\"print\",\"task_id\":${j_u64(job,"job")},\"percent\":${j_u64(job,"percent")},"
     } else { "" }
-    "{\"kind\":\"pulse\",\"generation\":${h.generation},${live},${focus},${task}\"comp\":${takes_pulse(h)},\"note_clip\":${h.take.clip},\"note_take\":${j_array(h.take.notes)},${device_pulse(h)}}"
+    "{\"kind\":\"pulse\",\"generation\":${h.generation},${live},${focus},${task}\"comp\":${takes_pulse(h)},\"note_clip\":${h.take.clip},\"agent\":${h.agent.active},\"note_take\":${j_array(h.take.notes)},${device_pulse(h)}}"
 }
 
 pub fn host_monitor(mut h: Host, project: str) -> Reply needs { HostIO } {

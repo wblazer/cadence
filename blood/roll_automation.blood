@@ -146,18 +146,18 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     fill(mut p,a,BG)
     let v = roll_auto_view(s,a)
     if v.t == s.song.tracks.len() {
-        text(mut p,a,"Choose a track to automate its sound over time",DIM,14.0,0,1)
+        text(mut p,a,"Choose a track to automate its sound over time",DIM,TITLE_SIZE,0,1)
         p.clip = old
         return
     }
     let tint = color(s.song.tracks[v.t].color)
     fill(mut p,v.bar,PANEL)
-    fill(mut p,v.graph,0x1a1a1f)
+    fill(mut p,v.graph,CANVAS)
     draw_roll_ruler(mut p,s,v.ruler,v.start,v.span,0.0,v.ruler)
     let k = roll_auto_curve(v)
     draw_roll_curve(mut p,s,k,tint,r(0.0,0.0,0.0,0.0))
-    text(mut p,r(v.graph.x + 8.0,v.graph.y + 3.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,11.0)
-    text(mut p,r(v.graph.x + 8.0,v.graph.y + v.graph.h - 19.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,11.0)
+    text(mut p,r(v.graph.x + 8.0,v.graph.y + 3.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,1.0)),MUTED,CAPTION_SIZE)
+    text(mut p,r(v.graph.x + 8.0,v.graph.y + v.graph.h - 19.0,90.0,16.0),roll_curve_text(s,k,roll_curve_value(s,k,0.0)),MUTED,CAPTION_SIZE)
     let brushes = roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,ROLL_CONTROL),s.roll.trace)
     let room = v.bar.w - 24.0
     for b in brushes {
@@ -167,7 +167,7 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     }
     let count = roll_curve_points(s,k).len()
     let state = if count == 0u64 { "no automation yet" } else { "${count} ${if count == 1u64 { "point" } else { "points" }}" }
-    text_pair(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),mix_param_name(s.param),if count == 0u64 { "No automation yet" } else { state },LABEL,DIM,12.5)
+    text_pair(mut p,r(v.bar.x + 12.0,v.bar.y,room,v.bar.h),mix_param_name(s.param),if count == 0u64 { "No automation yet" } else { state },LABEL,DIM,LABEL_SIZE)
     let head = v.graph.x + (play_beat(s) - v.start) / v.span * v.graph.w
     if head >= v.graph.x && head < v.graph.x + v.graph.w {
         fill(mut p,r(head - 0.75,v.ruler.y + 12.0,1.5,v.scroll.y - v.ruler.y - 12.0),WHITE)
@@ -176,7 +176,7 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     draw_roll_bar(mut p,v.scroll,v.start,v.span,v.length,s.roll.g.kind == ROLL_BAR)
     fill(mut p,v.rail,PANEL)
     fill(mut p,r(v.rail.x + v.rail.w - 1.0,v.rail.y,1.0,v.rail.h),RULE)
-    if v.rail.h >= 168.0 { text(mut p,r(v.rail.x + 12.0,v.rail.y + 8.0,v.rail.w - 24.0,22.0),s.song.tracks[v.t].name,tint,14.0,2) }
+    if v.rail.h >= 168.0 { text(mut p,r(v.rail.x + 12.0,v.rail.y + 8.0,v.rail.w - 24.0,22.0),s.song.tracks[v.t].name,tint,TITLE_SIZE,2) }
     let rail = roll_auto_rail(s,v)
     if rail.len() > 1u64 {
         let top = rail[0u64].a

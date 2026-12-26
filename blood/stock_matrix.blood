@@ -75,9 +75,9 @@ fn stock_values(s: Studio, d: StockDevice, ctl: MixCtl, raw: str) -> Vec<f32> {
 fn stock_knob(mut p: Paint, x: f32, y: f32, radius: f32, at: f32, zero: f32, tint: u32, lit: bool) {
     let theta = 2.3248f32+4.7752*at
     let origin = 2.3248f32+4.7752*zero
-    circle(mut p,x,y,radius-3.5,if lit { 0x565661 } else { 0x41414b })
-    circle(mut p,x,y,radius-5.0,if lit { 0x42424b } else { 0x33333b })
-    mix_arc(mut p,x,y,radius-1.25,2.3248,7.1,0x4a4a54,2.55)
+    circle(mut p,x,y,radius-3.5,if lit { OFF_INK } else { EDGE })
+    circle(mut p,x,y,radius-5.0,if lit { EDGE } else { EDGE_OFF })
+    mix_arc(mut p,x,y,radius-1.25,2.3248,7.1,EDGE,2.55)
     mix_arc(mut p,x,y,radius-1.25,minf(origin,theta),maxf(origin,theta),tint,2.55)
     let dx = std.f32.cos(theta)
     let dy = std.f32.sin(theta)
@@ -121,8 +121,8 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
         fill(mut p,a,state_color(p,a,blend(PANEL,LILAC,0.08),lit),control_radius(a))
         stock_knob(mut p,cx,cy,dial,at,0.0,LILAC,lit)
         let align = if wide { 1u8 } else { 0u8 }
-        if mix_width("${k.name}  Auto",11.0) <= w { text_pair(mut p,r(x,y,w,16.0),k.name,"Auto",LILAC,DIM,11.0,2,align) } else { text(mut p,r(x,y,w,16.0),"Auto",LILAC,11.0,2,align) }
-        text(mut p,r(x,y+16.0,w,18.0),stock_format(k,value),WHITE,11.5,2,align)
+        if mix_width("${k.name}  Auto",CAPTION_SIZE) <= w { text_pair(mut p,r(x,y,w,16.0),k.name,"Auto",LILAC,DIM,CAPTION_SIZE,2,align) } else { text(mut p,r(x,y,w,16.0),"Auto",LILAC,CAPTION_SIZE,2,align) }
+        text(mut p,r(x,y+16.0,w,18.0),stock_format(k,value),WHITE,CAPTION_SIZE,2,align)
         return
     }
     let key = k.key == "external" && c.track == 0u64
@@ -143,13 +143,14 @@ fn stock_cell(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, c: MixCtl
             fill(mut p,r(cx-12.0,cy-7.0,24.0,14.0),if at > 0.5 { blend(PANEL,tint,0.55) } else { BG },7.0)
             circle(mut p,cx+(if at > 0.5 { 5.0 } else { -5.0 }),cy,4.5,if at > 0.5 { WHITE } else { DIM })
         } else {
-            fill(mut p,r(cx-12.0,cy-12.0,24.0,24.0),if active { RULE } else { BG },6.0)
-            mix_chevron(mut p,cx,cy,tint)
+            let open = s.mix.pop == MO_CHOICE && s.mix.focus == c
+            fill(mut p,r(cx-12.0,cy-12.0,COMPACT_HEIGHT,COMPACT_HEIGHT),if open { blend(WELL,WHITE,0.15) } else if active { RULE } else { BG },SMALL_RADIUS)
+            chevron(mut p,anchor_key(a),cx,cy,open,tint)
         }
     } else { stock_knob(mut p,cx,cy,dial,at,if k.low < 0.0 { stock_position(k,0.0) } else { 0.0 },tint,active) }
-    if entry { fill(mut p,box,BG,4.0) }
+    if entry { fill(mut p,box,BG,SMALL_RADIUS) }
     text(mut p,r(x,y,w,16.0),k.name,if active { WHITE } else { DIM },if mix_width(k.name,11.8) > w { 11.0 } else { 11.8 },0,align)
-    text(mut p,box,label,if off { MUTED } else if choice || entry || pick || mix_busy(s,c) { tint } else { WHITE },if mix_width(label,12.5) > w { 11.5 } else { 12.5 },2,align)
+    text(mut p,box,label,if off { MUTED } else if choice || entry || pick || mix_busy(s,c) { tint } else { WHITE },if mix_width(label,LABEL_SIZE) > w { 11.5 } else { 12.5 },2,align)
 }
 
 fn stock_matrix(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, ctl: MixCtl, d: StockDevice, values: Vec<f32>, accent: u32) {
@@ -160,8 +161,8 @@ fn stock_matrix(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect, ctl: Mi
         let rows = (group.count+group.cols-1)/group.cols
         let width = (b.w-8.0)/group.cols.to_f32()
         let height = (b.h-32.0)/rows.to_f32()
-        fill(mut p,b,MIX_CARD,8.0)
-        text(mut p,r(b.x+11.0,b.y+5.0,b.w-20.0,21.0),if group.name == "" { d.category.clone() } else { group.name.clone() },accent,12.0,2)
+        fill(mut p,b,CARD,CARD_RADIUS)
+        text(mut p,r(b.x+11.0,b.y+5.0,b.w-20.0,21.0),if group.name == "" { d.category.clone() } else { group.name.clone() },accent,DENSE_SIZE,2)
         for n in 0u64..group.count {
             let i = group.first+n
             let x = b.x+4.0+(n%group.cols).to_f32()*width

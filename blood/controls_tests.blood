@@ -56,7 +56,7 @@ test "Overview controls align to their track headers and leave the rail clear" {
             let l = layout(s)
             let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,width,height) }
             overview_controls(mut p,s,l)
-            assert p.hits.len() == (if width >= 900.0 { 5u64 } else if width >= 560.0 { 4u64 } else { 1u64 })
+            assert p.hits.len() == (if width >= 900.0 { 6u64 } else if width >= 560.0 { 4u64 } else { 1u64 })
             assert p.hits[0].a.x == header_inset(l.header)
             for b in p.hits {
                 assert b.a.h == COMPACT_HEIGHT && b.a.x+b.a.w < l.header
@@ -68,7 +68,7 @@ test "Overview controls align to their track headers and leave the rail clear" {
                 assert p.hits[2].a.x >= p.hits[1].a.x+p.hits[1].a.w+PAD
                 assert p.hits[2].a.x+p.hits[2].a.w == p.hits[3].a.x
             }
-            if width >= 900.0 { assert p.hits[4].id == A_ROW_UP && p.hits[4].a.x >= p.hits[3].a.x+p.hits[3].a.w+PAD }
+            if width >= 900.0 { assert p.hits[4].id == A_ROW_DOWN && p.hits[4].a.x >= p.hits[3].a.x+p.hits[3].a.w+PAD && p.hits[5].id == A_ROW_UP && p.hits[5].a.x == p.hits[4].a.x+p.hits[4].a.w }
         }
     }
 }

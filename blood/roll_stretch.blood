@@ -128,16 +128,16 @@ fn roll_deck_request(s: Studio, v: RollWave) -> str {
 }
 
 fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
-    fill(mut p,v.deck,0x24242b)
+    fill(mut p,v.deck,CARD)
     fill(mut p,r(v.deck.x,v.deck.y,v.deck.w,1.0),RULE)
     let line = r(v.deck.x + 14.0,v.deck.y,v.deck.w - 110.0,40.0)
     if s.live.task == "stretch" {
-        text(mut p,line,"${if s.roll.tune.job == s.live.task_id && s.roll.tune.job != 0u64 { "Tuning" } else { "Stretching" }} ${roll_round(s.live.percent,0u64)}%",WHITE,12.5,2)
+        text(mut p,line,"${if s.roll.tune.job == s.live.task_id && s.roll.tune.job != 0u64 { "Tuning" } else { "Stretching" }} ${roll_round(s.live.percent,0u64)}%",WHITE,LABEL_SIZE,2)
         let track = r(v.deck.x + 220.0,v.deck.y + 17.5,maxf(0.0,v.deck.w - 320.0),5.0)
         fill(mut p,track,BG,2.5)
         fill(mut p,r(track.x,track.y,track.w * clamp(s.live.percent / 100.0,0.0,1.0),5.0),MINT,2.5)
     }
-    else if s.roll.file.takes > 0u64 { text(mut p,line,"Print the comp first",DIM,12.5) }
+    else if s.roll.file.takes > 0u64 { text(mut p,line,"Print the comp first",DIM,LABEL_SIZE) }
     else if s.roll.tune.open { roll_tune_draw(mut p,s,v); return }
     let list = roll_deck_buttons(s,v)
     let left = v.deck.x + 8.0
@@ -146,8 +146,8 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     for b in list {
         if b.id != 0xffffu32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }
         if b.id == 0xffffu32 {
-            fill(mut p,b.a,BG,4.0)
-            text(mut p,b.a,b.label,WHITE,12.5,2,1)
+            fill(mut p,b.a,BG,SMALL_RADIUS)
+            text(mut p,b.a,b.label,WHITE,LABEL_SIZE,2,1)
         } else if (b.id >= 120u32 && b.id <= 123u32) || b.id == 129u32 || b.id == 130u32 {
             if b.id == 120u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w * 4.0,b.a.h)) }
             if b.id == 129u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w * 2.0,b.a.h)) }
@@ -171,7 +171,7 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
         if b.id == 131u32 { tip = if problem != "" { problem.clone() } else { "Stretch the clip on the timeline" } }
         if b.id == 132u32 { tip = "Go back to before any stretch" }
     }
-    text_pair(mut p,r(left + 10.0,row,right - left - 20.0,40.0),tip,more,DIM,MUTED,12.0,0,2)
+    text_pair(mut p,r(left + 10.0,row,right - left - 20.0,40.0),tip,more,DIM,MUTED,DENSE_SIZE,0,2)
 }
 
 /// The lower part of the waveform shows where each pinned sound will land.
@@ -230,7 +230,7 @@ fn draw_roll_pins(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     let split = roll_pin_split(v)
     draw_roll_wave_bars(mut p,s,v,tint,r(v.wave.x,v.wave.y,v.wave.w,split - v.wave.y - 4.0))
     let low = r(v.wave.x,split,v.wave.w,v.wave.y + v.wave.h - split)
-    fill(mut p,low,0x202027,4.0)
+    fill(mut p,low,PANEL,SMALL_RADIUS)
     let (beats,_) = roll_deck_target(s,v)
     if beats <= 0.0 { return }
     let from = v.start.to_f32()
@@ -239,14 +239,14 @@ fn draw_roll_pins(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     if s.grid >= gap {
         let k = (from / s.grid).ceil()
         while k * s.grid <= from + size {
-            fill(mut p,r(low.x + (k * s.grid - from) / size * low.w,low.y + low.h * 0.7,1.0,low.h * 0.3),0x3a3a43)
+            fill(mut p,r(low.x + (k * s.grid - from) / size * low.w,low.y + low.h * 0.7,1.0,low.h * 0.3),RULE)
             k += 1.0
         }
     }
     for q in roll_ticks(s,from,from + size,gap) {
         let x = low.x + (q.beat - from) / size * low.w
-        fill(mut p,r(x,low.y + if q.first { 0.0 } else { low.h * 0.4 },1.0,low.h),if q.first { 0x777783 } else { 0x4a4a55 })
-        if q.first { text(mut p,r(x + 4.0,low.y + 2.0,50.0,15.0),"${q.bar + 1u64}",MUTED,11.0) }
+        fill(mut p,r(x,low.y + if q.first { 0.0 } else { low.h * 0.4 },1.0,low.h),if q.first { MUTED } else { EDGE })
+        if q.first { text(mut p,r(x + 4.0,low.y + 2.0,50.0,15.0),"${q.bar + 1u64}",MUTED,CAPTION_SIZE) }
     }
     for i in 0u64..s.roll.pins.len() {
         let a = v.wave.x + s.roll.pins[i].value / v.seconds.to_f32() * v.wave.w
@@ -260,9 +260,9 @@ fn draw_roll_pins(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     }
     if s.roll.pins.len() == 0u64 {
         let tip = "Drag a hit to its target beat"
-        let w = minf(low.w - 16.0,tw(tip,12.0) + 24.0)
+        let w = minf(low.w - 16.0,tw(tip,DENSE_SIZE) + 24.0)
         let back = r(low.x + (low.w - w) * 0.5,low.y + low.h * 0.5 - 11.0,w,22.0)
-        fill(mut p,back,0x2b2b33,5.0)
-        text(mut p,back,tip,0xd4d3db,12.0,0,1)
+        fill(mut p,back,RAISED,CONTROL_RADIUS)
+        text(mut p,back,tip,LABEL,DENSE_SIZE,0,1)
     }
 }

@@ -69,7 +69,7 @@ pub fn field_key(mut f: Field, e: Input) -> bool {
     false
 }
 
-pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = 13.5) needs { ui.WindowHost } {
+pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = LABEL_SIZE) needs { ui.WindowHost } {
     let f = s.sh.field
     let focus = !s.sh.palette_keys && (f.kind != F_SKETCH || s.sh.nav.kind == 0u32 || s.sh.nav.id == A_FIELD)
     field_face(mut p,a,focus,true,f.kind == F_FIND)
@@ -83,7 +83,7 @@ pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = 13.5) needs {
     let x = a.x+pad+8.0-maxf(0.0,cx-(a.w-pad-18.0))
     if focus && f.all && f.text != "" {
         let whole: [u8] = f.text
-        alpha_fill(mut p,r(x-2.0,a.y+4.0,ui.WindowHost.measure_text(s.host,whole,size,face,"")+4.0,a.h-8.0),PEACH,0.35,3.0)
+        alpha_fill(mut p,r(x-2.0,a.y+4.0,ui.WindowHost.measure_text(s.host,whole,size,face,"")+4.0,a.h-8.0),PEACH,0.35,SMALL_RADIUS)
     }
     text(mut p,r(x,a.y,900.0,a.h),f.text,WHITE,size,1)
     if focus && (!f.all || f.kind == F_FIND && f.text == "") { fill(mut p,r(x+cx,a.y+5.0,1.5,a.h-10.0),WHITE) }
@@ -104,7 +104,7 @@ fn menu_rect(s: Studio) -> ui.Rect {
     let w: f32 = 256.0
     for i in s.sh.menu {
         h += if i.label == "" { 9.0 } else { step }
-        w = maxf(w,tw(i.label,13.0)+tw(i.keys,11.5)+74.0)
+        w = maxf(w,tw(i.label,LABEL_SIZE)+tw(i.keys,CAPTION_SIZE)+74.0)
     }
     w = minf(w,s.width-12.0)
     let y = maxf(6.0,s.sh.menu_y)
@@ -137,7 +137,7 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         let y = a.y+6.0
         let k: u64 = 0
         for i in s.sh.menu {
-            if i.label == "" { fill(mut p,r(a.x+10.0,y+4.0,a.w-20.0,1.0),0x3b3b45); y += 9.0; k += 1; continue }
+            if i.label == "" { fill(mut p,r(a.x+10.0,y+4.0,a.w-20.0,1.0),RULE); y += 9.0; k += 1; continue }
             let row = r(a.x+5.0,y,a.w-10.0,step)
             let focus = i.id != A_NONE && s.sh.pick == k+1
             let accent = if i.danger { RED } else { PEACH }
@@ -147,8 +147,8 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             let tx: f32 = if gutter { 40.0 } else { 15.0 }
             if i.icon != 0u32 { icon(mut p,i.icon,a.x+24.0,y+step*0.5,if i.tint != 0u32 { i.tint } else { DIM },14.0); tx = 40.0 }
             else if i.tint != 0u32 { circle(mut p,a.x+22.0,y+step*0.5,6.0,i.tint); tx = 40.0 }
-            text(mut p,r(a.x+tx,y,a.w-tx-22.0-tw(i.keys,11.5),step),i.label,c,13.0,1)
-            if i.keys != "" { text(mut p,r(a.x+tx,y,a.w-tx-16.0,step),i.keys,MUTED,11.5,1,2) }
+            text(mut p,r(a.x+tx,y,a.w-tx-22.0-tw(i.keys,CAPTION_SIZE),step),i.label,c,LABEL_SIZE,1)
+            if i.keys != "" { text(mut p,r(a.x+tx,y,a.w-tx-16.0,step),i.keys,MUTED,CAPTION_SIZE,1,2) }
             if i.id != A_NONE { hit(mut p,row,i.id,i.label,i.arg) }
             y += step
             k += 1
@@ -164,8 +164,8 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         let w = a.w
         card(mut p,a)
         hit(mut p,a,A_NOOP)
-        text(mut p,r(a.x+16.0,a.y+8.0,w-32.0,26.0),if s.sh.field.kind == F_CLIP { "Rename clip" } else if s.sh.field.kind == F_TRACK { "Rename track" } else { "Song length in bars" },DIM,12.0,1)
-        draw_field(mut p,s,r(a.x+14.0,a.y+40.0,w-28.0,34.0),15.0)
+        text(mut p,r(a.x+16.0,a.y+8.0,w-32.0,26.0),if s.sh.field.kind == F_CLIP { "Rename clip" } else if s.sh.field.kind == F_TRACK { "Rename track" } else { "Song length in bars" },DIM,DENSE_SIZE,1)
+        draw_field(mut p,s,r(a.x+14.0,a.y+40.0,w-28.0,34.0),TITLE_SIZE)
     }
     p.overlay = false
 }
@@ -176,14 +176,14 @@ fn draw_guard(mut p: Paint, s: Studio) {
     p.mx = s.mx
     p.my = s.my
     let whole = p.clip
-    alpha_fill(mut p,whole,0x0c0c0f,0.55)
+    alpha_fill(mut p,whole,SCRIM,SCRIM_ALPHA)
     hit(mut p,whole,A_NOOP)
     let w = minf(440.0,s.width-20.0)
     let a = r((s.width-w)*0.5,maxf(40.0,s.height*0.3),w,158.0)
     card(mut p,a)
-    text(mut p,r(a.x+22.0,a.y+18.0,w-44.0,26.0),"Save “${s.song.name}” first?",WHITE,17.0,2)
+    text(mut p,r(a.x+22.0,a.y+18.0,w-44.0,26.0),"Save “${s.song.name}” first?",WHITE,HEADING_SIZE,2)
     let after = if s.sh.guard == "quit" { "closing" } else if s.sh.guard.contains("\"action\":\"new\"") { "starting a new song" } else { "opening another song" }
-    text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "This recovered song is not saved yet." } else { "This song has unsaved changes." },DIM,13.0,0)
+    text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "This recovered song is not saved yet." } else { "This song has unsaved changes." },DIM,LABEL_SIZE,0)
     let save = r(a.x+w-138.0,a.y+102.0,116.0,36.0)
     action_face(mut p,save,"Save",PEACH,!s.sh.guard_save)
     hit(mut p,save,A_GUARD_SAVE,"Save, then carry on ${after}",0,"Enter")
@@ -247,41 +247,41 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     card(mut p,a)
     hit(mut p,a,A_NOOP)
     let at = s.sh.tempo_beat
-    text(mut p,r(a.x+16.0,a.y+10.0,w-32.0,20.0),"Tempo & meter",WHITE,14.0,2)
-    text(mut p,r(a.x+16.0,a.y+10.0,w-32.0,20.0),"at ${stamp(s.song,at)}",MUTED,12.0,1,2)
+    text(mut p,r(a.x+16.0,a.y+10.0,w-32.0,20.0),"Tempo & meter",WHITE,TITLE_SIZE,2)
+    text(mut p,r(a.x+16.0,a.y+10.0,w-32.0,20.0),"at ${stamp(s.song,at)}",MUTED,DENSE_SIZE,1,2)
     let bpm = r(a.x+14.0,a.y+40.0,112.0,46.0)
     field_face(mut p,bpm,false)
     let v = if s.sh.drag.kind == D_BPM { s.sh.drag.a } else { tempo_at(s.song,at) }
-    text(mut p,r(bpm.x+8.0,bpm.y,62.0,46.0),brief(v),WHITE,21.0,2,1)
-    text(mut p,r(bpm.x+70.0,bpm.y,36.0,46.0),"BPM",MUTED,11.0,1)
+    text(mut p,r(bpm.x+8.0,bpm.y,62.0,46.0),brief(v),WHITE,HEADING_SIZE,2,1)
+    text(mut p,r(bpm.x+70.0,bpm.y,36.0,46.0),"BPM",MUTED,CAPTION_SIZE,1)
     hit(mut p,bpm,A_TEMPO_HERE,"Drag or scroll to change the tempo ${section_at(s)}")
     let b = bar_at(s.song,at)
     let nums = r(a.x+138.0,a.y+40.0,48.0,46.0)
     field_face(mut p,nums,false)
-    text(mut p,nums,"${b.numerator}",WHITE,21.0,2,1)
+    text(mut p,nums,"${b.numerator}",WHITE,HEADING_SIZE,2,1)
     hit(mut p,nums,A_METER_NUM,"Beats per bar from ${stamp(s.song,b.start)}",0,"Right-click to decrease")
-    text(mut p,r(a.x+186.0,a.y+40.0,18.0,46.0),"/",MUTED,20.0,1,1)
+    text(mut p,r(a.x+186.0,a.y+40.0,18.0,46.0),"/",MUTED,HEADING_SIZE,1,1)
     let den = r(a.x+204.0,a.y+40.0,48.0,46.0)
     field_face(mut p,den,false)
-    text(mut p,den,"${b.denominator}",WHITE,21.0,2,1)
+    text(mut p,den,"${b.denominator}",WHITE,HEADING_SIZE,2,1)
     hit(mut p,den,A_METER_DEN,"Click for the beat unit: 2, 4, 8 or 16")
     let clear = r(a.x+260.0,a.y+48.0,w-272.0,30.0)
     if s.song.meters.len() > 1u64 { button(mut p,clear,"Clear"); hit(mut p,clear,A_METER_DEL,"Remove the meter change that rules this bar") }
     let swing = r(a.x+14.0,a.y+98.0,w-28.0,32.0)
     let amount = if s.sh.drag.kind == D_SWING { s.sh.drag.a } else { s.song.swing }
     field_face(mut p,swing,false)
-    text(mut p,r(swing.x+10.0,swing.y,84.0,32.0),"Song swing",DIM,12.0,1)
+    text(mut p,r(swing.x+10.0,swing.y,84.0,32.0),"Song swing",DIM,DENSE_SIZE,1)
     let width = maxf(0.0,swing.w-154.0)
     fill(mut p,r(swing.x+98.0,swing.y+14.0,width,4.0),RULE,2.0)
     fill(mut p,r(swing.x+98.0,swing.y+14.0,width*amount,4.0),LILAC,2.0)
     circle(mut p,swing.x+98.0+width*amount,swing.y+16.0,5.0,LILAC)
-    text(mut p,r(swing.x+swing.w-52.0,swing.y,42.0,32.0),"${std.f32.round(amount*100.0).to_u64()}%",WHITE,12.0,2,2)
+    text(mut p,r(swing.x+swing.w-52.0,swing.y,42.0,32.0),"${std.f32.round(amount*100.0).to_u64()}%",WHITE,DENSE_SIZE,2,2)
     hit(mut p,swing,A_SWING,"Song swing",0,"Shift for fine control, double-click for straight time")
     let add = r(a.x+14.0,a.y+140.0,w-28.0,32.0)
     button(mut p,add,"Add a tempo point at ${stamp(s.song,at)}",true)
     hit(mut p,add,A_TEMPO_ADD,"Tempo can jump here or ramp from the point before")
     let y = a.y+184.0
-    text(mut p,r(a.x+16.0,y,w-32.0,20.0),if n == 0u64 { "One tempo throughout" } else { "Tempo points" },DIM,12.0,1)
+    text(mut p,r(a.x+16.0,y,w-32.0,20.0),if n == 0u64 { "One tempo throughout" } else { "Tempo points" },DIM,DENSE_SIZE,1)
     y += 24.0
     let here: u64 = 0
     for i in 0u64..n { if s.song.tempos[i].beat <= at+0.0005 { here = i } }
@@ -289,10 +289,10 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     for i in from..from+listed {
         let t = s.song.tempos[i]
         let row = r(a.x+8.0,y,w-16.0,30.0)
-        if i == here && t.beat <= at+0.0005 { fill(mut p,row,0x2f2f38,6.0) }
+        if i == here && t.beat <= at+0.0005 { fill(mut p,row,SURFACE,CONTROL_RADIUS) }
         ghost_face(mut p,row)
-        text(mut p,r(a.x+18.0,y,62.0,30.0),stamp(s.song,t.beat),WHITE,12.5,2)
-        text(mut p,r(a.x+84.0,y,60.0,30.0),brief(t.bpm),DIM,12.5,1)
+        text(mut p,r(a.x+18.0,y,62.0,30.0),stamp(s.song,t.beat),WHITE,LABEL_SIZE,2)
+        text(mut p,r(a.x+84.0,y,60.0,30.0),brief(t.bpm),DIM,LABEL_SIZE,1)
         hit(mut p,row,A_GOTO_BEAT,"Move the playhead here",(t.beat*1000.0).to_u64())
         let ramp = r(a.x+w-128.0,y+4.0,64.0,22.0)
         button(mut p,ramp,if t.ramp { "Ramp" } else { "Jump" },t.ramp,LILAC)
@@ -302,7 +302,7 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
         hit(mut p,del,A_TEMPO_DEL,"Remove this tempo point",i)
         y += 30.0
     }
-    if listed < n { text(mut p,r(a.x+16.0,y,w-32.0,20.0),"${n-listed} more on the ruler",MUTED,11.5,1) }
+    if listed < n { text(mut p,r(a.x+16.0,y,w-32.0,20.0),"${n-listed} more on the ruler",MUTED,CAPTION_SIZE,1) }
 }
 
 /// Every word typed has to appear somewhere in the label.
@@ -358,7 +358,7 @@ pub fn results(s: Studio) -> Vec<Item> {
         Item { label: "Import audio or MIDI", id: A_IMPORT, icon: I_SAMPLE },
         Item { label: "Export", keys: "Ctrl+E", id: A_EXPORT, icon: I_EXPORT },
         Item { label: if files_linked(s) { "Live score file" } else { "Link an editable score file" }, keys: "Experimental", id: A_SCORE, icon: I_LINK },
-        Item { label: "Connect an agent", keys: "Ctrl+Shift+A", id: A_AGENT, icon: I_AGENT },
+        Item { label: "Connect an agent", id: A_AGENT, icon: I_AGENT },
         Item { label: "Sound, microphone and MIDI devices", id: A_DEV, icon: I_SOUND },
         Item { label: "MIDI & Learn for keyboards and controllers", id: A_MIDI, keys: "Ctrl+I", icon: I_KEYS },
         Item { label: "Record the microphone", id: A_MIC, icon: I_SAMPLE },
@@ -470,7 +470,7 @@ fn palette_hover(mut s: Studio, e: Input) {
 
 fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let whole = p.clip
-    alpha_fill(mut p,whole,0x0c0c0f,0.4)
+    alpha_fill(mut p,whole,SCRIM,SCRIM_ALPHA)
     hit(mut p,whole,A_DISMISS)
     let list = results(s)
     let n = std.num.min(list.len(),palette_room(s))
@@ -478,9 +478,9 @@ fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let w = a.w
     card(mut p,a)
     hit(mut p,a,A_NOOP)
-    draw_field(mut p,s,r(a.x+10.0,a.y+10.0,w-20.0,38.0),15.0)
-    if s.sh.field.text == "" { text(mut p,r(a.x+50.0,a.y+10.0,w-64.0,38.0),"41.2, a track name, or a command",MUTED,14.0,1) }
-    if n == 0u64 { text(mut p,r(a.x+20.0,a.y+56.0,w-40.0,34.0),"Nothing by that name",MUTED,13.0,1) }
+    draw_field(mut p,s,r(a.x+10.0,a.y+10.0,w-20.0,38.0),TITLE_SIZE)
+    if s.sh.field.text == "" { text(mut p,r(a.x+50.0,a.y+10.0,w-64.0,38.0),"41.2, a track name, or a command",MUTED,TITLE_SIZE,1) }
+    if n == 0u64 { text(mut p,r(a.x+20.0,a.y+56.0,w-40.0,34.0),"Nothing by that name",MUTED,LABEL_SIZE,1) }
     let (rows,scroll) = palette_rows(s,list.len())
     let first = (scroll/PALETTE_ROW).to_u64()
     p.clip = intersect(whole,r(a.x,rows.y,w,rows.h))
@@ -493,8 +493,8 @@ fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
         row_fill(mut p,row,on,PEACH,false)
         if list[i].icon != 0u32 { icon(mut p,list[i].icon,row.x+19.0,row.y+17.0,if on { PEACH } else { DIM },14.0) }
         else { circle(mut p,row.x+19.0,row.y+17.0,5.0,list[i].tint) }
-        text(mut p,r(row.x+38.0,row.y,w-70.0-tw(list[i].keys,12.0),34.0),list[i].label,WHITE,13.5,1)
-        text(mut p,r(row.x+38.0,row.y,w-64.0,34.0),list[i].keys,MUTED,12.0,1,2)
+        text(mut p,r(row.x+38.0,row.y,w-70.0-tw(list[i].keys,DENSE_SIZE),34.0),list[i].label,WHITE,TITLE_SIZE,1)
+        text(mut p,r(row.x+38.0,row.y,w-64.0,34.0),list[i].keys,MUTED,DENSE_SIZE,1,2)
         hit(mut p,row,list[i].id,list[i].label,list[i].arg)
     }
     p.clip = whole
@@ -510,7 +510,7 @@ fn help_rect(s: Studio) -> ui.Rect {
 
 fn draw_help(mut p: Paint, s: Studio) {
     let whole = p.clip
-    alpha_fill(mut p,whole,0x0c0c0f,0.5)
+    alpha_fill(mut p,whole,SCRIM,SCRIM_ALPHA)
     hit(mut p,whole,A_DISMISS)
     let rows: [str; 48] = [
         "Space","Play or pause",
@@ -545,7 +545,7 @@ fn draw_help(mut p: Paint, s: Studio) {
     let w = a.w
     card(mut p,a)
     hit(mut p,a,A_NOOP)
-    text(mut p,r(a.x+22.0,a.y+12.0,w-40.0,28.0),"Shortcuts",WHITE,16.0,2)
+    text(mut p,r(a.x+22.0,a.y+12.0,w-40.0,28.0),"Shortcuts",WHITE,READOUT_SIZE,2)
     let hints = r(a.x+w-128.0,a.y+14.0,80.0,COMPACT_HEIGHT)
     text(mut p,r(hints.x-84.0,hints.y,76.0,COMPACT_HEIGHT),if w < 360.0 { "Hints" } else { "Status hints" },DIM,DENSE_SIZE,1,2)
     segment(mut p,hints,["On","Off"],if s.sh.hints { 0u64 } else { 1u64 },A_HINTS,"")
@@ -555,7 +555,7 @@ fn draw_help(mut p: Paint, s: Studio) {
         let cw = if two { (w-32.0)*0.5 } else { w-24.0 }
         let x = a.x+(if two { 22.0 } else { 12.0 })+col*cw
         let y = a.y+46.0+(i%per).to_f32()*rh
-        text(mut p,r(x,y,132.0,rh),rows[i*2],PEACH,12.0,2)
-        text(mut p,r(x+134.0,y,cw-134.0,rh),rows[i*2+1],0xd4d3db,if rh < 16.0 || w < 360.0 { CAPTION_SIZE } else { LABEL_SIZE },1)
+        text(mut p,r(x,y,132.0,rh),rows[i*2],PEACH,DENSE_SIZE,2)
+        text(mut p,r(x+134.0,y,cw-134.0,rh),rows[i*2+1],LABEL,if rh < 16.0 || w < 360.0 { CAPTION_SIZE } else { LABEL_SIZE },1)
     }
 }

@@ -122,12 +122,12 @@ fn scan_value(v: Option<f32>, digits: u64 = 1) -> str {
 }
 
 fn scan_stat(mut p: Paint, b: ui.Rect, label: str, v: Option<f32>, unit: str, color: u32, digits: u64 = 1) {
-    fill(mut p,b,BG,6.0)
-    text(mut p,r(b.x+10.0,b.y+6.0,b.w-20.0,18.0),label,DIM,11.5,2)
+    fill(mut p,b,BG,CONTROL_RADIUS)
+    text(mut p,r(b.x+10.0,b.y+6.0,b.w-20.0,18.0),label,DIM,CAPTION_SIZE,2)
     let value = scan_value(v,digits)
-    let x = minf(b.w-42.0,tw(value,21.0)+17.0)
-    text(mut p,r(b.x+9.0,b.y+25.0,x-9.0,28.0),value,color,if x < tw(value,21.0)+8.0 { 16.0 } else { 21.0 },2)
-    text(mut p,r(b.x+x,b.y+33.0,b.w-x-4.0,19.0),unit,DIM,11.0,1)
+    let x = minf(b.w-42.0,tw(value,HEADING_SIZE)+17.0)
+    text(mut p,r(b.x+9.0,b.y+25.0,x-9.0,28.0),value,color,if x < tw(value,HEADING_SIZE)+8.0 { 16.0 } else { 21.0 },2)
+    text(mut p,r(b.x+x,b.y+33.0,b.w-x-4.0,19.0),unit,DIM,CAPTION_SIZE,1)
 }
 
 fn scan_bands(mut p: Paint, a: ui.Rect, spectrum: ScanSpectrum) {
@@ -137,7 +137,7 @@ fn scan_bands(mut p: Paint, a: ui.Rect, spectrum: ScanSpectrum) {
     let peak = 1.0f32
     for v in spectrum.power_pct { peak = maxf(peak,v ?? 0.0) }
     let color = blend(BG,MINT,0.19)
-    text_pair(mut p,r(a.x+2.0,a.y,a.w-4.0,21.0),"Energy",if tiny { "% per band from its lowest Hz" } else { "% by frequency band in Hz" },DIM,MUTED,11.5,2)
+    text_pair(mut p,r(a.x+2.0,a.y,a.w-4.0,21.0),"Energy",if tiny { "% per band from its lowest Hz" } else { "% by frequency band in Hz" },DIM,MUTED,CAPTION_SIZE,2)
     let height = a.h-61.0
     for i in 0u64..7u64 {
         let x = a.x+i.to_f32()*w
@@ -145,22 +145,22 @@ fn scan_bands(mut p: Paint, a: ui.Rect, spectrum: ScanSpectrum) {
         if i < spectrum.power_pct.len() { level = spectrum.power_pct[i] }
         let y = a.y+39.0+height*(1.0-(level ?? 0.0)/peak)
         let bottom = a.y+39.0+height
-        fill(mut p,r(x+3.0,a.y+39.0,w-6.0,height),BG,3.0)
+        fill(mut p,r(x+3.0,a.y+39.0,w-6.0,height),BG,SMALL_RADIUS)
         if y < bottom {
-            fill(mut p,r(x+3.0,y,w-6.0,bottom-y),color,3.0)
+            fill(mut p,r(x+3.0,y,w-6.0,bottom-y),color,SMALL_RADIUS)
             fill(mut p,r(x+3.0,y,w-6.0,2.0),MINT,1.0)
         }
-        text(mut p,r(x,y-19.0,w,18.0),scan_value(level,if tiny { 0u64 } else { 1u64 }),WHITE,11.5,2,1)
-        text(mut p,r(x,bottom+2.0,w,19.0),names[i],DIM,11.5,0,1)
+        text(mut p,r(x,y-19.0,w,18.0),scan_value(level,if tiny { 0u64 } else { 1u64 }),WHITE,CAPTION_SIZE,2,1)
+        text(mut p,r(x,bottom+2.0,w,19.0),names[i],DIM,CAPTION_SIZE,0,1)
     }
 }
 
 fn scan_line(mut p: Paint, a: ui.Rect, key: str, value: str, color: u32 = WHITE, unit: str = "", note: str = "") {
-    let u = if unit == "" { 0.0 } else { tw(unit,11.0)+5.0 }
-    let w = tw(value,12.0)+10.0
-    text_pair(mut p,r(a.x+5.0,a.y,a.w-w-u-10.0,a.h),key,note,DIM,MUTED,11.5,1)
-    text(mut p,r(a.x+a.w-w-u-6.0,a.y,w,a.h),value,color,12.0,2,2)
-    if unit != "" { text(mut p,r(a.x+a.w-u-6.0+5.0,a.y,u,a.h),unit,MUTED,11.0,1) }
+    let u = if unit == "" { 0.0 } else { tw(unit,CAPTION_SIZE)+5.0 }
+    let w = tw(value,DENSE_SIZE)+10.0
+    text_pair(mut p,r(a.x+5.0,a.y,a.w-w-u-10.0,a.h),key,note,DIM,MUTED,CAPTION_SIZE,1)
+    text(mut p,r(a.x+a.w-w-u-6.0,a.y,w,a.h),value,color,DENSE_SIZE,2,2)
+    if unit != "" { text(mut p,r(a.x+a.w-u-6.0+5.0,a.y,u,a.h),unit,MUTED,CAPTION_SIZE,1) }
 }
 
 fn scan_details(mut p: Paint, s: Studio, a: ui.Rect, t: ScanReading) {
@@ -230,7 +230,7 @@ fn scan_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let message = if scan.busy { "Measuring…" } else if changed { "Mix changed" } else if scan.problem != "" { scan.problem.clone() } else { "Choose a range to measure" }
         let y = a.y+a.h*0.46
         text(mut p,r(a.x,y,a.w,23.0),message,WHITE,if compact { 12.0 } else { 15.0 },2,1)
-        if !scan.busy { text(mut p,r(a.x,y+26.0,a.w,20.0),if changed { "Choose a range to scan again" } else if compact { "12 s per range, or the whole song on master" } else { "Up to 12 s with track detail, or the whole song on master" },DIM,11.5,0,1) }
+        if !scan.busy { text(mut p,r(a.x,y+26.0,a.w,20.0),if changed { "Choose a range to scan again" } else if compact { "12 s per range, or the whole song on master" } else { "Up to 12 s with track detail, or the whole song on master" },DIM,CAPTION_SIZE,0,1) }
         return
     }
     let m = scan.master
@@ -246,7 +246,7 @@ fn scan_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let extra = if m.tail_frames > 0u64 && !m.truncated { " + Tail" } else { "" }
     let x = if compact { a.x } else { a.x+a.w-220.0 }
     if compact { y += 30.0 }
-    text_pair(mut p,r(x,y,a.x+a.w-x,26.0),"${stamp}${extra}","${if m.truncated { "Partial " } else { "" }}${mix_fixed(m.duration_seconds,2)} s",DIM,if m.truncated { PEACH } else { MUTED },11.5,1,2)
+    text_pair(mut p,r(x,y,a.x+a.w-x,26.0),"${stamp}${extra}","${if m.truncated { "Partial " } else { "" }}${mix_fixed(m.duration_seconds,2)} s",DIM,if m.truncated { PEACH } else { MUTED },CAPTION_SIZE,1,2)
     let box = r(a.x,y+34.0,a.w,a.y+a.h-y-34.0)
     let length = scan_height(strip,a.w)
     let offset = minf(s.mix.offset,maxf(0.0,length-box.h))

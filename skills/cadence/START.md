@@ -1,6 +1,6 @@
 # Bring an agent to the session
 
-Select a clip and open **Agent** (Ctrl+Shift+A). Cadence has no built-in model. A trusted client can read, play and edit this song immediately. The connection is a local Unix socket; your chosen client may send material to a model or charge for use. Copying a command or configuration does not start a client.
+Select a clip and open **Agent connection…** from the song menu or Ctrl+P. Cadence has no built-in model. A trusted client can read, play and edit this song immediately. The connection is a local Unix socket; your chosen client may send material to a model or charge for use. Copying a command or configuration does not start a client.
 
 ## One OpenCode session
 

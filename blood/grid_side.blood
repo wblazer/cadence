@@ -25,19 +25,19 @@ fn grid_para(mut p: Paint, mut n: GridPen, label: str, c: u32 = DIM) {
     let row = ""
     for word in label.split(" ") {
         let next = if row == "" { word.clone() } else { "${row} ${word}" }
-        if tw(next,12.5) > n.w-2.0 && row != "" {
-            text(mut p,r(n.x,n.y,n.w+6.0,17.0),row,c,12.5)
+        if tw(next,LABEL_SIZE) > n.w-2.0 && row != "" {
+            text(mut p,r(n.x,n.y,n.w+6.0,17.0),row,c,LABEL_SIZE)
             n.y += 17.0
             row = word.clone()
         } else { row = next }
     }
-    text(mut p,r(n.x,n.y,n.w+6.0,17.0),row,c,12.5)
+    text(mut p,r(n.x,n.y,n.w+6.0,17.0),row,c,LABEL_SIZE)
     n.y += 17.0+9.0
 }
 
 fn grid_section(mut p: Paint, mut n: GridPen, label: str) {
-    let w = tw(label,12.0)+10.0
-    text(mut p,r(n.x,n.y,n.w,22.0),label,DIM,12.0,2)
+    let w = tw(label,DENSE_SIZE)+10.0
+    text(mut p,r(n.x,n.y,n.w,22.0),label,DIM,DENSE_SIZE,2)
     fill(mut p,r(n.x+w,n.y+11.0,maxf(0.0,n.w-w),1.0),RULE)
     n.y += 28.0
 }
@@ -47,14 +47,14 @@ fn grid_slider(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, name: str, sho
     let target = list_target(a,3.0)
     let over = grid_hit(p,mut h,target,act,id,at)
     row_fill(mut p,a,false,c,over)
-    text(mut p,r(n.x,n.y+3.0,n.w*0.55,18.0),name,WHITE,13.0,1)
-    text(mut p,r(n.x+n.w*0.4,n.y+3.0,n.w*0.6,18.0),shown,c,12.5,2,2)
+    text(mut p,r(n.x,n.y+3.0,n.w*0.55,18.0),name,WHITE,LABEL_SIZE,1)
+    text(mut p,r(n.x+n.w*0.4,n.y+3.0,n.w*0.6,18.0),shown,c,LABEL_SIZE,2,2)
     let track = r(n.x+3.0,n.y+27.0,n.w-6.0,4.0)
-    fill(mut p,track,0x48484f,2.0)
+    fill(mut p,track,EDGE,2.0)
     let x = track.x+track.w*t
     let z = track.x+track.w*zero
     fill(mut p,r(minf(x,z),track.y,(x-z).abs(),4.0),c,2.0)
-    fill(mut p,r(x-4.5,track.y-5.0,9.0,14.0),WHITE,3.0)
+    fill(mut p,r(x-4.5,track.y-5.0,9.0,14.0),WHITE,SMALL_RADIUS)
     n.y += 45.0
 }
 
@@ -67,11 +67,12 @@ fn grid_pin_row(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, g: GridGraph,
     let a = r(n.x,n.y,n.w,32.0)
     let target = list_target(a,6.0)
     let over = grid_hit(p,mut h,target,GA_PIN,0,0,j)
-    fill(mut p,a,state_color(p,target,RAISED,over),control_radius(a))
+    let open = false
+    open_face(mut p,target,a,open)
     circle(mut p,a.x+13.0,a.y+16.0,3.5,c)
-    text(mut p,r(a.x+24.0,a.y,a.w*0.4,32.0),name,DIM,12.5,1)
-    text(mut p,r(a.x+a.w*0.3,a.y,a.w*0.7-28.0,32.0),label,c,12.5,2,2)
-    icon(mut p,I_CHEVRON,a.x+a.w-14.0,a.y+16.5,if over { WHITE } else { DIM },11.0)
+    text(mut p,r(a.x+24.0,a.y,a.w*0.4,32.0),name,DIM,LABEL_SIZE,1)
+    text(mut p,r(a.x+a.w*0.3,a.y,a.w*0.7-28.0,32.0),label,c,LABEL_SIZE,2,2)
+    chevron(mut p,anchor_key(a),a.x+a.w-13.0,a.y+a.h*0.5,open,open_ink(p,target,open))
     n.y += 38.0
 }
 
@@ -84,7 +85,7 @@ fn grid_choices(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, no
         list = if s.circuit.effect { [4,5,6,7,8] } else { [9,10,13,11,12,0,1,2,3,4,5,6,7,8] }
     } else { for i in 0u64..modes.len() { list.push(i) } }
     let snug = list.len() == 3u64
-    for k in list { let u = node.unit; u.mode = k; if tw(grid_mode_name(u),12.5)+12.0 > (n.w-8.0)/3.0 { snug = false } }
+    for k in list { let u = node.unit; u.mode = k; if tw(grid_mode_name(u),LABEL_SIZE)+12.0 > (n.w-8.0)/3.0 { snug = false } }
     let across: u64 = if snug { 3 } else if list.len() <= 2u64 || n.w < 236.0 { 2 } else if node.unit.kind == GU_CONTROL || node.unit.kind == GU_FILTER { 2 } else if list.len() == 3u64 { 3 } else { 4 }
     let w = (n.w-4.0*(across-1u64).to_f32())/across.to_f32()
     for k in 0u64..list.len() {
@@ -100,7 +101,7 @@ fn grid_bank(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, node:
     let u = node.unit
     let range = grid_range(s,u)
     let c = LILAC
-    text(mut p,r(n.x,n.y,n.w*0.6,26.0),if range == 1u64 { "Levels" } else { "Semitones" },DIM,12.5,2)
+    text(mut p,r(n.x,n.y,n.w*0.6,26.0),if range == 1u64 { "Levels" } else { "Semitones" },DIM,LABEL_SIZE,2)
     let next = if range == 1u64 { "0–1" } else if range == 2u64 { "±24" } else { "±48" }
     grid_key(mut p,mut h,r(n.x+n.w-52.0,n.y,52.0,26.0),next,GA_RANGE,node.id,range%3u64+1u64)
     n.y += 34.0
@@ -115,7 +116,7 @@ fn grid_bank(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, node:
         fill(mut p,a,state_color(p,a,if i == now { blend(RAISED,GOLD,0.22) } else { RAISED },over),control_radius(a))
         let zero = if range == 1u64 { a.y+tall-5.0 } else { a.y+tall*0.5 }
         let y = a.y+5.0+(tall-10.0)*(1.0-grid_step_travel(range,u.row[i]))
-        if range != 1u64 { fill(mut p,r(a.x,zero-0.5,a.w,1.0),0x53535b) }
+        if range != 1u64 { fill(mut p,r(a.x,zero-0.5,a.w,1.0),OFF_INK) }
         let tone = if u.row[i] >= 0.0 { c } else { JADE }
         fill(mut p,r(a.x+3.0,minf(y,zero),a.w-6.0,(y-zero).abs()),blend(RAISED,tone,0.42))
         fill(mut p,r(a.x+2.0,y-2.0,a.w-4.0,4.0),tone,2.0)
@@ -149,9 +150,9 @@ fn grid_counters(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, n
         let a = r(n.x+33.0,n.y,n.w-66.0,28.0)
         let over = grid_hit(p,mut h,a,GA_COUNT,node.id,i)
         fill(mut p,a,state_color(p,a,RAISED,over),control_radius(a))
-        fill(mut p,r(a.x,a.y,a.w*(v-c.min+1u64).to_f32()/(c.max-c.min+1u64).to_f32(),28.0),blend(RAISED,GOLD,0.16),5.0)
-        text(mut p,r(a.x+10.0,a.y,a.w-20.0,28.0),c.name,WHITE,12.5,1)
-        text(mut p,r(a.x+10.0,a.y,a.w-20.0,28.0),"${v}",GOLD,13.0,2,2)
+        fill(mut p,r(a.x,a.y,a.w*(v-c.min+1u64).to_f32()/(c.max-c.min+1u64).to_f32(),28.0),blend(RAISED,GOLD,0.16),CONTROL_RADIUS)
+        text(mut p,r(a.x+10.0,a.y,a.w-20.0,28.0),c.name,WHITE,LABEL_SIZE,1)
+        text(mut p,r(a.x+10.0,a.y,a.w-20.0,28.0),"${v}",GOLD,LABEL_SIZE,2,2)
         grid_key(mut p,mut h,r(n.x+n.w-29.0,n.y,29.0,28.0),"+",GA_COUNT_BY,node.id,i*2u64+1u64)
         n.y += 34.0
     }
@@ -164,13 +165,13 @@ fn grid_outputs(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, g: GridGraph,
     if list.len() == 0u64 { grid_para(mut p,mut n,"Unwired. Drag its right socket to a lit input.",PEACH); return }
     for j in list {
         let label = if j.side == GJ_LEFT { "Left out" } else if j.side == GJ_RIGHT { "Right out" } else { let ports = grid_ports(grid_unit_of(g,j.node).kind); "${grid_two(j.node)} ${grid_port_name(ports[j.port].key)}" }
-        let w = tw(label,11.5)+16.0
+        let w = tw(label,CAPTION_SIZE)+16.0
         if x+w > n.x+n.w && x > n.x { x = n.x; n.y += 28.0 }
         let a = r(x,n.y,w,24.0)
         let target = list_target(a,4.0,5.0)
         let over = grid_hit(p,mut h,target,if j.side == GJ_IN { GA_JUMP } else { GA_OUTPUT },j.node)
         fill(mut p,a,state_color(p,target,RAISED,over),control_radius(a))
-        text(mut p,a,label,if over { WHITE } else { 0xd4d3db },11.5,1,1)
+        text(mut p,a,label,if over { WHITE } else { LABEL },CAPTION_SIZE,1,1)
         x += w+5.0
     }
     n.y += 34.0
@@ -279,11 +280,11 @@ fn grid_sources(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g:
         let target = list_target(a,5.0)
         let over = grid_hit(p,mut h,target,GA_SOURCE,q.id,0,j)
         fill(mut p,a,state_color(p,target,RAISED,over),control_radius(a))
-        if src == q.id { outline(mut p,a,c,5.0,1.4) }
+        if src == q.id { outline(mut p,a,c,CONTROL_RADIUS,1.4) }
         circle(mut p,a.x+13.0,a.y+16.5,3.5,c)
-        text(mut p,r(a.x+25.0,a.y,22.0,33.0),grid_two(q.id),c,12.0,1)
-        text(mut p,r(a.x+48.0,a.y,a.w-54.0,33.0),grid_title(q.unit),WHITE,13.0,1)
-        text(mut p,r(a.x+a.w*0.5,a.y,a.w*0.5-10.0,33.0),grid_detail(q.unit),MUTED,11.5,1,2)
+        text(mut p,r(a.x+25.0,a.y,22.0,33.0),grid_two(q.id),c,DENSE_SIZE,1)
+        text(mut p,r(a.x+48.0,a.y,a.w-54.0,33.0),grid_title(q.unit),WHITE,LABEL_SIZE,1)
+        text(mut p,r(a.x+a.w*0.5,a.y,a.w*0.5-10.0,33.0),grid_detail(q.unit),MUTED,CAPTION_SIZE,1,2)
         n.y += 38.0
     }
 }
@@ -317,7 +318,7 @@ fn grid_shelf(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio, g: G
         let over = grid_hit(p,mut h,target,GA_ADD,0,i)
         fill(mut p,a,state_color(p,target,RAISED,over),control_radius(a))
         circle(mut p,a.x+13.0,a.y+15.5,3.5,c)
-        text(mut p,r(a.x+25.0,a.y,a.w-50.0,31.0),if u.kind == GU_CONTROL { if u.mode == 9u64 { "Mod wheel" } else { "Track control" } } else { grid_title(u) },WHITE,13.0,1)
+        text(mut p,r(a.x+25.0,a.y,a.w-50.0,31.0),if u.kind == GU_CONTROL { if u.mode == 9u64 { "Mod wheel" } else { "Track control" } } else { grid_title(u) },WHITE,LABEL_SIZE,1)
         icon(mut p,I_PLUS,a.x+a.w-15.0,a.y+15.5,if over { WHITE } else { DIM },12.0)
         n.y += 36.0
     }
@@ -361,11 +362,11 @@ fn grid_presets(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio) {
         let target = list_target(a,7.0)
         let over = grid_hit(p,mut h,target,GA_PRESET,0,order[k])
         fill(mut p,a,state_color(p,target,if on { blend(PANEL,c,0.16) } else { RAISED },over),CONTROL_RADIUS)
-        if on { outline(mut p,a,blend(PANEL,c,0.8),7.0) }
+        if on { outline(mut p,a,blend(PANEL,c,0.8),CARD_RADIUS) }
         fill(mut p,r(a.x+12.0,a.y+12.0,3.0,30.0),c,1.5)
-        text(mut p,r(a.x+25.0,a.y+8.0,a.w-32.0,19.0),g.name,WHITE,14.0,2)
+        text(mut p,r(a.x+25.0,a.y+8.0,a.w-32.0,19.0),g.name,WHITE,TITLE_SIZE,2)
         let about = grid_about(g.name)
-        text(mut p,r(a.x+25.0,a.y+27.0,a.w-32.0,18.0),if about != "" { about } else { "${g.nodes.len()} modules" },DIM,12.0)
+        text(mut p,r(a.x+25.0,a.y+27.0,a.w-32.0,18.0),if about != "" { about } else { "${g.nodes.len()} modules" },DIM,DENSE_SIZE)
         n.y += 61.0
     }
     n.y += 4.0
@@ -383,7 +384,7 @@ fn grid_twists(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen) {
         let over = grid_hit(p,mut h,target,GA_TWIST,0,i)
         fill(mut p,a,state_color(p,target,RAISED,over),control_radius(a))
         outline(mut p,a,EDGE,CONTROL_RADIUS)
-        text(mut p,r(a.x+12.0,a.y+9.0,a.w-24.0,20.0),names[i],tones[i],14.0,2)
+        text(mut p,r(a.x+12.0,a.y+9.0,a.w-24.0,20.0),names[i],tones[i],TITLE_SIZE,2)
         let pen = GridPen { x: a.x+12.0, y: a.y+33.0, w: a.w-24.0 }
         grid_para(mut p,mut pen,words[i])
         n.y += 93.0
@@ -396,12 +397,12 @@ fn grid_cable_page(mut p: Paint, mut h: Vec<GridHit>, mut n: GridPen, s: Studio,
     let u = grid_unit_of(g,src)
     let c = grid_tint(u.kind)
     let a = r(n.x,n.y,n.w,58.0)
-    fill(mut p,a,RAISED,7.0)
+    fill(mut p,a,RAISED,CARD_RADIUS)
     fill(mut p,r(a.x+14.0,a.y+17.0,2.0,24.0),c)
     circle(mut p,a.x+15.0,a.y+17.0,4.5,c)
     circle(mut p,a.x+15.0,a.y+41.0,4.5,c)
-    text(mut p,r(a.x+30.0,a.y+7.0,a.w-36.0,20.0),"${grid_two(src)} ${grid_title(u)}",c,13.0,2)
-    text(mut p,r(a.x+30.0,a.y+31.0,a.w-36.0,20.0),grid_jack_name(g,j),WHITE,13.0,2)
+    text(mut p,r(a.x+30.0,a.y+7.0,a.w-36.0,20.0),"${grid_two(src)} ${grid_title(u)}",c,LABEL_SIZE,2)
+    text(mut p,r(a.x+30.0,a.y+31.0,a.w-36.0,20.0),grid_jack_name(g,j),WHITE,LABEL_SIZE,2)
     n.y += 68.0
     grid_key(mut p,mut h,r(n.x,n.y,n.w,31.0),"Insert a module here",GA_DOCK,0,GD_ADD.to_u64())
     n.y += 37.0
@@ -440,7 +441,7 @@ pub fn grid_side(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect, narro
         _ => if g.nodes.len() == 0u64 { "Grid" } else { "${grid_two(node.id)} ${grid_title(node.unit)}" }
     }
     let shut = narrow && s.circuit.dock != GD_BOARD || s.circuit.active && page != GD_INSPECT
-    text(mut p,r(a.x+16.0,a.y,a.w-(if shut { 60.0 } else { 26.0 }),head),name,WHITE,16.0,2)
+    text(mut p,r(a.x+16.0,a.y,a.w-(if shut { 60.0 } else { 26.0 }),head),name,WHITE,READOUT_SIZE,2)
     if shut {
         let x = r(a.x+a.w-44.0,a.y+head*0.5-14.0,28.0,28.0)
         let over = grid_hit(p,mut h,x,GA_CLOSE)

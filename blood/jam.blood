@@ -361,19 +361,19 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         if t.queued is .Some(v) { if landing == 0.0 || v.beat < landing { landing = v.beat } }
     }
     let z = l.ruler
-    fill(mut p,r(0.0,z.y,s.width,z.h),0x1c1c22)
+    fill(mut p,r(0.0,z.y,s.width,z.h),PANEL)
     if l.header > 100.0 {
-        text(mut p,r(12.0,z.y,36.0,z.h),"Jam",MINT,14.0,2)
+        text(mut p,r(12.0,z.y,36.0,z.h),"Jam",MINT,TITLE_SIZE,2)
         let summary = if landing > 0.0 { "Queued  ${stamp(s.song,landing)}" } else if (s.jam.state.owner ?? "") == "agent" { "Agent  $status" } else { status }
-        text(mut p,r(58.0,z.y,l.header-60.0,z.h),summary,if landing > 0.0 { PEACH } else { DIM },12.0,2)
+        text(mut p,r(58.0,z.y,l.header-60.0,z.h),summary,if landing > 0.0 { PEACH } else { DIM },DENSE_SIZE,2)
     } else {
-        text(mut p,r(0.0,z.y,l.header,z.h),if landing > 0.0 { stamp(s.song,landing) } else { status },if landing > 0.0 { PEACH } else { MINT },11.5,2,1)
+        text(mut p,r(0.0,z.y,l.header,z.h),if landing > 0.0 { stamp(s.song,landing) } else { status },if landing > 0.0 { PEACH } else { MINT },CAPTION_SIZE,2,1)
     }
-    fill(mut p,a,0x141419)
+    fill(mut p,a,BG)
     let first = (s.sh.scroll/s.sh.row).to_u64()
     let last = std.num.min(s.song.tracks.len(),((s.sh.scroll+a.h)/s.sh.row).to_u64()+1u64)
     p.clip = a
-    if n == 0u64 { text(mut p,a,"Add clips to the song to play them here",DIM,14.0,1,1) }
+    if n == 0u64 { text(mut p,a,"Add clips to the song to play them here",DIM,TITLE_SIZE,1,1) }
     for i in first..last {
         let t = s.song.tracks[i]
         let y = a.y+i.to_f32()*s.sh.row-s.sh.scroll
@@ -388,7 +388,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             if q.playing is .Some(v) { now = v.clip ?? 0u64; since = v.beat }
             if q.queued is .Some(v) { next = v.clip ?? 0u64; stopping = v.clip is .None }
         }
-        let c = if silent { 0x77767f } else { color(t.color) }
+        let c = if silent { MUTED } else { color(t.color) }
         for k in 0u64..n {
             let x = a.x+7.0+k.to_f32()*w-s.jam.x
             if x > a.x+a.w || x+w < a.x { continue }
@@ -399,16 +399,16 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             for q in s.jam.pads { if q.row == i && q.scene == k { clip = q.clip; index = q.index } }
             let cursor = s.jam.row == i && s.jam.scene == k
             if clip == 0u64 || index >= t.clips.len() {
-                fill(mut p,box,state_color(p,target,WELL,hot(p,target)),6.0)
+                fill(mut p,box,state_color(p,target,WELL,hot(p,target)),CONTROL_RADIUS)
                 if hot(p,target) { fill(mut p,r(x+w*0.5-4.0,y+s.sh.row*0.5-4.0,8.0,8.0),MUTED,1.5) }
-                if cursor { outline(mut p,box,0x85849a,6.0,1.4) }
+                if cursor { outline(mut p,box,MUTED,CONTROL_RADIUS,1.4) }
                 hit(mut p,target,A_JAM_PAD,"Stop ${t.name} on the grid",i*1024u64+k,"Shift-click for now")
                 continue
             }
             let m = t.clips[index]
             let on = clip == now
             let soon = clip == next
-            fill(mut p,box,state_color(p,target,blend(BG,c,if on { 0.62 } else { 0.27 }),hot(p,target)),6.0)
+            fill(mut p,box,state_color(p,target,blend(BG,c,if on { 0.62 } else { 0.27 }),hot(p,target)),CONTROL_RADIUS)
             let old = p.clip
             p.clip = intersect(old,r(box.x+1.0,box.y+1.0,box.w-2.0,box.h-2.0))
             let ink = if on { blend(c,WHITE,0.7) } else { blend(c,WHITE,0.1) }
@@ -419,7 +419,7 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
             if big {
                 let label = if soon { "Queued" } else if on && stopping { "Stopping" } else { m.name.clone() }
                 let left: f32 = if on || soon { 20.0 } else { 8.0 }
-                text(mut p,r(box.x+left,box.y+2.0,box.w-left-4.0,16.0),label,if on || soon { WHITE } else { blend(c,WHITE,0.4) },11.5,2)
+                text(mut p,r(box.x+left,box.y+2.0,box.w-left-4.0,16.0),label,if on || soon { WHITE } else { blend(c,WHITE,0.4) },CAPTION_SIZE,2)
             }
             if on || soon { icon(mut p,if cue { I_HISTORY } else { I_STOP },box.x+11.0,box.y+10.0,if cue { PEACH } else { WHITE },11.0) }
             if on {
@@ -429,16 +429,16 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
                 fill(mut p,r(box.x,box.y+box.h-4.0,box.w*turn,4.0),WHITE)
             }
             p.clip = old
-            if cue { outline(mut p,box,PEACH,6.0,2.0) }
-            else if on { outline(mut p,box,blend(c,WHITE,0.6),6.0,1.6) }
+            if cue { outline(mut p,box,PEACH,CONTROL_RADIUS,2.0) }
+            else if on { outline(mut p,box,blend(c,WHITE,0.6),CONTROL_RADIUS,1.6) }
             if cursor && s.sh.keyboard { focus_ring(mut p,box) }
             hit(mut p,target,A_JAM_PAD,if cue { "Cancel cue" } else if on { "Stop ${m.name}" } else { "Play ${m.name}" },i*1024u64+k,"Shift-click for now")
         }
-        fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),0x24242b)
+        fill(mut p,r(a.x,y+s.sh.row-1.0,a.w,1.0),CARD)
     }
     // Scenes
     p.clip = z
-    fill(mut p,z,0x1c1c22)
+    fill(mut p,z,PANEL)
     for k in 0u64..n {
         let x = z.x+7.0+k.to_f32()*w-s.jam.x
         if x > z.x+z.w || x+w < z.x { continue }
@@ -451,8 +451,8 @@ pub fn draw_jam(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         icon(mut p,if queued { I_HISTORY } else if live { I_STOP } else { I_PLAY },box.x+13.0,box.y+box.h*0.5,if queued || live { accent } else { DIM },12.0)
         let name = "Mix"
         if q.start is .Some(b) { name = "Bar ${bar_at(s.song,b).index+1}" }
-        text(mut p,r(box.x+24.0,box.y,box.w-28.0,box.h),name,if live || queued { accent } else { WHITE },12.0,2)
-        if w > 100.0 { text(mut p,r(box.x,box.y,box.w-9.0,box.h),if k < 9u64 { "${k+1}" } else { "" },MUTED,11.0,1,2) }
+        text(mut p,r(box.x+24.0,box.y,box.w-28.0,box.h),name,if live || queued { accent } else { WHITE },DENSE_SIZE,2)
+        if w > 100.0 { text(mut p,r(box.x,box.y,box.w-9.0,box.h),if k < 9u64 { "${k+1}" } else { "" },MUTED,CAPTION_SIZE,1,2) }
         hit(mut p,target,A_JAM_SCENE,if queued { "Cancel scene" } else if live { "Stop scene" } else { "Play scene" },k,"Shift-click for now")
     }
     p.clip = whole
@@ -470,7 +470,7 @@ fn draw_jam_version(mut p: Paint, s: Studio, l: Layout) {
 
 fn draw_jam_bar(mut p: Paint, s: Studio, l: Layout) {
     let a = r(0.0,l.over.y,s.width,l.over.h)
-    fill(mut p,a,0x1f1f25)
+    fill(mut p,a,PANEL)
     fill(mut p,r(0.0,a.y,a.w,1.0),RULE)
     let h = DENSE_HEIGHT
     let y = a.y+(a.h-h)*0.5

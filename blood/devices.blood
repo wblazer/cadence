@@ -269,7 +269,7 @@ fn device_list(mut p: Paint, s: Studio, a: ui.Rect, names: [str]) {
         let focus = s.dev.keys && i == s.dev.cursor
         row_fill(mut p,row,on,PEACH,!s.dev.keys && hot(p,row) || focus)
         if focus { focus_ring(mut p,row) }
-        text(mut p,r(row.x+8.0,row.y,row.w-34.0,row.h),name,if on { PEACH } else { WHITE },12.5,if on { 2 } else { 1 })
+        text(mut p,r(row.x+8.0,row.y,row.w-34.0,row.h),name,if on { PEACH } else { WHITE },LABEL_SIZE,if on { 2 } else { 1 })
         if on { mix_check(mut p,row.x+row.w-15.0,row.y+15.0,PEACH) }
         hit(mut p,row,A_DEV_PICK,name,i)
     }
@@ -315,7 +315,7 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
     let trouble = d.problem ?? ""
     let status = if trouble != "" { trouble } else { output_words(s) }
     circle(mut p,x+4.0,a.y+47.0,3.0,if trouble != "" { RED } else if d.audio.output.state == "streaming" { MINT } else { MUTED })
-    text(mut p,r(x+15.0,a.y+37.0,w-15.0,20.0),status,if trouble != "" { RED } else { DIM },12.0,1)
+    text(mut p,r(x+15.0,a.y+37.0,w-15.0,20.0),status,if trouble != "" { RED } else { DIM },DENSE_SIZE,1)
     let names: [str; 5] = ["Speakers","Response","Rate","Microphone","Channels"]
     let (menu,_) = device_options(s,a)
     let pointer = p.mx
@@ -373,11 +373,11 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
         let review = t.phase == "review"
         circle(mut p,a.x+18.0,a.y+26.0,5.0,if review { LILAC } else { RED })
         let words = if review { "Take" } else if t.phase == "opening" { "Opening…" } else if t.phase == "recording" { "Recording" } else { "Finishing…" }
-        text(mut p,r(a.x+32.0,a.y+6.0,76.0,22.0),words,WHITE,13.0,2)
-        text(mut p,r(a.x+32.0,a.y+25.0,76.0,18.0),"${std.text.fmt_f32_fixed(t.seconds,1)} s",DIM,12.0,1)
+        text(mut p,r(a.x+32.0,a.y+6.0,76.0,22.0),words,WHITE,LABEL_SIZE,2)
+        text(mut p,r(a.x+32.0,a.y+25.0,76.0,18.0),"${std.text.fmt_f32_fixed(t.seconds,1)} s",DIM,DENSE_SIZE,1)
         let end = a.x+a.w-(if review { 164.0 } else { 0.0 })
         let lane = r(a.x+112.0,a.y+9.0,maxf(0.0,end-a.x-122.0),34.0)
-        fill(mut p,lane,0x17171c,5.0)
+        fill(mut p,lane,BG,CONTROL_RADIUS)
         if lane.w < 28.0 {
             fill(mut p,lane,PANEL)
         } else if t.peaks is .Some(v) {
@@ -399,7 +399,7 @@ pub fn draw_mic(mut p: Paint, s: Studio, l: Layout) -> bool {
         let act = if review { A_MIC_KEEP } else { A_MIC_STOP }
         let x = a.x+(if w < 410.0 { 64.0 } else { 104.0 })
         let y = a.y+50.0
-        text(mut p,r(a.x+12.0,y,x-a.x-12.0,32.0),if review { "Keep on" } else if w < 410.0 { "Stop to" } else { "Stop & add to" },DIM,11.5,2)
+        text(mut p,r(a.x+12.0,y,x-a.x-12.0,32.0),if review { "Keep on" } else if w < 410.0 { "Stop to" } else { "Stop & add to" },DIM,CAPTION_SIZE,2)
         let size = if selected { minf(152.0,(a.x+a.w-x-16.0)*0.44) } else { a.x+a.w-x-10.0 }
         primary(mut p,r(x,y,size,32.0),"New track",act,"Add this take on a new track")
         if selected {

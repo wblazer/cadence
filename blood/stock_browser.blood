@@ -110,8 +110,8 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
             let lit = mix_target(p,mut h,hit,MA_CATEGORY,0u64,k)
             let on = k == s.mix.shelf.filter
             let c = if fx { MINT } else { PEACH }
-            row_fill(mut p,b,on,c,lit)
-            text(mut p,r(b.x+9.0,b.y,b.w-16.0,b.h),s.mix.shelf.groups[k],if on { c } else if lit { WHITE } else { DIM },12.5,2)
+            row_fill(mut p,b,on,c,lit,false)
+            text(mut p,r(b.x+9.0,b.y,b.w-16.0,b.h),s.mix.shelf.groups[k],if on { c } else if lit { WHITE } else { DIM },LABEL_SIZE,2)
         }
         scroll_side(mut p,q.rail,offset,q.rail_limit)
         p.clip = keep
@@ -138,26 +138,26 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let lit = mix_target(p,mut h,hit,MA_PICK,0u64,n)
         let held = s.mix.drag && s.mix.hit.act == MA_LISTEN && s.mix.hit.n == n
         let tint = row.tint
-        fill(mut p,b,PANEL,6.0)
+        fill(mut p,b,PANEL,CONTROL_RADIUS)
         row_fill(mut p,b,held || on,tint,lit)
         if n == s.mix.row && s.sh.nav.kind == 0u32 { focus_ring(mut p,inset(b,1.0),tint) }
         let x = b.x+11.0
         if can_hear {
             let ear = r(b.x+5.0,b.y+5.0,32.0,b.h-10.0)
             let near = mix_target(p,mut h,ear,MA_LISTEN,0u64,n)
-            fill(mut p,ear,blend(PANEL,tint,if held { 0.6 } else if near { 0.36 } else { 0.14 }),5.0)
+            fill(mut p,ear,blend(PANEL,tint,if held { 0.6 } else if near { 0.36 } else { 0.14 }),CONTROL_RADIUS)
             mix_play(mut p,ear.x+15.5,ear.y+ear.h*0.5,if held { WHITE } else { tint })
             x += 34.0
         }
         let room = b.x+b.w-x-10.0
         let tag = if on { "Current" } else if pop == MO_SAVED { "Load" } else if fx && b.w >= 378.0 { row.group.clone() } else { "" }
-        let tw = if tag == "" { 0.0 } else { mix_width(tag,11.5)+10.0 }
-        text(mut p,r(x,if pop == MO_SAVED { b.y+7.0 } else { b.y+3.0 },room-tw,19.0),row.name,if on { tint } else { WHITE },13.0,2)
-        if tag != "" { text(mut p,r(x+room-tw,b.y+3.0,tw,19.0),tag,tint,11.5,2,2) }
-        if pop != MO_SAVED { text(mut p,r(x,b.y+21.0,room,16.0),row.detail,if held { WHITE } else { DIM },11.5) }
+        let tw = if tag == "" { 0.0 } else { mix_width(tag,CAPTION_SIZE)+10.0 }
+        text(mut p,r(x,if pop == MO_SAVED { b.y+7.0 } else { b.y+3.0 },room-tw,19.0),row.name,if on { tint } else { WHITE },LABEL_SIZE,2)
+        if tag != "" { text(mut p,r(x+room-tw,b.y+3.0,tw,19.0),tag,tint,CAPTION_SIZE,2,2) }
+        if pop != MO_SAVED { text(mut p,r(x,b.y+21.0,room,16.0),row.detail,if held { WHITE } else { DIM },CAPTION_SIZE) }
     }
     if count == 0u64 {
-        text(mut p,list,if mine && s.mix.my_chains.len() == 0u64 { "No saved chains" } else if pop == MO_SAVED && s.mix.patches.len() == 0u64 { "No saved sounds" } else { "No matches" },DIM,13.0,0,1)
+        text(mut p,list,if mine && s.mix.my_chains.len() == 0u64 { "No saved chains" } else if pop == MO_SAVED && s.mix.patches.len() == 0u64 { "No saved sounds" } else { "No matches" },DIM,LABEL_SIZE,0,1)
     }
     scroll_side(mut p,list,offset,q.limit)
     p.clip = keep
@@ -173,16 +173,16 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
             let action = if s.mix.shelf.append && has && !mine { "Append" } else { "Replace" }
             let cue = if mine { "Enter" } else if a.w > 570.0 { if can_hear { "Hold ▶ to audition" } else { "Play to audition" } } else { "" }
             let room = foot.w-if mine { 120.0 } else { 220.0 }
-            let aw = tw(action,11.5)+4.0
-            text(mut p,r(foot.x+foot.w-4.0-aw,foot.y,aw,foot.h),action,MINT,11.5,2,2)
-            text(mut p,r(foot.x+foot.w-4.0-room,foot.y,maxf(0.0,room-aw-12.0),foot.h),cue,MUTED,11.5,0,2)
+            let aw = tw(action,CAPTION_SIZE)+4.0
+            text(mut p,r(foot.x+foot.w-4.0-aw,foot.y,aw,foot.h),action,MINT,CAPTION_SIZE,2,2)
+            text(mut p,r(foot.x+foot.w-4.0-room,foot.y,maxf(0.0,room-aw-12.0),foot.h),cue,MUTED,CAPTION_SIZE,0,2)
         }
         return
     }
     let cue = if can_hear { if a.w > 500.0 { "Hold ▶ or Shift+Space to audition" } else { "Hold ▶ to audition" } } else if pop == MO_RETURN { "Post-fader send" } else if fx && s.mix.master { "Play to audition" } else { "" }
     let verb = if fx && s.mix.shelf.swap { "Swap" } else if s.mix.shelf.new_track || fx { "Add" } else { "Load" }
-    text_pair(mut p,r(foot.x+3.0,foot.y,foot.w-126.0,foot.h),if a.w > 500.0 { "${count} found" } else { "" },cue,DIM,MUTED,11.5)
-    let vw = tw(verb,11.5)+4.0
-    text(mut p,r(foot.x+foot.w-4.0-vw,foot.y,vw,foot.h),verb,if fx { MINT } else { PEACH },11.5,2,2)
-    text(mut p,r(foot.x+foot.w-136.0,foot.y,132.0-vw-8.0,foot.h),"Enter",MUTED,11.5,0,2)
+    text_pair(mut p,r(foot.x+3.0,foot.y,foot.w-126.0,foot.h),if a.w > 500.0 { "${count} found" } else { "" },cue,DIM,MUTED,CAPTION_SIZE)
+    let vw = tw(verb,CAPTION_SIZE)+4.0
+    text(mut p,r(foot.x+foot.w-4.0-vw,foot.y,vw,foot.h),verb,if fx { MINT } else { PEACH },CAPTION_SIZE,2,2)
+    text(mut p,r(foot.x+foot.w-136.0,foot.y,132.0-vw-8.0,foot.h),"Enter",MUTED,CAPTION_SIZE,0,2)
 }

@@ -5,16 +5,16 @@ fn draw_chords(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
     let h = s.idea.palette
     let count = s.idea.degrees.len()
     if h.key == "" || count == 0u64 {
-        text(mut p,r(x,y,w,28.0),if s.idea.problem == "" { "Finding chords…" } else { "Select a longer clip or loop" },DIM,14.0,1)
+        text(mut p,r(x,y,w,28.0),if s.idea.problem == "" { "Finding chords…" } else { "Select a longer clip or loop" },DIM,TITLE_SIZE,1)
         return
     }
     let target = if clip_of(s,s.clip) is .Some(at) { "Alongside ${s.song.tracks[at.0].clips[at.1].name}" } else { "Loop range" }
     let span = idea_span(s.song,h.start,h.beats)
-    text(mut p,r(x,y,w-tw(span,12.0)-8.0,22.0),target,WHITE,TITLE_SIZE,2)
-    text(mut p,r(x,y,w,22.0),span,DIM,12.0,1,2)
+    text(mut p,r(x,y,w-tw(span,DENSE_SIZE)-8.0,22.0),target,WHITE,TITLE_SIZE,2)
+    text(mut p,r(x,y,w,22.0),span,DIM,DENSE_SIZE,1,2)
     y += 36.0
     let basis = if h.suggested_key is .Some(key) && key == h.key { if h.basis == "clip" { "from clip" } else { "from song" } } else { "" }
-    text_pair(mut p,r(x,y,w*0.5,28.0),"Key   ${h.key}","  ${basis}",WHITE,DIM,12.0,2)
+    text_pair(mut p,r(x,y,w*0.5,28.0),"Key   ${h.key}","  ${basis}",WHITE,DIM,DENSE_SIZE,2)
     let mode = r(x+w*0.5,y,w*0.5,28.0)
     segment_track(mut p,mode)
     for i in 0u64..2u64 {
@@ -36,7 +36,7 @@ fn draw_chords(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
         hit(mut p,b,A_CHORD_KEY,"Set key to ${roots[i]}",if h.minor { 12u64+i } else { i })
     }
     y += if wide { 48.0 } else { 72.0 }
-    text(mut p,r(x,y,w*0.5,28.0),"Progression",WHITE,13.0,2)
+    text(mut p,r(x,y,w*0.5,28.0),"Progression",WHITE,LABEL_SIZE,2)
     let sizes: Vec<u64> = [2,4,8]
     if h.suggested.len() == 1u64 { sizes = [1,2,4,8] }
     if h.suggested.len() == 3u64 { sizes = [2,3,4,6,8] }
@@ -68,7 +68,7 @@ fn draw_chords(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
         let b = r(x+(i%4u64).to_f32()*width,y+(i/4u64).to_f32()*48.0,width-4.0,44.0)
         let area = list_target(b,4.0,4.0)
         fill(mut p,b,state_color(p,area,RAISED,hot(p,area)),CONTROL_RADIUS)
-        text(mut p,r(b.x,b.y+3.0,b.w,20.0),c.name,WHITE,13.0,2,1)
+        text(mut p,r(b.x,b.y+3.0,b.w,20.0),c.name,WHITE,LABEL_SIZE,2,1)
         text(mut p,r(b.x,b.y+22.0,b.w,18.0),c.mood,DIM,CAPTION_SIZE,1,1)
         hit(mut p,area,A_CHORD,"Hear ${c.name} and place it",i)
     }
