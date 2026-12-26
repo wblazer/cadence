@@ -2,6 +2,13 @@ namespace cadence
 
 fn ideas_page(mut s: Studio, page: u64) {
     s.dev.open = false
+    if !s.idea.open || idea_done(s) {
+        s.idea.left = false
+        if s.width > 840.0 && clip_of(s,s.clip) is .Some(at) {
+            let start = s.song.tracks[at.0].clips[at.1].start
+            s.idea.left = beat_x(s,layout(s),start) > s.width-428.0
+        }
+    }
     s.idea.open = true
     s.idea.page = page
     s.idea.scroll = 0.0
@@ -22,12 +29,15 @@ fn ideas_sync(mut s: Studio) {
     }
     if s.idea.open && !s.idea.pending && s.idea.result.generation == 0u64 && (s.idea.page == 1u64 || s.idea.page == 3u64) {
         if s.idea.page == 1u64 && s.idea.revision == s.song.generation && s.idea.asked == s.clip { return }
-        if s.idea.page == 3u64 && song_empty(s) { s.form = Form {}; return }
         ideas_ask(mut s)
     }
 }
 
 fn idea_reveal(mut s: Studio, l: Layout) {
+    if s.idea.open && s.idea.page == 1u64 && !s.idea.pending && s.idea.result.generation == 0u64 && s.idea.asked != s.clip {
+        s.idea.problem = ""
+        ideas_ask(mut s)
+    }
     if !s.idea.result.reveal || !idea_done(s) || s.live.generation != s.song.generation { return }
     s.idea.result.reveal = false
     if s.idea.result.starter {
@@ -237,7 +247,8 @@ fn idea_height(s: Studio, w: f32) -> f32 {
 pub fn ideas_rect(s: Studio, l: Layout) -> ui.Rect {
     let w = minf(400.0,s.width-16.0)
     let h = minf(minf(600.0,idea_height(s,w-32.0)),s.height-l.top.h-l.status.h-16.0)
-    r(s.width-w-8.0,if idea_done(s) { s.height-l.status.h-h-8.0 } else { l.top.h+8.0 },w,h)
+    let x = if s.idea.left && !idea_done(s) { 8.0f32 } else { s.width-w-8.0 }
+    r(x,if idea_done(s) { s.height-l.status.h-h-8.0 } else { l.top.h+8.0 },w,h)
 }
 
 fn idea_limit(s: Studio, a: ui.Rect) -> f32 {
@@ -275,7 +286,7 @@ pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
             }
             scroll_side(mut p,r(a.x,room.y,a.w-5.0,room.h),offset,limit)
         }
-        if s.idea.problem != "" {
+        if s.idea.problem != "" && s.error && s.now < s.notice_end {
             let lines = wrapped(s.idea.problem,w-24.0,12.5)
             let h = minf(room.h,16.0+lines.len().to_f32()*18.0)
             let start = room.y+room.h-h

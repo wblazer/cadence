@@ -38,7 +38,8 @@ fn draw_chords(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
     y += if wide { 48.0 } else { 72.0 }
     text(mut p,r(x,y,w*0.5,28.0),"Progression",WHITE,13.0,2)
     let sizes: Vec<u64> = [2,4,8]
-    if count == 1u64 || count == 3u64 { sizes = [1,2,3,4,8] }
+    if h.suggested.len() == 1u64 { sizes = [1,2,4,8] }
+    if h.suggested.len() == 3u64 { sizes = [2,3,4,6,8] }
     let cw = w*0.5/sizes.len().to_f32()
     segment_track(mut p,r(x+w*0.5,y,w*0.5,28.0))
     for i in 0u64..sizes.len() {

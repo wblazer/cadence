@@ -3,6 +3,7 @@ namespace cadence
 /// Musical starting points.
 pub struct Ideas {
     open: bool = false
+    left: bool = false
     page: u64 = 0
     style: u64 = 0
     seed: u64 = 1
@@ -106,7 +107,9 @@ pub fn ideas_ask(mut s: Studio) {
         let here = clip_of(s,s.clip) is .Some(_)
         command(mut s,9103,if !here { "{\"op\":\"chord_palette\"}" } else { "{\"op\":\"chord_palette\",\"clip\":${s.clip}}" })
     }
-    if s.idea.page == 3u64 && s.form.at != s.song.generation && !song_empty(s) { form_ask(mut s) }
+    if s.idea.page == 3u64 && s.form.at != s.song.generation {
+        if song_empty(s) { s.form = Form {} } else { form_ask(mut s) }
+    }
     if s.idea.page == 2u64 { command(mut s,9104,"{\"op\":\"extensions\",\"refresh\":false}") }
 }
 
@@ -127,7 +130,7 @@ pub fn ideas_take(mut s: Studio) {
         s.idea.scroll = 0.0
     }
     if id == 9186u64 && packet.ok { s.sh.imported = packet.generation }
-    if !packet.ok && (id == 9103u64 || id == 9106u64 || id == 9105u64 || id == 9104u64) { s.idea.problem = packet.text.clone() }
+    if !packet.ok && (id == 9103u64 && s.idea.page == 1u64 || id == 9106u64 && s.idea.page == 3u64 || (id == 9105u64 || id == 9104u64) && s.idea.page == 2u64) { s.idea.problem = packet.text.clone() }
     if id == 9103u64 {
         let got = std.json.decode<HarmonyPacket>(raw) ?? HarmonyPacket {}
         if got.data is .Some(d) {
@@ -222,7 +225,11 @@ pub fn ideas_act(mut s: Studio, id: u32, arg: u64) -> bool {
     if s.idea.pending && id != A_IDEA_CLOSE && id != A_IDEAS { return true }
     s.idea.problem = ""
     match id {
-        A_IDEAS => { s.dev.open = false; s.idea.open = !s.idea.open; if s.idea.open && !s.idea.pending { ideas_page(mut s,0) } }
+        A_IDEAS => {
+            if s.idea.open { s.idea.open = false }
+            else if s.idea.pending { s.idea.open = true }
+            else { ideas_page(mut s,0) }
+        }
         A_IDEA_CLOSE => s.idea.open = false
         A_IDEA_PAGE => ideas_page(mut s,arg)
         A_IDEA_SNAP => s.idea.snap = arg
