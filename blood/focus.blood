@@ -1,0 +1,165 @@
+namespace cadence
+
+const STOP_SHELL: u32 = 1
+const STOP_ROLL: u32 = 2
+const STOP_MIX: u32 = 3
+const STOP_TAKES: u32 = 4
+const STOP_TEXT: u32 = 5
+
+@derive(Copy)
+pub struct FocusStop {
+    scope: u32 = 0
+    group: u32 = 0
+    kind: u32 = 0
+    id: u32 = 0
+    arg: u64 = 0
+    a: ui.Rect = ui.Rect.new(0.0,0.0,0.0,0.0)
+    mix: MixHit = MixHit {}
+}
+
+fn focus_scope(mut p: Paint, scope: u32) {
+    p.scope = scope
+    p.first_hit = p.hits.len()
+    p.stops.clear()
+}
+
+fn shell_stop(id: u32) -> bool {
+    id != A_NONE && id != A_NOOP && id != A_DISMISS && id != A_SCROLL && id != A_SPLIT &&
+        id != A_TOOL_KNOB && id != A_KEYS_NOTE && (id < A_CLIP || id > A_OVER)
+}
+
+fn add_stop(mut p: Paint, a: ui.Rect, kind: u32, id: u32, arg: u64 = 0, mix: MixHit = MixHit {}) {
+    if p.picking || p.group == 4u32 && p.scope != 0u32 { return }
+    let b = intersect(p.clip,a)
+    if b.w < 8.0 || b.h < 8.0 { return }
+    p.stops.push(FocusStop { scope: p.scope, group: p.group, kind, id, arg, a: b, mix })
+}
+
+fn mix_stops(mut p: Paint, hits: Vec<MixHit>, area: ui.Rect) {
+    for h in hits {
+        if h.act == MA_BLOCK || h.act == MA_CLOSE && h.a.w > 48.0 || h.act == MA_WET || h.act == MA_EQ || h.act == MA_CUT { continue }
+        if h.act >= MA_PAD && h.act <= MA_BANK || h.act == MA_HOLD { continue }
+        let box = intersect(area,h.a)
+        if h.act == MA_SELECT { box.h = minf(box.h,26.0) }
+        add_stop(mut p,box,STOP_MIX,h.act,h.id,h)
+    }
+}
+
+fn same_stop(a: FocusStop, b: FocusStop) -> bool {
+    a.scope == b.scope && a.group == b.group && a.kind == b.kind && a.id == b.id && a.arg == b.arg &&
+        a.mix.n == b.mix.n && a.mix.ctl == b.mix.ctl && a.a.x == b.a.x && a.a.y == b.a.y
+}
+
+fn available(s: Studio, f: FocusStop) -> bool {
+    if f.kind != STOP_SHELL { return true }
+    if f.id == A_UNDO { return s.song.undo != "" }
+    if f.id == A_REDO { return s.song.redo != "" }
+    if f.id == A_GUARD_SAVE { return !s.sh.guard_save }
+    true
+}
+
+fn draw_focus(mut p: Paint, s: Studio) {
+    if s.sh.nav.kind == 0u32 || s.sh.nav.kind == STOP_TEXT || s.sh.nav.kind == STOP_SHELL && s.sh.nav.id == A_FIELD { return }
+    for f in p.stops {
+        if same_stop(s.sh.nav,f) && available(s,f) {
+            p.overlay = true
+            focus_ring(mut p,f.a)
+            p.overlay = false
+            return
+        }
+    }
+}
+
+fn focus_step(mut s: Studio, p: Paint, back: bool) {
+    let stops: Vec<FocusStop> = []
+    for f in p.stops { if available(s,f) { stops.push(f) } }
+    let n = stops.len()
+    if n == 0u64 { s.sh.nav = FocusStop {}; return }
+    stops.sort_by(|a: FocusStop, b: FocusStop| -> std.Ordering {
+        if a.group != b.group { return a.group.cmp(b.group) }
+        let ay = std.f32.round((a.a.y+a.a.h*0.5)/8.0)
+        let by = std.f32.round((b.a.y+b.a.h*0.5)/8.0)
+        if ay != by { return if ay < by { .Less } else { .Greater } }
+        if a.a.x < b.a.x { .Less } else if a.a.x > b.a.x { .Greater } else { .Equal }
+    })
+    let next = if back { n-1u64 } else { 0u64 }
+    let start_editor = s.focus && p.scope == 0u32
+    for i in 0u64..n {
+        let f = stops[i]
+        if same_stop(f,s.sh.nav) || (s.sh.nav.kind == 0u32 || s.sh.nav.scope != p.scope) && (f.kind == STOP_TEXT || f.kind == STOP_SHELL && f.id == A_FIELD) {
+            next = if back { (i+n-1u64)%n } else { (i+1u64)%n }
+            break
+        }
+        if start_editor && f.group == 3u32 {
+            next = i
+            start_editor = back
+        }
+    }
+    s.sh.nav = stops[next]
+    if p.scope == 0u32 { s.focus = s.sh.nav.group == 3u32 }
+}
+
+fn focus_key(mut s: Studio, p: Paint, l: Layout, e: Input) -> bool {
+    if e.ctrl || e.alt || e.key == ESC {
+        let leave = e.key == ESC && s.sh.nav.kind != 0u32 && p.scope == 0u32 && s.sh.field.kind == F_NONE
+        s.sh.nav = FocusStop {}
+        return leave
+    }
+    if s.sh.guard == "" {
+        if s.modal != "" && s.modal != "takes" || s.sh.palette || s.sh.menu.len() != 0u64 || s.sh.help { return false }
+        if s.dev.open && !s.dev.midi.open && !popup_open(s) && !mix_modal(s) && s.modal == "" { return false }
+        if grid_shown(s) && p.scope == 0u32 { return false }
+        if s.sh.field.kind != F_NONE && s.sh.field.kind != F_SKETCH { return false }
+    }
+    if e.key == TAB {
+        if s.sh.drag.kind == D_NONE { focus_step(mut s,p,e.shift) }
+        return true
+    }
+    if s.sh.nav.kind == 0u32 { return false }
+    let activate = e.key == ENTER || e.key == 32u32
+    let arrow = e.key == LEFT || e.key == RIGHT || e.key == UP_KEY || e.key == DOWN_KEY
+    for f in p.stops {
+        if !same_stop(f,s.sh.nav) || !available(s,f) { continue }
+        if f.kind == STOP_TEXT || f.kind == STOP_SHELL && f.id == A_FIELD { return false }
+        let x = f.a.x+f.a.w*0.5
+        let y = f.a.y+f.a.h*0.5
+        let down = Input { kind: DOWN, x, y }
+        let way: f32 = if e.key == UP_KEY || e.key == RIGHT { 1.0 } else { -1.0 }
+        if f.kind == STOP_MIX && (f.id == MA_SCRUB || f.id == MA_FADER) {
+            if arrow { mix_nudge(mut s,f.mix.ctl,way*(if e.shift { 0.1 } else { 1.0 })); return true }
+            if activate && !e.repeat && stock_control(f.mix.ctl) {
+                s.mix.x = x
+                s.mix.y = y
+                stock_select(mut s,f.mix.ctl)
+                s.sh.nav = FocusStop {}
+            }
+            return activate
+        }
+        if f.kind == STOP_SHELL && (f.id == A_MASTER || f.id == A_TEMPO_HERE || f.id == A_SWING || f.id == A_BPM) && arrow {
+            wheel(mut s,p,l,Input { kind: WHEEL, x, y, dy: -24.0*way, shift: e.shift })
+            return true
+        }
+        if !activate { if arrow || e.ch != 0u32 { s.sh.nav = FocusStop {} }; return false }
+        if e.repeat { return true }
+        if f.kind == STOP_MIX {
+            s.mix.x = x
+            s.mix.y = y
+            if f.id == MA_TRIGGER { stock_trigger(mut s,f.mix) }
+            else if f.id == MA_LISTEN { shelf_pick(mut s,f.mix.n,true) }
+            else { mix_act(mut s,mix_rect(s,l),f.mix,false) }
+        } else if f.kind == STOP_ROLL {
+            let _ = roll_input(mut s,edit_rect(s,l),down)
+            let _ = roll_input(mut s,edit_rect(s,l),Input { kind: UP, x, y })
+        } else if f.kind == STOP_TAKES {
+            let _ = takes_input(mut s,p.clip,down)
+            let _ = takes_input(mut s,p.clip,Input { kind: UP, x, y })
+        } else if s.sh.guard != "" { guard_act(mut s,f.id) }
+        else if s.sh.field.kind == F_SKETCH { sketch_input(mut s,p,down) }
+        else if f.id == A_TRACK { focus_row(mut s,f.arg) }
+        else if f.id == A_BPM { field_open(mut s,F_BPM,0,brief(tempo_at(s.song,play_beat(s)))) }
+        else if f.id != A_MASTER && f.id != A_TEMPO_HERE && f.id != A_SWING { act(mut s,l,f.id,f.arg,x,y) }
+        return true
+    }
+    s.sh.nav = FocusStop {}
+    false
+}

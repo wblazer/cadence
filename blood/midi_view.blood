@@ -88,7 +88,7 @@ fn midi_activity(mut p: Paint, s: Studio, box: ui.Rect) {
         let label = if output { d.midi_outputs[i].clone() } else { d.midi_inputs[i].clone() }
         if output && s.track == 0u64 { text(mut p,row,"Select a track to send to ${label}",DIM); continue }
         let verb = if output { "Send to" } else { "Connect" }
-        fill(mut p,row,if hot(p,row) { RULE } else { RAISED },5.0)
+        control_face(mut p,row)
         text(mut p,r(row.x+10.0,row.y,row.w-94.0,row.h),label,WHITE,12.5,1)
         text(mut p,r(row.x+row.w-80.0,row.y,70.0,row.h),verb,MINT,12.0,2,2)
         hit(mut p,row,A_MIDI_PORT,"${verb} · ${label}",i+1)
@@ -300,9 +300,7 @@ fn draw_midi(mut p: Paint, s: Studio, l: Layout) {
     let limit = midi_limit(s,l)
     let scroll = minf(limit,s.dev.midi.scroll)
     if limit > 0.0 {
-        let thumb = view.h*view.h/(view.h+limit)
-        fill(mut p,r(edge+5.0,view.y,3.0,view.h),BG,1.5)
-        fill(mut p,r(edge+5.0,view.y+(view.h-thumb)*scroll/limit,3.0,thumb),MUTED,1.5)
+        scroll_side(mut p,r(edge,view.y,9.0,view.h),scroll,limit)
     }
     p.clip = intersect(whole,view)
     let body = r(x,view.y-scroll,w,midi_height(s))

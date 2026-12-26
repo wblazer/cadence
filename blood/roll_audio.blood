@@ -314,7 +314,7 @@ fn roll_wave_buttons(s: Studio, v: RollWave) -> Vec<RollButton> {
     x += reverse+4.0
     let speed = if s.roll.g.kind == ROLL_SPEED { s.roll.level.to_f64() } else { v.clip.speed }
     let speed_w = if tiny { 60.0 } else if compact { 72.0 } else { 104.0 }
-    out.push(RollButton { id: 91, a: r(x,y,speed_w,26.0), label: if compact { "${roll_speed_name(speed)} ▾" } else { "Speed ${roll_speed_name(speed)} ▾" }, on: s.roll.menu == 4u32 || speed != 1.0 })
+    out.push(RollButton { select: true, id: 91, a: r(x,y,speed_w,26.0), label: if compact { "${roll_speed_name(speed)}" } else { "Speed ${roll_speed_name(speed)}" }, on: s.roll.menu == 4u32 || speed != 1.0 })
     x += speed_w+4.0
     let wide = v.bar.w >= 640.0
     let stretch = if wide { 112.0 } else if tiny { 53.0 } else { 64.0 }

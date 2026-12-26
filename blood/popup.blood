@@ -14,6 +14,8 @@ pub struct Field { kind: u32 = 0, id: u64 = 0, text: str = "", caret: u64 = 0, a
 pub struct Item { label: str, keys: str = "", id: u32 = 0, arg: u64 = 0, icon: u32 = 0, tint: u32 = 0, danger: bool = false }
 
 pub fn field_open(mut s: Studio, kind: u32, id: u64, value: str) {
+    s.sh.nav = FocusStop {}
+    s.sh.palette_keys = false
     s.sh.field = Field { kind, id, text: value.clone(), caret: value.len(), all: true }
 }
 
@@ -69,8 +71,8 @@ pub fn field_key(mut f: Field, e: Input) -> bool {
 
 pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = 13.5) needs { ui.WindowHost } {
     let f = s.sh.field
-    fill(mut p,a,0x101014,5.0)
-    outline(mut p,a,PEACH,5.0,1.4)
+    let focus = !s.sh.palette_keys && (f.kind != F_SKETCH || s.sh.nav.kind == 0u32 || s.sh.nav.id == A_FIELD)
+    field_face(mut p,a,focus)
     let old = p.clip
     let pad = if f.kind == F_FIND { 28.0 } else { 0.0 }
     if f.kind == F_FIND { icon(mut p,I_SEARCH,a.x+17.0,a.y+a.h*0.5,MUTED,16.0) }
@@ -79,12 +81,12 @@ pub fn draw_field(mut p: Paint, s: Studio, a: ui.Rect, size: f32 = 13.5) needs {
     let before: [u8] = f.text[0..f.caret]
     let cx = if f.caret == 0u64 { 0.0 } else { ui.WindowHost.measure_text(s.host,before,size,face,"") }
     let x = a.x+pad+8.0-maxf(0.0,cx-(a.w-pad-18.0))
-    if f.all && f.text != "" {
+    if focus && f.all && f.text != "" {
         let whole: [u8] = f.text
         alpha_fill(mut p,r(x-2.0,a.y+4.0,ui.WindowHost.measure_text(s.host,whole,size,face,"")+4.0,a.h-8.0),PEACH,0.35,3.0)
     }
     text(mut p,r(x,a.y,900.0,a.h),f.text,WHITE,size,1)
-    if !f.all { fill(mut p,r(x+cx,a.y+5.0,1.5,a.h-10.0),WHITE) }
+    if focus && !f.all { fill(mut p,r(x+cx,a.y+5.0,1.5,a.h-10.0),WHITE) }
     p.clip = old
     hit(mut p,a,A_FIELD)
 }
@@ -105,7 +107,7 @@ fn menu_rect(s: Studio) -> ui.Rect {
         w = maxf(w,tw(i.label,13.0)+tw(i.keys,11.5)+74.0)
     }
     w = minf(w,s.width-12.0)
-    let y = s.sh.menu_y
+    let y = maxf(6.0,s.sh.menu_y)
     if y+h > s.height-6.0 { y = maxf(6.0,s.height-h-6.0) }
     r(clamp(s.sh.menu_x,6.0,maxf(6.0,s.width-w-6.0)),y,w,h)
 }
@@ -118,6 +120,8 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         hit(mut p,whole,A_DISMISS)
         let a = menu_rect(s)
         let step = menu_step(s)
+        let gutter = false
+        for entry in s.sh.menu { if entry.icon != 0u32 || entry.tint != 0u32 { gutter = true } }
         card(mut p,a)
         hit(mut p,a,A_NOOP)
         let y = a.y+6.0
@@ -125,10 +129,12 @@ fn draw_popups(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
         for i in s.sh.menu {
             if i.label == "" { fill(mut p,r(a.x+10.0,y+4.0,a.w-20.0,1.0),0x3b3b45); y += 9.0; k += 1; continue }
             let row = r(a.x+5.0,y,a.w-10.0,step)
-            let on = i.id != A_NONE && (hot(p,row) || s.sh.pick == k+1)
-            if on { fill(mut p,row,if i.danger { blend(PANEL,RED,0.25) } else { 0x3a3a45 },6.0) }
+            let focus = i.id != A_NONE && s.sh.pick == k+1
+            let accent = if i.danger { RED } else { PEACH }
+            row_fill(mut p,row,focus,accent,i.id != A_NONE && hot(p,row))
+            if focus { focus_ring(mut p,row,accent) }
             let c = if i.id == A_NONE { MUTED } else if i.danger { RED } else { WHITE }
-            let tx: f32 = 12.0
+            let tx: f32 = if gutter { 40.0 } else { 15.0 }
             if i.icon != 0u32 { icon(mut p,i.icon,a.x+24.0,y+step*0.5,if i.tint != 0u32 { i.tint } else { DIM },14.0); tx = 40.0 }
             else if i.tint != 0u32 { circle(mut p,a.x+22.0,y+step*0.5,6.0,i.tint); tx = 40.0 }
             text(mut p,r(a.x+tx,y,a.w-tx-22.0-tw(i.keys,11.5),step),i.label,c,13.0,1)
@@ -169,8 +175,7 @@ fn draw_guard(mut p: Paint, s: Studio) {
     let after = if s.sh.guard == "quit" { "closing" } else if s.sh.guard.contains("\"action\":\"new\"") { "starting a new song" } else { "opening another song" }
     text(mut p,r(a.x+22.0,a.y+48.0,w-44.0,22.0),if s.sh.guard_save { "Saving…" } else if s.rescue.held { "Recovered song · not saved yet" } else { "This song has unsaved changes." },DIM,13.0,0)
     let save = r(a.x+w-138.0,a.y+102.0,116.0,36.0)
-    fill(mut p,save,if hot(p,save) { 0xffae88 } else { PEACH },7.0)
-    text(mut p,save,"Save",0x251a17,13.5,2,1)
+    action_face(mut p,save,"Save",PEACH,!s.sh.guard_save)
     hit(mut p,save,A_GUARD_SAVE,"Save, then carry on ${after} · Enter")
     let drop = r(a.x+w-262.0,a.y+102.0,116.0,36.0)
     button(mut p,drop,"Don’t save",false,RED)
@@ -229,26 +234,26 @@ fn draw_tempo(mut p: Paint, s: Studio, l: Layout) {
     text(mut p,r(a.x+16.0,a.y+10.0,w-32.0,20.0),"Tempo & meter",WHITE,14.0,2)
     text(mut p,r(a.x+16.0,a.y+10.0,w-32.0,20.0),"at ${stamp(s.song,at)}",MUTED,12.0,1,2)
     let bpm = r(a.x+14.0,a.y+40.0,112.0,46.0)
-    fill(mut p,bpm,if hot(p,bpm) { RULE } else { 0x17171c },7.0)
+    field_face(mut p,bpm,false)
     let v = if s.sh.drag.kind == D_BPM { s.sh.drag.a } else { tempo_at(s.song,at) }
     text(mut p,r(bpm.x+8.0,bpm.y,62.0,46.0),brief(v),WHITE,21.0,2,1)
     text(mut p,r(bpm.x+70.0,bpm.y,36.0,46.0),"BPM",MUTED,11.0,1)
     hit(mut p,bpm,A_TEMPO_HERE,"Drag or scroll to change the tempo ${section_at(s)}")
     let b = bar_at(s.song,at)
     let nums = r(a.x+138.0,a.y+40.0,48.0,46.0)
-    fill(mut p,nums,if hot(p,nums) { RULE } else { 0x17171c },7.0)
+    field_face(mut p,nums,false)
     text(mut p,nums,"${b.numerator}",WHITE,21.0,2,1)
     hit(mut p,nums,A_METER_NUM,"Beats per bar from ${stamp(s.song,b.start)} · right-click to decrease")
     text(mut p,r(a.x+186.0,a.y+40.0,18.0,46.0),"/",MUTED,20.0,1,1)
     let den = r(a.x+204.0,a.y+40.0,48.0,46.0)
-    fill(mut p,den,if hot(p,den) { RULE } else { 0x17171c },7.0)
+    field_face(mut p,den,false)
     text(mut p,den,"${b.denominator}",WHITE,21.0,2,1)
     hit(mut p,den,A_METER_DEN,"Click for the beat unit: 2, 4, 8 or 16")
     let clear = r(a.x+260.0,a.y+48.0,w-272.0,30.0)
     if s.song.meters.len() > 1u64 { button(mut p,clear,"Clear"); hit(mut p,clear,A_METER_DEL,"Remove the meter change that rules this bar") }
     let swing = r(a.x+14.0,a.y+98.0,w-28.0,32.0)
     let amount = if s.sh.drag.kind == D_SWING { s.sh.drag.a } else { s.song.swing }
-    fill(mut p,swing,if hot(p,swing) { RULE } else { 0x17171c },6.0)
+    field_face(mut p,swing,false)
     text(mut p,r(swing.x+10.0,swing.y,84.0,32.0),"Song swing",DIM,12.0,1)
     let width = maxf(0.0,swing.w-154.0)
     fill(mut p,r(swing.x+98.0,swing.y+14.0,width,4.0),RULE,2.0)
@@ -444,13 +449,13 @@ fn draw_palette(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let first = (scroll/PALETTE_ROW).to_u64()
     p.clip = intersect(whole,r(a.x,a.y+56.0,w,n.to_f32()*PALETTE_ROW))
     if list.len() > n {
-        let ratio = n.to_f32()/list.len().to_f32()
-        fill(mut p,r(a.x+w-6.0,a.y+56.0+scroll*ratio,3.0,n.to_f32()*PALETTE_ROW*ratio),MUTED,1.5)
+        scroll_side(mut p,r(a.x,a.y+56.0,w-3.0,n.to_f32()*PALETTE_ROW),scroll,(list.len()-n).to_f32()*PALETTE_ROW)
     }
     for i in first..minu(first+n+1,list.len()) {
         let row = r(a.x+7.0,a.y+56.0+i.to_f32()*PALETTE_ROW-scroll,w-14.0,PALETTE_ROW)
         let on = i == s.sh.pick || hot(p,row)
-        if on { fill(mut p,row,0x3a3a45,7.0) }
+        row_fill(mut p,row,i == s.sh.pick,PEACH,hot(p,row))
+        if i == s.sh.pick && s.sh.palette_keys { focus_ring(mut p,inset(row,1.0)) }
         if list[i].icon != 0u32 { icon(mut p,list[i].icon,row.x+19.0,row.y+17.0,if on { PEACH } else { DIM },14.0) }
         else { circle(mut p,row.x+19.0,row.y+17.0,5.0,list[i].tint) }
         text(mut p,r(row.x+38.0,row.y,w-70.0-tw(list[i].keys,12.0),34.0),list[i].label,WHITE,13.5,1)
@@ -468,8 +473,8 @@ fn draw_help(mut p: Paint, s: Studio) {
         "Space","Play or pause",
         "Ctrl+P","Find bars, tracks or commands",
         "Ctrl+Z · Ctrl+Shift+Z","Undo · redo",
-        "Ctrl+5","History and checkpoints",
-        "Tab · Ctrl+1–5","Switch editor",
+        "Tab / Shift+Tab","Move focus",
+        "Ctrl+1–5","Switch editor",
         "Scroll","Time over clips, tracks over names",
         "Shift+scroll","Always time",
         "Ctrl+scroll","Zoom at the pointer",

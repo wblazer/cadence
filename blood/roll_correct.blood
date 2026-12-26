@@ -152,6 +152,7 @@ fn roll_tune_draw(mut p: Paint, s: Studio, v: RollWave) {
         text(mut p,r(v.deck.x+12.0,v.deck.y,w,34.0),problem,DIM,12.0,2)
     }
     for b in roll_tune_buttons(s,v) {
+        if b.id < 143u32 || b.id > 145u32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }
         if b.id >= 143u32 && b.id <= 145u32 {
             let kind = ROLL_AMOUNT+(b.id-143u32)
             let at = roll_tune_value(s.roll.tune,kind)/roll_tune_max(kind)

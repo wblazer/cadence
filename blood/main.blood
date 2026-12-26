@@ -73,6 +73,7 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
             if e.kind == ui.engine.EV_RESIZE {
                 s.width = maxf(200.0,e.a.to_f32()/16.0)
                 s.height = maxf(200.0,e.b.to_f32()/16.0)
+                if s.dev.list != 0u64 { device_reveal(mut s) }
                 let l = layout(s)
                 if s.sh.fit { fit(mut s,l) }
                 if s.sh.palette { palette_reveal(mut s) }

@@ -168,7 +168,7 @@ fn draw_history(mut p: Paint, s: Studio, a: ui.Rect) needs { ui.WindowHost } {
             let fork = e.children.len() > 1u64
             let status = if current { "Current" } else if fork { "${e.children.len()} paths" } else if e.version == h.saved { "Saved" } else if e.children.len() == 0u64 { "Branch" } else if e.parent == h.current { "Next" } else { "" }
             let name = if e.checkpoint == "" || narrow { title } else { "${title}   ·   ${e.label}" }
-            fill(mut p,row,if hot(p,row) { RAISED } else if current { PANEL } else { BG },6.0)
+            row_fill(mut p,row,current,MINT,hot(p,row))
             let parent = history_parent(h,i)
             if s.sh.history_filter == 0u64 {
                 if i > 0u64 && h.versions[i-1].parent == e.version { line(mut p,x+14.0,at-1.0,x+14.0,at+18.0,RULE,1.5) }

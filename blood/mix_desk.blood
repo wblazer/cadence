@@ -262,9 +262,8 @@ fn mix_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, i: u64, a: ui.Rect) {
 }
 
 pub fn mix_switch(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act: u32, id: u64, on: bool, c: u32) {
-    let over = mix_target(p,mut h,a,act,id)
-    fill(mut p,a,if on { if over { blend(c,WHITE,0.2) } else { c } } else if over { RULE } else { RAISED },5.0)
-    text(mut p,a,label,if on { MIX_INK } else if over { WHITE } else { DIM },11.5,2,1)
+    let _ = mix_target(p,mut h,a,act,id)
+    toggle_face(mut p,a,label,on,c)
 }
 
 fn mix_readout(mut p: Paint, mut h: Vec<MixHit>, s: Studio, c: MixCtl, a: ui.Rect, tint: u32) {
@@ -308,7 +307,8 @@ fn mix_master_strip(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     mix_chip(mut p,mut h,scan,if short { "Scan" } else if s.mix.scan.busy { "Scanning…" } else { "Analyze" },MA_POP,0u64,MO_SCAN.to_u64() << 32,s.mix.scan.busy,MINT)
     let mode = if monitor_active(s) { mix_title(s.live.monitor) } else { "Monitor" }
     let selector = r(a.x+10.0,a.y+if short { 25.0 } else { 48.0 },a.w-20.0,if short { 19.0 } else { 22.0 })
-    mix_chip(mut p,mut h,selector,"$mode ▾",MA_MONITOR,0u64,0u64,monitor_active(s),PEACH)
+    let _ = mix_target(p,mut h,selector,MA_MONITOR)
+    select_face(mut p,selector,mode,PEACH,monitor_active(s))
     let bottom = a.y+a.h-if short { 27.0 } else { 32.0 }
     let top = selector.y+selector.h+2.0
     let c = MixCtl { kind: MC_MASTER }
@@ -343,7 +343,7 @@ fn mix_desk(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let tx = rail.a.x+slide*first.to_f32()/limit.to_f32()
         fill(mut p,r(rail.a.x,y+8.0,rail.a.w,4.0),RAISED,2.0)
         let grab = hot(p,rail.a) || s.mix.drag && s.mix.hit.act == MA_BANK
-        fill(mut p,r(tx,y+(if grab { 6.0 } else { 7.0 }),tw,if grab { 8.0 } else { 6.0 }),if grab { 0x9a9aa6 } else { 0x72727b },4.0)
+        scroll_mark(mut p,r(tx,y+(if grab { 6.0 } else { 7.0 }),tw,if grab { 8.0 } else { 6.0 }),s.mix.drag && s.mix.hit.act == MA_BANK)
     }
     p.clip = keep
     mix_master_strip(mut p,mut h,s,r(a.x+a.w-mw,a.y,mw,a.h))

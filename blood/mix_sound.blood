@@ -59,7 +59,7 @@ fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let w = if a.w < 480.0 { clamp(a.w-238.0,90.0,200.0) } else if a.w < 760.0 { clamp(a.w-480.0,96.0,170.0) } else { 200.0 }
         let b = r(x-4.0,a.y+6.0,w,30.0)
         let over = mix_target(p,mut h,b,MA_POP,0u64,MO_PRESETS.to_u64() << 32)
-        fill(mut p,b,if over { RULE } else { RAISED },6.0)
+        field_face(mut p,b,false)
         circle(mut p,b.x+14.0,b.y+15.0,4.0,accent)
         text(mut p,r(b.x+25.0,b.y,b.w-46.0,b.h),mix_voice_name(s,t,patch),WHITE,if a.w < 760.0 { 12.5 } else { 14.0 },2)
         mix_chevron(mut p,b.x+b.w-13.0,b.y+15.0,if over { WHITE } else { DIM })
@@ -81,13 +81,14 @@ fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let short = a.w < 480.0
     let tabs = if short { ["Voice","Mod","FX","Plugs"] } else { ["Voice","Modulation","Effects","Plug-ins"] }
     let widths = if short { [50.0f32,44.0f32,36.0f32,52.0f32] } else { [58.0f32,92.0f32,68.0f32,74.0f32] }
+    let total = if some { widths[0]+widths[1]+widths[2]+widths[3]+16.0 } else { widths[2]+4.0 }
+    segment_track(mut p,r(x,a.y+7.0,total,28.0))
     for n in 0u64..4u64 {
         if !some && n != 2u64 { continue }
-        let b = r(x,a.y+7.0,widths[n],28.0)
+        let b = pixels(r(x,a.y+7.0,widths[n]+4.0,28.0))
         let on = s.mix.page.to_u64() == n
-        let over = mix_target(p,mut h,b,MA_PAGE,0u64,n)
-        if on || over { fill(mut p,b,if on { blend(PANEL,accent,0.16) } else { RAISED },6.0) }
-        text(mut p,b,tabs[n],if on { accent } else if over { WHITE } else { DIM },12.5,2,1)
+        let _ = mix_target(p,mut h,b,MA_PAGE,0u64,n)
+        segment_cell(mut p,b,tabs[n],on,accent)
         x += widths[n]+4.0
     }
     if a.w >= 840.0 || master && a.x+a.w-x > 99.0 {
@@ -110,8 +111,7 @@ fn mix_sound(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         else if s.mix.page == 1u32 { mix_mod_page(mut p,mut h,s,t,patch,c,accent) } else { mix_voice_page(mut p,mut h,s,t,patch,c,clamp(b.h,188.0,330.0),accent) }
     }
     if c.h > b.h+1.0 {
-        let tall = maxf(24.0,b.h*b.h/c.h)
-        fill(mut p,r(a.x+a.w-8.0,b.y+(b.h-tall)*scroll/(c.h-b.h),4.0,tall),0x5a5a64,2.0)
+        scroll_side(mut p,r(a.x,b.y,a.w-4.0,b.h),scroll,c.h-b.h)
     }
     p.clip = keep
 }

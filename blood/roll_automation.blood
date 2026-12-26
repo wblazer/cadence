@@ -160,6 +160,7 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     let brushes = roll_brushes(s,r(v.bar.x + 8.0,v.bar.y + 6.0,v.bar.w - 16.0,24.0),s.roll.trace)
     let room = v.bar.w - 24.0
     for b in brushes {
+        add_stop(mut p,b.a,STOP_ROLL,b.id)
         room = minf(room,b.a.x - v.bar.x - 20.0)
         button(mut p,b.a,b.label,b.on,if b.id < 34u32 { LILAC } else { tint })
     }
@@ -176,6 +177,7 @@ fn draw_roll_auto(mut p: Paint, s: Studio, a: ui.Rect) {
     fill(mut p,r(v.rail.x + v.rail.w - 1.0,v.rail.y,1.0,v.rail.h),RULE)
     text(mut p,r(v.rail.x + 12.0,v.rail.y + 8.0,v.rail.w - 24.0,22.0),s.song.tracks[v.t].name,tint,14.0,2)
     for b in roll_auto_rail(s,v) {
+        add_stop(mut p,b.a,STOP_ROLL,b.id)
         button(mut p,b.a,b.label,b.on,tint)
         let param = roll_param((b.id - 100u32).to_u64())
         for m in s.song.tracks[v.t].automation {

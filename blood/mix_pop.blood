@@ -87,6 +87,7 @@ fn mix_answer(mut s: Studio) -> bool {
 fn mix_here(s: Studio) -> u64 { if s.mix.pop >= MO_ROUTE && s.mix.pop <= MO_GROUP { s.mix.strip } else { s.track } }
 
 pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
+    s.sh.nav = FocusStop {}
     if s.mix.pop == MO_SCAN { compare_leave(mut s) }
     if s.mix.drag { mix_drop(mut s) }
     s.mix.back = if s.mix.pop == MO_ROUTE && pop > MO_ROUTE && pop <= MO_GROUP { MO_ROUTE } else if s.mix.pop == MO_SAVED && pop == MO_SAVE { MO_SAVED } else { 0u32 }
@@ -124,6 +125,7 @@ pub fn mix_open(mut s: Studio, pop: u32, arg: u64) {
 }
 
 pub fn mix_close(mut s: Studio) {
+    s.sh.nav = FocusStop {}
     if s.mix.pop == MO_SCAN { compare_leave(mut s) }
     if s.mix.drag { mix_drop(mut s) }
     if s.mix.back != 0u32 && s.mix.pop != s.mix.back {
@@ -242,9 +244,10 @@ fn mix_pop_rect(s: Studio, w: ui.Rect) -> ui.Rect {
     r(std.f32.round(clamp(s.mix.pop_x-pw*0.5,w.x+10.0,maxf(w.x+10.0,w.x+w.w-pw-10.0))),std.f32.round(clamp(y,w.y+10.0,maxf(w.y+10.0,w.y+w.h-ph-10.0))),pw,ph)
 }
 
-fn mix_field_box(mut p: Paint, a: ui.Rect, value: str, empty: str) {
-    fill(mut p,a,BG,6.0)
-    outline(mut p,a,0x4a4a54,6.0)
+fn mix_field_box(mut p: Paint, s: Studio, a: ui.Rect, value: str, empty: str) {
+    add_stop(mut p,a,STOP_TEXT,0)
+    let focus = s.sh.nav.kind == 0u32 || s.sh.nav.kind == STOP_TEXT
+    field_face(mut p,a,focus)
     let size: f32 = 13.0
     let keep = p.clip
     p.clip = intersect(keep,r(a.x+8.0,a.y,a.w-16.0,a.h))
@@ -252,7 +255,7 @@ fn mix_field_box(mut p: Paint, a: ui.Rect, value: str, empty: str) {
     let shift = maxf(0.0,w-a.w+30.0)
     if value == "" { text(mut p,r(a.x+14.0,a.y,a.w-22.0,a.h),empty,MUTED,size) }
     else { text(mut p,r(a.x+10.0-shift,a.y,w+40.0,a.h),value,WHITE,size) }
-    fill(mut p,r(a.x+10.0,a.y+a.h-5.0,if value == "" { 12.0 } else { minf(a.w-20.0,w) },2.0),PEACH,1.0)
+    if focus { fill(mut p,r(std.f32.round(a.x+10.0+w-shift),a.y+6.0,1.5,a.h-12.0),PEACH) }
     p.clip = keep
 }
 
@@ -280,7 +283,7 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     let b = r(a.x+a.w-38.0,a.y+10.0,28.0,28.0)
     h.push(MixHit { a: b, act: MA_CLOSE, n: 1 })
     let over = hot(p,b)
-    if over { fill(mut p,b,RULE,6.0) }
+    if over { control_face(mut p,b) }
     mix_cross(mut p,b.x+14.0,b.y+14.0,if over { WHITE } else { DIM })
     let body = r(a.x+14.0,a.y+46.0,a.w-28.0,a.h-58.0)
     if pop == MO_SCAN && s.mix.compare.open { compare_draw(mut p,mut h,s,body) }
@@ -292,13 +295,13 @@ fn mix_popover(mut p: Paint, mut h: Vec<MixHit>, s: Studio, w: ui.Rect) {
     else if pop == MO_PRINT { mix_print(mut p,mut h,s,body) }
     else if pop == MO_CHAIN_SAVE {
         let exists = shelf_chain_exists(s)
-        mix_field_box(mut p,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this chain")
+        mix_field_box(mut p,s,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this chain")
         text(mut p,r(body.x+2.0,body.y+37.0,body.w-4.0,22.0),"Stock inserts, wet and bypass · No curves",DIM,12.0)
         if exists { text(mut p,r(body.x+2.0,body.y+68.0,body.w-136.0,30.0),"Name in use",RED,12.0) }
         mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+68.0,130.0,30.0),if exists { "Replace saved" } else { "Save chain" },if exists { MA_REPLACE_CHAIN } else { MA_CREATE },0u64,0u64,true,if exists { RED } else { MINT })
     }
     else if pop == MO_SAVE {
-        mix_field_box(mut p,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this sound")
+        mix_field_box(mut p,s,r(body.x,body.y,body.w,32.0),s.mix.name,"Name this sound")
         mix_chip(mut p,mut h,r(body.x+body.w-130.0,body.y+42.0,130.0,30.0),if s.mix.taken { "Replace saved" } else { "Save sound" },MA_CREATE,0u64,0u64,true,if s.mix.taken { RED } else { PEACH })
         if s.mix.taken { text(mut p,r(body.x+2.0,body.y+42.0,body.w-140.0,30.0),"That name is in use",RED,12.0) }
     } else { mix_menu(mut p,mut h,s,body) }
@@ -325,7 +328,7 @@ fn mix_menu(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let b = r(a.x,y,a.w,31.0)
         let over = mix_target(p,mut h,b,MA_PICK,0u64,n)
         let on = list[n] == current
-        if on || over { fill(mut p,b,if on { blend(0x26262d,c,0.18) } else { RULE },6.0) }
+        row_fill(mut p,b,on,c,over)
         text(mut p,r(b.x+11.0,b.y,b.w-20.0,b.h),if list[n] == "off" { "Off" } else { mix_title(list[n]) },if on { c } else { WHITE },12.5,2)
         if pop == MO_WAVE_A || pop == MO_WAVE_B { mix_wave(mut p,list[n],r(b.x+b.w-96.0,b.y+7.0,60.0,17.0),if on { c } else { DIM }) }
         if on { mix_check(mut p,b.x+b.w-17.0,b.y+15.5,c) }
@@ -463,11 +466,11 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let pop = s.mix.pop
     let y = a.y
     if pop == MO_GROUP {
-        mix_field_box(mut p,r(a.x,y,a.w-146.0,31.0),s.mix.name,"Bus name")
+        mix_field_box(mut p,s,r(a.x,y,a.w-146.0,31.0),s.mix.name,"Bus name")
         mix_chip(mut p,mut h,r(a.x+a.w-138.0,y,138.0,31.0),"Create bus · ${s.mix.members.len()}",MA_CREATE,0u64,0u64,true,MINT)
         y += 39.0
     } else {
-        mix_field_box(mut p,r(a.x,y,a.w,31.0),s.mix.query,"Find by name or channel number")
+        mix_field_box(mut p,s,r(a.x,y,a.w,31.0),s.mix.query,"Find by name or channel number")
         y += 39.0
     }
     if pop == MO_OUTPUT {
@@ -495,16 +498,19 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         if pop == MO_OUTPUT { if route.output is .Some(o) { on = o == t.id } }
         if pop == MO_KEY { if route.duck is .Some(d) { on = d.source == t.id } }
         let over = mix_target(p,mut h,b,MA_PICK,t.id,1u64)
-        fill(mut p,b,if on { blend(PANEL,MINT,0.16) } else if over { RULE } else { PANEL },6.0)
-        if k == s.mix.row && (s.mix.query != "" || k > 0u64) { outline(mut p,b,MINT,6.0,1.5) }
+        row_fill(mut p,b,on,MINT,over)
+        if k == s.mix.row && (s.mix.query != "" || k > 0u64) && s.sh.nav.kind == 0u32 { focus_ring(mut p,inset(b,1.0),MINT) }
         fill(mut p,r(b.x+9.0,b.y+8.0,4.0,15.0),color(t.color),2.0)
         text(mut p,r(b.x+20.0,b.y,28.0,b.h),"${found[k]+1}",MUTED,12.0)
         text(mut p,r(b.x+48.0,b.y,b.w-86.0,b.h),t.name,WHITE,12.5,2)
-        if on { mix_check(mut p,b.x+b.w-18.0,b.y+15.5,MINT) } else if pop == MO_GROUP { outline(mut p,r(b.x+b.w-25.0,b.y+8.5,14.0,14.0),MUTED,4.0) }
+        if pop == MO_GROUP {
+            let check = pixels(r(b.x+b.w-26.0,b.y+7.5,16.0,16.0))
+            if on { fill(mut p,check,MINT,4.0); mix_check(mut p,check.x+8.0,check.y+8.0,BG) }
+            else { outline(mut p,check,if over { WHITE } else { MUTED },4.0) }
+        } else if on { mix_check(mut p,b.x+b.w-18.0,b.y+15.5,MINT) }
     }
     if limit > 0.0 {
-        let tall = maxf(28.0,list.h*list.h/(list.h+limit))
-        fill(mut p,r(list.x+list.w-4.0,list.y+(list.h-tall)*off/limit,4.0,tall),0x74747f,2.0)
+        scroll_side(mut p,list,off,limit)
     }
     p.clip = keep
 }
@@ -513,7 +519,7 @@ fn mix_channel(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let i = mix_find(s,s.mix.arg)
     if i == s.song.tracks.len() { text(mut p,a,"This channel was removed",DIM,12.5,0,1); return }
     let t = s.song.tracks[i]
-    mix_field_box(mut p,r(a.x,a.y,a.w-76.0,31.0),s.mix.name,"Channel name")
+    mix_field_box(mut p,s,r(a.x,a.y,a.w-76.0,31.0),s.mix.name,"Channel name")
     mix_chip(mut p,mut h,r(a.x+a.w-70.0,a.y,70.0,31.0),"Rename",MA_CREATE,0u64,0u64,true,color(t.color))
     let step = (a.w+4.0)/10.0
     for n in 0u64..10u64 {

@@ -753,7 +753,7 @@ fn files_key(mut s: Studio, a: ui.Rect, e: Input) {
         return
     }
     if s.files.ask != FILES_ASK_NONE || s.files.op != FILES_Q_NONE { return }
-    if e.key == ENTER { if !e.repeat { files_commit(mut s) }; return }
+    if e.key == ENTER || e.key == 32u32 && s.files.keys && s.files.focus == FILES_A_ROW { if !e.repeat { files_commit(mut s) }; return }
     let list = files_is_list(s.files.mode)
     if list && (e.key == UP_KEY || e.key == DOWN_KEY) {
         let n = s.files.shown.len()

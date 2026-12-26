@@ -10,7 +10,9 @@ It does not need a browser, a server you start yourself or an agent.
 Press **Space** to play or pause. **Home** rewinds. **Ctrl+P** finds a
 command, a track name or a position: try `3.2` for the second beat of bar 3.
 Click a track to focus it. **Ctrl+1–5** opens the clip editor, mixer, sound,
-automation or history. **Tab** cycles through them. Drag the horizontal
+automation or history. **Tab** and **Shift+Tab** move focus between controls.
+**Enter** or **Space** activates the focused button. **Esc** closes a popover
+or leaves keyboard focus. Drag the horizontal
 divider to give one side more space.
 
 Scroll over clips to move in time or over names to move through tracks.

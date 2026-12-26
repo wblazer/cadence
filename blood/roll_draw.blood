@@ -3,10 +3,20 @@ namespace cadence
 fn roll_tint(s: Studio, v: RollView) -> u32 { color(s.song.tracks[v.t].color) }
 
 fn roll_paint_buttons(mut p: Paint, list: Vec<RollButton>, tint: u32) {
+    let menu = list.len() > 0u64 && list[0].id == 0u32
+    if menu { focus_scope(mut p,7) }
     for b in list {
+        if b.id != 0u32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }
         if b.id == 0u32 {
-            fill(mut p,r(b.a.x - 1.0,b.a.y - 1.0,b.a.w + 2.0,b.a.h + 2.0),RULE,8.0)
-            fill(mut p,b.a,0x24242b,7.0)
+            card(mut p,b.a,8.0)
+        } else if menu {
+            row_fill(mut p,b.a,b.on,tint,hot(p,b.a))
+            text(mut p,pixels(b.a),b.label,if b.on { tint } else { LABEL },12.0,if b.on { 2 } else { 1 },1)
+        } else if b.select {
+            select_face(mut p,b.a,b.label,tint,b.on)
+        } else if b.id >= 1u32 && b.id <= 3u32 {
+            if b.id == 1u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w*3.0,b.a.h)) }
+            segment_cell(mut p,b.a,b.label,b.on,tint)
         } else { button(mut p,b.a,b.label,b.on,tint) }
     }
 }
@@ -248,7 +258,7 @@ fn draw_roll_bar(mut p: Paint, a: ui.Rect, start: f32, span: f32, length: f32, h
     fill(mut p,a,0x1a1a1f)
     if span >= length - 0.0001 { return }
     let (thumb,_) = roll_thumb(a,start,span,length)
-    fill(mut p,thumb,if held || hot(p,a) { 0x777783 } else { 0x4c4c57 },3.0)
+    scroll_mark(mut p,thumb,held)
 }
 
 fn draw_roll_lane(mut p: Paint, s: Studio, v: RollView, tint: u32) {
@@ -257,7 +267,10 @@ fn draw_roll_lane(mut p: Paint, s: Studio, v: RollView, tint: u32) {
     fill(mut p,r(v.tabs.x,v.tabs.y,v.tabs.w,if split || s.roll.g.kind == ROLL_SPLIT { 2.0 } else { 1.0 }),if split { tint } else { RULE })
     let tabs = roll_tabs(s,v)
     for b in tabs {
-        if b.id < 30u32 || b.id >= 34u32 { button(mut p,b.a,b.label,b.on,tint) } else { button(mut p,b.a,b.label,b.on,LILAC) }
+        add_stop(mut p,b.a,STOP_ROLL,b.id)
+        if b.id == 20u32 { segment_track(mut p,r(b.a.x,b.a.y,b.a.w*6.0,b.a.h)) }
+        if b.id <= 25u32 { segment_cell(mut p,b.a,b.label,b.on,tint) }
+        else { button(mut p,b.a,b.label,b.on,if b.id < 34u32 { LILAC } else { tint }) }
         if b.id > 20u32 && b.id < 26u32 && roll_lane_used(s,v,b.id - 20u32) { circle(mut p,b.a.x + b.a.w - 5.0,b.a.y + 5.0,2.0,tint) }
     }
     if v.lane.h < 8.0 { return }

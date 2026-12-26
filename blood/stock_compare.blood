@@ -102,10 +102,7 @@ fn compare_act(mut s: Studio, n: u64) {
 
 fn compare_button(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, n: u64, enabled: bool, on: bool, c: u32) {
     if enabled { mix_chip(mut p,mut h,a,label,MA_COMPARE,0u64,n,on,c) }
-    else {
-        fill(mut p,a,blend(BG,RAISED,0.5),5.0)
-        text(mut p,a,label,MUTED,12.0,2,1)
-    }
+    else { button(mut p,a,label,false,c,false) }
 }
 
 fn compare_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {

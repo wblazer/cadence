@@ -201,8 +201,7 @@ fn draw_header(mut p: Paint, s: Studio, l: Layout, i: u64, y: f32, focus: bool, 
 }
 
 fn switch(mut p: Paint, a: ui.Rect, label: str, on: bool, c: u32, id: u32, tip: str, arg: u64) {
-    fill(mut p,a,if on { c } else if hot(p,a) { 0x4a4a55 } else { 0x34343d },5.0)
-    text(mut p,a,label,if on { 0x1d1b18 } else { 0xc9c8d1 },11.5,2,1)
+    toggle_face(mut p,a,label,on,c)
     hit(mut p,a,id,tip,arg)
 }
 
@@ -482,7 +481,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         let h = maxf(24.0,a.h*a.h/all)
         let y = a.y+(a.h-h)*s.sh.scroll/(all-a.h)
         let bar = r(s.width-9.0,y,6.0,h)
-        fill(mut p,bar,if hot(p,r(s.width-11.0,y,11.0,h)) || d.kind == D_SCROLL { 0x85849a } else { 0x4d4d59 },3.0)
+        scroll_mark(mut p,bar,d.kind == D_SCROLL)
         hit(mut p,r(s.width-11.0,a.y,11.0,a.h),A_SCROLL,"Drag to scroll tracks")
     }
     draw_headers(mut p,s,l)

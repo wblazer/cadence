@@ -269,16 +269,14 @@ pub fn mix_chip(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, act: u
 
 pub fn mix_icon(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, act: u32, id: u64, n: u64) -> u32 {
     let over = mix_target(p,mut h,a,act,id,n)
-    fill(mut p,a,if over { RULE } else { RAISED },5.0)
+    control_face(mut p,a)
     if over { WHITE } else { DIM }
 }
 
 /// A chooser: a label, its current value and a chevron.
 pub fn mix_selector(mut p: Paint, mut h: Vec<MixHit>, a: ui.Rect, label: str, c: u32, pop: u32, n: u64 = 0, id: u64 = 0) {
-    let over = mix_target(p,mut h,a,MA_POP,id,(pop.to_u64() << 32) | n)
-    fill(mut p,a,if over { RULE } else { RAISED },5.0)
-    text(mut p,r(a.x+9.0,a.y,a.w-29.0,a.h),label,c,12.0,2)
-    mix_chevron(mut p,a.x+a.w-13.0,a.y+a.h*0.5,if over { WHITE } else { DIM })
+    let _ = mix_target(p,mut h,a,MA_POP,id,(pop.to_u64() << 32) | n)
+    select_face(mut p,a,label,c)
 }
 
 /// Shown value, its color and whether automation is driving it.
@@ -363,6 +361,7 @@ pub fn draw_mix(mut p: Paint, s: Studio, a: ui.Rect) {
     let mx = p.mx
     if mix_modal(s) { p.mx = -9999.0 }
     mix_collect(mut p,mut h,s,a)
+    mix_stops(mut p,h,a)
     p.mx = mx
 }
 
@@ -376,6 +375,7 @@ pub fn draw_mix_modal(mut p: Paint, s: Studio, window: ui.Rect) {
     p.overlay = true
     p.clip = window
     mix_popover(mut p,mut h,s,window)
+    mix_stops(mut p,h,mix_pop_rect(s,window))
     p.clip = keep
     p.overlay = over
 }
@@ -715,7 +715,7 @@ pub fn mix_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     }
     if e.kind == KEY { return if mix_modal(s) { mix_pop_key(mut s,e) } else { mix_key(mut s,a,e) } }
     if e.kind == KEY_UP {
-        if e.key == 32u32 && s.mix.drag && s.mix.hit.act == MA_LISTEN { mix_drop(mut s); return true }
+        if (e.key == 32u32 || e.key == ENTER) && s.mix.drag && (s.mix.hit.act == MA_LISTEN || s.mix.hit.act == MA_HOLD) { mix_drop(mut s); return true }
         return false
     }
     if e.kind == WHEEL {

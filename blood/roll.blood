@@ -147,7 +147,7 @@ pub struct RollView {
     at: Vec<f32>
 }
 
-pub struct RollButton { id: u32, a: ui.Rect, label: str, on: bool = false }
+pub struct RollButton { id: u32, a: ui.Rect, label: str, on: bool = false, select: bool = false }
 
 @derive(Copy)
 pub struct RollTick { beat: f32, bar: u64, first: bool }

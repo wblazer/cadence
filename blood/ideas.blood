@@ -217,21 +217,8 @@ pub fn ideas_rect(s: Studio, l: Layout) -> ui.Rect {
     r(s.width-w-8.0,l.top.h+8.0,w,h)
 }
 
-fn segment(mut p: Paint, a: ui.Rect, labels: [str], on: u64, id: u32, tip: str) {
-    fill(mut p,a,0x17171c,7.0)
-    let n = labels.len()
-    let w = a.w/n.to_f32()
-    for i in 0u64..n {
-        let box = r(a.x+i.to_f32()*w+2.0,a.y+2.0,w-4.0,a.h-4.0)
-        if i == on { fill(mut p,box,0x44404c,5.0) } else if hot(p,box) { fill(mut p,box,0x2b2b33,5.0) }
-        text(mut p,box,labels[i],if i == on { WHITE } else { DIM },12.5,if i == on { 2 } else { 1 },1)
-        hit(mut p,box,id,tip,i)
-    }
-}
-
 fn primary(mut p: Paint, a: ui.Rect, label: str, id: u32, tip: str, arg: u64 = 0) {
-    fill(mut p,a,if hot(p,a) { 0xffae88 } else { PEACH },7.0)
-    text(mut p,a,label,0x251a17,13.5,2,1)
+    action_face(mut p,a,label)
     hit(mut p,a,id,tip,arg)
 }
 

@@ -32,6 +32,8 @@ priv const FILES_K_BOX: u32 = 1
 priv const FILES_K_BUTTON: u32 = 2
 priv const FILES_K_MAIN: u32 = 3
 priv const FILES_K_CHOICE: u32 = 4
+priv const FILES_K_SEGMENT: u32 = 20
+priv const FILES_K_TRACK: u32 = 21
 priv const FILES_K_FIELD: u32 = 5
 priv const FILES_K_ROW: u32 = 6
 priv const FILES_K_CARD: u32 = 7
@@ -349,15 +351,15 @@ fn files_browser(s: Studio, a: ui.Rect, p: ui.Rect, mut o: Vec<FilesItem>) {
 
 fn files_choices(mut o: Vec<FilesItem>, x: f32, y: f32, w: f32, act: u32, on: u64, off: bool, names: Vec<str>) {
     let n = names.len().to_f32()
-    let gap: f32 = if w < 190.0 { 3.0 } else { 6.0 }
+    o.push(FilesItem { kind: FILES_K_TRACK, r: r(x,y,w,34.0) })
     let extra: f32 = if act == FILES_A_TAIL && names.len() == 3u64 && w < 190.0 { 22.0 } else { 0.0 }
     let first: f32 = if act == FILES_A_RATE && names.len() == 3u64 && w < 150.0 { 12.0 } else { 0.0 }
-    let each = (w - gap * (n - 1.0) - extra - first) / n
+    let each = (w - extra - first) / n
     for i in 0..names.len() {
         let arg = if act == FILES_A_FORMAT { [0u64,1u64,4u64,2u64,3u64][i] } else { i }
         let width = if i == 0 { each+first } else if i+1 == names.len() { each+extra } else { each }
-        let left = x+i.to_f32()*(each+gap)+(if i == 0 { 0.0 } else { first })
-        files_press(mut o, r(left, y, width, 34.0), act, arg, names[i], FILES_K_CHOICE, on == arg, off)
+        let left = x+i.to_f32()*each+(if i == 0 { 0.0 } else { first })
+        files_press(mut o, pixels(r(left,y,width,34.0)), act, arg, names[i], FILES_K_SEGMENT, on == arg, off)
     }
 }
 
@@ -660,8 +662,7 @@ pub fn files_shift(f: Files, a: ui.Rect, i: u64) -> f32 {
 
 fn files_draw_field(mut p: Paint, f: Files, i: FilesItem, now: u64) {
     let focus = f.focus == FILES_A_FIELD && f.focus_arg == i.arg
-    fill(mut p, i.r, BG, 7.0)
-    outline(mut p, i.r, if focus { MINT } else if hot(p, i.r) { MUTED } else { RULE }, 7.0, if focus { 1.5 } else { 1.0 })
+    field_face(mut p,i.r,focus && !i.off)
     if i.arg >= f.fields.len() { return }
     let one = f.fields[i.arg]
     let saved = p.clip
@@ -670,12 +671,12 @@ fn files_draw_field(mut p: Paint, f: Files, i: FilesItem, now: u64) {
     if focus && one.caret != one.mark {
         let from = minf(f.caret_x, f.mark_x)
         let to = maxf(f.caret_x, f.mark_x)
-        fill(mut p, r(x + from, i.r.y + 8.0, to - from, i.r.h - 16.0), 0x3d5f58, 3.0)
+        fill(mut p, r(x + from, i.r.y + 6.0, to - from, i.r.h - 12.0), blend(WELL,PEACH,0.32), 3.0)
     }
     if one.text.is_empty() { text(mut p, r(x, i.r.y, i.r.w, i.r.h), i.note, MUTED, 14.0) }
     else { text(mut p, r(x, i.r.y, 8000.0, i.r.h), one.text, if i.off { MUTED } else { WHITE }, 14.0) }
     if focus && !i.off && now / 530000000 % 2 == 0 {
-        fill(mut p, r(x + f.caret_x, i.r.y + 9.0, 1.5, i.r.h - 18.0), MINT)
+        fill(mut p, r(std.f32.round(x + f.caret_x), i.r.y + 7.0, 1.5, i.r.h - 14.0), PEACH)
     }
     p.clip = saved
 }
@@ -713,9 +714,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
     let box = files_panel(s, a)
     let whole = p.clip
     alpha_fill(mut p, a, 0x0b0b0e, 0.55)
-    fill(mut p, r(box.x - 1.0, box.y + 3.0, box.w + 2.0, box.h + 4.0), 0x0d0d11, 14.0)
-    fill(mut p, box, PANEL, 13.0)
-    outline(mut p, box, RULE, 13.0)
+    card(mut p,box,12.0)
     if f.ask == 0 && files_is_list(f.mode) && !files_narrow(s, a) { fill(mut p, r(box.x + 200.0, box.y + 64.0, 1.0, box.h - 140.0), RULE) }
     let list = files_list_rect(s, a)
     for i in files_items(s, a) {
@@ -726,24 +725,21 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         else if i.kind == FILES_K_BOX { fill(mut p, i.r, i.c, i.size) }
         else if i.kind == FILES_K_FIELD { files_draw_field(mut p, f, i, s.now) }
         else if i.kind == FILES_K_CROSS {
-            if over || focus { fill(mut p, i.r, RAISED, 7.0) }
+            if over || focus { control_face(mut p,i.r) }
             let x = i.r.x + 17.0
             let y = i.r.y + 17.0
             let c = if over { WHITE } else { DIM }
             line(mut p, x - 5.0, y - 5.0, x + 5.0, y + 5.0, c, 1.7)
             line(mut p, x - 5.0, y + 5.0, x + 5.0, y - 5.0, c, 1.7)
         }
-        else if i.kind == FILES_K_MAIN {
-            fill(mut p, i.r, if i.off { RAISED } else if over { blend(i.c, WHITE, 0.16) } else { i.c }, 7.0)
-            text(mut p, i.r, i.label, if i.off { MUTED } else { BG }, i.size, 2, 1)
-        }
+        else if i.kind == FILES_K_MAIN { action_face(mut p,i.r,i.label,i.c,!i.off) }
+        else if i.kind == FILES_K_TRACK { segment_track(mut p,i.r) }
+        else if i.kind == FILES_K_SEGMENT { segment_cell(mut p,i.r,i.label,i.on,i.c,!i.off) }
         else if i.kind == FILES_K_BUTTON || i.kind == FILES_K_CHOICE {
-            let c = if i.on { blend(PANEL, i.c, if over { 0.3 } else { 0.2 }) } else if over { RULE } else { RAISED }
-            fill(mut p, i.r, c, 7.0)
-            text(mut p, r(i.r.x + 4.0, i.r.y, i.r.w - 8.0, i.r.h), i.label, if i.off { MUTED } else if i.on { i.c } else if over && i.c == RED { RED } else { WHITE }, i.size, 2, 1)
+            button(mut p,i.r,i.label,i.on,i.c,!i.off)
         }
         else if i.kind == FILES_K_PLACE {
-            if i.on || over { fill(mut p, i.r, if i.on { blend(PANEL, PEACH, 0.17) } else { RAISED }, 7.0) }
+            row_fill(mut p,i.r,i.on,PEACH,over)
             text(mut p, r(i.r.x + 12.0, i.r.y, i.r.w - 16.0, i.r.h), i.label, if i.on { PEACH } else if over { WHITE } else { DIM }, 13.0, 2)
         }
         else if i.kind == FILES_K_CODE {
@@ -753,7 +749,8 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         }
         else {
             let inner = r(i.r.x + 2.0, i.r.y + 2.0, i.r.w - 4.0, i.r.h - 4.0)
-            if i.on || over { fill(mut p, inner, if i.on { blend(PANEL, MINT, 0.17) } else { RAISED }, 7.0) }
+            row_fill(mut p,inner,i.on,MINT,over)
+            if focus { focus_ring(mut p,inner,MINT) }
             if i.kind == FILES_K_CARD {
                 files_draw_cover(mut p, r(inner.x + 8.0, inner.y + 9.0, 52.0, 52.0), i.c.to_u64())
                 if i.size_note == "Mix" {
@@ -772,7 +769,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
                 text(mut p, r(inner.x, inner.y, inner.w - 12.0, inner.h), i.note, DIM, 12.0, 0, 2)
             }
         }
-        if focus && i.kind != FILES_K_ROW && i.kind != FILES_K_CARD { outline(mut p, r(i.r.x - 2.0, i.r.y - 2.0, i.r.w + 4.0, i.r.h + 4.0), MINT, 9.0, 1.5) }
+        if focus && !i.off && i.kind != FILES_K_ROW && i.kind != FILES_K_CARD { focus_ring(mut p,i.r) }
     }
     if f.ask == 0 && (files_is_list(f.mode) || f.mode == "link_score" && files_linked(s)) {
         let (cols, tall) = files_grid(s, list)
@@ -780,8 +777,7 @@ pub fn draw_files(mut p: Paint, s: Studio, a: ui.Rect) {
         let all = ((n + cols - 1) / cols).to_f32() * tall + files_inset(s)
         if all > list.h {
             p.clip = whole
-            let h = maxf(28.0, list.h * list.h / all)
-            fill(mut p, r(list.x + list.w - 4.0, list.y + (list.h - h) * clamp(f.scroll / (all - list.h), 0.0, 1.0), 4.0, h), MUTED, 2.0)
+            scroll_side(mut p,list,f.scroll,all-list.h)
         }
     }
     p.clip = whole

@@ -64,6 +64,7 @@ pub struct Circuit {
 
 @derive(Copy)
 pub struct GridHit {
+    side: bool = false
     a: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     act: u32 = 0
     jack: GridJack = GridJack {}

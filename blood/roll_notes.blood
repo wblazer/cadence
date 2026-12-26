@@ -426,22 +426,22 @@ fn roll_tools(s: Studio, v: RollView) -> Vec<RollButton> {
     let y = v.bar.y + 5.0
     let x = v.bar.x + 8.0
     let tight = v.bar.w < 720.0
-    let w: f32 = if tight { 46.0 } else { 54.0 }
+    let w: f32 = if tight { 48.0 } else { 56.0 }
     out.push(RollButton { id: 1, a: r(x,y,w,26.0), label: "Draw", on: s.roll.tool == 0u32 })
-    out.push(RollButton { id: 2, a: r(x + w + 3.0,y,w,26.0), label: "Select", on: s.roll.tool == 1u32 })
-    out.push(RollButton { id: 3, a: r(x + (w + 3.0) * 2.0,y,w,26.0), label: "Erase", on: s.roll.tool == 2u32 })
-    x += (w + 3.0) * 3.0 + 8.0
-    out.push(RollButton { id: 4, a: r(x,y,66.0,26.0), label: "${roll_grid_name(s.grid)} ▾", on: s.roll.menu == 1u32 })
+    out.push(RollButton { id: 2, a: r(x+w,y,w,26.0), label: "Select", on: s.roll.tool == 1u32 })
+    out.push(RollButton { id: 3, a: r(x+w*2.0,y,w,26.0), label: "Erase", on: s.roll.tool == 2u32 })
+    x += w*3.0+11.0
+    out.push(RollButton { select: true, id: 4, a: r(x,y,66.0,26.0), label: roll_grid_name(s.grid), on: s.roll.menu == 1u32 })
     x += 70.0
     if v.kit {
         out.push(RollButton { id: 7, a: r(x,y,58.0,26.0), label: "Steps", on: s.roll.steps })
         x += 62.0
     } else {
-        let key = if s.roll.scale == 0u32 { "Scale ▾" } else { "${roll_root(s.roll.root)} ${if s.roll.minor { "min" } else { "maj" }} ▾" }
-        out.push(RollButton { id: 5, a: r(x,y,78.0,26.0), label: move key, on: s.roll.scale > 0u32 || s.roll.menu == 2u32 })
+        let key = if s.roll.scale == 0u32 { "Scale" } else { "${roll_root(s.roll.root)} ${if s.roll.minor { "min" } else { "maj" }}" }
+        out.push(RollButton { select: true, id: 5, a: r(x,y,78.0,26.0), label: move key, on: s.roll.scale > 0u32 || s.roll.menu == 2u32 })
         x += 82.0
     }
-    out.push(RollButton { id: 6, a: r(x,y,62.0,26.0), label: "Edit ▾", on: s.roll.menu == 3u32 })
+    out.push(RollButton { select: true, id: 6, a: r(x,y,62.0,26.0), label: "Edit", on: s.roll.menu == 3u32 })
     let right = v.bar.x + v.bar.w - 8.0
     if v.bar.w >= 560.0 {
         out.push(RollButton { id: 12, a: r(right - 26.0,y,26.0,26.0), label: "+" })
@@ -465,9 +465,9 @@ fn roll_tabs(s: Studio, v: RollView) -> Vec<RollButton> {
             4 => if wide { "Brightness" } else { "Bright" }
             _ => if wide { "Pressure" } else { "Press" }
         }
-        let w: f32 = if wide { 82.0 } else { 54.0 }
+        let w: f32 = if wide { 84.0 } else { 56.0 }
         out.push(RollButton { id: 20u32 + i.to_u32(), a: r(x,v.tabs.y + 3.0,w,22.0), label: label, on: s.roll.lane == i.to_u32() })
-        x += w + 2.0
+        x += w
     }
     if s.roll.lane > 0u32 {
         out.append_move(roll_brushes(s,r(x + 6.0,v.tabs.y + 3.0,v.tabs.x + v.tabs.w - x - 14.0,22.0),s.roll.brush))

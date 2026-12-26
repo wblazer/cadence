@@ -144,6 +144,7 @@ fn draw_roll_deck(mut p: Paint, s: Studio, v: RollWave, tint: u32) {
     let right = v.deck.x + v.deck.w - 8.0
     let row = v.deck.y
     for b in list {
+        if b.id != 0xffffu32 { add_stop(mut p,b.a,STOP_ROLL,b.id) }
         if b.id == 0xffffu32 {
             fill(mut p,b.a,BG,4.0)
             text(mut p,b.a,b.label,WHITE,12.5,2,1)

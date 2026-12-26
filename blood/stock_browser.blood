@@ -66,12 +66,6 @@ fn shelf_key(mut s: Studio, e: Input) {
     shelf_filter(mut s)
 }
 
-fn shelf_thumb(mut p: Paint, a: ui.Rect, offset: f32, limit: f32) {
-    if limit <= 0.0 { return }
-    let tall = maxf(24.0,a.h*a.h/(a.h+limit))
-    fill(mut p,r(a.x+a.w-3.0,a.y+(a.h-tall)*offset/limit,3.0,tall),0x72727c,2.0)
-}
-
 fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let q = shelf_plan(s,a)
     let pop = s.mix.pop
@@ -87,15 +81,22 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     let choices = chain && has
     let bar = r(a.x+a.w-group,if q.stacked { a.y+37.0 } else { a.y },group,31.0)
     let sw = if q.stacked { a.w } else { a.w-group-10.0 }
-    mix_field_box(mut p,r(a.x,a.y,sw,31.0),s.mix.query,if mine { "Find a saved chain" } else if chain { "Find a chain or processor" } else if fx { "Find an effect" } else { "Find a sound or style" })
-    let w = (bar.w+4.0)/(pages.len()+(if choices { 2u64 } else { 0u64 })).to_f32()
+    mix_field_box(mut p,s,r(a.x,a.y,sw,31.0),s.mix.query,if mine { "Find a saved chain" } else if chain { "Find a chain or processor" } else if fx { "Find an effect" } else { "Find a sound or style" })
+    let w = bar.w/(pages.len()+(if choices { 2u64 } else { 0u64 })).to_f32()
+    segment_track(mut p,r(bar.x,bar.y,w*pages.len().to_f32(),bar.h))
     for i in 0u64..pages.len() {
         let label = match pages[i] { 1 => "Presets", 2 => "Instruments", 8 => "Effects", 12 => "100% wet · Send −12 dB", 18 => "Chains", 22 => "My chains", _ => "Saved" }
-        mix_chip(mut p,mut h,r(bar.x+i.to_f32()*w,bar.y,w-4.0,bar.h),label,MA_SHELF,0u64,pages[i].to_u64(),pop == pages[i],if fx { MINT } else { PEACH })
+        let b = pixels(r(bar.x+i.to_f32()*w,bar.y,w,bar.h))
+        let _ = mix_target(p,mut h,b,MA_SHELF,0u64,pages[i].to_u64())
+        segment_cell(mut p,b,label,pop == pages[i],if fx { MINT } else { PEACH })
     }
     if choices {
+        let x = bar.x+bar.w-2.0*w+4.0
+        segment_track(mut p,r(x,bar.y,2.0*w-4.0,bar.h))
         for n in 0u64..2u64 {
-            mix_chip(mut p,mut h,r(bar.x+(2+n).to_f32()*w,bar.y,w-4.0,bar.h),if n == 0u64 { "Replace" } else { "Append" },MA_APPEND,0u64,n,s.mix.shelf.append == (n == 1u64),LILAC)
+            let b = pixels(r(x+n.to_f32()*(w-2.0),bar.y,w-2.0,bar.h))
+            let _ = mix_target(p,mut h,b,MA_APPEND,0u64,n)
+            segment_cell(mut p,b,if n == 0u64 { "Replace" } else { "Append" },s.mix.shelf.append == (n == 1u64),LILAC)
         }
     }
     let keep = p.clip
@@ -108,10 +109,10 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
             let lit = mix_target(p,mut h,b,MA_CATEGORY,0u64,k)
             let on = k == s.mix.shelf.filter
             let c = if fx { MINT } else { PEACH }
-            if lit || on { fill(mut p,b,if on { blend(PANEL,c,0.16) } else { RULE },5.0) }
+            row_fill(mut p,b,on,c,lit)
             text(mut p,r(b.x+9.0,b.y,b.w-16.0,b.h),s.mix.shelf.groups[k],if on { c } else if lit { WHITE } else { DIM },12.5,2)
         }
-        shelf_thumb(mut p,q.rail,offset,q.rail_limit)
+        scroll_side(mut p,q.rail,offset,q.rail_limit)
         p.clip = keep
     }
     let list = q.list
@@ -131,8 +132,9 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
         let lit = mix_target(p,mut h,b,MA_PICK,0u64,n)
         let held = s.mix.drag && s.mix.hit.act == MA_LISTEN && s.mix.hit.n == n
         let tint = row.tint
-        fill(mut p,b,if lit { RULE } else if held || on { blend(PANEL,tint,0.14) } else { PANEL },6.0)
-        if n == s.mix.row { outline(mut p,b,blend(PANEL,tint,0.65),6.0,1.4) }
+        fill(mut p,b,PANEL,6.0)
+        row_fill(mut p,b,held || on,tint,lit)
+        if n == s.mix.row && s.sh.nav.kind == 0u32 { focus_ring(mut p,inset(b,1.0),tint) }
         let x = b.x+11.0
         if can_hear {
             let ear = r(b.x+5.0,b.y+5.0,32.0,b.h-10.0)
@@ -151,7 +153,7 @@ fn shelf_draw(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     if count == 0u64 {
         text(mut p,list,if mine && s.mix.my_chains.len() == 0u64 { "No saved chains" } else if pop == MO_SAVED && s.mix.patches.len() == 0u64 { "No saved sounds" } else { "No matches" },DIM,13.0,0,1)
     }
-    shelf_thumb(mut p,list,offset,q.limit)
+    scroll_side(mut p,list,offset,q.limit)
     p.clip = keep
     let foot = r(a.x,a.y+a.h-24.0,a.w,24.0)
     if pop == MO_SAVED {

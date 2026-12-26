@@ -58,6 +58,10 @@ pub struct Shell {
     panel_open: bool = true
     follow: bool = true
     drag: Drag = Drag {}
+    down_x: f32 = -1.0
+    down_y: f32 = -1.0
+    nav: FocusStop = FocusStop {}
+    palette_keys: bool = false
     marked: Vec<u64> = []
     copied: Vec<u64> = []
     cutting: bool = false
@@ -249,10 +253,10 @@ pub const A_SOUND_PAGE: u32 = 213
 pub const A_SOUND_POP: u32 = 214
 pub const A_MONITOR: u32 = 216
 
-fn chip(mut p: Paint, a: ui.Rect, id: u32, name: u32, tip: str, c: u32 = 0xc9c8d1, on: bool = false, size: f32 = 16.0) {
-    let over = hot(p,a)
-    if on { fill(mut p,a,blend(BG,c,if over { 0.32 } else { 0.2 }),6.0) } else if over { fill(mut p,a,RAISED,6.0) }
-    icon(mut p,name,a.x+a.w*0.5,a.y+a.h*0.5,if on { c } else if over { WHITE } else { c },size)
+fn chip(mut p: Paint, a: ui.Rect, id: u32, name: u32, tip: str, c: u32 = 0xc9c8d1, on: bool = false, size: f32 = 16.0, enabled: bool = true) {
+    let over = enabled && hot(p,a)
+    if on || over { control_face(mut p,a,on,c) }
+    icon(mut p,name,a.x+a.w*0.5,a.y+a.h*0.5,if !enabled { 0x5b5a65 } else if over && !on { WHITE } else { c },size)
     hit(mut p,a,id,tip)
 }
 
@@ -320,8 +324,8 @@ fn draw_top(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     if shown[3] {
         chip(mut p,r(x,b,32.0,32.0),A_ADD,I_PLUS,"Add a track")
         chip(mut p,r(x+34.0,b,32.0,32.0),A_PALETTE,I_SEARCH,"Go to a bar, track or command · Ctrl+P")
-        chip(mut p,r(x+68.0,b,32.0,32.0),A_UNDO,I_UNDO,if s.song.undo == "" { "Nothing to undo" } else { "Undo ${s.song.undo} · Ctrl+Z" },if s.song.undo == "" { 0x5b5a65 } else { 0xc9c8d1 })
-        chip(mut p,r(x+102.0,b,32.0,32.0),A_REDO,I_REDO,if s.song.redo == "" { "Nothing to redo" } else { "Redo ${s.song.redo} · Ctrl+Shift+Z" },if s.song.redo == "" { 0x5b5a65 } else { 0xc9c8d1 })
+        chip(mut p,r(x+68.0,b,32.0,32.0),A_UNDO,I_UNDO,if s.song.undo == "" { "Nothing to undo" } else { "Undo ${s.song.undo} · Ctrl+Z" },0xc9c8d1,false,16.0,s.song.undo != "")
+        chip(mut p,r(x+102.0,b,32.0,32.0),A_REDO,I_REDO,if s.song.redo == "" { "Nothing to redo" } else { "Redo ${s.song.redo} · Ctrl+Shift+Z" },0xc9c8d1,false,16.0,s.song.redo != "")
         x += widths[3]
     }
     if shown[4] {
@@ -389,7 +393,7 @@ fn draw_top(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     let rx = a.w-12.0
     if shown[11] {
         let box = r(rx-88.0,cy-16.0,88.0,32.0)
-        fill(mut p,box,if hot(p,box) { RULE } else { RAISED },6.0)
+        control_face(mut p,box)
         icon(mut p,I_EXPORT,box.x+18.0,cy,WHITE,14.0)
         text(mut p,r(box.x+31.0,b,54.0,32.0),"Export",WHITE,13.0,2)
         hit(mut p,box,A_EXPORT,"Export audio, stems or MIDI · Ctrl+E")
@@ -470,7 +474,7 @@ fn draw_tabs(mut p: Paint, s: Studio, l: Layout) {
         if box.w > 40.0 { text(mut p,r(box.x+29.0,box.y,44.0,29.0),"Ideas",LILAC,13.0,2) }
         hit(mut p,box,A_IDEAS,"Write a part, try chords, or run a tool · I")
     }
-    chip(mut p,r(a.w-40.0,a.y+6.0,32.0,32.0),A_PANEL,I_PANEL,if s.sh.panel_open { "Hide the editor · Tab cycles editors" } else { "Show the editor" },if s.sh.panel_open { 0xaba9b4 } else { PEACH },false,14.0)
+    chip(mut p,r(a.w-40.0,a.y+6.0,32.0,32.0),A_PANEL,I_PANEL,if s.sh.panel_open { "Hide the editor" } else { "Show the editor" },if s.sh.panel_open { 0xaba9b4 } else { PEACH },false,14.0)
     hit(mut p,grab,A_SPLIT,"Drag to resize · double-click to reset")
 }
 
@@ -496,32 +500,41 @@ fn draw_status(mut p: Paint, s: Studio, l: Layout) {
     let tip = ""
     // A dialog explains itself; hints from what it covers would mislead.
     let i = if mix_modal(s) || s.modal != "" && s.sh.guard == "" { 0u64 } else { p.hits.len() }
-    while i > 0u64 {
+    while i > p.first_hit {
         i -= 1
-        if inside(p.hits[i].a,p.mx,p.my) { tip = p.hits[i].tip.clone(); break }
+        let f = s.sh.nav
+        if f.kind == STOP_SHELL && f.scope == p.scope {
+            if p.hits[i].id == f.id && p.hits[i].arg == f.arg { tip = p.hits[i].tip.clone(); break }
+        } else if inside(p.hits[i].a,p.mx,p.my) { tip = p.hits[i].tip.clone(); break }
     }
     let last = if s.song.last_edit == "" { "" } else if s.song.last_author == "agent" { "Agent · ${s.song.last_edit}" } else { s.song.last_edit.clone() }
-    let label = if note { s.notice.clone() } else if tip != "" { tip.clone() } else if s.hint != "" { s.hint.clone() } else if mix_modal(s) || s.shop.open || s.modal != "" { "" } else { last }
+    let label = if note { s.notice.clone() } else if tip != "" { tip.clone() } else if p.scope != 0u32 { "" } else if s.hint != "" { s.hint.clone() } else { last }
     let linked = s.song.score_path != ""
-    let right: f32 = if a.w >= 860.0 { if linked { 366.0 } else { 220.0 } } else if linked && a.w >= 380.0 { 224.0 } else if a.w >= 520.0 { 120.0 } else { 0.0 }
-    let c = if note { if s.error { RED } else { MINT } } else { DIM }
+    let right: f32 = if a.w >= 860.0 && linked { 376.0 } else if a.w >= 520.0 || linked && a.w >= 380.0 { 224.0 } else { 0.0 }
+    let c = if note { if s.error { RED } else { MINT } } else if tip != "" { LABEL } else { DIM }
     if note { circle(mut p,16.0,a.y+14.0,3.5,c) }
     text(mut p,r(if note { 26.0 } else { 14.0 },a.y,a.w-right-30.0,a.h),label,c,12.0,1)
     if right <= 0.0 { return }
     let x = a.w-12.0
     let help = r(x-54.0,a.y+3.0,54.0,a.h-5.0)
-    if hot(p,help) { fill(mut p,help,RAISED,5.0) }
+    row_fill(mut p,help,s.sh.help,PEACH,hot(p,help))
     text(mut p,help,"Help",if hot(p,help) { WHITE } else { DIM },12.0,1,1)
     hit(mut p,help,A_HELP,"Shortcuts and gestures · F1")
     x -= 62.0
     let audio = if !s.connected { "Offline" } else if s.live.silent { "Silent" } else if s.live.output == "connecting" { "Connecting…" } else if s.live.output == "released" { "Released" } else if s.live.output == "unavailable" { "No sound" } else if s.live.device != "" { s.live.device.clone() } else { "Audio" }
     let bad = !s.connected || s.live.output == "unavailable"
-    let aw = minf(tw(audio,12.0)+16.0,130.0)
-    if a.w >= 860.0 || !linked && aw < 60.0 {
-        circle(mut p,x-aw+2.0,a.y+14.0,3.0,if bad { RED } else if s.live.silent || s.live.output == "released" { MUTED } else { MINT })
-        hit(mut p,r(x-aw-6.0,a.y,aw+10.0,a.h),A_DEV,if (s.live.problem ?? "") != "" { s.live.problem ?? "" } else { "Sound card, microphone and MIDI" })
-        text(mut p,r(x-aw+10.0,a.y,aw-8.0,a.h),audio,DIM,12.0,1)
-        x -= aw+12.0
+    let aw = minf(std.f32.round(tw(audio,12.0))+44.0,144.0)
+    if a.w >= 860.0 || !linked {
+        let box = r(x-aw,a.y+3.0,aw,a.h-5.0)
+        row_fill(mut p,box,s.dev.open,PEACH,hot(p,box))
+        let tint = if s.dev.open { PEACH } else if hot(p,box) { WHITE } else { DIM }
+        circle(mut p,box.x+10.0,a.y+14.0,3.0,if bad { RED } else if s.live.silent || s.live.output == "released" { MUTED } else { MINT })
+        hit(mut p,r(x-aw,a.y,aw,a.h),A_DEV,if (s.live.problem ?? "") != "" { s.live.problem ?? "" } else { "Sound card, microphone and MIDI" })
+        text(mut p,r(box.x+19.0,a.y,aw-39.0,a.h),audio,tint,12.0,1)
+        let dir: f32 = if s.dev.open { -1.0 } else { 1.0 }
+        line(mut p,x-15.0,a.y+14.0+dir*1.5,x-12.0,a.y+14.0-dir*1.5,tint,1.5)
+        line(mut p,x-12.0,a.y+14.0-dir*1.5,x-9.0,a.y+14.0+dir*1.5,tint,1.5)
+        x -= aw+8.0
     }
     if linked {
         let state = score_label(s.song)
@@ -535,6 +548,8 @@ fn draw_status(mut p: Paint, s: Studio, l: Layout) {
 
 fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     begin(mut p,s.width,s.height)
+    p.down_x = s.sh.down_x
+    p.down_y = s.sh.down_y
     p.mx = s.mx
     p.my = s.my
     let l = layout(s)
@@ -544,12 +559,16 @@ fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     // Under a popup nothing behind it should look pressable.
     let covered = popup || mix_modal(s) || s.sh.guard != ""
     let floating = !covered && (s.idea.open && inside(ideas_rect(s,l),s.mx,s.my) || s.dev.open && inside(devices_rect(s,l),s.mx,s.my) || keys_shown(s) && inside(keys_rect(s,l),s.mx,s.my))
-    if covered || floating { p.mx = -100.0; p.my = -100.0 }
+    if covered || floating || s.dev.open && !s.dev.midi.open { p.mx = -100.0; p.my = -100.0 }
     let grid = grid_shown(s)
+    p.group = 1
     if grid { grid_draw(mut p,s,grid_area(l)) } else { draw_arrange(mut p,s,l) }
     p.clip = whole
+    p.group = 0
     draw_top(mut p,s,l)
+    p.group = 2
     if !grid { draw_tabs(mut p,s,l) }
+    p.group = 3
     if l.panel.h > 0.0 && !grid {
         p.clip = l.panel
         fill(mut p,l.panel,BG)
@@ -571,27 +590,34 @@ fn draw(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     p.my = s.my
     // Overlay text always sits above overlay fills, so two cards may never share a spot.
     let menu_only = s.sh.menu.len() > 0u64 && s.modal == "" && s.sh.guard == "" && intersect(menu_rect(s),ideas_rect(s,l)).w*intersect(menu_rect(s),ideas_rect(s,l)).h <= 0.0
+    if s.idea.open || s.dev.open || s.live.take is .Some(_) { focus_scope(mut p,1) }
     if (!covered || menu_only) && !grid { draw_ideas(mut p,s,l) }
     if !covered && s.sh.menu.len() == 0u64 { draw_devices(mut p,s,l) }
-    if !covered && !s.dev.midi.open && !draw_mic(mut p,s,l) { draw_rescue(mut p,s,l) }
+    if !covered && !s.dev.open && !draw_mic(mut p,s,l) { draw_rescue(mut p,s,l) }
     p.mx = s.mx
     p.my = s.my
-    if !covered && !s.dev.midi.open && keys_shown(s) { draw_keys(mut p,s,l) }
+    if !covered && !s.dev.open && keys_shown(s) { focus_scope(mut p,2); draw_keys(mut p,s,l) }
+    if s.shop.open { focus_scope(mut p,3) }
     if s.modal == "" && s.sh.guard == "" { draw_shop(mut p,s) }
     if mix_modal(s) {
+        focus_scope(mut p,1000u32+s.mix.pop)
         p.overlay = true
         draw_mix_modal(mut p,s,whole)
         p.overlay = false
     }
+    if popup_open(s) { focus_scope(mut p,4) }
     if s.sh.guard == "" { draw_popups(mut p,s,l) }
     p.clip = whole
     if s.modal != "" && s.sh.guard == "" {
+        focus_scope(mut p,5)
         p.overlay = true
         if s.modal == "takes" { draw_takes(mut p,s,whole) } else { draw_files(mut p,s,whole) }
         p.overlay = false
     }
     p.clip = whole
-    if s.sh.guard != "" { draw_guard(mut p,s) }
+    if s.sh.guard != "" { focus_scope(mut p,6); draw_guard(mut p,s) }
     p.clip = whole
+    p.group = 4
     draw_status(mut p,s,l)
+    draw_focus(mut p,s)
 }

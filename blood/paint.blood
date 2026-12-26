@@ -19,7 +19,13 @@ pub struct Paint {
     picking: bool = false
     mx: f32 = 0.0
     my: f32 = 0.0
+    down_x: f32 = -1.0
+    down_y: f32 = -1.0
     hits: Vec<Hit> = []
+    stops: Vec<FocusStop> = []
+    scope: u32 = 0
+    first_hit: u64 = 0
+    group: u32 = 0
     inter: bool = false
     clip_at: ui.Rect = ui.Rect.new(-1.0,-1.0,0.0,0.0)
     clip_ix: u32 = 0
@@ -32,6 +38,10 @@ fn begin(mut p: Paint, w: f32, h: f32) {
     p.fb.clear()
     p.fb.text.clear()
     p.hits.clear()
+    p.stops.clear()
+    p.scope = 0
+    p.first_hit = 0
+    p.group = 0
     p.clip = r(0.0,0.0,w,h)
     p.clip_at = r(-1.0,-1.0,0.0,0.0)
     p.overlay = false
@@ -40,6 +50,7 @@ fn begin(mut p: Paint, w: f32, h: f32) {
 pub fn hit(mut p: Paint, a: ui.Rect, id: u32, tip: str = "", arg: u64 = 0) {
     let at = intersect(a,p.clip)
     if at.w > 0.0 && at.h > 0.0 { p.hits.push(Hit { a: at, id, arg, tip: tip.clone() }) }
+    if shell_stop(id) { add_stop(mut p,at,STOP_SHELL,id,arg) }
 }
 
 fn clip_index_of(mut p: Paint) -> u32 {
@@ -150,7 +161,7 @@ pub fn alpha_fill(mut p: Paint, a: ui.Rect, c: u32, alpha: f32, radius: f32 = 0.
 /// Raised overlay card with a soft shadow.
 pub fn card(mut p: Paint, a: ui.Rect, radius: f32 = 10.0) {
     let flags = if p.overlay { ui.engine.QUAD_OVERLAY } else { 0u32 }
-    p.fb.quads.push(ui.engine.quad(a,p.clip,0,flags,radius,1.0,ink(0x26262d),ink(0x44444e),26.0,10.0,0.5,1.0))
+    p.fb.quads.push(ui.engine.quad(pixels(a),p.clip,0,flags,radius,1.0,ink(0x24242b),ink(0x50505c),20.0,6.0,0.62,1.0))
 }
 
 /// Estimated label width, good enough to place neighbours without a host round trip.
@@ -180,13 +191,6 @@ pub fn text(mut p: Paint, a: ui.Rect, label: str, c: u32, size: f32 = 12.0, face
     let box = r(a.x,a.y+(a.h-h)*0.5,a.w,h)
     p.fb.runs.push(ui.engine.text_run(box, p.clip, off.to_u32(), label.len.to_u32(), size, slot, flags,
         (c >> 16).to_u8(), ((c >> 8) & 255).to_u8(), (c & 255).to_u8(), 255))
-}
-
-pub fn button(mut p: Paint, a: ui.Rect, label: str, on: bool = false, accent: u32 = PEACH) {
-    let over = hot(p,a)
-    let base = if on { blend(PANEL,accent,if over { 0.28 } else { 0.16 }) } else if over { RULE } else { RAISED }
-    fill(mut p,a,base,5.0)
-    text(mut p,r(a.x+3.0,a.y,a.w-6.0,a.h),label,if on { accent } else if over { WHITE } else { 0xd4d3db },12.0,1,1)
 }
 
 pub fn db(v: f32) -> str {

@@ -12,6 +12,7 @@ pub fn menu(mut s: Studio, x: f32, y: f32, move items: Vec<Item>) {
 }
 
 fn dismiss(mut s: Studio) {
+    s.sh.palette_keys = false
     s.sh.menu.clear()
     s.sh.tempo = false
     s.sh.palette = false
@@ -852,8 +853,18 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
         if id == A_METER_NUM { let b = bar_at(s.song,s.sh.tempo_beat); if up || b.numerator > 1u64 { set_meter(mut s,if up { b.numerator+1 } else { b.numerator-1 },b.denominator) } }
         return
     }
+    if s.dev.open && !s.dev.midi.open && !inside(devices_rect(s,l),e.x,e.y) { return }
     if s.dev.open && inside(devices_rect(s,l),e.x,e.y) {
         if s.dev.midi.open { midi_scroll(mut s,l,e.dy) }
+        else if s.dev.list != 0u64 && e.dy != 0.0 {
+            let (_,rows) = device_options(s,devices_rect(s,l))
+            let last = device_count(s)-rows
+            let up = e.dy < 0.0
+            if up && s.dev.first > 0u64 { s.dev.first -= 1 }
+            if !up && s.dev.first < last { s.dev.first += 1 }
+            s.dev.cursor = s.dev.first
+            s.dev.keys = false
+        }
         return
     }
     if id == A_MASTER {
@@ -938,18 +949,20 @@ fn key(mut s: Studio, l: Layout, e: Input) {
     if s.sh.palette {
         let list = results(s)
         if e.key == ESC { dismiss(mut s); return }
+        if e.key == TAB { s.sh.palette_keys = !s.sh.palette_keys && list.len() > 0u64; palette_reveal(mut s); return }
         if e.key == DOWN_KEY || e.key == UP_KEY {
+            s.sh.palette_keys = true
             if e.key == DOWN_KEY && s.sh.pick+1 < list.len() { s.sh.pick += 1 }
             if e.key == UP_KEY && s.sh.pick > 0u64 { s.sh.pick -= 1 }
             palette_reveal(mut s)
             return
         }
-        if e.key == ENTER {
+        if e.key == ENTER || e.key == 32u32 && s.sh.palette_keys {
             if s.sh.pick < list.len() { let id = list[s.sh.pick].id; let arg = list[s.sh.pick].arg; act(mut s,l,id,arg,0.0,0.0) }
             return
         }
         if e.ctrl && e.key == 118u32 { s.sh.clipboard = 1; return }
-        if field_key(mut s.sh.field,e) { palette_reset(mut s) }
+        if field_key(mut s.sh.field,e) { s.sh.palette_keys = false; palette_reset(mut s) }
         return
     }
     if s.sh.field.kind != F_NONE {
@@ -962,18 +975,22 @@ fn key(mut s: Studio, l: Layout, e: Input) {
     if s.sh.menu.len() > 0u64 {
         let n = s.sh.menu.len()
         if e.key == ESC { dismiss(mut s); return }
-        if e.key == DOWN_KEY || e.key == UP_KEY {
+        if e.key == DOWN_KEY || e.key == UP_KEY || e.key == TAB {
             let k = s.sh.pick
             for _ in 0u64..n {
-                k = if e.key == DOWN_KEY { if k >= n { 1u64 } else { k+1 } } else { if k <= 1u64 { n } else { k-1 } }
+                k = if e.key == DOWN_KEY || e.key == TAB && !e.shift { if k >= n { 1u64 } else { k+1 } } else { if k <= 1u64 { n } else { k-1 } }
                 if s.sh.menu[k-1].id != A_NONE { break }
             }
             s.sh.pick = k
         }
-        if e.key == ENTER && s.sh.pick > 0u64 { let id = s.sh.menu[s.sh.pick-1].id; let arg = s.sh.menu[s.sh.pick-1].arg; let mx = s.sh.menu_x; let my = s.sh.menu_y; act(mut s,l,id,arg,mx,my) }
+        if (e.key == ENTER || e.key == 32u32) && s.sh.pick > 0u64 && !e.repeat { let id = s.sh.menu[s.sh.pick-1].id; let arg = s.sh.menu[s.sh.pick-1].arg; let mx = s.sh.menu_x; let my = s.sh.menu_y; act(mut s,l,id,arg,mx,my) }
         return
     }
     if popup_open(s) { if e.key == ESC || e.key == ENTER || e.key == F1 { dismiss(mut s) }; return }
+    if s.dev.open && !s.dev.midi.open {
+        let press = if e.key == 32u32 && (s.dev.keys || s.dev.list != 0u64) { Input { key: ENTER, ..e } } else { e }
+        if device_key(mut s,press) { return }
+    }
     if s.sh.drag.kind != D_NONE && s.sh.drag.settle == 0u64 && e.key == ESC { drop_drag(mut s); return }
     if e.key == ESC && (s.idea.open || s.dev.open) { s.idea.open = false; s.dev.open = false; midi_close(mut s); return }
     if e.key == ESC && s.sh.cutting { s.sh.cutting = false; s.sh.copied.clear(); toast(mut s,"Cut cancelled"); return }
@@ -1000,7 +1017,8 @@ fn key(mut s: Studio, l: Layout, e: Input) {
         if e.key == 103u32 { act(mut s,l,A_GRID,if grid_shown(s) && s.circuit.effect { 1u64 } else { 0u64 },0.0,0.0); return }
     }
     if grid_shown(s) {
-        if e.key == 32u32 { if !e.repeat { act(mut s,l,A_PLAY,0,0.0,0.0) } } else if e.key == F1 { act(mut s,l,A_HELP,0,0.0,0.0) } else { let _ = grid_input(mut s,grid_area(l),e) }
+        if e.key == 32u32 && s.circuit.focus != 0u64 { if !e.repeat { let _ = grid_input(mut s,grid_area(l),Input { key: ENTER, ..e }) } }
+        else if e.key == 32u32 { if !e.repeat { act(mut s,l,A_PLAY,0,0.0,0.0) } } else if e.key == F1 { act(mut s,l,A_HELP,0,0.0,0.0) } else { let _ = grid_input(mut s,grid_area(l),e) }
         return
     }
     if !s.focus && jam_key(mut s,l,e) { return }
@@ -1009,10 +1027,6 @@ fn key(mut s: Studio, l: Layout, e: Input) {
         if e.key == 114u32 { act(mut s,l,A_RECORD,0,0.0,0.0); return }
     }
     if e.key == 32u32 && !e.repeat { act(mut s,l,A_PLAY,0,0.0,0.0); return }
-    if e.key == TAB {
-        if !s.sh.panel_open { s.sh.panel_open = true } else { tab_open(mut s,(s.tab+(if e.shift { 4u32 } else { 1u32 }))%5u32) }
-        return
-    }
     if e.key == F1 { act(mut s,l,A_HELP,0,0.0,0.0); return }
     if s.focus && s.sh.panel_open && l.panel.h > 0.0 && panel_input(mut s,l,e) { return }
     if e.ctrl {
@@ -1101,6 +1115,11 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
     let l = layout(s)
     let whole = r(0.0,0.0,s.width,s.height)
     if e.kind == MOVE || e.kind == DOWN || e.kind == UP || e.kind == WHEEL { s.mx = e.x; s.my = e.y }
+    if e.kind == DOWN && e.button == 0u32 { s.sh.down_x = e.x; s.sh.down_y = e.y }
+    if e.kind == UP || e.kind == CANCEL { s.sh.down_x = -1.0; s.sh.down_y = -1.0 }
+    if e.kind == CANCEL && !s.dev.midi.open { s.dev.open = false }
+    if e.kind == DOWN || e.kind == CANCEL { s.sh.nav = FocusStop {} }
+    if e.kind == KEY && focus_key(mut s,p,l,e) { return }
     if e.kind == VIEW { agent_view(mut s,l); return }
     if e.kind == KEY_UP && keys_input(mut s,e) { return }
     if s.sh.drag.kind == D_KEYS && (e.kind == UP || e.kind == KEY && e.key == ESC) {
@@ -1184,6 +1203,18 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
         if e.kind == UP { release(mut s,l,e); return }
         if e.kind == DOWN { return }
     }
+    if s.dev.open && !s.dev.midi.open && !popup_open(s) {
+        if e.kind == DOWN || e.kind == MOVE && (e.dx != 0.0 || e.dy != 0.0) { s.dev.keys = false }
+        if e.kind == MOVE { return }
+        if e.kind == DOWN {
+            if !inside(devices_rect(s,l),e.x,e.y) { s.dev.open = false; s.dev.list = 0; return }
+            if e.button != 0u32 { return }
+            if s.dev.list != 0u64 {
+                let (menu,_) = device_options(s,devices_rect(s,l))
+                if !inside(menu,e.x,e.y) { s.dev.list = 0; return }
+            }
+        }
+    }
     match e.kind {
         DOWN => {
             if d.settle != 0u64 { s.sh.drag = Drag {} }
@@ -1215,7 +1246,7 @@ pub fn input(mut s: Studio, p: Paint, e: Input) {
             if inside(side_rect(s,l),e.x,e.y) { let _ = mix_input(mut s,side_rect(s,l),e) } else { let _ = panel_input(mut s,l,e) }
         }
         WHEEL => wheel(mut s,p,l,e)
-        KEY => { if popup_open(s) || s.sh.field.kind != F_NONE || s.dev.midi.open && e.key == ESC || !keys_input(mut s,e) { key(mut s,l,e) } }
+        KEY => { if popup_open(s) || s.sh.field.kind != F_NONE || s.dev.open && e.key == ESC || !keys_input(mut s,e) { key(mut s,l,e) } }
         KEY_UP => { let _ = if grid_shown(s) { grid_input(mut s,grid_area(l),e) } else { panel_input(mut s,l,e) } }
         _ => {}
     }

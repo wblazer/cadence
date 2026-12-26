@@ -509,6 +509,10 @@ fn takes_label(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
 }
 
 fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
+    if !q.off && q.id != 0u32 {
+        let box = if q.look == TAKES_LOOK_CLIP || q.look == TAKES_LOOK_PORT { intersect(q.a,v.lanes) } else { q.a }
+        add_stop(mut p,box,STOP_TAKES,q.id,q.arg)
+    }
     let over = hot(p,q.a) && !q.off && q.id != 0u32
     match q.look {
         TAKES_LOOK_LANE => { takes_label(mut p,s,v,q); return }
@@ -516,16 +520,16 @@ fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
         TAKES_LOOK_PORT => {
             let old = p.clip
             p.clip = intersect(old,v.lanes)
-            fill(mut p,q.a,if q.on { blend(PANEL,MINT,0.18) } else if hot(p,q.a) { 0x35353f } else { RAISED },6.0)
+            row_fill(mut p,q.a,q.on,MINT,over)
             icon(mut p,I_SAMPLE,q.a.x+20.0,q.a.y+q.a.h*0.5,if q.on { MINT } else { DIM },13.0)
             text(mut p,r(q.a.x+40.0,q.a.y,q.a.w-50.0,q.a.h),q.label,if q.on { MINT } else { WHITE },13.0,if q.on { 2 } else { 1 })
             p.clip = old
             return
         }
         TAKES_LOOK_TEXT => { text(mut p,q.a,q.label,if q.tint != 0u32 { q.tint } else { DIM },if v.small { 12.0 } else { 13.0 },2); return }
-        TAKES_LOOK_VALUE => { fill(mut p,q.a,if over { 0x24242b } else { 0x17171c },5.0); text(mut p,q.a,q.label,WHITE,12.0,1,1); return }
+        TAKES_LOOK_VALUE => { field_face(mut p,q.a,false); text(mut p,q.a,q.label,WHITE,12.0,1,1); return }
         TAKES_LOOK_ICON => {
-            if over { fill(mut p,q.a,RULE,6.0) }
+            if over { control_face(mut p,q.a) }
             icon(mut p,q.icon,q.a.x+q.a.w*0.5,q.a.y+q.a.h*0.5,if q.off { 0x55545f } else if over { WHITE } else { DIM },if q.icon == I_CLOSE { 12.0 } else { 16.0 })
             return
         }
@@ -534,12 +538,11 @@ fn takes_draw_item(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let c = if q.look == TAKES_LOOK_PRIMARY { PEACH } else if q.look == TAKES_LOOK_STOP { RED } else if q.tint != 0u32 { q.tint } else { WHITE }
     let solid = q.look == TAKES_LOOK_PRIMARY || q.look == TAKES_LOOK_STOP
     if q.off {
-        fill(mut p,q.a,0x292930,6.0)
-        text(mut p,r(q.a.x+2.0,q.a.y,q.a.w-4.0,q.a.h),q.label,0x6b6a76,12.5,1,1)
+        button(mut p,q.a,q.label,false,c,false)
         return
     }
     let fg = if solid { 0x251a17 } else if q.on { c } else if over { WHITE } else { 0xd4d3db }
-    fill(mut p,q.a,if solid { blend(c,WHITE,if over { 0.16 } else { 0.0 }) } else if q.on { blend(PANEL,c,if over { 0.3 } else { 0.18 }) } else if over { RULE } else { RAISED },6.0)
+    if solid { solid_face(mut p,q.a,c) } else { control_face(mut p,q.a,q.on,c) }
     if q.icon != 0u32 {
         let w = minf(tw(q.label,12.5)+18.0,q.a.w-12.0)
         let x = q.a.x+(q.a.w-w)*0.5
@@ -556,7 +559,7 @@ fn takes_draw_donor(mut p: Paint, s: Studio, v: TakesPlan, q: TakesItem) {
     let old = p.clip
     p.clip = intersect(old,r(q.a.x,v.lanes.y,q.a.w,v.lanes.h))
     let tint = color(s.song.tracks[t].color)
-    fill(mut p,q.a,if hot(p,q.a) { 0x35353f } else { RAISED },6.0)
+    row_fill(mut p,q.a,false,tint,hot(p,q.a))
     fill(mut p,r(q.a.x,q.a.y+6.0,3.0,q.a.h-12.0),tint,1.5)
     icon(mut p,I_PLUS,q.a.x+20.0,q.a.y+q.a.h*0.5,MINT,13.0)
     let start = s.song.tracks[t].clips[c].start.to_f64()

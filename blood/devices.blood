@@ -32,6 +32,10 @@ pub struct Devices {
     known: bool = false
     state: DevState = DevState {}
     list: u64 = 0
+    cursor: u64 = 0
+    first: u64 = 0
+    focus: u64 = 0
+    keys: bool = false
     midi: MidiDesk = MidiDesk {}
     mic_track: u64 = 0
     mic_keep: u64 = 0
@@ -86,6 +90,7 @@ pub fn devices_take(mut s: Studio, bytes: [u8]) {
         let d = std.json.decode_bytes<DevState>(bytes)?
         if s.dev.state.midi_panel && !d.midi_panel && s.dev.midi.open { s.dev.open = false; s.dev.midi.open = false }
         s.dev.state = move d
+        if s.dev.list != 0u64 { device_reveal(mut s) }
     } catch {
         std.json.Bad { expected, .. } => { toast(mut s,"Unrecognized device data · ${expected}"); s.error = true }
     }
@@ -102,12 +107,20 @@ pub fn devices_act(mut s: Studio, id: u32, arg: u64) -> bool {
             s.dev.open = !s.dev.open || s.dev.midi.open
             midi_close(mut s)
             s.dev.list = 0
+            s.dev.focus = 0
+            s.dev.keys = false
             s.idea.open = false
             if s.dev.open { device(mut s,if s.dev.known { "\"list\"" } else { "\"audio_scan\"" }); s.dev.known = true }
         }
         A_DEV_CLOSE => { s.dev.open = false; midi_close(mut s) }
-        A_DEV_SCAN => device(mut s,"\"audio_scan\"")
-        A_DEV_LIST => s.dev.list = if s.dev.list == arg { 0u64 } else { arg }
+        A_DEV_SCAN => { if !s.dev.state.scanning { device(mut s,"\"audio_scan\"") } }
+        A_DEV_LIST => {
+            s.dev.list = if s.dev.list == arg { 0u64 } else { arg }
+            s.dev.focus = if arg == 1u64 { 1u64 } else { 4u64 }
+            s.dev.cursor = device_index(s,arg)
+            s.dev.first = 0
+            if s.dev.list != 0u64 { device_reveal(mut s) }
+        }
         A_DEV_PICK => {
             let port: Option<u64> = if arg == 0u64 { .None } else { .Some(arg-1u64) }
             let at = if arg == 0u64 { "" } else { ",\"port\":${arg-1u64}" }
@@ -137,29 +150,139 @@ pub fn devices_act(mut s: Studio, id: u32, arg: u64) -> bool {
     true
 }
 
+fn audio_right(s: Studio) -> f32 { s.width-74.0-(if monitor_active(s) { 142.0 } else { 0.0 }) }
+
 pub fn devices_rect(s: Studio, l: Layout) -> ui.Rect {
     if s.dev.midi.open { return midi_rect(s,l) }
-    let w = minf(420.0,s.width-16.0)
-    let h = minf(if s.dev.list == 0u64 { 352.0 } else { 434.0 },s.height-l.top.h-l.status.h-12.0)
-    r(s.width-w-8.0,s.height-l.status.h-h-6.0,w,h)
+    let w = minf(432.0,s.width-16.0)
+    let h = minf(356.0,s.height-l.status.h-16.0)
+    let right = if l.status.h > 0.0 && s.width >= 520.0 { maxf(w+8.0,audio_right(s)) } else { s.width-8.0 }
+    pixels(r(right-w,s.height-l.status.h-h-8.0,w,h))
 }
 
-fn dev_row(mut p: Paint, s: Studio, a: ui.Rect, name: str, value: str, which: u64, tip: str) {
-    text(mut p,r(a.x,a.y,92.0,a.h),name,DIM,12.5,1)
-    let box = r(a.x+92.0,a.y+2.0,a.w-92.0,a.h-4.0)
-    fill(mut p,box,if hot(p,box) { 0x3a3a45 } else { 0x17171c },6.0)
-    text(mut p,r(box.x+10.0,box.y,box.w-34.0,box.h),value,WHITE,12.5,1)
-    icon(mut p,I_CHEVRON,box.x+box.w-15.0,box.y+box.h*0.5,DIM,11.0)
-    hit(mut p,box,A_DEV_LIST,tip,which)
+fn device_index(s: Studio, which: u64) -> u64 {
+    let d = s.dev.state
+    let port = if which == 1u64 { port_at(d.outputs,d.audio.output.selected) } else { port_at(d.inputs,d.audio.input.selected) }
+    if port is .Some(i) { i+1u64 } else { 0u64 }
+}
+
+fn device_choice(s: Studio, row: u64) -> u64 {
+    let audio = s.dev.state.audio
+    if row == 2u64 {
+        let feel = audio.output.profile
+        return if feel == "live" { 0 } else if feel == "mix" { 2 } else { 1 }
+    }
+    if row == 3u64 {
+        let hz = audio.output.requested_hz ?? 0u64
+        return if hz == 44100u64 { 1 } else if hz == 48000u64 { 2 } else if hz == 96000u64 { 3 } else { 0 }
+    }
+    let ch = audio.input.channels
+    if ch.contains("stereo") { 3 } else if ch.contains("mono") { if ch.contains("2") { 2 } else { 1 } } else { 0 }
+}
+
+fn device_box(a: ui.Rect, row: u64) -> ui.Rect {
+    let compact = a.w < 380.0
+    let pad: f32 = if compact { 12.0 } else { 18.0 }
+    let x = a.x+pad+(if compact { 84.0 } else { 104.0 })
+    let step = minf(40.0,std.f32.floor((a.h-116.0)/6.0))
+    let h = minf(CONTROL_HEIGHT,step-4.0)
+    let y = a.y+66.0+(row-1u64).to_f32()*step+(if row >= 4u64 { 16.0 } else { 0.0 })
+    r(x,y,a.x+a.w-pad-x,h)
+}
+
+fn device_count(s: Studio) -> u64 {
+    1u64+if s.dev.list == 1u64 { s.dev.state.outputs.len() } else { s.dev.state.inputs.len() }
+}
+
+fn device_options(s: Studio, a: ui.Rect) -> (ui.Rect, u64) {
+    let output = s.dev.list == 1u64
+    let b = device_box(a,if output { 1 } else { 4 })
+    let room = if output { a.y+a.h-60.0-b.y-b.h } else { b.y-a.y-60.0 }
+    let count = std.num.min(device_count(s),maxf(1.0,(room-14.0)/30.0).to_u64())
+    let height = count.to_f32()*30.0+10.0
+    (r(b.x,if output { b.y+b.h+4.0 } else { b.y-4.0-height },b.w,height),count)
+}
+
+fn device_reveal(mut s: Studio) {
+    let (_,rows) = device_options(s,devices_rect(s,layout(s)))
+    let n = device_count(s)
+    s.dev.cursor = std.num.min(s.dev.cursor,n-1u64)
+    s.dev.first = std.num.min(std.num.min(s.dev.first,n-rows),s.dev.cursor)
+    if s.dev.cursor >= s.dev.first+rows { s.dev.first = s.dev.cursor+1u64-rows }
+}
+
+fn device_key(mut s: Studio, e: Input) -> bool {
+    if e.ctrl || e.alt { return false }
+    let prev = e.key == UP_KEY || e.key == TAB && e.shift
+    let next = e.key == DOWN_KEY || e.key == TAB && !e.shift
+    if e.key == ESC {
+        if s.dev.list != 0u64 { s.dev.list = 0 } else { s.dev.open = false }
+        return true
+    }
+    if s.dev.list != 0u64 && e.key != TAB {
+        let n = device_count(s)
+        if e.key == ENTER { let _ = devices_act(mut s,A_DEV_PICK,std.num.min(n-1u64,s.dev.cursor)); return true }
+        if prev && s.dev.cursor > 0u64 { s.dev.cursor -= 1 }
+        if next && s.dev.cursor+1u64 < n { s.dev.cursor += 1 }
+        if e.key == HOME { s.dev.cursor = 0 }
+        if e.key == END { s.dev.cursor = n-1u64 }
+        if !prev && !next && e.key != HOME && e.key != END { return e.key == LEFT || e.key == RIGHT }
+        s.dev.keys = true
+        device_reveal(mut s)
+        return true
+    }
+    let i = s.dev.focus
+    if prev || next {
+        s.dev.list = 0
+        s.dev.keys = true
+        s.dev.focus = if prev { if i <= 1u64 { 10u64 } else { i-1u64 } } else if i >= 10u64 { 1u64 } else { i+1u64 }
+        if s.dev.focus == 6u64 && s.dev.state.scanning { s.dev.focus = if prev { 5 } else { 7 } }
+        return true
+    }
+    if e.key != ENTER && e.key != LEFT && e.key != RIGHT { return false }
+    s.dev.keys = true
+    if i == 0u64 { s.dev.focus = 1 }
+    let row = s.dev.focus
+    if row == 2u64 || row == 3u64 || row == 5u64 {
+        let id = if row == 2u64 { A_DEV_FEEL } else if row == 3u64 { A_DEV_RATE } else { A_DEV_SIDE }
+        let n: u64 = if row == 2u64 { 3 } else { 4 }
+        let value = (device_choice(s,row)+(if e.key == LEFT { n-1u64 } else { 1u64 }))%n
+        let _ = devices_act(mut s,id,value)
+    } else if e.key == ENTER && !e.repeat {
+        let ids: [u32; 10] = [A_DEV_LIST,0,0,A_DEV_LIST,0,A_DEV_SCAN,A_DEV_RELEASE,A_MIC,A_MIDI,A_DEV_CLOSE]
+        let _ = devices_act(mut s,ids[row-1u64],if row == 1u64 { 1 } else { 2 })
+    }
+    true
+}
+
+fn device_list(mut p: Paint, s: Studio, a: ui.Rect, names: [str]) {
+    let (menu,rows) = device_options(s,a)
+    let n = names.len()+1u64
+    let first = std.num.min(s.dev.first,n-rows)
+    let current = device_index(s,s.dev.list)
+    card(mut p,menu,8.0)
+    hit(mut p,menu,A_NOOP)
+    for i in first..first+rows {
+        let row = r(menu.x+5.0,menu.y+5.0+(i-first).to_f32()*30.0,menu.w-10.0,30.0)
+        let name = if i == 0u64 { "System default" } else { names[i-1u64].clone() }
+        let on = i == current
+        let focus = s.dev.keys && i == s.dev.cursor
+        row_fill(mut p,row,on,PEACH,!s.dev.keys && hot(p,row) || focus)
+        if focus { focus_ring(mut p,row) }
+        text(mut p,r(row.x+8.0,row.y,row.w-34.0,row.h),name,if on { PEACH } else { WHITE },12.5,if on { 2 } else { 1 })
+        if on { mix_check(mut p,row.x+row.w-15.0,row.y+15.0,PEACH) }
+        hit(mut p,row,A_DEV_PICK,name,i)
+    }
+    scroll_side(mut p,inset(menu,2.0),first.to_f32()*30.0,(n-rows).to_f32()*30.0)
 }
 
 fn output_words(s: Studio) -> str {
-    if s.dev.state.silent { return "Silent mode · nothing reaches the speakers" }
+    if s.dev.state.silent { return "Silent mode" }
     match s.dev.state.audio.output.state {
         "streaming" => "Playing through ${if s.live.device == "" { "the system output" } else { s.live.device.clone() }}"
         "connecting" => "Connecting…"
-        "released" => "Released, so another app can use the device"
-        _ => "No sound output right now"
+        "released" => "Released"
+        _ => "No sound output"
     }
 }
 
@@ -171,65 +294,71 @@ pub fn draw_devices(mut p: Paint, s: Studio, l: Layout) {
     let whole = p.clip
     p.overlay = true
     card(mut p,a,12.0)
-    hit(mut p,a,A_NOOP,"Sound settings belong to this computer, not to the song")
+    hit(mut p,a,A_NOOP)
     p.clip = intersect(whole,a)
-    let x = a.x+18.0
-    let w = a.w-36.0
-    text(mut p,r(x,a.y+12.0,w-142.0,24.0),"Sound and MIDI",WHITE,16.0,2)
-    midi_button(mut p,r(x+w-134.0,a.y+10.0,102.0,28.0),"MIDI & Learn",A_MIDI,0,"Keyboard, controller mappings and MIDI output · Ctrl+I",true)
-    chip(mut p,r(a.x+a.w-40.0,a.y+10.0,28.0,28.0),A_DEV_CLOSE,I_CLOSE,"Close",DIM,false,12.0)
+    let panel = p.clip
+    let compact = a.w < 380.0
+    let pad: f32 = if compact { 12.0 } else { 18.0 }
+    let x = a.x+pad
+    let w = a.w-2.0*pad
+    let end = x+w
+    let focus = if s.dev.keys && s.dev.list == 0u64 { s.dev.focus } else { 0u64 }
+    let midi = r(end-132.0,a.y+14.0,100.0,28.0)
+    let close = r(end-24.0,a.y+14.0,28.0,28.0)
+    if !compact { icon(mut p,I_SOUND,x+9.0,a.y+24.0,PEACH,18.0) }
+    let left = x+(if compact { 0.0 } else { 28.0 })
+    text(mut p,r(left,a.y+11.0,midi.x-left-4.0,26.0),"Sound and MIDI",WHITE,if compact { 14.0 } else { 16.0 },2)
+    midi_button(mut p,midi,"MIDI & Learn",A_MIDI,0,"Keyboard, controller mappings and MIDI output · Ctrl+I")
+    chip(mut p,close,A_DEV_CLOSE,I_CLOSE,"Close",DIM,false,14.0)
+    if focus == 9u64 { focus_ring(mut p,midi) }
+    if focus == 10u64 { focus_ring(mut p,close) }
     let trouble = d.problem ?? ""
-    circle(mut p,x+4.0,a.y+50.0,3.5,if trouble != "" { RED } else if d.audio.output.state == "streaming" { MINT } else { MUTED })
-    text(mut p,r(x+16.0,a.y+40.0,w-16.0,20.0),if trouble != "" { trouble } else { output_words(s) },if trouble != "" { RED } else { DIM },12.0,1)
-    let y = a.y+70.0
-    if s.dev.list != 0u64 {
-        let names = if s.dev.list == 1u64 { d.outputs.clone() } else { d.inputs.clone() }
-        let titles: [str; 2] = ["Speakers","Microphone"]
-        let back = r(x,y,72.0,26.0)
-        button(mut p,back,"‹ Back")
-        hit(mut p,back,A_DEV_LIST,"Back to sound settings",s.dev.list)
-        text(mut p,r(x+84.0,y,w-84.0,26.0),titles[s.dev.list-1u64],WHITE,14.0,2)
-        y += 36.0
-        for i in 0u64..names.len()+1u64 {
-            if y+34.0 > a.y+a.h { break }
-            let row = r(x-6.0,y,w+12.0,32.0)
-            if hot(p,row) { fill(mut p,row,0x3a3a45,6.0) }
-            text(mut p,r(x+6.0,y,w-12.0,32.0),if i > 0u64 { names[i-1u64].clone() } else { "System default" },if i == 0u64 { DIM } else { WHITE },13.0,1)
-            hit(mut p,row,A_DEV_PICK,"Use this one",i)
-            y += 34.0
+    let status = if trouble != "" { trouble } else { output_words(s) }
+    circle(mut p,x+4.0,a.y+47.0,3.0,if trouble != "" { RED } else if d.audio.output.state == "streaming" { MINT } else { MUTED })
+    text(mut p,r(x+15.0,a.y+37.0,w-15.0,20.0),status,if trouble != "" { RED } else { DIM },12.0,1)
+    let names: [str; 5] = ["Speakers","Response","Rate","Microphone","Channels"]
+    let (menu,_) = device_options(s,a)
+    let pointer = p.mx
+    if s.dev.list != 0u64 { p.mx = -100.0 }
+    for row in 1u64..6u64 {
+        let b = device_box(a,row)
+        text(mut p,r(x,b.y,b.x-x-4.0,b.h),names[row-1u64],if row == 1u64 || row == 4u64 { WHITE } else { DIM },if compact { 11.5 } else { 12.5 },1)
+        if row == 4u64 { fill(mut p,r(x,b.y-12.0,w,1.0),RULE) }
+        if s.dev.list != 0u64 && intersect(b,menu).h > 0.0 {
+            p.clip = if b.y < menu.y { intersect(panel,r(a.x,a.y,a.w,menu.y-a.y)) } else { intersect(panel,r(a.x,menu.y+menu.h,a.w,a.h)) }
         }
-        if names.len() == 0u64 { text(mut p,r(x+6.0,y+4.0,w-12.0,22.0),if d.scanning { "Looking…" } else { "Nothing else found. Plug it in, then look again." },MUTED,12.0,1) }
-        p.clip = whole
-        p.overlay = false
-        return
+        if row == 1u64 || row == 4u64 {
+            let which: u64 = if row == 1u64 { 1 } else { 2 }
+            let value = if which == 1u64 { d.audio.output.selected ?? "System default" } else { d.audio.input.selected ?? "System default" }
+            select_face(mut p,b,value,PEACH,s.dev.list == which)
+            hit(mut p,b,A_DEV_LIST,value,which)
+        } else if row == 2u64 {
+            segment(mut p,b,["Live","Normal","Mix"],device_choice(s,row),A_DEV_FEEL,"Live answers fastest, Mix is steadiest for heavy songs")
+        } else if row == 3u64 {
+            segment(mut p,b,["Auto","44.1","48","96 kHz"],device_choice(s,row),A_DEV_RATE,"Auto follows the device")
+        } else {
+            segment(mut p,b,["Auto","Left","Right","Stereo"],device_choice(s,row),A_DEV_SIDE,"Which input channels to record")
+        }
+        p.clip = panel
+        if focus == row { focus_ring(mut p,b) }
     }
-    dev_row(mut p,s,r(x,y,w,34.0),"Speakers",d.audio.output.selected ?? "System default",1,"Choose where the song plays")
-    y += 40.0
-    text(mut p,r(x,y,92.0,30.0),"Response",DIM,12.5,1)
-    segment(mut p,r(x+92.0,y,w-92.0,30.0),["Live","Normal","Mix"],if d.audio.output.profile == "live" { 0u64 } else if d.audio.output.profile == "mix" { 2u64 } else { 1u64 },A_DEV_FEEL,"Live answers fastest, Mix is steadiest for heavy songs")
-    y += 38.0
-    text(mut p,r(x,y,92.0,30.0),"Rate",DIM,12.5,1)
-    let hz = d.audio.output.requested_hz ?? 0u64
-    segment(mut p,r(x+92.0,y,w-92.0,30.0),["Auto","44.1","48","96 kHz"],if hz == 44100u64 { 1u64 } else if hz == 48000u64 { 2u64 } else if hz == 96000u64 { 3u64 } else { 0u64 },A_DEV_RATE,"Auto follows the device")
-    y += 42.0
-    fill(mut p,r(x,y,w,1.0),0x3b3b45)
-    y += 10.0
-    dev_row(mut p,s,r(x,y,w,34.0),"Microphone",d.audio.input.selected ?? "System default",2,"Choose what a microphone take records")
-    y += 40.0
-    text(mut p,r(x,y,92.0,30.0),"Channels",DIM,12.5,1)
-    let ch = d.audio.input.channels
-    segment(mut p,r(x+92.0,y,w-92.0,30.0),["Auto","Left","Right","Stereo"],if ch.contains("stereo") { 3u64 } else if ch.contains("mono") { if ch.contains("2") { 2u64 } else { 1u64 } } else { 0u64 },A_DEV_SIDE,"Which input channels to record")
-    y += 42.0
-    fill(mut p,r(x,y,w,1.0),0x3b3b45)
-    y += 10.0
-    let half = (w-16.0)/3.0
-    let scan = r(x,y,half,34.0)
-    button(mut p,scan,if d.scanning { "Looking…" } else { "Look again" })
-    hit(mut p,scan,A_DEV_SCAN,"Find devices you just plugged in")
-    let free = r(x+half+8.0,y,half,34.0)
+    let y = a.y+a.h-52.0
+    fill(mut p,r(x,y-12.0,w,1.0),RULE)
+    let step = (w+8.0)/3.0
+    let scan = pixels(r(x,y,step-8.0,34.0))
+    let free = pixels(r(x+step,y,step-8.0,34.0))
+    let record = pixels(r(x+2.0*step,y,step-8.0,34.0))
+    button(mut p,scan,if d.scanning { "Looking…" } else { "Look again" },false,PEACH,!d.scanning)
+    if !d.scanning { hit(mut p,scan,A_DEV_SCAN,"Find devices you just plugged in") }
     button(mut p,free,if d.audio.output.state == "released" || d.audio.output.state == "unavailable" { "Reconnect" } else { "Release" })
     hit(mut p,free,A_DEV_RELEASE,"Let another app use the sound card, or take it back")
-    primary(mut p,r(x+(half+8.0)*2.0,y,half,34.0),"Record mic",A_MIC,"Record the microphone onto a new clip while the song plays")
+    primary(mut p,record,"Record mic",A_MIC,"Record the microphone onto a new clip while the song plays")
+    if focus == 6u64 { focus_ring(mut p,scan) }
+    if focus == 7u64 { focus_ring(mut p,free) }
+    if focus == 8u64 { focus_ring(mut p,record) }
+    p.mx = pointer
+    if s.dev.list == 1u64 { device_list(mut p,s,a,d.outputs) }
+    if s.dev.list == 2u64 { device_list(mut p,s,a,d.inputs) }
     p.clip = whole
     p.overlay = false
 }

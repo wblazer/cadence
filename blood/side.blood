@@ -71,7 +71,7 @@ fn draw_side(mut p: Paint, s: Studio, l: Layout) {
     fill(mut p,a,PANEL)
     draw_mix(mut p,s,side_rect(s,l))
     let b = r(a.x+12.0,a.y+a.h-SIDE_FOOT+6.0,a.w-24.0,30.0)
-    fill(mut p,b,if hot(p,b) { RULE } else { RAISED },7.0)
+    control_face(mut p,b)
     icon(mut p,I_MIXER,b.x+b.w*0.5-42.0,b.y+15.0,0xd4d3db,13.0)
     text(mut p,r(b.x+b.w*0.5-28.0,b.y,90.0,30.0),"Edit sound",WHITE,13.0,2)
     hit(mut p,b,A_TAB,"Shape this sound, its modulation and effects · Ctrl+3",2)

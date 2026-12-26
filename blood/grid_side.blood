@@ -11,10 +11,8 @@ fn grid_hit(p: Paint, mut h: Vec<GridHit>, a: ui.Rect, act: u32, id: u64 = 0, n:
 
 /// A flat control. `tone` colors its label; `lit` fills it.
 fn grid_key(mut p: Paint, mut h: Vec<GridHit>, a: ui.Rect, label: str, act: u32, id: u64 = 0, n: u64 = 0, lit: bool = false, tone: u32 = PEACH, jack: GridJack = GridJack {}) {
-    let over = grid_hit(p,mut h,a,act,id,n,jack)
-    fill(mut p,a,if lit { blend(PANEL,tone,if over { 0.28 } else { 0.18 }) } else if over { RULE } else { RAISED },5.0)
-    if lit { outline(mut p,a,blend(PANEL,tone,0.5),5.0) }
-    text(mut p,r(a.x+4.0,a.y,a.w-8.0,a.h),label,if lit { tone } else { 0xe4e3e8 },12.5,2,1)
+    let _ = grid_hit(p,mut h,a,act,id,n,jack)
+    button(mut p,a,label,lit,tone)
 }
 
 fn grid_para(mut p: Paint, mut n: GridPen, label: str, c: u32 = DIM) {
@@ -456,11 +454,10 @@ pub fn grid_side(mut p: Paint, mut h: Vec<GridHit>, s: Studio, a: ui.Rect, narro
             else { grid_inspect(mut p,mut h,mut n,s,g,node) }
         }
     }
-    if s.circuit.focus > 0u64 && first+s.circuit.focus-1u64 < h.len() { let f = h[first+s.circuit.focus-1u64].a; outline(mut p,r(f.x-1.0,f.y-1.0,f.w+2.0,f.h+2.0),WHITE,6.0,1.6) }
+    for i in first..h.len() { h[i].side = true }
     let tall = n.y-top+18.0
     if tall > body.h+1.0 {
-        let t = maxf(24.0,body.h*body.h/tall)
-        fill(mut p,r(a.x+a.w-5.0,body.y+s.circuit.scroll/(tall-body.h)*(body.h-t),3.0,t),0x55555f,1.5)
+        scroll_side(mut p,body,s.circuit.scroll,tall-body.h)
     }
     p.clip = keep
     tall

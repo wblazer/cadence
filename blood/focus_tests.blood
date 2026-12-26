@@ -1,0 +1,97 @@
+namespace cadence
+
+test "Tab walks the painted controls, skips disabled actions and never changes the editor" {
+    let s = Studio { tab: 2 }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,640.0,480.0) }
+    p.group = 1
+    hit(mut p,r(2.0,90.0,80.0,24.0),A_TRACK)
+    p.group = 0
+    hit(mut p,r(100.0,8.0,32.0,32.0),A_PANEL)
+    hit(mut p,r(55.0,8.0,32.0,32.0),A_UNDO)
+    hit(mut p,r(10.0,8.0,32.0,32.0),A_ADD)
+    hit(mut p,r(-50.0,8.0,32.0,32.0),A_HELP)
+    let tab = Input { kind: KEY, key: TAB }
+    let back = Input { kind: KEY, key: TAB, shift: true }
+    input(mut s,p,tab)
+    assert s.sh.nav.id == A_ADD
+    input(mut s,p,back)
+    assert s.sh.nav.id == A_TRACK
+    input(mut s,p,back)
+    assert s.sh.nav.id == A_PANEL && s.tab == 2u32
+    let open = s.sh.panel_open
+    input(mut s,p,Input { kind: KEY, key: 32 })
+    assert s.sh.panel_open != open && s.tab == 2u32
+    input(mut s,p,Input { kind: KEY, key: ENTER })
+    assert s.sh.panel_open == open
+    input(mut s,p,Input { kind: KEY, key: 50, ctrl: true })
+    assert s.tab == 1u32 && s.sh.nav.kind == 0u32
+}
+
+test "A dialog owns focus even over an active editor and repeated actions do not trap Tab" {
+    let s = Studio { tab: 1, focus: true }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,640.0,480.0) }
+    hit(mut p,r(10.0,8.0,32.0,32.0),A_ADD)
+    p.group = 3
+    add_stop(mut p,r(10.0,78.0,32.0,32.0),STOP_MIX,MA_MUTE)
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    assert s.sh.nav.id == MA_MUTE
+    focus_scope(mut p,5)
+    add_stop(mut p,r(490.0,40.0,32.0,32.0),STOP_TAKES,T_CLOSE)
+    add_stop(mut p,r(80.0,400.0,60.0,32.0),STOP_TAKES,T_CLOSE)
+    p.group = 4
+    hit(mut p,r(540.0,450.0,32.0,24.0),A_HELP)
+    for y in [40.0f32,400.0f32,40.0f32] {
+        input(mut s,p,Input { kind: KEY, key: TAB })
+        assert s.sh.nav.kind == STOP_TAKES && s.sh.nav.a.y == y
+    }
+}
+
+test "Sound selection keeps the cursor visible, contains arrow keys and dismisses one layer at a time" {
+    let s = Studio { width: 701.5, height: 360.0, track: 23 }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    s.dev.open = true
+    for i in 0u64..15u64 { s.dev.state.outputs.push("Port $i") }
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    assert s.dev.focus == 1u64
+    input(mut s,p,Input { kind: KEY, key: 32 })
+    assert s.dev.list == 1u64
+    input(mut s,p,Input { kind: KEY, key: END })
+    let a = devices_rect(s,layout(s))
+    let (menu,rows) = device_options(s,a)
+    assert s.dev.cursor == 15u64 && s.dev.first+rows == 16u64
+    assert menu.y+menu.h <= a.y+a.h && menu.x+menu.w <= a.x+a.w
+    input(mut s,p,Input { kind: KEY, key: UP_KEY })
+    assert s.dev.cursor == 14u64 && s.track == 23u64
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert s.dev.open && s.dev.list == 0u64
+    input(mut s,p,Input { kind: KEY, key: ESC })
+    assert !s.dev.open
+}
+
+test "The sound card fits a small tile and the outside press is not forwarded" {
+    let s = Studio { width: 320.0, height: 360.0 }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    s.dev.open = true
+    s.dev.list = 2
+    let a = devices_rect(s,layout(s))
+    let (menu,_) = device_options(s,a)
+    assert a.x >= 0.0 && a.y >= 0.0 && a.x+a.w <= s.width && a.y+a.h <= s.height
+    assert menu.y >= a.y && menu.y+menu.h <= device_box(a,4).y
+    let bottom = device_box(a,5)
+    assert bottom.y+bottom.h <= a.y+a.h-52.0
+    hit(mut p,r(0.0,0.0,32.0,32.0),A_HELP)
+    input(mut s,p,Input { kind: DOWN, x: 1.0, y: 1.0 })
+    assert !s.dev.open && !s.sh.help && s.dev.list == 0u64
+}
+
+test "Releasing an activation key ends a held pad or preview" {
+    let s = Studio { tab: 2 }
+    for act in [MA_HOLD,MA_LISTEN] {
+        for key in [ENTER,32u32] {
+            s.mix.drag = true
+            s.mix.hit = MixHit { act }
+            assert mix_input(mut s,r(0.0,0.0,960.0,300.0),Input { kind: KEY_UP, key })
+            assert !s.mix.drag
+        }
+    }
+}
