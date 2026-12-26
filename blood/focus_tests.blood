@@ -1,5 +1,30 @@
 namespace cadence
 
+test "Space controls playback instead of accepting menus, History, files or analysis choices" {
+    let s = Studio { width: 1280.0, height: 800.0, connected: true }
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    let space = Input { kind: KEY, key: 32, ch: 32 }
+    s.sh.menu = [Item { label: "Delete", id: A_DEL_CLIP }]
+    s.sh.pick = 1
+    input(mut s,p,space)
+    assert s.sh.menu.len() == 1u64 && s.outbox[0].contains("play")
+    s.sh.menu.clear()
+    hit(mut p,r(12.0,450.0,640.0,32.0),A_HISTORY_ROW,"Restore",12)
+    input(mut s,p,Input { kind: KEY, key: TAB })
+    assert s.sh.nav.id == A_HISTORY_ROW
+    s.live.playing = true
+    input(mut s,p,space)
+    assert s.outbox[1].contains("pause")
+    s.mix.pop = MO_SCAN
+    input(mut s,p,space)
+    assert s.outbox[2].contains("pause")
+    s.mix.pop = 0
+    s.modal = "save_as"
+    s.files.ask = FILES_ASK_REPLACE
+    input(mut s,p,space)
+    assert s.files.ask == FILES_ASK_REPLACE && s.outbox[3].contains("pause")
+}
+
 test "Only keyboard navigation paints a focus ring" {
     let s = Studio { width: 640.0, height: 480.0 }
     let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }

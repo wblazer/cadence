@@ -1129,7 +1129,8 @@ fn transport_space(s: Studio) -> bool {
     if s.modal != "" { return s.files.ask != FILES_ASK_NONE || s.files.focus != FILES_A_FIELD && s.files.keys }
     let pop = s.mix.pop
     if mix_modal(s) {
-        return !shelf_open(pop) && pop != MO_SCAN && pop != MO_GROUP && pop != MO_CHANNEL && pop != MO_SAVE && pop != MO_CHAIN_SAVE && pop != MO_OUTPUT && pop != MO_SEND && pop != MO_KEY
+        if pop == MO_SCAN { return !s.mix.compare.open }
+        return !shelf_open(pop) && pop != MO_GROUP && pop != MO_CHANNEL && pop != MO_SAVE && pop != MO_CHAIN_SAVE && pop != MO_OUTPUT && pop != MO_SEND && pop != MO_KEY
     }
     true
 }

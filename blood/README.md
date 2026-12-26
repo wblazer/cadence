@@ -79,7 +79,8 @@ in one step. Close the card to edit the notes or choose a different clip.
 
 ## Jam
 
-Press **J**. Click a pad to play one clip or a bar name to play a column
+Press **J** in the arrangement or click **Jam** (in the piano roll, J plays
+a note). Click a pad to play one clip or a bar name to play a column
 (a scene). Click again to stop. The square marks a playing pad; a clock
 marks a cue. The position beside **Jam** shows when the next cue lands.
 Click a queued pad or scene to cancel it, or Shift-click to play now.
