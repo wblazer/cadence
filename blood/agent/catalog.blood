@@ -93,6 +93,38 @@ fn agent_lookup(name: str) -> AgentSpec {
     AgentSpec {}
 }
 
+fn agent_field_kind(fields: str, key: str) -> str {
+    for token in std.text.split_whitespace(fields) {
+        let parts = token.split(":")
+        if parts[0] == key || parts[0] == "!$key" { return parts[1].clone() }
+    }
+    ""
+}
+
+priv fn agent_describe_alias(operation: str) -> str {
+    match std.text.ascii_lower_str(operation) {
+        "sidechain" | "side_chain" | "ducking" => "duck",
+        "loudness" | "lufs" | "metering" | "meter_guide" => "meters",
+        _ => operation.clone(),
+    }
+}
+
+priv fn agent_describe_near(operation: str) -> str {
+    let word = std.text.ascii_lower_str(operation)
+    if word.len() < 3 { return "" }
+    let names = agent_edit_names()
+    for topic in ["graph","effects","meters","mixing","tune","recipes","cadenza"] { names.push(topic.clone()) }
+    for spec in agent_catalog() { names.push(spec.name.clone()) }
+    let near: Vec<str> = []
+    for name in names {
+        if near.len() < 4 && !near.contains(name) && (name.contains(word) || word.contains(name)) { near.push(name.clone()) }
+    }
+    for spec in agent_catalog() {
+        if near.len() < 4 && !near.contains(spec.name) && std.text.ascii_lower_str(spec.help).contains(word) { near.push(spec.name.clone()) }
+    }
+    if near.is_empty() { "" } else { " Did you mean ${std.text.join(near,", ")}?" }
+}
+
 fn agent_needs_guard(name: str) -> bool {
     " edit checkpoint restore undo redo record save save_patch save_chain export install_extension phrase sketch launch new song open recover import slice recall_patch recall_chain print_track print_plugins cancel_print return_to_source run_extension idea chords form melody stretch cancel_stretch ".contains(" $name ")
 }
@@ -188,7 +220,8 @@ fn agent_tools() -> str {
     "{\"tools\":${j_array(tools)}}"
 }
 
-fn agent_describe(operation: str, schema: bool) -> Reply {
+fn agent_describe(asked: str, schema: bool) -> Reply {
+    let operation = agent_describe_alias(asked)
     if operation.is_empty() {
         let commands: Vec<str> = []
         for s in agent_catalog() {
@@ -212,7 +245,7 @@ fn agent_describe(operation: str, schema: bool) -> Reply {
     if agent_edit_names().contains(operation) { return agent_describe_edit(operation, schema) }
     let op = if operation.starts_with("cadence_") { operation[8..].clone() } else { operation.clone() }
     let spec = agent_lookup(op)
-    if spec.name.is_empty() { return Reply { error: "Unknown operation $operation; use describe for the index" } }
+    if spec.name.is_empty() { return Reply { error: "Unknown operation $operation; use describe for the index.${agent_describe_near(operation)}" } }
     let raw = op != "inspect" && op != "describe"
     let shape = agent_fields_schema(spec.fields, op, raw)
     if schema { return Reply { data: shape } }

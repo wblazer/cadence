@@ -26,6 +26,7 @@ void cadence_agent_play(uintptr_t r) { cadence_renderer_play((CadenceRenderer *)
 uint64_t cadence_agent_begin_pass(uintptr_t r, uint64_t skip) {
     return cadence_renderer_begin_pass((CadenceRenderer *)r, skip);
 }
+void cadence_agent_forget(void) { cadence_renderer_forget(); }
 uint64_t cadence_agent_release_at(uintptr_t r, double end) {
     return cadence_renderer_release_at((CadenceRenderer *)r, end);
 }

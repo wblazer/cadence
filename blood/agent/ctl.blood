@@ -60,7 +60,9 @@ priv fn agent_parse_words(words: Vec<str>, flags: str) -> Reply needs { AgentIO 
                 let at = words[i].find("=") ?? 0u64
                 if at == 0 { return Reply { error: "Expected key=value: ${words[i]}" } }
                 let value = words[i][at+1..].clone()
-                obj = agent_assign(obj,words[i][0..at].clone(),if j_valid(value) { value.clone() } else { j_quote(value) })
+                let key = words[i][0..at].clone()
+                let text = !j_valid(value) || (!value.starts_with("\"") && agent_field_kind(if shorthand { agent_edit_fields(head) } else { agent_lookup(op).fields },key) == "s")
+                obj = agent_assign(obj,key,if text { j_quote(value) } else { value.clone() })
             }
             if obj.is_empty() { return Reply { error: "Duplicate argument" } }
             cmd = if shorthand { j_set(cmd,"edits","[$obj]") } else { obj.clone() }

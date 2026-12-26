@@ -84,7 +84,10 @@ priv fn storage_read_file(path: str, limit: u64, mode: i32) -> StorageFile needs
     if dir < 0 { return StorageFile { error: "Cannot open folder for $path" } }
     defer { StorageOS.close(dir) }
     let fd = StorageOS.open(dir,storage_base(path),mode)
-    if fd < 0 { return StorageFile { error: "Cannot open $path. Use a regular file, not a link." } }
+    if fd < 0 {
+        if StorageOS.exists(dir,storage_base(path)) == 0 { return StorageFile { error: "No such file: $path" } }
+        return StorageFile { error: "Cannot open $path. Use a regular file, not a link." }
+    }
     defer { StorageOS.close(fd) }
     let stamp = storage_stamp(fd,1)
     let size = StorageOS.size(fd)

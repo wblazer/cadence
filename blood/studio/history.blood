@@ -182,6 +182,7 @@ fn host_switch(mut h: Host, op: str, request: str, direct: bool, agent: bool) ->
     let old = h.index.clone()
     let result = if direct { storage_action(mut h,op,request) } else { storage_command(mut h,request,agent) }
     if result.error != "" || h.document == step.document { return result }
+    AgentIO.forget()
     let entry = host_entry(step.project,h.project,old,h.index,label,agent,h.generation)
     step.entry = j_set(entry,"switches_song","true")
     host_append(mut h,step)

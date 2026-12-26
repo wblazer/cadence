@@ -65,6 +65,7 @@ pub struct Layout {
     page_bytes: u64 = 0
     delay: u64 = 0
     curves: u64 = 0
+    reel: u64 = REEL
 }
 
 priv fn sample_layout(mut n: Layout, sample: std.json.DocNode) {

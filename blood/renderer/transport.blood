@@ -26,6 +26,7 @@ pub struct Session {
     stop_frame: u64 = 0
     events: u64 = 0
     active: u64 = 0
+    crowded: u64 = 0
     capacity: u64 = BASE_VOICES
     quiet: u64 = 1000000
     cursor: u64 = 0
@@ -155,6 +156,7 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
         }
         if t.active == 0 && tracks[voices[slot].hit.track].active != 0 { return }
         declick(mut s)
+        s.crowded += 1
     }
     if t.external != 0 {
         voices[slot] = Player { hit: hit, live: flag(live) }
@@ -164,6 +166,8 @@ priv fn strike(mut s: Session, tracks: [Track], lanes: [MixLane], mut voices: [P
     } else {
         start_voice(mut voices[slot], hit, t, lanes[hit.track], s.sr, elapsed, live)
     }
+    voices[slot].born = hit.start
+    voices[slot].born_id = hit.id
     s.quiet = 0
 }
 
@@ -197,7 +201,7 @@ priv fn reposition(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [No
     }
 }
 
-priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player]) -> bool needs { Math, Dsp } {
+priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], mut voices: [Player], duty: [u8]) -> bool needs { Math, Dsp } {
     let looping = s.looping != 0 && s.offline == 0 && s.after_loop == 0
     let end = if s.stop > 0.0 { s.stop } else if looping { s.loop_end } else { s.length }
     let wrap_now = if s.stop > 0.0 { s.tick >= s.stop_frame } else { s.beat + 0.5 * s.step >= end }
@@ -238,7 +242,10 @@ priv fn schedule(mut s: Session, tracks: [Track], lanes: [MixLane], notes: [Note
     while s.cursor < s.events {
         let hit = notes[s.cursor]
         if hit.start > now || hit.start >= end { break }
-        if fired < s.capacity { strike(mut s, tracks, lanes, mut voices, hit, 0.0, false) }
+        if fired < s.capacity {
+            if on_duty(duty, hit.track) { strike(mut s, tracks, lanes, mut voices, hit, 0.0, false) }
+            else if tracks[hit.track].active != 0 { s.quiet = 0 }
+        } else { s.crowded += 1 }
         s.cursor += 1
         fired += 1
     }

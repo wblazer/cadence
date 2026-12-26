@@ -233,7 +233,7 @@ priv fn finish(mut s: Session, mixed: [f32; 2], mut output: [f32], pos: u64, lat
     else if s.quiet < 1000000 { s.quiet += 1 }
 }
 
-priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut grid: [GridInsert], regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut out: [f32]) needs { Math, Dsp, MixMath, PageQueue, RackIO } {
+priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut grid: [GridInsert], regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut reel: [f32], duty: [u8], mut out: [f32]) needs { Math, Dsp, MixMath, PageQueue, RackIO } {
     s.stream.rendered = out.len() / 2
     s.stream.hold = 0
     let frame = 0u64
@@ -245,7 +245,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
         }
         let running = s.playing != 0
         if s.stream.control == 0 { mix[0].clock_input = s.beat }
-        let wrap_now = running && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices)
+        let wrap_now = running && schedule(mut s, tracks, lanes, notes, tempi, meters, mut voices, duty)
         if running && s.playing == 0 && mix[0].latency != 0 && s.isolated == 0 {
             s.draining = mix[0].latency + s.plugins.delay + 1
         }
@@ -274,7 +274,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
                 let edge = if tempi.len() == 1 { s.stop } else { to_seconds(tempi, s.stop) }
                 until = until.min(std.f64.from_bits(edge.to_bits() - 1))
             }
-            media_mix(mut s, regions, mut slots, takes, picks, pcm, mut pages, mut lanes, position, until)
+            media_mix(mut s, regions, mut slots, takes, picks, pcm, mut pages, mut lanes, position, until, duty)
         } else if s.tail_frame != 0 {
             media_tail(mut s, regions, pcm, mut pages, mut lanes)
         }
@@ -340,7 +340,7 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
             if mix[0].capture != 0 {
                 mix[0].capture = if mix[0].preroll != 0 || s.plugins.skip != 0 { 2 } else { 1 }
             }
-            let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, curves, mut lanes, mut grid, mix_beat, tempi[tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
+            let mixed = mix_frame(mut mix[0], mut strips, mut effects, mut wires, mut mem, curves, mut lanes, mut grid, mut reel, duty, s.tick, mix_beat, tempi[tempo].bpm.to_f32(), control, s.snap != 0, click, s.master)
             if s.draining > 0 { s.draining -= 1 }
             if mix[0].preroll > 0 && (s.offline != 0 || running || s.draining > 0) {
                 mix[0].preroll -= 1
@@ -358,9 +358,9 @@ priv fn render(mut s: Session, tracks: [Track], mut lanes: [MixLane], notes: [No
 }
 
 @c_fn("cadence_audio_block", signal_safe: true)
-pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut grid: [GridInsert], regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut out: [f32], cmd: u32, id: u64, key: u8, value: f64) -> u32 needs { Math, Dsp, MixMath, PageQueue, RackIO } {
+pub fn block(mut session: [Session], tracks: [Track], mut lanes: [MixLane], notes: [Note], tempi: [Tempo], meters: [Signature], points: [Point], gestures: [Gesture], mut voices: [Player], mut mix: [MixState], mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut grid: [GridInsert], regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut racks: [PluginRack], mut alignment: [f32], mut reel: [f32], duty: [u8], mut out: [f32], cmd: u32, id: u64, key: u8, value: f64) -> u32 needs { Math, Dsp, MixMath, PageQueue, RackIO } {
     if cmd == 0 {
-        render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, curves, mut grid, regions, mut slots, takes, picks, pcm, mut pages, mut racks, mut alignment, mut out)
+        render(mut session[0], tracks, mut lanes, notes, tempi, meters, points, gestures, mut voices, mut mix, mut strips, mut effects, mut wires, mut mem, curves, mut grid, regions, mut slots, takes, picks, pcm, mut pages, mut racks, mut alignment, mut reel, duty, mut out)
     } else {
         if mix[0].latency != 0 && session[0].isolated == 0 {
             if session[0].draining != 0 && (cmd == 1 || cmd == 2 || cmd == 4) {

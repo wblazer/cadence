@@ -1,9 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
-#include "renderer.h"
+#include "state.h"
 #include <time.h>
-#include "engine.h"
 #include <math.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,165 +17,6 @@ int cadence_media_load_pcm(const char *media_dir, const char *cache_dir, const u
                            size_t disk_len, uint32_t sr, float *stereo, size_t frames) {
     if (!stereo || !disk_json || !disk_len || disk_len > 65536 || frames > 536870906) return 0;
     return cadence_audio_disk(disk_json, disk_len, ROOT(media_dir), ROOT(cache_dir), sr, stereo, frames * 2);
-}
-
-#define ARRAY_FIELDS(X) \
-    X(PluginRack, racks, racks) \
-    X(Track, tracks, tracks) \
-    X(MixLane, lanes, tracks) \
-    X(Note, notes, notes) \
-    X(Tempo, tempi, tempos) \
-    X(Signature, meters, meters) \
-    X(Point, points, points) \
-    X(Gesture, gestures, gestures) \
-    X(Player, voices, voices) \
-    X(MixStrip, strips, tracks) \
-    X(MixEffect, effects, effects) \
-    X(MixWire, wires, wires) \
-    X(Region, regions, regions) \
-    X(Take, takes, takes) \
-    X(Pick, picks, picks) \
-    X(Page, pages, pages) \
-    X(GridInsert, grid, tracks)
-
-struct CadenceRenderer {
-    const CadenceRenderer *predecessor;
-    uint64_t project, position, next, target, interval;
-    cadence_sound_Layout layout;
-    cadence_sound_Session session;
-    cadence_sound_MixState mix;
-    float *alignment;
-    float *delay;
-    float *curves;
-    float *pcm;
-    uintptr_t reader;
-    uint64_t *slots;
-#define FIELD(type, name, n) cadence_sound_##type *name;
-    ARRAY_FIELDS(FIELD)
-#undef FIELD
-};
-
-typedef struct {
-    uint64_t frame;
-    size_t bytes;
-    cadence_sound_Session session;
-    cadence_sound_MixState mix;
-    uint8_t data[];
-} Checkpoint;
-
-enum { CACHE_BYTES = 192 * 1024 * 1024, CACHE_SLOTS = 64 };
-static struct {
-    pthread_mutex_t lock;
-    uint8_t *json;
-    size_t len, used, count;
-    uint32_t rate;
-    uint64_t project;
-    Checkpoint *points[CACHE_SLOTS];
-} cache = { .lock = PTHREAD_MUTEX_INITIALIZER };
-
-static void evict(size_t i) {
-    cache.used -= cache.points[i]->bytes;
-    free(cache.points[i]);
-    --cache.count;
-    memmove(cache.points + i, cache.points + i + 1, (cache.count - i) * sizeof *cache.points);
-}
-
-static uint64_t identify(const uint8_t *json, size_t len, uint32_t rate) {
-    if (len > 16 * 1024 * 1024) return 0;
-    pthread_mutex_lock(&cache.lock);
-    if (rate != cache.rate || len != cache.len || memcmp(json, cache.json, len)) {
-        while (cache.count) evict(cache.count - 1);
-        free(cache.json);
-        cache.json = malloc(len);
-        cache.len = cache.json ? len : 0;
-        if (cache.json) memcpy(cache.json, json, len);
-        cache.rate = rate;
-        ++cache.project;
-    }
-    uint64_t project = cache.json ? cache.project : 0;
-    pthread_mutex_unlock(&cache.lock);
-    return project;
-}
-
-#define PASS_STATE(X) \
-    X(lanes, r->layout.tracks) \
-    X(voices, r->session.active) \
-    X(strips, r->layout.tracks) \
-    X(effects, r->layout.effects) \
-    X(wires, r->layout.wires) \
-    X(grid, r->layout.tracks) \
-    X(delay, r->layout.delay) \
-    X(slots, r->layout.regions)
-
-static size_t state_size(const CadenceRenderer *r) {
-#define SIZE(name, n) + sizeof(*r->name) * (n)
-    return sizeof(Checkpoint) PASS_STATE(SIZE);
-#undef SIZE
-}
-
-static void remember(CadenceRenderer *r) {
-    if (!r->session.playing || (r->session.stop && r->session.tick >= r->session.stop_frame)) return;
-    size_t bytes = state_size(r);
-    if (bytes > CACHE_BYTES / 2) return;
-    pthread_mutex_lock(&cache.lock);
-    if (cache.project != r->project) {
-        r->interval = 0;
-        goto done;
-    }
-    for (size_t i = 0; i < cache.count; ++i)
-        if (cache.points[i]->frame == r->position) goto done;
-    while (cache.count == CACHE_SLOTS || cache.used + bytes > CACHE_BYTES) evict(0);
-    Checkpoint *p = malloc(bytes);
-    if (!p) goto done;
-    p->frame = r->position;
-    p->bytes = bytes;
-    p->session = r->session;
-    p->mix = r->mix;
-    uint8_t *dst = p->data;
-#define SAVE(name, n) memcpy(dst, r->name, sizeof(*r->name) * (n)); dst += sizeof(*r->name) * (n);
-    PASS_STATE(SAVE)
-#undef SAVE
-    cache.points[cache.count++] = p;
-    cache.used += bytes;
-done:
-    pthread_mutex_unlock(&cache.lock);
-}
-
-uint64_t cadence_renderer_begin_pass(CadenceRenderer *r, uint64_t start_frame) {
-    cadence_renderer_play(r, 1);
-    if (!r->project || r->session.isolated || r->session.tick || r->session.beat != 0) return 0;
-    r->mix.capture = 1;
-    pthread_mutex_lock(&cache.lock);
-    if (r->project == cache.project) {
-        const Checkpoint *best = NULL;
-        for (size_t i = 0; i < cache.count; ++i) {
-            Checkpoint *p = cache.points[i];
-            if (p->frame > start_frame || (best && p->frame <= best->frame)) continue;
-            if (r->session.stop && p->session.tick >= r->session.stop_frame) continue;
-            best = p;
-        }
-        if (best) {
-            cadence_sound_Session plan = r->session;
-            r->session = best->session;
-            r->session.stop = plan.stop;
-            r->session.stop_frame = plan.stop_frame;
-            r->session.frames = plan.frames;
-            r->mix = best->mix;
-            const uint8_t *src = best->data;
-#define LOAD(name, n) memcpy(r->name, src, sizeof(*r->name) * (n)); src += sizeof(*r->name) * (n);
-            PASS_STATE(LOAD)
-#undef LOAD
-            r->position = best->frame;
-        }
-        size_t slots = CACHE_BYTES / state_size(r);
-        uint64_t spacing = r->session.frames / (slots > 3 ? slots - 2 : 1);
-        uint64_t minimum = 10 * (uint64_t)r->session.sr;
-        r->interval = spacing > minimum ? spacing : minimum;
-        r->next = (r->position / r->interval + 1) * r->interval;
-        r->target = start_frame;
-    }
-    pthread_mutex_unlock(&cache.lock);
-    return r->position;
 }
 
 #define SCORE(r) \
@@ -261,10 +100,11 @@ extern uint32_t cadence_audio_block(
     const cadence_sound_Region *, size_t, uint64_t *, size_t, const cadence_sound_Take *, size_t,
     const cadence_sound_Pick *, size_t, const float *, size_t,
     cadence_sound_Page *, size_t, cadence_sound_PluginRack *, size_t, float *, size_t,
-    float *, size_t, uint32_t, uint64_t, uint8_t, double);
+    float *, size_t, const uint8_t *, size_t, float *, size_t, uint32_t, uint64_t, uint8_t, double);
 
 void cadence_renderer_free(CadenceRenderer *r) {
     if (!r) return;
+    cadence_reuse_end(r);
     cadence_audio_reader_free(r->reader);
     if (r->racks) cadence_audio_plugins_free(r->racks, r->layout.racks);
     free(r->alignment);
@@ -289,6 +129,10 @@ void cadence_renderer_free(CadenceRenderer *r) {
     (r)->takes, (r)->layout.takes, (r)->picks, (r)->layout.picks, \
     (r)->pcm, (r)->layout.samples, (r)->pages, (r)->layout.pages, \
     (r)->racks, (r)->layout.racks, (r)->alignment, (r)->layout.alignment
+
+#define REEL(r) \
+    (r)->reel, (r)->reel ? (r)->layout.tracks * 2 * (r)->layout.reel : 0, \
+    (r)->duty, (r)->reel ? (r)->layout.tracks : 0
 
 static void *storage(size_t *budget, size_t n, size_t width) {
     if (!n) n = 1;
@@ -340,8 +184,8 @@ CadenceRenderer *cadence_renderer_new_with_missing(const uint8_t *json, size_t l
     if (result == 1 && r->reader && !cadence_audio_reader_prime(r->reader)) result = 3;
     if (result == 1) {
         if (offline && !r->layout.racks && !r->layout.alignment && !r->layout.disk && !r->reader &&
-            missing_len == 2 && !memcmp(missing, "[]", 2) && r->session.frames > 10 * sr)
-            r->project = identify(json, len, sr);
+            missing_len == 2 && !memcmp(missing, "[]", 2) && r->session.frames > 10 * sr && len <= 16u * 1024 * 1024)
+            r->reusable = 1;
         return r;
     }
     if (result == 2) reason = "Invalid Grid patch, cable or effect path";
@@ -381,7 +225,15 @@ double cadence_renderer_beat_at(const CadenceRenderer *r, double seconds) {
 
 static void command(CadenceRenderer *r, uint32_t cmd, uint64_t id, uint8_t key, double value) {
     float unused = 0;
-    cadence_audio_block(STORAGE(r), &unused, 0, cmd, id, key, value);
+    cadence_audio_block(STORAGE(r), REEL(r), &unused, 0, cmd, id, key, value);
+}
+
+uint64_t cadence_renderer_begin_pass(CadenceRenderer *r, uint64_t start_frame) {
+    if (!r->reusable || r->session.isolated || r->session.playing || r->session.tick || r->session.beat != 0) {
+        cadence_renderer_play(r, 1);
+        return 0;
+    }
+    return cadence_reuse_begin(r, start_frame);
 }
 
 void cadence_renderer_seek(CadenceRenderer *r, double beat) { command(r, 1, 0, 0, beat); }
@@ -429,16 +281,20 @@ int cadence_renderer_comp(CadenceRenderer *r, uint64_t clip, uint64_t offset_fra
 }
 void cadence_renderer_render(CadenceRenderer *r, float *stereo, size_t frames) {
     if (!frames || frames > SIZE_MAX / (2 * sizeof(float))) return;
+    while (r->pass && frames) {
+        size_t n = cadence_reuse_room(r);
+        if (n > frames) n = frames;
+        cadence_reuse_enter(r);
+        if (!r->pass) break;
+        cadence_audio_block(STORAGE(r), REEL(r), stereo, n * 2, 0, 0, 0, 0);
+        cadence_reuse_leave(r);
+        stereo += n * 2;
+        frames -= n;
+    }
+    if (!frames) return;
     unsigned idle = 0;
     for (;;) {
-        cadence_audio_block(STORAGE(r), stereo, frames * 2, 0, 0, 0, 0);
-        if (r->interval) {
-            r->position += frames;
-            if (r->position >= r->next || r->position == r->target) {
-                if (r->position >= r->next) r->next = (r->position / r->interval + 1) * r->interval;
-                remember(r);
-            }
-        }
+        cadence_audio_block(STORAGE(r), REEL(r), stereo, frames * 2, 0, 0, 0, 0);
         if (!r->session.offline || cadence_renderer_media_status(r) != 0) return;
         size_t done = r->session.stream.rendered;
         if (!await_media(r, done, &idle)) return;

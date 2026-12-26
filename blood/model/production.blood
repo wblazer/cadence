@@ -217,7 +217,7 @@ priv fn model_mix_curves(body: str, length: f64, master: bool) fails { ModelErro
                 }
             }
         } catch {
-            ModelError { reason } => { fail ModelError { reason: "insert ${i+1} (${j_str(effect,"kind")}): $reason" } },
+            ModelError { reason } => { fail ModelError { reason: "insert index $i (${j_str(effect,"kind")}): $reason" } },
         }
     }
 }

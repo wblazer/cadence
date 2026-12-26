@@ -15,6 +15,8 @@ pub struct Player {
     tick: u32 = 0
     gesture: Gesture = Gesture {}
     live: u8 = 0
+    born: f64 = 0.0
+    born_id: u64 = 0
 }
 
 priv fn note_hz(key: i32) -> f32 needs { Math } {

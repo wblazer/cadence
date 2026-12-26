@@ -59,7 +59,7 @@ test "open validation names the track, clip, note and offending value" {
         assert note.starts_with("${named}clip '${j_str(clip,"name")}' (ID 2): Notes must fit the clip. Note ID 50 starts at beat 0.5 with length 99.0; the clip is ")
         let keyed = j_set(t,"inserts","[{\"kind\":\"precision_eq\"},{\"kind\":\"bus_comp\",\"params\":{\"external\":1}}]")
         let duck = model_validate(j_set(p,"tracks","[$keyed]")).error
-        assert duck == "${named}insert 2 (bus_comp): External key is on with no duck source. Choose a sidechain source first. Set duck depth to 0 dB for a key only."
+        assert duck == "${named}insert index 1 (bus_comp): External key is on with no duck source. Choose a sidechain source first. Set duck depth to 0 dB for a key only."
         assert model_validate(j_set(p,"master","3")).error == "master must be between 0.0 and 2.0 (got 3.0)"
     }
 }

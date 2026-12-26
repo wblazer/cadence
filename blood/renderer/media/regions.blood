@@ -336,7 +336,7 @@ pub fn print_comp(mut session: [Session], regions: [Region], pcm: [f32], mut pag
     0
 }
 
-priv fn media_mix(mut s: Session, regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut lanes: [MixLane], position: f64, until: f64) needs { PageQueue } {
+priv fn media_mix(mut s: Session, regions: [Region], mut slots: [u64], takes: [Take], picks: [Pick], pcm: [f32], mut pages: [Page], mut lanes: [MixLane], position: f64, until: f64, duty: [u8]) needs { PageQueue } {
     if s.stream.reader != 0 && (s.tick & 255) == 0 {
         let ahead = position + s.stream.lookahead
         for i in s.next_region..regions.len() {
@@ -362,7 +362,7 @@ priv fn media_mix(mut s: Session, regions: [Region], mut slots: [u64], takes: [T
         }
     }
     while s.next_region < regions.len() && regions[s.next_region].start <= until {
-        if region_sound(regions[s.next_region], pcm, mut s.stream, mut pages, takes, picks, mut lanes, position, until) {
+        if on_duty(duty, regions[s.next_region].track) && region_sound(regions[s.next_region], pcm, mut s.stream, mut pages, takes, picks, mut lanes, position, until) {
             slots[kept] = s.next_region
             kept += 1
         }

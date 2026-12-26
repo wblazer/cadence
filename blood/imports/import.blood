@@ -126,6 +126,7 @@ priv fn imports_open(parent: str, base: str) -> i32 needs { StorageOS } fails { 
     imports_require(dir >= 0,"Cannot open the source folder")?
     defer { StorageOS.close(dir) }
     let fd = StorageOS.open(dir,base,0)
+    imports_require(fd >= 0 || StorageOS.exists(dir,base) != 0,"No such file: $base")?
     imports_require(fd >= 0,"Cannot open $base. Choose a regular file, not a link.")?
     fd
 }

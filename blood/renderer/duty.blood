@@ -1,0 +1,18 @@
+namespace cadence_sound
+
+/// Offline passes hand each strip a duty for the next stretch of ticks. A live strip plays its
+/// instrument and inserts and leaves its pre-fader signal on the reel. A replayed strip reads
+/// that signal back. An idle one feeds nothing that is running yet. Live audio has no reel.
+priv const REEL: u64 = 4096
+priv const LIVE: u8 = 0
+priv const REPLAY: u8 = 1
+
+@inline
+priv fn on_duty(duty: [u8], track: u64) -> bool {
+    duty.len() == 0 || duty[track] == LIVE
+}
+
+@inline
+priv fn reel_slot(track: u64, tick: u64) -> u64 {
+    (track * REEL + tick % REEL) * 2
+}

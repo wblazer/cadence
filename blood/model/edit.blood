@@ -220,6 +220,7 @@ priv fn model_one(mut doc: ModelDoc, mut ids: ModelIds, edit: str, op: str, bank
 
 priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>) -> ModelChange {
     let index: u64 = 0
+    let editing = false
     try {
         model_assert(!batch.is_empty() && batch.len() <= 1024,"Use 1–1024 edits per change")?
         let doc = model_load(project)?
@@ -227,8 +228,10 @@ priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>)
         let pins = model_pins(doc)
         let ids = ModelIds { next: if next_id > next { next_id } else { next } }
         let ops: Vec<str> = []
-        for edit in batch {
-            index += 1
+        for i in 0..batch.len() {
+            let edit = batch[i].clone()
+            index = i
+            editing = true
             let op = model_wire(edit)?
             model_assert(op != "launch_take" || batch.len() == 1,"Apply a launcher take on its own")?
             model_reserved(mut ids,edit)?
@@ -240,10 +243,11 @@ priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>)
             ops.push(op)
         }
         for i in 0..batch.len() {
-            index = i+1
+            index = i
             model_one(mut doc,mut ids,batch[i],ops[i],bank)?
             if model_in(ops[i],"arrange split duplicate_clip duplicate_track add_clip add_notes replace_notes comp preset") { model_growth(doc)? }
         }
+        editing = false
         model_growth(doc)?
         model_check_counts(doc)?
         model_sort(mut doc)
@@ -253,7 +257,7 @@ priv fn model_batch(project: str, next_id: u64, batch: Vec<str>, bank: Vec<str>)
         if !ids.sends.is_empty() { created = j_set(created,"sends",j_array(ids.sends)) }
         ModelChange { data: model_pack(doc), created }
     } catch {
-        ModelError { reason } => ModelChange { error: if index == 0 { reason } else { "Edit $index: $reason" } },
+        ModelError { reason } => ModelChange { error: if !editing || batch.len() == 1 { reason } else { "edits[$index]: $reason" } },
     }
 }
 

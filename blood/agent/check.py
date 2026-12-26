@@ -169,6 +169,9 @@ def discovery(mcp):
         edit = dict(op="track", track=1, trim_db=invalid)
         assert "trim_db" in mcp.call("edit", False, if_revision=1, edits=[edit])["error"]
     assert mcp.call("describe", operation="cadence_track")["kind"] == "command"
+    for alias, name in (("sidechain", "duck"), ("Loudness", "meters"), ("lufs", "meters")):
+        assert mcp.call("describe", operation=alias) == ctl("describe", name)
+    assert "Did you mean" in mcp.call("describe", False, operation="tempos")["error"]
     index = mcp.call("describe")
     for op in index["edits"]:
         detail = mcp.call("describe", operation=op)
@@ -229,6 +232,23 @@ def live(mcp):
     mcp.call("inspect", False, track=1, clip=2)
     mcp.call("inspect", False, clip=2, limit=0)
     mcp.call("open", False, name="../escape", if_revision=revision)
+    missing = mcp.call("open", False, name="Not a song here", if_revision=revision)["error"]
+    assert "No such file" in missing and "link" not in missing, missing
+    assert ctl("sounds", "query=808")["data"] == mcp.call("sounds", query="808")["data"]
+    assert ctl("sounds", "query=true")["data"] == mcp.call("sounds", query="true")["data"]
+    bad = [dict(op="tempo", bpm=123), dict(op="track", track=999999, gain=0.5)]
+    for edits in (bad, [bad[0], dict(op="track", track=1, trim_db=99)]):
+        text = mcp.call("edit", False, label="Counting", edits=edits, if_revision=revision)["error"]
+        assert text.startswith("edits[1]: "), text
+    rack = [dict(kind="precision_eq"), dict(kind="bus_comp", params=dict(external=1))]
+    text = mcp.call("edit", False, label="Counting", if_revision=revision,
+                    edits=[bad[0], dict(op="inserts", track=1, effects=rack)])["error"]
+    assert "insert index 1 (bus_comp)" in text, text
+    renamed = ctl("edit", "track", "track=1", "name=808", "--label", "808", "--if-revision", str(revision))
+    assert ctl("mix", "track=1")["data"]["tracks"][0]["name"] == "808"
+    mcp.call("undo", if_revision=renamed["revision"])
+    revision = mcp.call("inspect")["revision"]
+    info = mcp.call("inspect")
     mcp.call("edit", False, edits=[{"op": "tempo", "bpm": 123}, {"op": "master", "gain": 5}], if_revision=revision)
     for label in ["  ", "Lower\rreply", "Lift\nlead", "x"*257]:
         mcp.call("edit", False, label=label, edits=[dict(op="tempo", bpm=123)], if_revision=revision)

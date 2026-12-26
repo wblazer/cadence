@@ -90,7 +90,7 @@ fn mix_clear_taps(mut state: MixState, mut lanes: [MixLane]) {
     for i in 0..lanes.len() { lanes[i].last = [0.0; 2] }
 }
 
-fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut lanes: [MixLane], mut grid: [GridInsert], beat: f64, bpm: f32, control: bool, snap: bool, click: f32, master: f32) -> [f32; 2] needs { Math, MixMath } {
+fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffect], mut wires: [MixWire], mut mem: [f32], curves: [f32], mut lanes: [MixLane], mut grid: [GridInsert], mut reel: [f32], duty: [u8], tick: u64, beat: f64, bpm: f32, control: bool, snap: bool, click: f32, master: f32) -> [f32; 2] needs { Math, MixMath } {
     let sr = state.sr
     let smooth = state.smooth
     let glide = state.glide
@@ -111,17 +111,28 @@ fn mix_frame(mut state: MixState, mut strips: [MixStrip], mut effects: [MixEffec
         mix_control(mut strips[i], lanes[i], smooth, snap)
         let input = strips[i].routed
         strips[i].routed = [0.0; 2]
-        if strips[i].local != 0 {
-            input[0] += lanes[i].input[0]
-            input[1] += lanes[i].input[1]
+        let pre = [0.0f32; 2]
+        if on_duty(duty, i) {
+            if strips[i].local != 0 {
+                input[0] += lanes[i].input[0]
+                input[1] += lanes[i].input[1]
+            }
+            if wires.len() != 0 {
+                input[0] = bounded(input[0], -64.0, 64.0)
+                input[1] = bounded(input[1], -64.0, 64.0)
+            }
+            let signal = grid_insert(mut grid[i], input, beat, smooth)
+            pre = mix_rack(mut effects, mut mem, curves, strips[i].begin, strips[i].end, signal, strips[i].sidechain, beat, sr, glide)
+            if strips[i].threshold > 0.0 { pre = mix_duck(mut strips[i], pre) }
+            if reel.len() != 0 {
+                let slot = reel_slot(i, tick)
+                reel[slot] = pre[0]
+                reel[slot + 1] = pre[1]
+            }
+        } else if duty[i] == REPLAY {
+            let slot = reel_slot(i, tick)
+            pre = [reel[slot], reel[slot + 1]]
         }
-        if wires.len() != 0 {
-            input[0] = bounded(input[0], -64.0, 64.0)
-            input[1] = bounded(input[1], -64.0, 64.0)
-        }
-        let signal = grid_insert(mut grid[i], input, beat, smooth)
-        let pre = mix_rack(mut effects, mut mem, curves, strips[i].begin, strips[i].end, signal, strips[i].sidechain, beat, sr, glide)
-        if strips[i].threshold > 0.0 { pre = mix_duck(mut strips[i], pre) }
         let post = [0.0f32; 2]
         for c in 0u64..2u64 {
             let v = flush(pre[c] * strips[i].level[c])
