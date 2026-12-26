@@ -245,15 +245,20 @@ fn draw_shop(mut p: Paint, s: Studio) {
     fill(mut p,code,0x141419,8.0)
     p.clip = intersect(whole,r(code.x,code.y+1.0,code.w,code.h-2.0))
     let wrong = shop_error_line(s)
-    let first = (s.shop.scroll/SHOP_ROW).to_u64()
+    let tall = s.shop.lines.len().to_f32()*SHOP_ROW+20.0
+    let scroll = clamp(s.shop.scroll,0.0,maxf(0.0,tall-code.h))
+    let first = (scroll/SHOP_ROW).to_u64()
     for i in first..std.num.min(s.shop.lines.len(),first+(code.h/SHOP_ROW).to_u64()+2u64) {
-        let y = code.y+10.0+i.to_f32()*SHOP_ROW-s.shop.scroll
+        let y = code.y+10.0+i.to_f32()*SHOP_ROW-scroll
         if i+1 == wrong { fill(mut p,r(code.x+2.0,y,code.w-4.0,SHOP_ROW),blend(BG,RED,0.28),4.0) }
         text(mut p,r(code.x,y,34.0,SHOP_ROW),"${i+1}",0x5d5c67,11.0,MONO,2)
         text(mut p,r(code.x+46.0,y,code.w-52.0,SHOP_ROW),s.shop.lines[i].replace("\t","    "),shop_ink(s.shop.lines[i]),12.5,MONO)
     }
-    let tall = s.shop.lines.len().to_f32()*SHOP_ROW+20.0
-    if tall > code.h { fill(mut p,r(code.x+code.w-6.0,code.y+4.0+(code.h-8.0)*s.shop.scroll/tall,3.0,maxf(20.0,(code.h-8.0)*code.h/tall)),0x5a5a64,1.5) }
+    if tall > code.h {
+        let h = maxf(20.0,(code.h-8.0)*code.h/tall)
+        let y = code.y+4.0+(code.h-8.0-h)*scroll/(tall-code.h)
+        fill(mut p,r(code.x+code.w-6.0,y,3.0,h),0x5a5a64,1.5)
+    }
     p.clip = whole
     text(mut p,r(x,a.y+a.h-86.0,w,20.0),"Connected agents can read and run installed tools.",MUTED,12.0,0)
     let y = a.y+a.h-54.0

@@ -5,7 +5,7 @@ const INSET: f32 = 8.0
 
 pub fn beat_x(s: Studio, l: Layout, beat: f32) -> f32 { l.rows.x+INSET+(beat-s.sh.start)*s.sh.zoom }
 pub fn x_beat(s: Studio, l: Layout, x: f32) -> f32 { s.sh.start+(x-l.rows.x-INSET)/s.sh.zoom }
-fn fit_zoom(s: Studio, l: Layout) -> f32 { maxf(20.0,l.rows.w-INSET-18.0)/maxf(1.0,s.song.length) }
+fn fit_zoom(s: Studio, l: Layout) -> f32 { l.over.w/maxf(1.0,s.song.length) }
 
 /// The musical grid, coarsened until a step is wide enough to aim at.
 pub fn snap_step(s: Studio) -> f32 {
@@ -506,6 +506,14 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
     p.clip = whole
 }
 
+fn overview_box(s: Studio, l: Layout) -> ui.Rect {
+    let a = l.over
+    let k = fit_zoom(s,l)
+    let x = clamp(a.x+s.sh.start*k,a.x,a.x+a.w-8.0)
+    let w = clamp(a.w/s.sh.zoom*k,8.0,a.x+a.w-x)
+    r(x,a.y+2.0,w,a.h-4.0)
+}
+
 fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     let a = l.over
     if a.h <= 0.0 { return }
@@ -527,8 +535,8 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
     } else {
         small(mut p,r(8.0,a.y+4.0,44.0,21.0),"Fit",s.sh.fit,A_FIT,"Whole song, or back · 0")
     }
-    p.clip = a
-    let k = a.w/maxf(1.0,s.song.length)
+    p.clip = intersect(whole,a)
+    let k = fit_zoom(s,l)
     let n = s.song.tracks.len()
     let inner = a.h-8.0
     let rh = inner/maxf(1.0,n.to_f32())
@@ -541,13 +549,13 @@ fn draw_overview(mut p: Paint, s: Studio, l: Layout) {
         }
         i += 1
     }
-    let x = a.x+s.sh.start*k
-    let w = maxf(8.0,a.w/s.sh.zoom*k)
+    let box = overview_box(s,l)
     let d = s.sh.drag.kind
     let over = hot(p,a) || d == D_OVER_MOVE || d == D_OVER_A || d == D_OVER_B
-    alpha_fill(mut p,r(x,a.y+2.0,w,a.h-4.0),WHITE,if over { 0.16 } else { 0.09 },3.0)
-    outline(mut p,r(x,a.y+2.0,w,a.h-4.0),if over { WHITE } else { 0xb3b2bd },3.0,1.0)
-    fill(mut p,r(a.x+play_beat(s)*k-0.5,a.y+1.0,1.5,a.h-2.0),PEACH)
+    alpha_fill(mut p,box,WHITE,if over { 0.16 } else { 0.09 },3.0)
+    outline(mut p,box,if over { WHITE } else { 0xb3b2bd },3.0,1.0)
+    let head = clamp(a.x+play_beat(s)*k-0.5,a.x,a.x+a.w-1.5)
+    fill(mut p,r(head,a.y+1.0,1.5,a.h-2.0),PEACH)
     hit(mut p,a,A_OVER,"Drag the window to travel, its edges to zoom · double-click to fit")
     p.clip = whole
 }

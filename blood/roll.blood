@@ -745,6 +745,16 @@ fn roll_begin(mut s: Studio, v: RollView, e: Input, kind: u32) {
     }
 }
 
+fn roll_thumb(a: ui.Rect, start: f32, span: f32, length: f32) -> (ui.Rect, f32) {
+    let inset = minf(3.0,a.w*0.5)
+    let rail = a.w-2.0*inset
+    let w = minf(rail,maxf(24.0,span/length*rail))
+    let slide = rail-w
+    let limit = length-span
+    let x = a.x+inset+if limit > 0.0 { slide*clamp(start/limit,0.0,1.0) } else { 0.0 }
+    (r(x,a.y+3.0,w,a.h-6.0),if slide > 0.0 { limit/slide } else { 0.0 })
+}
+
 fn roll_down(mut s: Studio, a: ui.Rect, v: RollView, e: Input) {
     if s.roll.g.kind != 0u32 { return }
     if s.roll.menu != 0u32 {
@@ -810,10 +820,9 @@ fn roll_down(mut s: Studio, a: ui.Rect, v: RollView, e: Input) {
     }
     if e.y >= v.scroll.y {
         roll_begin(mut s,v,e,ROLL_BAR)
-        let x0 = v.scroll.x + v.start / v.length * v.scroll.w
-        let w = v.span / v.length * v.scroll.w
-        if e.x < x0 || e.x > x0 + w {
-            s.roll.start = clamp((e.x - v.scroll.x) / v.scroll.w * v.length - v.span * 0.5,0.0,v.length - v.span)
+        let (thumb,scale) = roll_thumb(v.scroll,v.start,v.span,v.length)
+        if e.x < thumb.x || e.x > thumb.x + thumb.w {
+            s.roll.start = clamp(v.start + (e.x - thumb.x - thumb.w * 0.5) * scale,0.0,v.length - v.span)
             s.roll.g.start0 = s.roll.start
         }
         s.roll.follow = false
@@ -903,7 +912,8 @@ fn roll_move(mut s: Studio, v: RollView, e: Input) {
         return
     }
     if g.kind == ROLL_BAR {
-        s.roll.start = clamp(g.start0 + (e.x - g.x0) / v.scroll.w * v.length,0.0,v.length - v.span)
+        let (_,scale) = roll_thumb(v.scroll,v.start,v.span,v.length)
+        s.roll.start = clamp(g.start0 + (e.x - g.x0) * scale,0.0,v.length - v.span)
         return
     }
     if g.kind == ROLL_SPLIT {

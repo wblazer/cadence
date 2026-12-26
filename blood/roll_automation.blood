@@ -124,7 +124,10 @@ fn roll_auto_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     if roll_abs(e.x - s.roll.g.x0) > 2.5 || roll_abs(e.y - s.roll.g.y0) > 2.5 { s.roll.g.live = true }
     let g = s.roll.g
     if g.kind == ROLL_PAN { s.roll.song_start = clamp(g.start0 - (e.x - g.x0) / v.graph.w * v.span,0.0,v.length - v.span) }
-    if g.kind == ROLL_BAR { s.roll.song_start = clamp(g.start0 + (e.x - g.x0) / v.scroll.w * v.length,0.0,v.length - v.span) }
+    if g.kind == ROLL_BAR {
+        let (_,scale) = roll_thumb(v.scroll,v.start,v.span,v.length)
+        s.roll.song_start = clamp(g.start0 + (e.x - g.x0) * scale,0.0,v.length - v.span)
+    }
     if g.kind == ROLL_CUE && e.x != old { roll_auto_cue(mut s,v,e) }
     if g.kind == ROLL_CURVE {
         roll_curve_move(mut s,roll_auto_curve(v),e)

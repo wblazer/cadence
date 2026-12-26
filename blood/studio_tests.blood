@@ -7,6 +7,61 @@ test "hit rectangles own their left edge and exclude the shared right edge" {
     assert !inside(a,1.0,10.0)
 }
 
+test "overview and resize handles stay on the fitted rail at both song edges" {
+    let s = Studio { height: 625.0 }
+    s.song.length = 512.0
+    for width in [320.0f32,453.5f32,561.0f32,899.0f32,961.0f32,1280.0f32] {
+        s.width = width
+        let l = layout(s)
+        fit(mut s,l)
+        let a = l.over
+        let box = overview_box(s,l)
+        assert box.x == beat_x(s,l,0.0) && box.x > l.header
+        assert (box.w-a.w).abs() < 0.001 && a.x+a.w == width-18.0
+        let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,width,s.height) }
+        draw_overview(mut p,s,l)
+        let y = a.y+12.0
+        assert under(p,width-2.0,y) is .None
+        press(mut s,p,l,Input { kind: DOWN, x: a.x+2.0, y })
+        assert s.sh.drag.kind == D_OVER_A
+        press(mut s,p,l,Input { kind: DOWN, x: a.x+a.w-2.0, y })
+        assert s.sh.drag.kind == D_OVER_B
+        drag_to(mut s,l,Input { kind: MOVE, x: a.x+a.w*0.5, y })
+        assert (overview_box(s,l).w-a.w*0.5).abs() < 0.001
+        s.sh.start = s.song.length
+        clamp_view(mut s,l)
+        let end = overview_box(s,l)
+        assert end.x+end.w == a.x+a.w
+        s.sh.zoom = 400.0
+        s.sh.start = s.song.length
+        clamp_view(mut s,l)
+        let tiny = overview_box(s,l)
+        assert tiny.w == 8.0 && tiny.x+tiny.w == a.x+a.w
+    }
+}
+
+test "palette wheel uses distance and keeps arrow navigation and filtering in view" {
+    let s = Studio {}
+    let l = layout(s)
+    act(mut s,l,A_PALETTE,0,0.0,0.0)
+    palette_wheel(mut s,Input { kind: WHEEL, dy: 24.0 })
+    assert s.sh.palette_scroll == 102.0 && s.sh.pick == 3u64
+    palette_wheel(mut s,Input { kind: WHEEL, dy: -24.0 })
+    let clicks = Clicks {}
+    let ev = ui.engine.HostEvent { kind: ui.engine.EV_SCROLL, mods: ui.engine.WHEEL_PRECISE, a: 0, b: -8, t_ns: 0 }
+    let e = translate(mut s,mut clicks,ev) ?? Input { kind: 0 }
+    assert e.precise && e.dy == 0.5
+    for i in 0u64..20u64 { palette_wheel(mut s,e) }
+    assert s.sh.palette_scroll == 10.0 && s.sh.pick == 0u64
+    palette_wheel(mut s,Input { kind: WHEEL, dy: -1000.0 })
+    for i in 0u64..8u64 { palette_wheel(mut s,Input { kind: WHEEL, dy: 3.0 }) }
+    assert s.sh.palette_scroll == 102.0 && s.sh.pick == 3u64
+    key(mut s,l,Input { kind: KEY, key: UP_KEY })
+    assert s.sh.palette_scroll == 68.0 && s.sh.pick == 2u64
+    key(mut s,l,Input { kind: KEY, key: 97, ch: 97 })
+    assert s.sh.palette_scroll == 0.0 && s.sh.pick == 0u64
+}
+
 test "a snapshot keeps musical data and raw device settings" {
     let s = Studio {}
     let raw: [u8] = "{\"kind\":\"snapshot\",\"generation\":9007199254740001,\"name\":\"Tape\",\"bpm\":112,\"length\":64.0,\"tracks\":[{\"id\":1,\"name\":\"Pearl\",\"instrument\":\"keys\",\"color\":0,\"muted\":false,\"solo\":false,\"gain\":1.0,\"pan\":0.0,\"reverb\":0.0,\"delay\":0.0,\"patch\":{\"tone\":0.5},\"extra\":null,\"clips\":[{\"id\":2,\"name\":\"Head\",\"start\":0.0,\"length\":4,\"muted\":false,\"audio\":false,\"region\":{\"gain\":1},\"peaks\":[],\"notes\":[{\"id\":3,\"start\":0,\"length\":1.0,\"pitch\":60,\"velocity\":0.8}],\"performance\":[{\"beat\":0,\"state\":{\"bend\":-20,\"modulation\":1,\"expression\":127,\"brightness\":64,\"pressure\":0}}]}]}]}"

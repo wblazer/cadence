@@ -37,7 +37,7 @@ fn translate(mut s: Studio, mut c: Clicks, e: ui.engine.HostEvent) -> Option<Inp
         c = Clicks { at: s.now, x, y, button, count: if again { c.count+1u32 } else { 1u32 } }
         return .Some(Input { kind: DOWN, x, y, button, double: c.count%2u32 == 0u32, repeat: false, ..base })
     }
-    if e.kind == ui.engine.EV_SCROLL { return .Some(Input { kind: WHEEL, dx: -x, dy: -y, repeat: false, ..base }) }
+    if e.kind == ui.engine.EV_SCROLL { return .Some(Input { kind: WHEEL, dx: -x, dy: -y, precise: ui.engine.wheel_precise(e.mods), repeat: false, ..base }) }
     if e.kind == ui.engine.EV_KEY { return .Some(Input { kind: KEY, key: plain(e.a.to_u32()), ch: if e.a == 32 && !base.ctrl && !base.alt { 32u32 } else { 0u32 }, ..base }) }
     if e.kind == ui.engine.EV_TEXT { return .Some(Input { kind: KEY, key: plain(e.b.to_u32()), ch: e.b.to_u32(), ..base }) }
     if e.kind == ui.engine.EV_KEY_UP { return .Some(Input { kind: KEY_UP, key: plain(e.a.to_u32()), ..base }) }
@@ -75,6 +75,7 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
                 s.height = maxf(200.0,e.b.to_f32()/16.0)
                 let l = layout(s)
                 if s.sh.fit { fit(mut s,l) }
+                if s.sh.palette { palette_reveal(mut s) }
                 clamp_view(mut s,l)
                 s.sh.dirty = true
             }
@@ -119,7 +120,10 @@ fn run() -> u8 needs { ui.WindowHost, Link, std.sys.Fs, std.sys.Env, std.sys.Clo
         }
         if s.sh.clipboard == 1u32 {
             s.sh.clipboard = 0
-            if window.clipboard_read() is .Some(t) { field_insert(mut s.sh.field,t.lines().get(0) ?? "") }
+                if window.clipboard_read() is .Some(t) {
+                    field_insert(mut s.sh.field,t.lines().get(0) ?? "")
+                    if s.sh.palette { palette_reset(mut s) }
+                }
         }
         if files_pump(mut s) { s.sh.dirty = true }
         if shop_pump(mut s) { s.sh.dirty = true }

@@ -807,7 +807,7 @@ pub fn files_input(mut s: Studio, a: ui.Rect, e: Input) -> bool {
     if e.kind == SYNC { if s.files.mode == "export" && s.files.preview_for != s.song.generation { files_changed_export(mut s) }; return false }
     if e.kind == CANCEL { s.files.press = 0; return true }
     if e.kind == KEY { files_key(mut s, a, e); return true }
-    if e.kind == WHEEL { files_scroll(mut s, a, e.dy * 2.0); return true }
+    if e.kind == WHEEL { files_scroll(mut s, a, if e.precise { e.dy } else { e.dy * 2.0 }); return true }
     if e.kind == MOVE && s.files.press == FILES_A_FIELD {
         for i in files_items(s, a) {
             if i.act == FILES_A_FIELD && i.arg == s.files.press_arg {

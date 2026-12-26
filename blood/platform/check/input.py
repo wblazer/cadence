@@ -61,6 +61,8 @@ def act(op, *args):
         line = ("button", BUTTONS[args[0]][1], int(op == "down"))
     elif op == "wheel":
         line = ("scroll", args[0] // 6, -15 if args[0] % 2 == 0 else 15)
+    elif op in ("notch", "finger"):
+        line = (op, *args)
     else:
         line = ("key", CODES[args[0]], int(op == "press"))
     driver.stdin.write("%s %s %s\n" % line)
@@ -116,6 +118,11 @@ wheel = pick(got, SCROLL)
 assert all(r[1] == 3 for r in wheel) and len(wheel) == 4
 sign = [((r[2] > 0) - (r[2] < 0), (r[3] > 0) - (r[3] < 0)) for r in wheel]
 assert sign == [(0, 1), (0, -1), (1, 0), (-1, 0)], sign
+if wayland:
+    scroll = pick(step("notches and precise input", ("notch", 1, 15), ("notch", -1, -10), ("finger", 0, 0.5)), SCROLL)
+    assert scroll == [(SCROLL, 0, 0, -384), (SCROLL, 0, 0, 384), (SCROLL, 1 << 22, 0, -8)], scroll
+else:
+    assert [r[2] or r[3] for r in wheel] == [384, -384, 384, -384]
 
 got = pick(step("hold", ("press", "a"), 1.2, ("release", "a")), KEY, TEXT, KEY_UP)
 assert got[0][:2] == (TEXT, 0) and got[0][3] == ord("a")

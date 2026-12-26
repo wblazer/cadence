@@ -55,6 +55,14 @@ int main(void) {
             zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
             zwlr_virtual_pointer_v1_axis(pointer, now(), a, wl_fixed_from_double(b));
         }
+        if (!strcmp(op, "notch")) {
+            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
+            zwlr_virtual_pointer_v1_axis_discrete(pointer, now(), 0, wl_fixed_from_double(b), a);
+        }
+        if (!strcmp(op, "finger")) {
+            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+            zwlr_virtual_pointer_v1_axis(pointer, now(), a, wl_fixed_from_double(b));
+        }
         zwlr_virtual_pointer_v1_frame(pointer);
         if (!strcmp(op, "key")) {
             zwp_virtual_keyboard_v1_key(keyboard, now(), a, b);

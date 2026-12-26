@@ -15,6 +15,7 @@ fn dismiss(mut s: Studio) {
     s.sh.menu.clear()
     s.sh.tempo = false
     s.sh.palette = false
+    s.sh.palette_scroll = 0.0
     s.sh.help = false
     s.sh.field = Field {}
     s.sh.pick = 0
@@ -584,11 +585,11 @@ fn press(mut s: Studio, p: Paint, l: Layout, e: Input) {
         A_OVER => {
             if e.double { act(mut s,l,A_FIT,0,0.0,0.0); return }
             s.sh.follow = false
-            let k = l.over.w/maxf(1.0,s.song.length)
-            let x = l.over.x+s.sh.start*k
-            let w = maxf(8.0,l.rows.w/s.sh.zoom*k)
-            let kind = if w > 20.0 && (e.x-x).abs() < 6.0 { D_OVER_A } else if w > 20.0 && (e.x-x-w).abs() < 6.0 { D_OVER_B } else { D_OVER_MOVE }
-            s.sh.drag = Drag { kind, a: if e.x >= x && e.x <= x+w { e.x-x } else { w*0.5 }, b: s.sh.start+l.rows.w/s.sh.zoom, ..d }
+            let box = overview_box(s,l)
+            let kind = if box.w > 20.0 && (e.x-box.x).abs() < 6.0 { D_OVER_A } else if box.w > 20.0 && (e.x-box.x-box.w).abs() < 6.0 { D_OVER_B } else { D_OVER_MOVE }
+            let k = fit_zoom(s,l)
+            let offset = if e.x >= box.x && e.x <= box.x+box.w { e.x-l.over.x-s.sh.start*k } else { box.w*0.5 }
+            s.sh.drag = Drag { kind, a: offset, b: (box.x+box.w-l.over.x)/k, ..d }
             if kind == D_OVER_MOVE { drag_to(mut s,l,e) }
         }
         A_TOOL_KNOB => { s.sh.drag = Drag { kind: D_TOOL, ..d }; tool_drag(mut s,l,arg,e.x) }
@@ -742,22 +743,22 @@ fn drag_to(mut s: Studio, l: Layout, e: Input) {
             d.b = maxf(v,from)
         }
         D_OVER_MOVE => {
-            let k = l.over.w/maxf(1.0,s.song.length)
+            let k = fit_zoom(s,l)
             s.sh.fit = false
             s.sh.start = (e.x-d.a-l.over.x)/k
             clamp_view(mut s,l)
         }
         D_OVER_A => {
-            let v = clamp((e.x-l.over.x)/l.over.w*s.song.length,0.0,d.b-1.0)
+            let v = clamp((e.x-l.over.x)/fit_zoom(s,l),0.0,d.b-1.0)
             s.sh.fit = false
-            s.sh.zoom = l.rows.w/(d.b-v)
+            s.sh.zoom = l.over.w/(d.b-v)
             s.sh.start = v
             clamp_view(mut s,l)
         }
         D_OVER_B => {
-            let v = maxf((e.x-l.over.x)/l.over.w*s.song.length,s.sh.start+1.0)
+            let v = maxf((e.x-l.over.x)/fit_zoom(s,l),s.sh.start+1.0)
             s.sh.fit = false
-            s.sh.zoom = l.rows.w/(v-s.sh.start)
+            s.sh.zoom = l.over.w/(v-s.sh.start)
             clamp_view(mut s,l)
         }
         D_TRACK => {
@@ -843,9 +844,7 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
     if popup_open(s) {
         let up = e.dy < 0.0
         if s.sh.palette && e.dy != 0.0 {
-            let n = results(s).len()
-            if up && s.sh.pick > 0u64 { s.sh.pick -= 1 }
-            if !up && s.sh.pick+1u64 < n { s.sh.pick += 1 }
+            palette_wheel(mut s,e)
             return
         }
         if id == A_TEMPO_HERE { let b = s.sh.tempo_beat; set_tempo(mut s,b,tempo_at(s.song,b)+(if up { 1.0 } else { -1.0 })) }
@@ -873,7 +872,11 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
         return
     }
     if inside(l.panel,e.x,e.y) {
-        if s.tab == 4u32 { s.sh.history_scroll = clamp(s.sh.history_scroll+e.dy*1.5,0.0,maxf(0.0,s.sh.history_rows.len().to_f32()*38.0-l.panel.h+history_header(l.panel,s.sh.history)+10.0)) }
+        if s.tab == 4u32 {
+            let delta = if e.precise { e.dy } else { e.dy*1.5 }
+            let limit = s.sh.history_rows.len().to_f32()*38.0-l.panel.h+history_header(l.panel,s.sh.history)+10.0
+            s.sh.history_scroll = clamp(s.sh.history_scroll+delta,0.0,maxf(0.0,limit))
+        }
         else if inside(edit_rect(s,l),e.x,e.y) { let _ = panel_input(mut s,l,e) }
         return
     }
@@ -935,14 +938,18 @@ fn key(mut s: Studio, l: Layout, e: Input) {
     if s.sh.palette {
         let list = results(s)
         if e.key == ESC { dismiss(mut s); return }
-        if e.key == DOWN_KEY { if s.sh.pick+1 < list.len() { s.sh.pick += 1 }; return }
-        if e.key == UP_KEY { if s.sh.pick > 0u64 { s.sh.pick -= 1 }; return }
+        if e.key == DOWN_KEY || e.key == UP_KEY {
+            if e.key == DOWN_KEY && s.sh.pick+1 < list.len() { s.sh.pick += 1 }
+            if e.key == UP_KEY && s.sh.pick > 0u64 { s.sh.pick -= 1 }
+            palette_reveal(mut s)
+            return
+        }
         if e.key == ENTER {
             if s.sh.pick < list.len() { let id = list[s.sh.pick].id; let arg = list[s.sh.pick].arg; act(mut s,l,id,arg,0.0,0.0) }
             return
         }
         if e.ctrl && e.key == 118u32 { s.sh.clipboard = 1; return }
-        if field_key(mut s.sh.field,e) { s.sh.pick = 0 }
+        if field_key(mut s.sh.field,e) { palette_reset(mut s) }
         return
     }
     if s.sh.field.kind != F_NONE {
@@ -1058,7 +1065,7 @@ fn drop_drag(mut s: Studio) {
 fn agent_view(mut s: Studio, l: Layout) {
     if s.live.view is .Some(v) {
         s.sh.fit = false
-        if v.beats > 0.0 { s.sh.zoom = (l.rows.w-26.0)/v.beats }
+        if v.beats > 0.0 { s.sh.zoom = l.over.w/v.beats }
         s.sh.start = v.start
         s.sh.scroll = v.track_offset.to_f32()*s.sh.row
         s.sh.follow = v.follow

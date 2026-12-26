@@ -34,6 +34,7 @@ pub struct Input {
     y: f32 = 0.0
     dx: f32 = 0.0
     dy: f32 = 0.0
+    precise: bool = false
     button: u32 = 0
     ctrl: bool = false
     shift: bool = false

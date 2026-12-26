@@ -504,7 +504,7 @@ fn mix_tracks(mut p: Paint, mut h: Vec<MixHit>, s: Studio, a: ui.Rect) {
     }
     if limit > 0.0 {
         let tall = maxf(28.0,list.h*list.h/(list.h+limit))
-        fill(mut p,r(a.x+a.w-3.0,list.y+(list.h-tall)*off/limit,4.0,tall),0x74747f,2.0)
+        fill(mut p,r(list.x+list.w-4.0,list.y+(list.h-tall)*off/limit,4.0,tall),0x74747f,2.0)
     }
     p.clip = keep
 }

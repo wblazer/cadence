@@ -10,6 +10,15 @@ fn roll_case() -> Studio {
 
 fn roll_area() -> ui.Rect { r(0.0,400.0,1000.0,340.0) }
 
+test "the minimum roll thumb travels exactly between its insets" {
+    let rail = r(54.0,400.0,267.0,12.0)
+    let (left,scale) = roll_thumb(rail,0.0,1.0,224.0)
+    let (right,_) = roll_thumb(rail,223.0,1.0,224.0)
+    assert left.w == 24.0 && left.x == rail.x+3.0
+    assert right.x+right.w == rail.x+rail.w-3.0
+    assert ((right.x-left.x)*scale-223.0).abs() < 0.001
+}
+
 fn roll_act(mut s: Studio, kind: u32, x: f32, y: f32, alt: bool = false, shift: bool = false) {
     let _ = roll_input(mut s,roll_area(),Input { kind, x, y, alt, shift })
 }

@@ -113,7 +113,7 @@
 +#define DROP_TIMEOUT_NS 2000000000uLL
 
  #define EV_TICK   1u
-@@ -161,4 +163,9 @@
+@@ -161,4 +163,10 @@
      bool                  pending_full;
      double                ptr_x, ptr_y;
 +    uint32_t              ptr_serial;
@@ -121,6 +121,7 @@
 +    struct wl_proxy      *shape_mgr;
 +    struct wl_proxy      *shape_dev;
 +    xcb_cursor_t          x11_cursor;
++    int32_t               axis_steps[2];
      bool                  axis_fine;
 
 @@ -172,4 +179,7 @@
@@ -395,20 +396,32 @@
 +    }
  }
  // Wayland scrolls down by positive points; the Mac's deltas run the other way, a wheel notch at 24.
-@@ -472,7 +580,10 @@
+@@ -472,7 +580,12 @@
      (void)p; (void)t;
      LinuxShell *s = d;
 -    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
 -    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
 -    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = clamp_fp16(dy), .t_ns = mono_ns() });
 +    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL && axis != WL_POINTER_AXIS_HORIZONTAL_SCROLL) return;
-+    int32_t delta = clamp_fp16(-wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4));
++    int32_t steps = s->axis_steps[axis];
++    s->axis_steps[axis] = 0;
++    int32_t delta = clamp_fp16(steps ? -24.0 * steps : -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4));
 +    uint32_t mods = xkb_mods(s->xkb_st) | (s->axis_fine ? UI_WHEEL_PRECISE : 0u);
 +    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
 +        .a = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? delta : 0,
 +        .b = axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? delta : 0, .t_ns = mono_ns() });
  }
  static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+@@ -482,5 +595,8 @@
+ }
+ static void ptr_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t axis) { (void)d; (void)p; (void)t; (void)axis; }
+-static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) { (void)d; (void)p; (void)axis; (void)v; }
++static void ptr_discrete(void *d, struct wl_pointer *p, uint32_t axis, int32_t v) {
++    (void)p;
++    if (axis < 2) ((LinuxShell *)d)->axis_steps[axis] = v;
++}
+ static const struct wl_pointer_listener ptr_l = {
+     .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
 @@ -498,4 +609,5 @@
  static void release_wl_pointer(LinuxShell *s) {
      if (!s->wl_ptr) return;

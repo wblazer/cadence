@@ -71,6 +71,7 @@ pub struct Shell {
     help: bool = false
     field: Field = Field {}
     palette: bool = false
+    palette_scroll: f32 = 0.0
     pick: u64 = 0
     snap_clips: bool = true
     pulse_ns: u64 = 0
@@ -142,7 +143,7 @@ pub fn layout(s: Studio) -> Layout {
         top: r(0.0,0.0,w,top)
         ruler: r(head,top,w-head,40.0)
         rows: r(head,y,w-head,rows)
-        over: r(head,y+rows,w-head,over)
+        over: r(head+INSET,y+rows,w-head-INSET-18.0,over)
         tabs: r(0.0,y+rows+over,w,strip)
         panel: r(0.0,y+rows+over+strip,w,panel)
         status: r(0.0,h-status,w,status)

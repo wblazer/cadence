@@ -247,8 +247,7 @@ fn draw_roll_ruler(mut p: Paint, s: Studio, a: ui.Rect, start: f32, span: f32, o
 fn draw_roll_bar(mut p: Paint, a: ui.Rect, start: f32, span: f32, length: f32, held: bool) {
     fill(mut p,a,0x1a1a1f)
     if span >= length - 0.0001 { return }
-    let thumb = r(a.x + start / length * a.w,a.y + 3.0,maxf(24.0,span / length * a.w),a.h - 6.0)
-    if thumb.x + thumb.w > a.x + a.w { thumb.x = a.x + a.w - thumb.w }
+    let (thumb,_) = roll_thumb(a,start,span,length)
     fill(mut p,thumb,if held || hot(p,a) { 0x777783 } else { 0x4c4c57 },3.0)
 }
 
