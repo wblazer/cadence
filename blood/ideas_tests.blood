@@ -1,0 +1,93 @@
+namespace cadence
+
+fn idea_fixture() -> Studio {
+    let c = Clip { id: 2, name: "Line", start: 0.0, length: 16.0, muted: false, audio: false }
+    let t = Track { id: 1, name: "Keys", instrument: "keys", color: 0, gain: 1.0, pan: 0.0, reverb: 0.0, delay: 0.0, muted: false, solo: false, clips: [c] }
+    Studio { connected: true, width: 1280.0, height: 800.0, track: 1, clip: 2, idea: Ideas { open: true },
+        song: Song { generation: 31, tracks: [t], loop_end: 16.0 } }
+}
+
+fn idea_has(s: Studio, id: u32, arg: u64) -> bool {
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    draw_ideas(mut p,s,layout(s))
+    for h in p.hits { if h.id == id && h.arg == arg { return true } }
+    false
+}
+
+test "Create offers only actions that match the source" {
+    let s = idea_fixture()
+    assert idea_has(s,A_IDEA_PRIMARY,0) && !idea_has(s,A_IDEA_PRIMARY,1) && !idea_has(s,A_IDEA_WRITE,2)
+    assert !idea_has(s,A_MELODY,0)
+    s.song.tracks[0].clips[0].note_count = 5
+    assert !idea_has(s,A_IDEA_PRIMARY,0) && idea_has(s,A_IDEA_PRIMARY,1) && idea_has(s,A_IDEA_WRITE,2)
+    s.clip = 0
+    assert !idea_has(s,A_IDEA_PRIMARY,1) && idea_has(s,A_IDEA_PRIMARY,2)
+    s.clip = 2
+    s.song.tracks[0].clips[0].note_count = 0
+    s.song.tracks[0].clips[0].audio = true
+    assert idea_has(s,A_MELODY,0) && !idea_has(s,A_IDEA_PRIMARY,1) && !idea_has(s,A_IDEA_WRITE,2)
+    let _ = ideas_act(mut s,A_IDEA_SNAP,1)
+    assert idea_has(s,A_MELODY,1)
+    let _ = ideas_act(mut s,A_MELODY,1)
+    assert s.outbox[0].contains("\"op\":\"melody\",\"clip\":2,\"snap\":true")
+}
+
+test "An Ideas receipt waits for the matching generation and cannot undo a later edit" {
+    let s = idea_fixture()
+    let _ = ideas_act(mut s,A_IDEA_PRIMARY,0)
+    let _ = ideas_act(mut s,A_IDEA_PRIMARY,0)
+    assert s.outbox.len() == 1u64 && s.idea.pending
+    assert s.outbox[0].contains("\"style\":\"pocket\",\"seed\":2")
+    s.result = "{\"kind\":\"result\",\"id\":9185,\"generation\":32,\"data\":{\"changed\":true,\"start\":0,\"beats\":16,\"created\":{\"clips\":[7,8,9]}}}"
+    ideas_take(mut s)
+    assert !idea_done(s) && !s.idea.pending
+    s.song.generation = 32
+    s.live.generation = 32
+    s.song.undo = "Start"
+    s.song.tracks[0].clips[0].note_count = 12
+    let l = layout(s)
+    idea_reveal(mut s,l)
+    assert s.idea.result.clips.len() == 4 && s.idea.result.clips.contains(2)
+    assert idea_has(s,A_IDEA_PLAY,0) && idea_has(s,A_IDEA_UNDO,0) && !idea_has(s,A_IDEA_AGAIN,0)
+    let _ = ideas_act(mut s,A_IDEA_PLAY,0)
+    assert s.outbox[1].contains("seek") && s.outbox[2].contains("play")
+    let _ = ideas_act(mut s,A_IDEA_UNDO,0)
+    assert s.outbox[3].contains("\"generation\":32") && s.outbox[3].contains("undo")
+    s.song.generation = 33
+    let _ = ideas_act(mut s,A_IDEA_UNDO,0)
+    assert s.outbox.len() == 4
+    ideas_sync(mut s)
+    assert !idea_has(s,A_IDEA_UNDO,0) && !s.idea.pending
+}
+
+test "Short Ideas cards scroll to their last control without leaking hits" {
+    let s = idea_fixture()
+    s.height = 328.0
+    s.width = 320.0
+    assert !idea_has(s,A_IDEA_WRITE,WRITE_SKETCH)
+    let a = ideas_rect(s,layout(s))
+    s.idea.scroll = idea_limit(s,a)
+    assert idea_has(s,A_IDEA_WRITE,WRITE_SKETCH)
+    assert !idea_has(s,A_IDEA_STYLE,0)
+    s.height = 360.0
+    let b = ideas_rect(s,layout(s))
+    s.idea.scroll = idea_limit(s,b)
+    let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,s.width,s.height) }
+    draw_ideas(mut p,s,layout(s))
+    for h in p.hits {
+        if h.id == A_IDEA_STYLE { assert h.a.y >= b.y+88.0 }
+    }
+    assert idea_has(s,A_IDEA_WRITE,WRITE_SKETCH)
+}
+
+test "A new chord source clears the last progression and selection" {
+    let s = idea_fixture()
+    s.idea.degrees = [1,2,3,4]
+    let _ = ideas_act(mut s,A_CHORD_COUNT,8)
+    assert s.idea.degrees.len() == 8 && s.idea.degrees[6] == 3
+    let _ = ideas_act(mut s,A_IDEA_PAGE,1)
+    assert s.idea.degrees.is_empty() && s.outbox[0].contains("\"clip\":2")
+    s.result = "{\"id\":9103,\"ok\":true,\"data\":{\"key\":\"Gm\",\"suggested\":[1,6,4,5]}}"
+    ideas_take(mut s)
+    assert s.idea.degrees.len() == 4 && s.idea.degrees[1] == 6
+}

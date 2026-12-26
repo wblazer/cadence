@@ -1,0 +1,289 @@
+namespace cadence
+
+fn ideas_page(mut s: Studio, page: u64) {
+    s.dev.open = false
+    s.idea.open = true
+    s.idea.page = page
+    s.idea.scroll = 0.0
+    s.idea.result = IdeaEdit {}
+    s.idea.tool = Tool {}
+    ideas_ask(mut s)
+}
+
+fn idea_done(s: Studio) -> bool {
+    s.idea.result.generation > 0u64 && s.idea.result.generation == s.song.generation
+}
+
+fn ideas_sync(mut s: Studio) {
+    if s.idea.result.generation != 0u64 && s.idea.result.generation < s.song.generation {
+        s.idea.result = IdeaEdit {}
+        s.idea.problem = ""
+        s.idea.scroll = 0.0
+    }
+    if s.idea.open && !s.idea.pending && s.idea.result.generation == 0u64 && (s.idea.page == 1u64 || s.idea.page == 3u64) {
+        if s.idea.page == 1u64 && s.idea.revision == s.song.generation && s.idea.asked == s.clip { return }
+        if s.idea.page == 3u64 && song_empty(s) { s.form = Form {}; return }
+        ideas_ask(mut s)
+    }
+}
+
+fn idea_reveal(mut s: Studio, l: Layout) {
+    if !s.idea.result.reveal || !idea_done(s) || s.live.generation != s.song.generation { return }
+    s.idea.result.reveal = false
+    if s.idea.result.starter {
+        s.sh.fit = true
+        fit(mut s,l)
+        for t in s.song.tracks {
+            for c in t.clips {
+                if c.note_count > 0u64 && !s.idea.result.clips.contains(c.id) { s.idea.result.clips.push(c.id) }
+            }
+        }
+    }
+    reveal_track(mut s,l)
+    let start = s.idea.result.start
+    reveal_beat(mut s,l,start)
+    s.sh.dirty = true
+    toast(mut s,"${s.idea.result.title}   ${idea_result_span(s)}")
+}
+
+fn idea_result_span(s: Studio) -> str {
+    if s.idea.result.rearranged { return idea_span(s.song,0.0,s.song.length) }
+    idea_span(s.song,s.idea.result.start,s.idea.result.beats)
+}
+
+fn idea_span(song: Song, start: f32, beats: f32) -> str {
+    let a = bar_at(song,start)
+    let b = bar_at(song,start+beats)
+    if std.f32.abs(a.start-start) < 0.001 && std.f32.abs(b.start-start-beats) < 0.001 {
+        if a.index+1 == b.index { return "Bar ${b.index}" }
+        return "Bars ${a.index+1}–${b.index}"
+    }
+    "${stamp(song,start)}–${stamp(song,start+beats)}"
+}
+
+fn song_empty(s: Studio) -> bool {
+    for t in s.song.tracks {
+        if t.sample != "null" { return false }
+        for c in t.clips { if c.audio || c.note_count > 0u64 { return false } }
+    }
+    true
+}
+
+fn loop_notes(s: Studio) -> bool {
+    for t in s.song.tracks {
+        if t.muted { continue }
+        for c in t.clips {
+            if !c.muted && c.note_count > 0u64 && c.start < s.song.loop_end && c.start+c.length > s.song.loop_start { return true }
+        }
+    }
+    false
+}
+
+fn idea_track(mut p: Paint, s: Studio, x: f32, y: f32, w: f32) {
+    if clip_of(s,s.clip) is .Some(at) {
+        let t = s.song.tracks[at.0]
+        let c = t.clips[at.1]
+        let accent = color(t.color)
+        let span = idea_span(s.song,c.start,c.length)
+        let tag = if c.audio { "Audio" } else { "MIDI" }
+        let side = tw(span,12.0)+8.0
+        fill(mut p,r(x,y+2.0,3.0,36.0),accent,1.5)
+        text(mut p,r(x+12.0,y,w-side-16.0,20.0),c.name,WHITE,15.0,2)
+        text(mut p,r(x,y,w,20.0),span,DIM,12.0,1,2)
+        let label = if s.idea.page == 2u64 && s.live.notes.len() > 0u64 { "${s.live.notes.len()} notes selected" } else { "${tag} clip" }
+        let target = if c.name != t.name { "${label} on ${t.name}" } else if !c.audio && s.idea.page == 0u64 { "${label}    ${c.note_count} notes" } else { label.clone() }
+        text(mut p,r(x+12.0,y+21.0,w-12.0,18.0),target,accent,12.0,1)
+    } else {
+        text(mut p,r(x,y,w,20.0),"No clip selected",WHITE,15.0,2)
+        text(mut p,r(x,y+21.0,w,18.0),"Select a clip in the arrangement",DIM,12.0,1)
+    }
+}
+
+fn idea_link(mut p: Paint, a: ui.Rect, glyph: u32, ink: u32, label: str, sub: str, id: u32, arg: u64 = 0) {
+    let enabled = id != A_NOOP
+    let target = list_target(a,4.0)
+    if enabled { row_fill(mut p,a,false,PEACH,hot(p,target)) }
+    icon(mut p,glyph,a.x+16.0,a.y+a.h*0.5,if enabled { ink } else { MUTED },16.0)
+    text(mut p,r(a.x+36.0,a.y+5.0,a.w-60.0,20.0),label,if enabled { WHITE } else { DIM },13.0,2)
+    text(mut p,r(a.x+36.0,a.y+25.0,a.w-40.0,18.0),sub,DIM,12.0,0)
+    if enabled {
+        text(mut p,r(a.x+a.w-24.0,a.y,20.0,a.h),if id == A_IDEA_WRITE && arg == 2u64 { "+" } else { "›" },ink,18.0,1,1)
+        hit(mut p,target,id,sub,arg)
+    }
+}
+
+fn idea_groove(mut p: Paint, s: Studio, x: f32, y: f32, w: f32) {
+    text(mut p,r(x,y,w,20.0),"Rhythm",DIM,LABEL_SIZE,1)
+    segment(mut p,r(x,y+24.0,w,32.0),["Laid-back","Driving","Sparse"],s.idea.style,A_IDEA_STYLE,"Rhythm for new parts")
+}
+
+fn idea_action(mut p: Paint, s: Studio, a: ui.Rect, label: str, id: u32, arg: u64, why: str) {
+    let reason = if s.song.master <= 0.0 { "Turn up the master volume" } else { why.clone() }
+    if reason == "" { primary(mut p,a,label,id,label,arg) }
+    else { action_face(mut p,a,reason,PEACH,false) }
+}
+
+fn draw_create(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
+    let y = top
+    let span = idea_span(s.song,s.song.loop_start,s.song.loop_end-s.song.loop_start)
+    let blank = song_empty(s)
+    let audio = false
+    let reason = "Select a MIDI clip with notes"
+    if clip_of(s,s.clip) is .Some(at) {
+        let t = s.song.tracks[at.0]
+        let c = t.clips[at.1]
+        audio = c.audio
+        if audio {
+            let secs = takes_seconds(s,c.start.to_f64(),(c.start+c.length).to_f64())
+            reason = if secs < 0.09999 || secs > 30.00001 { "Select 0.1–30 seconds of audio" } else { "" }
+        } else if c.note_count > 0u64 {
+            reason = if t.muted || c.muted { "Unmute the clip and track" } else if c.length < 0.25 { "Select at least ¼ beat" } else { "" }
+        }
+    }
+    if blank {
+        text(mut p,r(x,y,w,24.0),"Start with a loop",WHITE,17.0,2)
+        text(mut p,r(x,y,w,24.0),idea_span(s.song,0.0,16.0),DIM,12.0,1,2)
+        let names = ["Hook","Chords","Bass","Drums"]
+        let icons = [I_ROLL,I_KEYS,I_SQUARE,I_KIT]
+        let inks: [u32;4] = [MINT,LILAC,0xe7be71,0x73cadd]
+        for i in 0u64..4u64 {
+            let at = x+i.to_f32()*w*0.25
+            icon(mut p,icons[i],at+9.0,y+48.0,inks[i],15.0)
+            text(mut p,r(at+21.0,y+36.0,w*0.25-21.0,24.0),names[i],LABEL,12.0,1)
+        }
+        idea_groove(mut p,s,x,y+72.0,w)
+        idea_action(mut p,s,r(x,y+140.0,w,36.0),"Create loop on four tracks",A_IDEA_PRIMARY,0,"")
+        y += 192.0
+    } else {
+        let next = loop_notes(s)
+        if audio {
+            idea_track(mut p,s,x,y,w)
+            text(mut p,r(x,y+56.0,w,20.0),"Melody to MIDI",WHITE,14.0,2)
+            text(mut p,r(x,y+78.0,w,20.0),"Adds a note track and mutes the audio clip",DIM,12.0,1)
+            segment(mut p,r(x,y+106.0,w,32.0),["Keep pitches","Snap to key"],s.idea.snap,A_IDEA_SNAP,"Pitch of the new notes")
+            idea_action(mut p,s,r(x,y+150.0,w,36.0),"Transcribe melody",A_MELODY,s.idea.snap,reason)
+            y += 202.0
+            if next { fill(mut p,r(x,y,w,1.0),EDGE); idea_groove(mut p,s,x,y+12.0,w); y += 80.0 }
+        } else if s.clip != 0u64 {
+            idea_track(mut p,s,x,y,w)
+            text(mut p,r(x,y+52.0,w,22.0),"Fill the gaps between notes on a new track",DIM,12.0,1)
+            idea_groove(mut p,s,x,y+88.0,w)
+            idea_action(mut p,s,r(x,y+156.0,w,36.0),"Add a reply track",A_IDEA_PRIMARY,1,reason)
+            y += 208.0
+        } else {
+            text(mut p,r(x,y,w,24.0),"Continue the song",WHITE,17.0,2)
+            text(mut p,r(x,y+28.0,w,20.0),"Loop range    ${span}",LILAC,12.5,1)
+            text(mut p,r(x,y+50.0,w,20.0),"Varies the MIDI parts in the next open space",DIM,12.0,1)
+            idea_groove(mut p,s,x,y+84.0,w)
+            idea_action(mut p,s,r(x,y+152.0,w,36.0),"Add next section",A_IDEA_PRIMARY,2,if next { "" } else { "Mark a loop with MIDI notes" })
+            y += 204.0
+        }
+    }
+    fill(mut p,r(x,y,w,1.0),EDGE)
+    y += 8.0
+    if blank {
+        idea_link(mut p,r(x,y,w,48.0),I_KEYS,LILAC,"Build a chord progression","Choose chords for a new track",A_IDEA_WRITE,WRITE_CHORDS)
+    } else if s.clip == 0u64 {
+        idea_link(mut p,r(x,y,w,48.0),I_ROLL,MINT,"No clip selected","Select MIDI for a reply or audio for notes",A_NOOP)
+    } else {
+        let next = loop_notes(s)
+        idea_link(mut p,r(x,y,w,48.0),I_LOOP,MINT,"Continue from ${std.text.lower(span)}",if next { "Vary the MIDI parts in the next open space" } else { "Mark a loop with MIDI notes" },if next && s.song.master > 0.0 { A_IDEA_WRITE } else { A_NOOP },2)
+    }
+    idea_link(mut p,r(x,y+52.0,w,48.0),I_ROLL,LILAC,"Type a phrase","Enter note names for a new track",A_IDEA_WRITE,WRITE_SKETCH)
+}
+
+fn draw_idea_result(mut p: Paint, s: Studio, a: ui.Rect) {
+    let e = s.idea.result
+    let x = a.x+16.0
+    let y = a.y+12.0
+    let w = a.w-32.0
+    let span = idea_result_span(s)
+    text(mut p,r(x,y,w-28.0,24.0),e.title,MINT,16.0,2)
+    text(mut p,r(x,y+28.0,w,20.0),span,WHITE,13.0,2)
+    let detail = e.detail.clone()
+    if detail == "" { detail = "${e.clips.len()} clips added" }
+    text(mut p,r(x,y+49.0,w,20.0),detail,LABEL,12.5,1)
+    let play = r(x,y+82.0,w*0.58-4.0,36.0)
+    let undo = r(x+w*0.58+4.0,y+82.0,w*0.42-4.0,36.0)
+    let name = if s.live.playing { "Pause" } else { "Play" }
+    solid_face(mut p,play,PEACH)
+    icon(mut p,if s.live.playing { I_PAUSE } else { I_PLAY },play.x+play.w*0.5-26.0,play.y+18.0,BG,13.0)
+    text(mut p,r(play.x+9.0,play.y,play.w,36.0),name,BG,LABEL_SIZE,2,1)
+    hit(mut p,play,A_IDEA_PLAY,"Play from ${stamp(s.song,e.start)}")
+    button(mut p,undo,"Undo",false,PEACH,s.song.undo != "")
+    if s.song.undo != "" { hit(mut p,undo,A_IDEA_UNDO,"Undo this edit") }
+    let back = r(x,y+126.0,if e.repeat == "" { w } else { w*0.42 },28.0)
+    ghost_face(mut p,back)
+    text(mut p,back,"More ideas",LILAC,12.5,2,1)
+    hit(mut p,back,A_IDEA_PAGE,"Create another part",0)
+    if e.repeat != "" {
+        let more = r(x+w*0.42+8.0,back.y,w*0.58-8.0,28.0)
+        button(mut p,more,if e.detail != "" { "Add another reply" } else { "Add next variation" })
+        hit(mut p,more,A_IDEA_AGAIN,"Keep this result and add another")
+    }
+}
+
+fn idea_height(s: Studio, w: f32) -> f32 {
+    if idea_done(s) { return 178.0 }
+    if s.idea.page == 1u64 { return if w < 336.0 { 548.0 } else { 524.0 } }
+    if s.idea.page == 2u64 { return tool_height(s,w) }
+    if s.idea.page == 3u64 { return if s.form.slots.is_empty() && song_empty(s) { 236.0 } else { 580.0 } }
+    if song_empty(s) { return 412.0 }
+    if s.clip == 0u64 { return 424.0 }
+    if clip_of(s,s.clip) is .Some(at) && s.song.tracks[at.0].clips[at.1].audio { return if loop_notes(s) { 502.0 } else { 422.0 } }
+    428.0
+}
+
+pub fn ideas_rect(s: Studio, l: Layout) -> ui.Rect {
+    let w = minf(400.0,s.width-16.0)
+    let h = minf(minf(600.0,idea_height(s,w-32.0)),s.height-l.top.h-l.status.h-16.0)
+    r(s.width-w-8.0,if idea_done(s) { s.height-l.status.h-h-8.0 } else { l.top.h+8.0 },w,h)
+}
+
+fn idea_limit(s: Studio, a: ui.Rect) -> f32 {
+    maxf(0.0,idea_height(s,a.w-32.0)-a.h)
+}
+
+pub fn draw_ideas(mut p: Paint, s: Studio, l: Layout) {
+    if !s.idea.open { return }
+    let a = ideas_rect(s,l)
+    let whole = p.clip
+    p.overlay = true
+    card(mut p,a)
+    hit(mut p,a,A_NOOP,"Ideas")
+    let x = a.x+16.0
+    let w = a.w-32.0
+    chip(mut p,r(a.x+a.w-40.0,a.y+10.0,28.0,28.0),A_IDEA_CLOSE,I_CLOSE,"Close",DIM,false,12.0)
+    if idea_done(s) {
+        draw_idea_result(mut p,s,a)
+    } else {
+        text(mut p,r(x,a.y+12.0,w,24.0),"Ideas",WHITE,16.0,2)
+        segment(mut p,r(x,a.y+48.0,w,32.0),["Create","Chords","Edit clip","Arrange"],s.idea.page,A_IDEA_PAGE,"")
+        let room = r(a.x,a.y+88.0,a.w,a.h-96.0)
+        p.clip = intersect(whole,room)
+        let limit = idea_limit(s,a)
+        let offset = minf(s.idea.scroll,limit)
+        let y = a.y+96.0-offset
+        if s.idea.pending || s.idea.result.generation > s.song.generation {
+            text(mut p,room,"Working…",DIM,14.0,1,1)
+        } else {
+            match s.idea.page {
+                0 => draw_create(mut p,s,x,y,w)
+                1 => draw_chords(mut p,s,x,y,w)
+                2 => draw_idea_tools(mut p,s,a,y)
+                _ => draw_form(mut p,s,r(a.x,a.y-offset,a.w,580.0),y)
+            }
+            scroll_side(mut p,r(a.x,room.y,a.w-5.0,room.h),offset,limit)
+        }
+        if s.idea.problem != "" {
+            let lines = wrapped(s.idea.problem,w-24.0,12.5)
+            let h = minf(room.h,16.0+lines.len().to_f32()*18.0)
+            let start = room.y+room.h-h
+            fill(mut p,r(x,start,w,h),blend(PANEL,RED,0.16),CONTROL_RADIUS)
+            for i in 0u64..lines.len() { text(mut p,r(x+12.0,start+8.0+i.to_f32()*18.0,w-20.0,18.0),lines[i],WHITE,12.5,1) }
+            hit(mut p,r(x,start,w,h),A_NOOP,s.idea.problem)
+        }
+    }
+    p.clip = whole
+    p.overlay = false
+}

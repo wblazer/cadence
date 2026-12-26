@@ -52,17 +52,33 @@ or lowers the whole track without moving any points.
   clips, split at the edges or try repeating or removing that passage.
   **Ctrl+X** dims the selected clips; **Ctrl+V** moves them to the playhead
   on the focused track. **Esc** cancels the cut without losing anything.
-- **I** opens Ideas. Try chords, reorder sections in Form, or look through
-  Cadenza tools. **J** opens the clip launcher. **Ctrl+G** opens the Grid
+- **I** opens Ideas. **J** opens the clip launcher. **Ctrl+G** opens the Grid
   instrument. Search for `Track effects` to find the effects chain.
 - Select an audio clip and press **Ctrl+Shift+T** for Takes. Drag the ruler
   to mark a passage. **P** sets up a punch; check the input before starting.
   **Space** stops recording. Click a lane to hear it, drag across it to use
   part of that take, then **Ctrl+Enter** to keep the comp as one edit.
 
+## Ideas
+
+Press **I** or click **Ideas**. These are built-in musical rules, not a
+request to an agent. **Play** starts from the edit. **Undo** removes it
+in one step. Close the card to edit the notes or choose a different clip.
+
+- **Create** starts a loop in an empty song. Select a MIDI clip for a
+  reply on a new track, or audio to transcribe a melody. To continue a
+  song, drag the ruler to mark the source range. The variation uses
+  audible MIDI parts, up to 32 beats, in the next free space.
+- **Chords** fits a progression to a clip or the loop range. Pick a slot,
+  then a chord to hear it and fill the slot. Add it on a new track.
+- **Edit clip** opens settings for a built-in edit or a custom Cadenza
+  script. Review its target before applying.
+- **Arrange** moves, repeats or removes sections. Play buttons start from
+  the original song. Only **Apply order to song** changes the arrangement.
+
 ## Try a phrase without a file
 
-Press **I → Sketch a phrase**, or **Ctrl+P** and search `Sketch`. Type or paste
+Press **I → Type a phrase**, or **Ctrl+P** and search `Sketch`. Type or paste
 one line of [score cells](score/README.md#writing-one). Try this:
 
 ```text

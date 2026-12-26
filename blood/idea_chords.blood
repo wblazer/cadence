@@ -1,0 +1,77 @@
+namespace cadence
+
+fn draw_chords(mut p: Paint, s: Studio, x: f32, top: f32, w: f32) {
+    let y = top
+    let h = s.idea.palette
+    let count = s.idea.degrees.len()
+    if h.key == "" || count == 0u64 {
+        text(mut p,r(x,y,w,28.0),if s.idea.problem == "" { "Finding chords…" } else { "Select a longer clip or loop" },DIM,14.0,1)
+        return
+    }
+    let target = if clip_of(s,s.clip) is .Some(at) { "Alongside ${s.song.tracks[at.0].clips[at.1].name}" } else { "Loop range" }
+    let span = idea_span(s.song,h.start,h.beats)
+    text(mut p,r(x,y,w-tw(span,12.0)-8.0,22.0),target,WHITE,TITLE_SIZE,2)
+    text(mut p,r(x,y,w,22.0),span,DIM,12.0,1,2)
+    y += 36.0
+    let basis = if h.suggested_key is .Some(key) && key == h.key { if h.basis == "clip" { "from clip" } else { "from song" } } else { "" }
+    text_pair(mut p,r(x,y,w*0.5,28.0),"Key   ${h.key}","  ${basis}",WHITE,DIM,12.0,2)
+    let mode = r(x+w*0.5,y,w*0.5,28.0)
+    segment_track(mut p,mode)
+    for i in 0u64..2u64 {
+        let b = r(mode.x+mode.w*0.5*i.to_f32(),y,mode.w*0.5,28.0)
+        let label = if i == 0u64 { "Major" } else { "Minor" }
+        segment_cell(mut p,b,label,h.minor == (i == 1u64))
+        hit(mut p,b,A_CHORD_KEY,label,h.root+12u64*i)
+    }
+    y += 36.0
+    let roots = ["C","D♭","D","E♭","E","F","F♯","G","A♭","A","B♭","B"]
+    let wide = w >= 336.0
+    let n = if wide { 12u64 } else { 6u64 }
+    let kw = w/n.to_f32()
+    segment_track(mut p,r(x,y,w,if wide { 32.0 } else { 56.0 }))
+    let kh = if wide { 32.0f32 } else { 28.0f32 }
+    for i in 0u64..12u64 {
+        let b = r(x+(i%n).to_f32()*kw,y+(i/n).to_f32()*kh,kw,kh)
+        segment_cell(mut p,b,roots[i],i == h.root)
+        hit(mut p,b,A_CHORD_KEY,"Set key to ${roots[i]}",if h.minor { 12u64+i } else { i })
+    }
+    y += if wide { 48.0 } else { 72.0 }
+    text(mut p,r(x,y,w*0.5,28.0),"Progression",WHITE,13.0,2)
+    let sizes: Vec<u64> = [2,4,8]
+    if count == 1u64 || count == 3u64 { sizes = [1,2,3,4,8] }
+    let cw = w*0.5/sizes.len().to_f32()
+    segment_track(mut p,r(x+w*0.5,y,w*0.5,28.0))
+    for i in 0u64..sizes.len() {
+        let b = r(x+w*0.5+i.to_f32()*cw,y,cw,28.0)
+        segment_cell(mut p,b,"${sizes[i]}",count == sizes[i])
+        hit(mut p,b,A_CHORD_COUNT,"Number of chords",sizes[i])
+    }
+    y += 36.0
+    segment_track(mut p,r(x,y,w,36.0))
+    for i in 0u64..count {
+        let width = w/count.to_f32()
+        let b = r(x+i.to_f32()*width,y,width,36.0)
+        for c in h.chords {
+            if c.degree == s.idea.degrees[i] {
+                segment_cell(mut p,b,c.name.replace("dim","°"),i == s.idea.slot,LILAC)
+                hit(mut p,b,A_CHORD_SLOT,"Replace ${c.name}",i)
+            }
+        }
+    }
+    y += 48.0
+    text(mut p,r(x,y,w,20.0),"Replace chord ${s.idea.slot+1} with",LILAC,LABEL_SIZE,2)
+    y += 24.0
+    let width = (w+4.0)*0.25
+    for i in 0u64..h.chords.len() {
+        let c = h.chords[i]
+        let b = r(x+(i%4u64).to_f32()*width,y+(i/4u64).to_f32()*48.0,width-4.0,44.0)
+        let area = list_target(b,4.0,4.0)
+        fill(mut p,b,state_color(p,area,RAISED,hot(p,area)),CONTROL_RADIUS)
+        text(mut p,r(b.x,b.y+3.0,b.w,20.0),c.name,WHITE,13.0,2,1)
+        text(mut p,r(b.x,b.y+22.0,b.w,18.0),c.mood,DIM,CAPTION_SIZE,1,1)
+        hit(mut p,area,A_CHORD,"Hear ${c.name} and place it",i)
+    }
+    y += 104.0
+    segment(mut p,r(x,y,w,32.0),["Sustained","Rhythmic","Note by note"],s.idea.feel,A_CHORD_FEEL,"How to play the chords")
+    idea_action(mut p,s,r(x,y+44.0,w,36.0),"Add chords on a new track",A_CHORD_TRY,0,if h.beats < count.to_f32()*0.25 { "Choose fewer chords or a longer clip" } else { "" })
+}

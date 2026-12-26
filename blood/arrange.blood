@@ -439,7 +439,7 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         let quiet = t.muted || solo && !t.solo
         for c in t.clips {
             let (start,length) = preview(s,c)
-            let sel = marked(s,c.id)
+            let sel = if s.idea.open && idea_done(s) && !s.idea.result.clips.is_empty() { s.idea.result.clips.contains(c.id) } else { marked(s,c.id) }
             if moving && sel && !d.copying { continue }
             let x = beat_x(s,l,start)
             let w = length*s.sh.zoom
@@ -468,6 +468,12 @@ pub fn draw_arrange(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } 
         text(mut p,r(a.x,a.y+a.h*0.5,a.w,22.0),"Add a track, open a song, or ask an agent",DIM,13.0,1,1)
     }
     p.clip = a
+    if s.idea.open && s.idea.page == 3u64 && !idea_done(s) && s.form.pick < s.form.slots.len() {
+        let q = s.form.slots[s.form.pick]
+        let band = r(beat_x(s,l,q.start),a.y,q.beats*s.sh.zoom,a.h)
+        alpha_fill(mut p,band,PEACH,0.08)
+        outline(mut p,band,PEACH,0.0)
+    }
     if d.kind == D_MARQUEE && d.moved {
         let box = r(minf(d.x,s.mx),minf(d.y,s.my),(s.mx-d.x).abs(),(s.my-d.y).abs())
         alpha_fill(mut p,box,PEACH,0.12,2.0)

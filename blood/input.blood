@@ -884,11 +884,10 @@ fn wheel(mut s: Studio, p: Paint, l: Layout, e: Input) {
     if id == A_BPM { let b = play_beat(s); set_tempo(mut s,b,tempo_at(s.song,b)-e.dy/24.0*(if e.shift { 0.1 } else { 1.0 })); return }
     if grid_shown(s) { if inside(grid_area(l),e.x,e.y) { let _ = grid_input(mut s,grid_area(l),e) }; return }
     if s.idea.open && inside(ideas_rect(s,l),e.x,e.y) {
-        if s.idea.page == 3u64 { form_wheel(mut s,ideas_rect(s,l),e.y,e.dy*1.5); return }
-        let m = s.idea.tool.manifest
-        let wide = ideas_rect(s,l).w-32.0
-        let rows = if m.id != "" { 200.0+wrapped(m.about,wide,12.0).len().to_f32()*16.0+m.controls.len().to_f32()*48.0 } else { 144.0+s.idea.shelf.extensions.len().to_f32()*70.0+s.idea.shelf.issues.len().to_f32()*70.0 }
-        s.idea.scroll = clamp(s.idea.scroll+e.dy*1.5,0.0,maxf(0.0,rows-ideas_rect(s,l).h))
+        let a = ideas_rect(s,l)
+        let by = if e.precise { e.dy } else { e.dy*1.5 }
+        if s.idea.page == 3u64 && !idea_done(s) && form_wheel(mut s,a,e.y,by) { return }
+        s.idea.scroll = clamp(s.idea.scroll+by,0.0,idea_limit(s,a))
         return
     }
     if inside(l.panel,e.x,e.y) {
@@ -1093,7 +1092,7 @@ fn agent_view(mut s: Studio, l: Layout) {
         s.sh.follow = v.follow
         clamp_view(mut s,l)
         told(mut s,v.start,v.beats)
-        toast(mut s,"Agent moved the view to ${stamp(s.song,v.start)}")
+        if !s.idea.result.reveal { toast(mut s,"Agent moved the view to ${stamp(s.song,v.start)}") }
     }
 }
 fn told(mut s: Studio, start: f32, beats: f32) { s.sh.told_start = start; s.sh.told_beats = beats; s.sh.told_row = (s.sh.scroll/s.sh.row).to_u64() }
@@ -1157,7 +1156,7 @@ fn route(mut s: Studio, p: Paint, e: Input) {
         if e.kind == SYNC { rescue_sync(mut s) }
         if e.kind == SYNC && s.sh.guard_save && !unsaved(s) { guard_go(mut s) }
         if e.kind == RESULT { sketch_result(mut s); history_take(mut s); ideas_take(mut s); jam_take(mut s); form_take(mut s); rescue_take(mut s); shop_take(mut s) }
-        if e.kind == SYNC && s.idea.open && s.idea.page == 1u64 && s.idea.asked != s.clip { ideas_ask(mut s) }
+        if e.kind == SYNC { ideas_sync(mut s) }
         if e.kind == CANCEL { let _ = keys_lift(mut s,0) }
         if e.kind == CANCEL && !captured(s.sh.drag.kind) && s.sh.drag.settle == 0u64 { drop_drag(mut s) }
         if s.modal != "" || e.kind == RESULT { let _ = modal_input(mut s,whole,e) }
@@ -1304,6 +1303,7 @@ fn tick(mut s: Studio, seconds: f32) {
     compare_tick(mut s)
     roll_tune_tick(mut s)
     let l = layout(s)
+    idea_reveal(mut s,l)
     if s.sh.imported != 0u64 && s.song.generation >= s.sh.imported && s.live.generation >= s.sh.imported {
         if s.song.generation == s.sh.imported && s.live.generation == s.sh.imported && s.track == s.live.track {
             reveal_track(mut s,l)

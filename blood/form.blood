@@ -36,6 +36,8 @@ pub const A_FORM_TRY: u32 = 168
 pub const A_FORM_HEAR: u32 = 169
 
 pub fn form_ask(mut s: Studio, bars: u64 = 0) {
+    s.idea.problem = ""
+    if s.form.at != s.song.generation { s.form = Form {} }
     s.form.at = s.song.generation
     command(mut s,9106,if bars == 0u64 { "{\"op\":\"form_chart\"}" } else { "{\"op\":\"form_chart\",\"bars\":${bars}}" })
 }
@@ -51,6 +53,7 @@ fn form_load(mut s: Studio, suggested: bool) {
     s.form.slots = move out
     s.form.pick = 0
     s.form.scroll = 0.0
+    s.form.layers = 0.0
 }
 
 pub fn form_take(mut s: Studio) {
@@ -79,10 +82,13 @@ fn form_shift(mut s: Studio, how: u32) {
         if k >= n-1u64 { s.form.pick = n-2u64 }
     } else { return }
     s.form.slots = move out
+    let y = s.form.pick.to_f32()*38.0
+    s.form.scroll = clamp(s.form.scroll,maxf(0.0,y+34.0-200.0),minf(y,maxf(0.0,s.form.slots.len().to_f32()*38.0-200.0)))
 }
 
 pub fn form_act(mut s: Studio, id: u32, arg: u64) -> bool {
     if id < A_FORM_SLOT || id > A_FORM_HEAR { return false }
+    s.idea.problem = ""
     match id {
         A_FORM_SLOT => { s.form.pick = arg; s.form.layers = 0.0 }
         A_FORM_LAYER => {
@@ -109,16 +115,20 @@ pub fn form_act(mut s: Studio, id: u32, arg: u64) -> bool {
                 for k in 0u64..q.mute.len() { if k > 0u64 { mute.push(",") }; mute.push("${q.mute[k]}") }
                 list.push("{\"start\":${num(q.start)},\"beats\":${num(q.beats)},\"mute\":[${mute}]}")
             }
-            command(mut s,9102,"{\"op\":\"form\",\"order\":[${list}]}")
+            let edit = IdeaEdit { title: "Song rearranged", detail: "${s.form.slots.len()} sections in the new order", rearranged: true }
+            idea_submit(mut s,"{\"op\":\"form\",\"order\":[${list}]}",edit)
         }
         _ => form_shift(mut s,id)
     }
     true
 }
 
-pub fn form_wheel(mut s: Studio, a: ui.Rect, y: f32, by: f32) {
-    if y < a.y+a.h-190.0 { s.form.scroll = clamp(s.form.scroll+by,0.0,maxf(0.0,s.form.slots.len().to_f32()*38.0-(a.h-326.0))) }
-    else { s.form.layers = clamp(s.form.layers+by,0.0,maxf(0.0,((s.form.chart.layers.len()+1u64)/2u64).to_f32()*28.0-96.0)) }
+pub fn form_wheel(mut s: Studio, a: ui.Rect, y: f32, by: f32) -> bool {
+    let at = y-a.y+s.idea.scroll
+    let old = s.form.scroll+s.form.layers
+    if at >= 168.0 && at < 368.0 { s.form.scroll = clamp(s.form.scroll+by,0.0,maxf(0.0,s.form.slots.len().to_f32()*38.0-200.0)) }
+    if at >= 440.0 && at < 520.0 { s.form.layers = clamp(s.form.layers+by,0.0,maxf(0.0,((s.form.chart.layers.len()+1u64)/2u64).to_f32()*28.0-80.0)) }
+    old != s.form.scroll+s.form.layers
 }
 
 pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
@@ -127,14 +137,23 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
     let whole = p.clip
     let f = s.form
     let bars = f.chart.bars
-    segment(mut p,r(x,top,w*0.52,30.0),["4 bars","8","16"],if bars == 4u64 { 0u64 } else if bars == 8u64 { 1u64 } else if bars == 16u64 { 2u64 } else { 9u64 },A_FORM_BARS,"How long each section is")
-    let b = r(x+w*0.52+8.0,top,w*0.48-8.0,30.0)
-    button(mut p,b,"Suggest a form",true,LILAC)
-    hit(mut p,b,A_FORM_LOAD,"Builds an arc from your own sections: ${f.chart.shape}",1)
-    let list = r(x,top+38.0,w,a.y+a.h-190.0-top-42.0)
-    if f.slots.len() == 0u64 { text(mut p,list,"Reading the song…",DIM,13.0,1,1); return }
+    if f.slots.len() == 0u64 {
+        text(mut p,r(x,top,w,32.0),"Rearrange sections",WHITE,16.0,2)
+        text(mut p,r(x,top+36.0,w,24.0),if song_empty(s) { "Add music before arranging sections" } else if s.idea.problem == "" { "Reading sections…" } else { "No sections available" },DIM,13.0,1)
+        idea_link(mut p,r(x,top+76.0,w,48.0),I_LOOP,MINT,"Create","Start with a loop or type a phrase",A_IDEA_PAGE)
+        return
+    }
+    text(mut p,r(x,top,w*0.5,28.0),"Bars per section",DIM,12.5,1)
+    segment(mut p,r(x+w*0.5,top,w*0.5,28.0),["4","8","16"],if bars == 4u64 { 0u64 } else if bars == 8u64 { 1u64 } else if bars == 16u64 { 2u64 } else { 9u64 },A_FORM_BARS,"Reset the draft with this section length")
+    text(mut p,r(x,top+36.0,w-184.0,28.0),"Draft order",WHITE,13.0,2)
+    let b = r(x+w-184.0,top+36.0,116.0,28.0)
+    button(mut p,b,"Suggest order",true,LILAC)
+    hit(mut p,b,A_FORM_LOAD,"Draft an arrangement: ${f.chart.shape}",1)
+    let reset = r(x+w-60.0,top+36.0,60.0,28.0)
+    button(mut p,reset,"Reset")
+    hit(mut p,reset,A_FORM_LOAD,"Restore original order")
+    let list = r(x,top+72.0,w,200.0)
     p.clip = intersect(whole,list)
-    let at: f32 = 0.0
     for i in 0u64..f.slots.len() {
         let q = f.slots[i]
         let y = list.y+i.to_f32()*38.0-f.scroll
@@ -144,43 +163,52 @@ pub fn draw_form(mut p: Paint, s: Studio, a: ui.Rect, top: f32) {
         let on = i == f.pick
         fill(mut p,row,state_color(p,target,if on { blend(PANEL,PEACH,0.16) } else { RAISED },hot(p,target)),CONTROL_RADIUS)
         text(mut p,r(x+10.0,y,22.0,34.0),"${i+1}",MUTED,11.5,2)
-        text(mut p,r(x+32.0,y,w-190.0,34.0),q.name,WHITE,13.0,2)
-        let thin = if q.mute.len() > 0u64 { "${f.chart.layers.len()-std.num.min(q.mute.len(),f.chart.layers.len())} of ${f.chart.layers.len()} tracks" } else { "all tracks" }
-        text(mut p,r(x+w-190.0,y,96.0,34.0),thin,if q.mute.len() > 0u64 { LILAC } else { MUTED },11.0,1,2)
-        text(mut p,r(x+w-90.0,y,54.0,34.0),"bar ${bar_at(s.song,q.start).index+1}",DIM,11.5,1,2)
+        text(mut p,r(x+32.0,y,w-166.0,34.0),q.name,WHITE,13.0,2)
+        text(mut p,r(x+w-134.0,y,96.0,34.0),idea_span(s.song,q.start,q.beats),DIM,11.5,1,2)
         hit(mut p,target,A_FORM_SLOT,"Choose this section",i)
-        row_fill(mut p,r(x+w-32.0,y+4.0,26.0,26.0),false,DIM,hot(p,hear))
-        icon(mut p,I_PLAY,x+w-19.0,y+17.0,if hot(p,hear) { WHITE } else { DIM },10.0)
-        hit(mut p,hear,A_FORM_HEAR,"Hear this section",i)
-        at += q.beats
+        let play = r(x+w-32.0,y+3.0,28.0,28.0)
+        row_fill(mut p,play,false,DIM,hot(p,hear))
+        icon(mut p,I_PLAY,play.x+14.0,y+17.0,DIM,10.0)
+        hit(mut p,hear,A_FORM_HEAR,"Play from the original section",i)
     }
+    scroll_side(mut p,list,f.scroll,f.slots.len().to_f32()*38.0-200.0)
     p.clip = whole
-    let y = a.y+a.h-184.0
-    let each = (w-18.0)/4.0
+    let y = a.y+376.0
+    let each = (w-12.0)/4.0
     let names: [str; 4] = ["↑ Earlier","↓ Later","Repeat","Remove"]
+    let enabled = [f.pick > 0u64,f.pick+1u64 < f.slots.len(),f.slots.len() < 64u64,f.slots.len() > 1u64]
     for i in 0u64..4u64 {
-        let box = r(x+i.to_f32()*(each+6.0),y,each,28.0)
-        button(mut p,box,names[i])
-        hit(mut p,box,A_FORM_UP+i.to_u32(),"Moves, repeats or removes the chosen section")
+        let box = r(x+i.to_f32()*(each+4.0),y,each,28.0)
+        button(mut p,box,names[i],false,PEACH,enabled[i])
+        if enabled[i] { hit(mut p,box,A_FORM_UP+i.to_u32(),"Edit this section in the draft") }
     }
-    let mine = r(x,y+34.0,w,96.0)
+    text(mut p,r(x,y+36.0,w,20.0),"Tracks in section ${f.pick+1}",WHITE,12.5,2)
+    text(mut p,r(x,y+36.0,w,20.0),"Click to exclude",DIM,12.0,1,2)
+    let mine = r(x,y+64.0,w,80.0)
     p.clip = intersect(whole,mine)
     if f.pick < f.slots.len() {
         let half = w*0.5
         for i in 0u64..f.chart.layers.len() {
             let t = f.chart.layers[i]
-            let box = r(x+(i%2u64).to_f32()*half,mine.y+(i/2u64).to_f32()*28.0-f.layers,half-4.0,25.0)
-            let target = list_target(box,3.0,4.0)
+            let box = r(x+(i%2u64).to_f32()*half,mine.y+(i/2u64).to_f32()*28.0-f.layers,half-4.0,24.0)
+            let target = list_target(box,4.0,4.0)
             let off = f.slots[f.pick].mute.contains(t.track)
             let c = if track_at(s,t.track) is .Some(k) { color(s.song.tracks[k].color) } else { DIM }
             fill(mut p,box,state_color(p,target,if off { WELL } else { blend(PANEL,c,0.16) },hot(p,target)),control_radius(box))
-            circle(mut p,box.x+11.0,box.y+12.5,3.5,if off { 0x4a4a55 } else { c })
+            text(mut p,r(box.x+3.0,box.y,18.0,24.0),if off { "−" } else { "✓" },if off { MUTED } else { c },12.0,1,1)
             text(mut p,r(box.x+21.0,box.y,box.w-25.0,25.0),t.name,if off { MUTED } else { 0xd4d3db },11.5,1)
             hit(mut p,target,A_FORM_LAYER,if off { "Bring ${t.name} into this section" } else { "Leave ${t.name} out of this section" },i)
         }
     }
+    scroll_side(mut p,mine,f.layers,((f.chart.layers.len()+1u64)/2u64).to_f32()*28.0-80.0)
     p.clip = whole
-    primary(mut p,r(x,a.y+a.h-46.0,w,34.0),"Apply the ${std.f32.round(at).to_u64()}-beat form",A_FORM_TRY,"Arrange the song in this order")
+    let apply = r(x,a.y+528.0,w,36.0)
+    let changed = f.slots.len() != f.chart.original.len()
+    for i in 0u64..f.slots.len() {
+        if changed || f.slots[i].start != f.chart.original[i].start || !f.slots[i].mute.is_empty() { changed = true; break }
+    }
+    if changed { primary(mut p,apply,"Apply order to song",A_FORM_TRY,"Rearrange all tracks in one edit") }
+    else { action_face(mut p,apply,"Change the order or tracks to apply",PEACH,false) }
 }
 
 fn track_at(s: Studio, id: u64) -> Option<u64> {

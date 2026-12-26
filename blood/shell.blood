@@ -508,7 +508,7 @@ fn draw_tabs(mut p: Paint, s: Studio, l: Layout) {
         ghost_face(mut p,box,s.idea.open,LILAC)
         sparkle(mut p,box.x+17.0,box.y+14.5,LILAC)
         if box.w > 40.0 { text(mut p,r(box.x+29.0,box.y,44.0,box.h),"Ideas",LILAC,LABEL_SIZE,2) }
-        hit(mut p,box,A_IDEAS,"Write a part, try chords or run a tool")
+        hit(mut p,box,A_IDEAS,"Create parts, add chords, edit a clip or arrange sections")
     }
     chip(mut p,r(a.w-40.0,a.y+6.0,32.0,32.0),A_PANEL,I_PANEL,if s.sh.panel_open { "Hide the editor" } else { "Show the editor" },if s.sh.panel_open { 0xaba9b4 } else { PEACH },false,14.0)
     hit(mut p,grab,A_SPLIT,"Drag to resize, double-click to reset")

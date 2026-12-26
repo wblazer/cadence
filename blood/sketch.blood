@@ -10,11 +10,13 @@ pub struct Sketch {
     start: f32 = 0.0
     passes: u64 = 0
     pending: bool = false
+    from_ideas: bool = false
     rejected: bool = false
     error: str = ""
 }
 
 fn sketch_open(mut s: Studio) {
+    s.sketch.from_ideas = s.idea.open
     s.idea.open = false
     s.dev.open = false
     grid_close(mut s)
@@ -62,6 +64,13 @@ fn sketch_result(mut s: Studio) {
     dismiss(mut s)
     s.sh.marked.clear()
     tab_open(mut s,0)
+    if s.sketch.from_ideas {
+        let data = (std.json.decode<IdeaReply>(s.result) ?? IdeaReply {}).data
+        s.idea.open = true
+        s.idea.page = 0
+        s.idea.result = IdeaEdit { title: "Phrase added", detail: "New Linen Tines track", generation: reply.generation,
+            clips: data.created.clips.clone(), start: data.start, beats: data.beats, reveal: true }
+    }
     if reply.generation == s.song.generation {
         let l = layout(s)
         let start = s.sketch.start
@@ -123,7 +132,7 @@ fn draw_sketch(mut p: Paint, s: Studio) needs { ui.WindowHost } {
     let y = a.y+14.0
     card(mut p,a)
     hit(mut p,a,A_NOOP,"Type or paste one line of score cells",0,"Enter to try, Esc to close")
-    text(mut p,r(x,y,w,24.0),"Sketch a phrase",WHITE,17.0,2)
+    text(mut p,r(x,y,w,24.0),"Type a phrase",WHITE,17.0,2)
     chip(mut p,r(x+w-26.0,y-2.0,28.0,28.0),A_CARD_CLOSE,I_CLOSE,"Close",DIM,false,12.0,true,"Esc")
     circle(mut p,x+4.0,y+38.0,3.5,LILAC)
     text(mut p,r(x+15.0,y+28.0,w-15.0,20.0),"New Linen Tines track",LILAC,13.0,1)

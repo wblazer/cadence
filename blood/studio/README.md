@@ -143,9 +143,10 @@ are available as `cadence_*` tools over MCP.
 Linked repeats apply note changes to related passages while preserving
 local variations. Versions keep selection and repeat links with the music.
 
-Use Ideas → Form to rearrange sections. For a sung or played line,
-select a recording of up to 30 seconds and use Ideas → Write → Find the
-melody. Check the resulting notes by ear. This analyzes a single line,
+Use Ideas → Arrange to rearrange sections. For a sung or played line,
+select a recording of up to 30 seconds and use Ideas → Create → Transcribe
+melody. This mutes the original clip and adds MIDI on a new track.
+Check the resulting notes by ear. This analyzes a single line,
 not a whole band. You can keep working while analysis runs. Changing
 the song before it finishes cancels the result.
 
