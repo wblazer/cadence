@@ -202,8 +202,9 @@ are logical pixels. Use 24 for compact strips, 28 for dense controls, 32
 for the transport and regular controls, and 36 for dialog actions. For
 fixed slots, `control_box` centers the largest fitting face and leaves
 the full hit area intact. The smallest slots shrink with their host row.
-The top bar keeps a 32 px baseline and sheds whole groups as it narrows;
-the status strip uses 24 px controls.
+The top bar keeps a 32 px baseline. As it narrows, whole groups leave in the
+order set by `top_plan` and never return at a smaller width. The status
+strip uses 24 px controls.
 
 Space within groups by 4, pad by 8, use 12 for gutters and 16 between
 groups. Radii are 4 for compact controls, 6 for regular controls and 8 for

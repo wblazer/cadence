@@ -17,6 +17,46 @@ test "Transport groups stay ordered on a shared baseline through every tile brea
     }
 }
 
+test "Narrowing the top bar only ever removes groups, in one order, with or without an agent" {
+    let groups = [[A_MENU,A_REWIND],[A_STOP,A_PLAY],[A_RECORD,A_POSITION],[A_BPM,A_TEMPO],[A_SAVE,A_EXPORT],[A_LOOP,A_METRO],[A_AGENT,A_AGENT],[A_PALETTE,A_PALETTE],[A_UNDO,A_REDO],[A_MASTER,A_MASTER]]
+    let quiet: Vec<u64> = Vec.new()
+    for agent in [false,true] {
+        let last = groups.len()
+        let name: f32 = 240.0
+        for i in 0u64..2761u64 {
+            let width = 1700.0-i.to_f32()*0.5
+            let s = Studio { width }
+            s.live.agent = agent
+            s.song.name = "A song with a very long title that cannot fit"
+            s.song.undo = "Move"
+            s.song.redo = "Move"
+            let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,width,s.height) }
+            provide { ui.WindowHost } { draw_top(mut p,s,layout(s)) }
+            let shown = 0u64
+            let ended = false
+            for g in 0u64..groups.len() {
+                if groups[g][0] == A_AGENT && !agent {
+                    if !ended { shown = g+1u64 }
+                    continue
+                }
+                let found = 0u64
+                for id in groups[g] { for b in p.hits { if b.id == id { found += 1 } } }
+                assert found == 0u64 || found == 2u64
+                assert found == 0u64 || !ended
+                if found == 0u64 { ended = true } else { shown = g+1u64 }
+            }
+            let title = top_plan(layout(s).top,agent).title.w
+            assert shown > 0u64 && shown <= last && title <= name
+            last = shown
+            name = title
+            // The empty slot reads as the group before it, so compare the rest.
+            let rest = if shown == 7u64 { 6u64 } else { shown }
+            if agent { assert quiet[i] == rest } else { quiet.push(rest) }
+        }
+        assert last == 3u64
+    }
+}
+
 test "Ghost feedback adds a fill, never a border, and uses the shared state steps" {
     let a = r(4.0,4.0,32.0,32.0)
     let p = Paint { fb: ui.engine.FrameBuffers.new(), clip: r(0.0,0.0,320.0,200.0) }

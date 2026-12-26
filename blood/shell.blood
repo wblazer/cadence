@@ -298,24 +298,48 @@ struct TopPlan {
     tools: u64
 }
 
+/// The song name's width once anything has dropped out of the top bar, and its least width before then.
+const TOP_NAME: f32 = 112.0
+
+/// Groups leave in one order as the window narrows: Master, Undo and Redo, Find, the agent mark,
+/// Loop and Metronome, Save and Export, tempo and meter, then the logo. Each needs its own width on
+/// top of everything that outlasts it, so a narrower bar never shows more. The mark's slot counts
+/// even when it is empty: an agent connecting never moves another group's breakpoint.
 fn top_plan(a: ui.Rect, agent: bool = false) -> TopPlan {
     let y = (a.h-CONTROL_HEIGHT)*0.5
-    let pad = if a.w < 560.0 { PAD } else { GROUP_GAP }
-    let left = pad+(if a.w >= 400.0 { CONTROL_HEIGHT } else { 0.0 })
-    let gap = if a.w < 400.0 { PAD } else { GROUP_GAP }
     let step = CONTROL_HEIGHT+GAP
-    let tools: u64 = if a.w >= 960.0 { 3 } else if a.w >= 848.0 { 1 } else { 0 }
+    let need = 6.0*PAD+TOP_NAME+step*4.0-GAP+84.0+CONTROL_HEIGHT
+    let logo = a.w >= need
+    need += 160.0
+    let tempo = a.w >= need
+    need += step*2.0-GAP+GROUP_GAP+2.0*PAD
+    let files = a.w >= need
+    need += step*2.0
+    let loops = a.w >= need
+    need += step
+    let mark = a.w >= need
+    need += step+GROUP_GAP-GAP
+    let find = a.w >= need
+    need += step*2.0
+    let edit = a.w >= need
+    need += 152.0+GROUP_GAP
+    let volume = a.w >= need
+    let pad = if files { GROUP_GAP } else { PAD }
+    let left = pad+(if logo { CONTROL_HEIGHT } else { 0.0 })
+    let gap = if logo { GROUP_GAP } else { PAD }
+    let tools: u64 = if edit { 3 } else if find { 1 } else { 0 }
     let edits = if tools == 0u64 { 0.0 } else { tools.to_f32()*step-GAP+GROUP_GAP }
-    let play = step*(if a.w >= 768.0 { 6.0 } else { 4.0 })-GAP
-    let clock: f32 = if a.w >= 544.0 { 244.0 } else if a.w >= 400.0 { 84.0 } else { 72.0 }
-    let actions: f32 = if a.w >= 688.0 { step*(if agent { 3.0 } else { 2.0 })-GAP } else { 0.0 }
-    let output: f32 = if a.w >= 1088.0 { 152.0 } else { 0.0 }
+    let play = step*(if loops { 6.0 } else { 4.0 })-GAP
+    let clock: f32 = if tempo { 244.0 } else if logo { 84.0 } else { 72.0 }
+    let slots: f32 = if mark { 3.0 } else if files { 2.0 } else { 0.0 }
+    let actions = if !files { 0.0 } else if agent && mark { step*3.0-GAP } else { step*2.0-GAP }
+    let output: f32 = if volume { 152.0 } else { 0.0 }
     let right = a.w-pad-actions
-    let master = right-output-(if output > 0.0 { gap } else { 0.0 })
-    let latest = master-(if actions > 0.0 { gap } else { 0.0 })-play-gap-clock
+    let master = right-output-(if volume { GROUP_GAP } else { 0.0 })
+    let latest = a.w-pad-(if files { step*slots-GAP+GROUP_GAP } else { 0.0 })-(if volume { output+GROUP_GAP } else { 0.0 })-play-gap-clock
     let center = std.f32.round((a.w-play-gap-clock)*0.5)
-    let x = minf(latest,maxf(center,left+96.0+edits+gap))
-    let title = minf(x-gap-edits-left,240.0)
+    let x = minf(latest,maxf(center,left+TOP_NAME+edits+gap))
+    let title = minf(x-gap-edits-left,if volume { 240.0 } else { TOP_NAME })
     TopPlan {
         title: r(left,y,std.f32.floor(title),CONTROL_HEIGHT)
         transport: r(x,y,play,CONTROL_HEIGHT)
@@ -382,7 +406,7 @@ fn draw_output(mut p: Paint, s: Studio, a: ui.Rect) {
 fn draw_actions(mut p: Paint, s: Studio, a: ui.Rect) {
     let step = CONTROL_HEIGHT+GAP
     let x = a.x
-    if s.live.agent {
+    if a.w > step*2.0 {
         let b = r(x,a.y,CONTROL_HEIGHT,CONTROL_HEIGHT)
         chip(mut p,b,A_AGENT,I_AGENT,"An agent is working in this song",DIM,false,15.0)
         circle(mut p,b.x+b.w-9.0,b.y+9.0,2.5,MINT)
@@ -402,7 +426,7 @@ fn draw_top(mut p: Paint, s: Studio, l: Layout) needs { ui.WindowHost } {
     let cy = a.h*0.5
     let y = title.y
     let step = CONTROL_HEIGHT+GAP
-    if a.w >= 400.0 { draw_logo(mut p,title.x-CONTROL_HEIGHT,cy) }
+    if title.x > CONTROL_HEIGHT { draw_logo(mut p,title.x-CONTROL_HEIGHT,cy) }
     if s.sh.field.kind == F_SONG { draw_field(mut p,s,title,TITLE_SIZE) }
     else {
         let dirty = unsaved(s) || s.song.path == ""
