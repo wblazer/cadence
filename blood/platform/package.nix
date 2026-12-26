@@ -15,6 +15,10 @@
   libxkbcommon,
   libxcb,
   vulkan-loader,
+  binutils-unwrapped,
+  alsa-lib,
+  libsndfile,
+  openssl,
 }:
 let
   pins = lib.importJSON ./pins.json;
@@ -137,7 +141,11 @@ let
       python3
       rsync
     ];
-    buildInputs = libraries;
+    buildInputs = libraries ++ [
+      alsa-lib
+      libsndfile
+      openssl
+    ];
     CADENCE_BLOOD_SOURCE = source;
     BLOOD_UI_FONTS = fonts;
     LD_LIBRARY_PATH = lib.makeLibraryPath [ vulkan-loader ];
@@ -145,6 +153,7 @@ let
       export BLOOD_CC=''${XDG_CACHE_HOME:-$HOME/.cache}/cadence-blood/nix-clang
       mkdir -p "$(dirname "$BLOOD_CC")"
       ${compiler}
+      export PATH=${binutils-unwrapped}/bin:$PATH
     '';
   };
 in

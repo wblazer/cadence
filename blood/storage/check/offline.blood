@@ -45,10 +45,11 @@ test "unavailable disk sources are scoped to a validated open, including Save As
         assert storage_save(mut h,"$root/fixed.cadence",false).error == "" && !h.dirty
         let stamp = h.storage.stamp.clone()
         assert host_travel(mut h,true).error == "" && h.dirty && h.project == original
-        assert storage_missing(h,h.project) == expected && h.storage.media == "$root/fixed.cadence.media"
+        assert storage_missing(h,h.project) == expected && h.storage.media == prior
         assert storage_save(mut h,"$root/fixed.cadence",true).error != "" && storage_current("$root/fixed.cadence") == stamp
         assert host_travel(mut h,false).error == "" && !h.dirty && h.project == repaired
         assert storage_missing(h,h.project) == "[]" && h.storage.stamp == stamp
+        assert h.storage.media == "$root/fixed.cadence.media"
         assert storage_save(mut h,"$root/fixed.cadence",true).error == ""
         assert storage_load(mut h,"$root/real.cadence",false).error == ""
         assert storage_missing(h,original) == "[]" && h.wave_media.len() == 1 && !storage_offline(h,source)

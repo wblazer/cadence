@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
         format "raw"
     }}
     ''')
-    subprocess.run(["cc", "-O2", "-Wall", "-Wextra", "-I", out, source,
+    subprocess.run([os.getenv("CC", "cc"), "-O2", "-Wall", "-Wextra", "-I", out, source,
                     "-L", out, "-lcadence_device", "-lcadence_renderer",
                     *sys.argv[3:], "-lasound", "-lm", "-lpthread", "-ldl",
                     "-o", root / "probe"], check=True)

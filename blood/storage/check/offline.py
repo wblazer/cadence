@@ -77,6 +77,26 @@ def prepare(root, original):
     return wav
 
 
+def moved(desk, root):
+    def heard(name):
+        assert not desk.command("status").get("missing_media")
+        path = root / f"{name}.wav"
+        desk.send("export", path=str(path))
+        return path.read_bytes()
+
+    desk.send("open", path=str(root / "real.cadence"))
+    first = heard("First")
+    desk.command("edit", label="Quieter", edits=[dict(op="master", gain=0.4)])
+    second = heard("Second")
+    assert first != second
+    desk.send("save_as", path=str(root / "elsewhere.cadence"))
+    desk.send("undo")
+    assert heard("Undone") == first
+    desk.send("redo")
+    assert heard("Redone") == second
+    print("Undo and Redo across Save As: linked audio reachable, exports identical")
+
+
 def live(blood, kit, root, wav):
     sys.path.insert(0, str(blood / "studio/check"))
     from control import Feed
@@ -104,6 +124,8 @@ def live(blood, kit, root, wav):
         desk.send("save_as", path=str(root / "clean.cadence"))
         filename = "a" * 32 + ".wav"
         assert (root / "clean.cadence.media" / filename).read_bytes() == wav
+        moved(desk, root)
+        desk.send("open", path=str(root / "clean.cadence"))
         desk.send("link_score", path=str(root / "still.score"))
         desk.send("unlink_score")
         (root / "still.score.cadence.media" / filename).unlink()
@@ -127,15 +149,18 @@ def main():
         if sys.argv[3:] == ["--live"]:
             live(blood, kit, root, wav)
             return
-        shutil.copyfile(blood / "score/Example.score", root / "test.score")
+        for name in ("test", "trip"):
+            shutil.copyfile(blood / "score/Example.score", root / f"{name}.score")
+        shutil.copyfile(blood / "catalog/assets/apricot-radio.cadence", root / "Apricot Radio.cadence")
         stage = base / "blood"
         shutil.copytree(blood, stage)
         vendor = Path("vendor/signalsmith")
         if (blood.parent / vendor).is_dir():
             shutil.copytree(blood.parent / vendor, base / vendor)
         tests = stage / "studio/host_tests.blood"
-        extra = (stage / "storage/check/offline.blood").read_text().removeprefix("namespace host")
-        tests.write_text(tests.read_text() + "\n" + extra)
+        extra = [(stage / f"storage/check/{name}.blood").read_text().removeprefix("namespace host")
+                 for name in ("offline", "roundtrip")]
+        tests.write_text("\n".join([tests.read_text(), *extra]))
         subprocess.run([stage / "studio/build", kit.resolve(), "--test", "--dev", "--host-only"],
                        env={**os.environ, "CADENCE_HOME": str(root), "CADENCE_CATALOG": str(blood / "catalog/assets")}, check=True)
         assert not any(root.glob("no.*"))

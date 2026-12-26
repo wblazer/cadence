@@ -32,7 +32,7 @@ def stage(out, tests):
             raise SystemExit(f"Missing Blood module: {name}")
         symbols.append(f"cadence_{name}_*")
         for path in sorted(root.iterdir()):
-            if path.name.endswith("_tests.blood") and not (tests and name == "studio"):
+            if path.name.endswith("_tests.blood") and not tests:
                 continue
             if path.suffix == ".blood" and path.name != "package.blood":
                 shutil.copyfile(path, dest / f"{name}_{path.name}")
@@ -86,7 +86,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("output", type=Path)
     p.add_argument("--dev", action="store_true")
-    p.add_argument("--test", action="store_true", help="run the integrated studio unit tests")
+    p.add_argument("--test", action="store_true", help="run the studio, model, view, catalog and tool unit tests")
     p.add_argument("--host-only", action="store_true", help="reuse the audio libraries already built in OUTPUT")
     args = p.parse_args()
     out = args.output.resolve()
@@ -103,9 +103,11 @@ def main():
         env = sdk["environment"]()
         env["HOME"] = str(sdk["sdk"] / "home")
         env["XDG_CACHE_HOME"] = str(sdk["sdk"] / "home/.cache")
+        if args.test:
+            sdk["testing"](env)
         stage(out, args.test)
         mode = "--dev" if args.dev else "--release"
-        command = ["blood", "test", mode, "blood/studio/studio_host_tests.blood"] if args.test else [
+        command = ["blood", "test", mode, *sorted(p.relative_to(work) for p in (work / "blood/studio").glob("*_tests.blood"))] if args.test else [
             "blood", "build", mode, "host.main", "-o", out / "cadence-studio"]
         result = subprocess.run(command, cwd=work, env=env)
         raise SystemExit(result.returncode)

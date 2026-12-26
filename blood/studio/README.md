@@ -152,12 +152,14 @@ the song before it finishes cancels the result.
 
 ## Build
 
-On Ubuntu 24.04 install a C/C++17 toolchain, Bash, Python 3, rsync,
-binutils and ALSA and OpenSSL development files. The pinned Linux SDK is cached under
-`~/.cache/cadence-blood`; it does not install a system compiler. From the
-repository root:
+On Ubuntu 24.04 install the toolchain and libraries below. The pinned Linux
+SDK is cached under `~/.cache/cadence-blood`; it does not install a system
+compiler. From the repository root:
 
 ```sh
+sudo apt-get install build-essential binutils curl python3 rsync unzip \
+  libasound2-dev libssl-dev libedit2 libfontconfig1 libfreetype6 \
+  libharfbuzz0b libsndfile1 libwayland-client0 libxcb-randr0 libxkbcommon0
 blood/platform/dev setup
 export BLOOD_JOBS=3
 out="$PWD/target/native"
@@ -178,68 +180,40 @@ three-file checksum manifest. The bundle includes earlier editions in Git histor
 
 ## Check
 
-The controller tests use the complete host package. Only use `--host-only`
-to reuse unchanged device and renderer archives and the isolated plug-in worker in the same output folder.
-`build --test` and `blood/platform/dev test` first run `blood/design_lint.py`
-and stop if it finds colours, text sizes or radii outside the shared tokens.
-The other checks use private temporary libraries and socket pairs or Unix
-sockets. Tests that exercise playback and recording use virtual ALSA
-devices, not speakers or a microphone.
+Run every unit test (the window, notation, and the studio with its model,
+view, catalog and tools) with one command, from a fresh clone:
 
 ```sh
-export CADENCE_CATALOG="$PWD/blood/catalog/assets"
-exe="$out/cadence-studio"
-blood/studio/build --host-only --test "$out"
-python3 -B blood/agent/check.py "$exe"
-python3 -B blood/agent/check.py "$exe" --production
-python3 -B blood/agent/check_windows.py "$exe"
-python3 -B blood/agent/check_transport.py "$exe"
-python3 -B blood/imports/check.py "$exe"
-python3 -B blood/imports/check_movie.py "$exe"
-python3 -B blood/studio/check/production.py "$exe"
-python3 -B blood/studio/check/stock.py "$exe"
-python3 -B blood/studio/check/chains.py "$exe"
-python3 -B blood/studio/check/trim.py "$exe"
-python3 -B blood/studio/check/lifecycle.py "$exe"
-python3 -B blood/studio/check/preferences.py "$exe"
-python3 -B blood/studio/check/movement.py "$exe"
-python3 -B blood/device/check/continuity.py "$exe"
-python3 -B blood/device/check/match.py "$exe"
-python3 -B blood/studio/check/passage.py "$exe"
-python3 -B blood/exports/check_mp3.py "$exe"
-python3 -B blood/exports/check_natural.py "$exe"
-python3 -B blood/exports/check_stems.py "$exe"
-python3 -B blood/imports/check_slice.py "$exe" "/path/to/Cadence-0.2.0-Studio-Sessions.zip" --large
-python3 -B blood/imports/check_stretch.py "$exe"
-python3 -B blood/imports/check_relink.py "$exe"
-python3 -B blood/storage/check/linked.py "$exe"
-sessions="/path/to/Cadence Sessions"
-python3 -B blood/studio/check/control.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/model/check/editor.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/studio/check/sessions.py "$exe" "$sessions"
-python3 -B blood/studio/check/documents.py "$exe" "$sessions"
-python3 -B blood/studio/check/missing.py "$exe" "$sessions"
-python3 -B blood/studio/check/racks.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/studio/check/lossless.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/studio/check/score_mix.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/studio/check/scale.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/studio/check/versions.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/studio/check/version_audio.py "$exe"
-python3 -B blood/takes/check/stack.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
-python3 -B blood/takes/check/punch.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
-python3 -B blood/takes/check/recovery.py "$exe" "$sessions/Salt Glass/Salt Glass.cadence"
-python3 -B blood/takes/check/placement.py "$exe"
-python3 -B blood/takes/check/jam.py "$exe" "$sessions/Low Tide/Low Tide.cadence" "$sessions/Switchyard Live/Switchyard.cadence"
-python3 -B blood/exports/check.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/phrases/check.py "$exe" "$sessions/Low Tide/Low Tide.cadence"
-python3 -B blood/phrases/sessions.py "$exe" "$sessions"
-python3 -B blood/tools/check.py "$exe" "$CADENCE_CATALOG"
-python3 -B blood/ideas/check.py "$exe" "$sessions"
+blood/platform/dev test
 ```
 
+On Nix, prefix it with `nix develop --command`. It first runs
+`blood/design_lint.py`, which stops on colours, text sizes or radii outside
+the shared tokens, and `blood/check.py --lint`, which stops on a check script
+that nothing runs. To test part of the window, name the files:
+`blood/platform/dev test --release blood/roll_tests.blood`.
+
+The other checks drive a build. They use private temporary libraries and
+socket pairs or Unix sockets. Tests that exercise playback and recording use
+virtual ALSA devices, not speakers or a microphone. With `$out` built as above,
+and a kit from `blood/studio/kit` extracted for the check that needs its window:
+
+```sh
+python3 -B blood/check.py "$out" --kit /path/to/Cadence-Native \
+  --sessions /path/to/Cadence-0.2.0-Studio-Sessions.zip
+```
+
+`blood/check.py` holds the list; add new checks there. It runs them one at a
+time and names any it skips because an option is missing. Give check names to
+run only those, or `--list` to see each command. `--mcp-sdk` takes a Node
+prefix with `@modelcontextprotocol/sdk`. The checks also use `ffmpeg`,
+`xvfb` and `python3-pil`. The `midi` check needs a machine
+without sound devices. `plugins` checks only the refusal on kernels older than
+Landlock ABI 3.
+
 The FLAC comparison uses FFmpeg only as an independent test decoder.
-`blood/studio/check/bounces.py EXE SESSIONS CATALOG REFERENCE` compares
-complete editor WAV exports to an independent manifest. Supply one line
+The `bounces` check compares complete editor WAV exports to an independent
+manifest passed as `--reference`. Supply one line
 per Studio Session and factory song: `PASS STEM-RATE stereo_frames COUNT
 pcm24_sha256 HASH`. The hash covers the stereo 24-bit PCM payload, not
 the RIFF header.

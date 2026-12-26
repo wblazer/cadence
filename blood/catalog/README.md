@@ -44,6 +44,5 @@ It checks the wire format and parameter domains, then resolves all cables
 (including parked nodes) in dependency order and checks both FX outputs
 for an audio path. The audio renderer compiles the circuit separately.
 
-For focused tests add `graph_tests.blood` to the same staging directory
-and run `blood test <staged-path>/graph_tests.blood --release --engine native`
-from the Blood SDK workspace. Omit the test file from the studio build.
+`blood/platform/dev test` runs `graph_tests.blood` with the other unit tests.
+The studio build leaves test files out.

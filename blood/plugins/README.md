@@ -28,4 +28,4 @@ The check uses the fixture's fault-injection controls. A missing kernel capabili
 
 In the same private guest, run `python3 blood/plugins/check/host.py OUT/cadence-studio Calibration.clap guest`. This exercises the real silent window protocol, not a UI click-through. Use `unsupported` instead of `guest` on kernels with Landlock ABI <3 to check fail-closed probing and built-in printing. Both modes create a new private library and socket, not an existing profile.
 
-For the renderer's note-order regression, stage `check/events.blood` alongside the Blood sources in the temporary `blood/sound` workspace created by `blood/renderer/build`. Run `blood test --release blood/sound/events.blood` there using the same SDK. The check examines the actual note packets before IPC and does not load a device.
+For the renderer's note-order regression, run `blood/renderer/build OUT --test`. It stages `check/events.blood` alongside the renderer's sources in a temporary workspace. The check examines the actual note packets before IPC and does not load a device.

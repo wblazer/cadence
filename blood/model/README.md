@@ -39,4 +39,4 @@ Alongside wet, each insert can ride one control. For example, on a Relay slot se
 
 ## Checks
 
-Run the `*_tests.blood` in a host test workspace with the same `Reply`, `StorageOS`, storage and catalog declarations as the application. The production builder excludes test files. For a built Linux studio, run `python3 blood/model/check/editor.py /path/to/cadence-studio '/path/to/Low Tide.cadence'`. It uses the native studio control fixture's private profile, virtual ALSA file sink and socket pair, operates only on a temporary copy, and checks saved documents after shift, Sketch, Undo, Redo and a rejected feedback route.
+`blood/platform/dev test` runs the `*_tests.blood` inside the composed studio package. The production builder excludes test files. For a built Linux studio, run `python3 blood/model/check/editor.py /path/to/cadence-studio '/path/to/Low Tide.cadence'`. It uses the native studio control fixture's private profile, virtual ALSA file sink and socket pair, operates only on a temporary copy, and checks saved documents after shift, Sketch, Undo, Redo and a rejected feedback route.

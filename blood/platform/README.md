@@ -19,6 +19,8 @@ Nothing is installed: the SDK lives in `~/.cache/cadence-blood`. After setup,
 `CADENCE_BLOOD_OFFLINE=1` forbids downloads. `dev` copies `blood/` into a
 scratch workspace before each compile and passes other arguments to `blood`.
 
+- `dev test` runs every unit test in the tree. Add `blood test` arguments to
+  run only some of the window's.
 - `dev xvfb CMD` and `dev sway CMD` run a command on a private display with
   software Vulkan.
 - `dev smoke` checks the C boundary and the upstream demo window.
@@ -39,6 +41,8 @@ CADENCE_CATALOG="$PWD/result/libexec/catalog" CADENCE_ENGINE="$PWD/result/libexe
 
 `blood/platform/flake.nix` forwards to the root flake for existing consumers.
 Keep both nixpkgs pins and lock files in sync when updating the SDK.
+
+`dev test` works in the same shell: `nix develop --command blood/platform/dev test`.
 
 ## The host patch
 

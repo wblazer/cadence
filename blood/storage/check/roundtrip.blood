@@ -23,9 +23,15 @@ priv fn storage_example_note(h: Host) -> str {
     ""
 }
 
-priv fn storage_outside(path: str, text: str) needs { StorageOS } {
-    let stamp = storage_current(path)
-    assert stamp != "" && storage_atomic(path,text,stamp).error == ""
+/// Simulated time passes faster than the filesystem's clock, so a rewrite can reuse both the inode and
+/// the timestamps of the page the studio last saw. Write again until it is a distinguishable edit.
+priv fn storage_outside(h: Host, path: str, text: str) needs { StorageOS } {
+    for _ in 0..10000 {
+        let stamp = storage_current(path)
+        assert stamp != "" && storage_atomic(path,text,stamp).error == ""
+        if storage_current(path) != h.storage.link.page.stamp { return }
+    }
+    assert false
 }
 
 pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
@@ -39,7 +45,7 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     let id = j_u64(note,"id")
     assert id != 0 && j_u64(note,"pitch") == 76 && !h.dirty
     let one = std.text.replace(original.text,"D5 E5!","D5 C5!")
-    storage_outside(path,one)
+    storage_outside(h,path,one)
     h.recording = true
     storage_time(mut h)
     assert storage_example_note(h) == note
@@ -55,7 +61,7 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     storage_time(mut h)
     storage_check_result(host_travel(mut h,true))
     storage_time(mut h)
-    storage_outside(path,std.text.replace(original.text,"D5 E5!","D5 A#4!"))
+    storage_outside(h,path,std.text.replace(original.text,"D5 E5!","D5 A#4!"))
     storage_time(mut h)
     assert !h.score_trouble && j_u64(storage_example_note(h),"pitch") == 70
     storage_check_result(host_travel(mut h,true))
@@ -66,16 +72,16 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     let hand = storage_read(path,STORAGE_SCORE_LIMIT)
     assert hand.text.contains("play 0 hook x8") && hand.text.contains("D5 C#5!") && hand.text.contains("# beat 21")
     assert !h.dirty && !h.score_trouble
-    storage_outside(path,"unfinished")
+    storage_outside(h,path,"unfinished")
     storage_time(mut h)
     assert h.score_trouble && !h.score_conflict
     assert storage_read(path,STORAGE_SCORE_LIMIT).text == "unfinished"
-    storage_outside(path,hand.text)
+    storage_outside(h,path,hand.text)
     storage_time(mut h)
     assert !h.score_trouble
     std.sys.Stdio.eprintln("PASS studio edit rewrites one change; comments and repeat kept; bad file held")
     storage_change(mut h,id,"\"velocity\":0.51")
-    storage_outside(path,std.text.replace(hand.text,"D5 C#5!","D5 A4!"))
+    storage_outside(h,path,std.text.replace(hand.text,"D5 C#5!","D5 A4!"))
     storage_time(mut h)
     let joined = storage_example_note(h)
     assert !h.score_trouble && j_u64(joined,"pitch") == 69 && j_f64(joined,"velocity") == 0.51
@@ -83,7 +89,7 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     assert merged.text.contains("D5 A4!0.51")
     storage_change(mut h,id,"\"pitch\":75")
     let outside = std.text.replace(merged.text,"D5 A4!","D5 G4!")
-    storage_outside(path,outside)
+    storage_outside(h,path,outside)
     storage_time(mut h)
     assert h.score_conflict && j_u64(storage_example_note(h),"pitch") == 75
     assert storage_read(path,STORAGE_SCORE_LIMIT).text == outside
@@ -91,7 +97,7 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     assert !h.score_conflict && j_u64(storage_example_note(h),"pitch") == 67
     std.sys.Stdio.eprintln("PASS 3-way merge on one note; competing pitch held; keep file")
     storage_change(mut h,id,"\"pitch\":79")
-    storage_outside(path,one)
+    storage_outside(h,path,one)
     storage_time(mut h)
     assert h.score_conflict
     storage_check_result(storage_action(mut h,"resolve_score","{\"keep\":\"cadence\"}"))
@@ -99,7 +105,7 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     storage_check_result(storage_action(mut h,"unlink_score","{}"))
     assert h.score_path == "" && h.dirty
     std.sys.Stdio.eprintln("PASS keep Cadence, external text set aside, unlink restores native dirty state")
-    storage_outside(path,original.text)
+    storage_outside(h,path,original.text)
     storage_check_result(storage_action(mut h,"open",ask))
     assert h.score_conflict && j_u64(storage_example_note(h),"pitch") == 79
     storage_check_result(storage_action(mut h,"resolve_score","{\"keep\":\"file\"}"))
@@ -109,12 +115,12 @@ pub fn storage_check_example(mut h: Host, example: str) needs { HostIO } {
     storage_change(mut h,first,"\"pitch\":73")
     storage_time(mut h)
     let stale = std.text.replace(original.text,"D5 B4 G4","D5 A4 G4")
-    storage_outside(path,stale)
+    storage_outside(h,path,stale)
     storage_time(mut h)
     assert !h.score_trouble && j_u64(storage_example_note(h),"pitch") == 73
     let joined_text = storage_read(path,STORAGE_SCORE_LIMIT).text
     assert joined_text.contains("D5 A4 G4") && joined_text.contains("D5 C#5!")
-    storage_outside(path,std.text.replace(stale,"D5 E5!","D5 F5!"))
+    storage_outside(h,path,std.text.replace(stale,"D5 E5!","D5 F5!"))
     storage_time(mut h)
     assert h.score_trouble && h.score_conflict
     std.sys.Stdio.eprintln("PASS stale outside copy preserves a separate hand edit and asks on conflicting pitch")
@@ -136,10 +142,22 @@ pub fn storage_check_pair(mut h: Host, file: str) needs { HostIO } {
     storage_check_result(storage_action(mut h,"save_as","{\"path\":${j_quote(dest)}}"))
     assert h.path == dest && h.score_path == path && !h.dirty
     let wrong = storage_read("$path.cadence",STORAGE_LIMIT)
-    storage_outside("$path.cadence",j_set(wrong.text,"name","\"Wrong companion\""))
+    storage_outside(h,"$path.cadence",j_set(wrong.text,"name","\"Wrong companion\""))
     let before = h.project.clone()
     assert storage_action(mut h,"open",ask).error != "" && before == h.project
     storage_time(mut h)
     assert h.score_trouble
     std.sys.Stdio.eprintln("PASS ${storage_base(file)} · $count notes · companion and changed companion guard")
+}
+
+test "a live score merges outside and studio edits, and a linked song keeps its companion" {
+    provide { HostIO } {
+        let h = Host {}
+        assert storage_start(mut h).error == ""
+        defer { storage_stop(mut h) }
+        let root = h.storage.root.clone()
+        storage_check_example(mut h,"$root/trip.score")
+        storage_check_result(storage_new(mut h,"{}"))
+        storage_check_pair(mut h,"$root/Apricot Radio.cadence")
+    }
 }

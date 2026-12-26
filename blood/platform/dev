@@ -140,6 +140,27 @@ def environment():
 
 def lint():
     run(sys.executable, "-B", source / "design_lint.py")
+    run(sys.executable, "-B", source / "check.py", "--lint")
+
+
+def testing(env):
+    """Blood runs test programs with a cleared environment, so they need the SDK libraries in their rpath."""
+    if not nix:
+        wrapper = sdk / "bin/test-clang"
+        wrapper.write_text(f'''#!/bin/sh
+exec "{sdk}/bin/clang" -Wno-unused-command-line-argument "-Wl,-rpath,{libs}/lib:{libs / multiarch}" "$@"
+''')
+        wrapper.chmod(0o755)
+        env["BLOOD_CC"] = str(wrapper)
+    return env
+
+
+def suite(env):
+    """Every unit test in the tree: the window, notation, then the modules composed into the studio."""
+    for only, tests in (("", source.glob("*_tests.blood")), ("score", source.glob("score/*_tests.blood"))):
+        os.environ["CADENCE_BLOOD_ONLY"] = only
+        stage_sources(False)
+        run("blood", "test", "--release", *sorted(Path("blood") / t.relative_to(source) for t in tests), cwd=work, env=env)
 
 
 def xvfb(args, env):
@@ -201,7 +222,7 @@ def check_input(env):
 def main(args):
     os.umask(0o077)
     if not args:
-        sys.exit("Usage: dev setup | path | smoke | input | exec CMD... | xvfb CMD... | sway CMD... | BLOOD-ARGS...")
+        sys.exit("Usage: dev setup | path | smoke | input | exec CMD... | xvfb CMD... | sway CMD... | test [FILES...] | BLOOD-ARGS...")
     base.mkdir(parents=True, exist_ok=True)
     with (base / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -229,6 +250,13 @@ def main(args):
             return
         if action == "test":
             lint()
+            testing(env)
+            if len(args) == 1:
+                suite(env)
+                lock.close()
+                run(source / "studio/build", sdk / "tests", "--test")
+                print("Passed: window, notation and studio unit tests")
+                return
         stage_sources(action == "smoke")
         if action == "smoke":
             for name in ("probe", "ui.smoke"):
